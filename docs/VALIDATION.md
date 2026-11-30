@@ -1,5 +1,32 @@
 # Current development validation — audit follow-up
 
+## Verified worker workspace in a continued project
+
+The continued chat keeps the selected project and authenticated profile in
+view. **Verify worker workspace** opens the existing registered-worker
+review. After the reviewed root is opened successfully, the same chat
+shows the worker, registered project ID, exact root and check time.
+Closing the browser leaves that observation in the chat. A failed repeat
+check, a workspace change or closing the connection clears it. The
+session directory reported by Hermes remains a separate observation.
+
+The exact source passed 1,298 JVM tests and both lint variants and built
+the debug app and test companion. Eight Android 17 tests passed. The
+workspace case verified that cancelling the review shows no verified
+root, opening the reviewed root verifies it without sending a prompt,
+and leaving the connection clears the result. Related checks covered
+project files at large captions, saved history, reconnect, shared chat
+and approval delivery and decisions against fixtures.
+
+All 112 native Windows workspace-provider tests passed against disposable
+Windows filesystem and process fixtures. The physical Xiaomi still
+requires a Hermes connection and matching management profile. Both
+private Pi ports were reachable over Wi-Fi and Tailscale. A second
+cellular trial left Wi-Fi enabled because Android never established a
+validated cellular connection. The original radio and VPN state was
+verified afterward. Physical workspace attribution, same-chat continuation
+and locked approvals remain open.
+
 ## Approval monitor recovery after a network change
 
 When Android reports a default network change, the foreground monitor

@@ -34,6 +34,7 @@ import java.util.Date
     }
     LaunchedEffect(controller,selection) {if(selection==null) controller.load(CanonicalSessionScope.Live) else controller.loadSelection(selection, continuing)}
     val approval = selection?.approval
+    val projectContinuation = continuing && approval == null && selection?.sourceProject != null
     val title = when {
         approval != null -> Words.SharedApprovalReview
         continuing -> Words.SharedChatOpen
@@ -106,6 +107,28 @@ import java.util.Date
                             modifier = Modifier.testTag("canonical-last-sync"))
                     }
                 }
+                if (projectContinuation && s.phase == CanonicalViewerPhase.Following) {
+                    item(key = "verified-project-workspace") {
+                        s.verifiedWorkspace?.let { verified ->
+                            Text(label(Words.ViewerVerifiedWorkspace).replace("{time}",
+                                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                    .format(Date(verified.observedAt))),
+                                Modifier.testTag("canonical-verified-workspace"))
+                            Text(verified.project.device + " · " + verified.project.projectId)
+                            SelectionContainer {
+                                Text(verified.project.root, Modifier.testTag("canonical-verified-root"))
+                            }
+                        }
+                        TextButton(controller::reviewProjectFiles, enabled = !s.workspaceChanging && !s.projectReading,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-project-files")) {
+                            Text(label(when {
+                                s.projectReading -> Words.Loading
+                                s.verifiedWorkspace == null -> Words.ViewerVerifyWorkspace
+                                else -> Words.ViewerFilesBrowse
+                            }))
+                        }
+                    }
+                }
                 if (continuing) {
                     item(key = "shared-status") { SharedChatStatus(shared, controller.sharedChat, approval != null) }
                     if (s.phase == CanonicalViewerPhase.Following && !shared.available) {
@@ -162,7 +185,7 @@ import java.util.Date
                         }
                     }
                 }}
-                if (approval == null && s.phase == CanonicalViewerPhase.Following) {
+                if (!projectContinuation && approval == null && s.phase == CanonicalViewerPhase.Following) {
                     item(key = "project-files") {
                         TextButton(controller::reviewProjectFiles, enabled = !s.workspaceChanging && !s.projectReading,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-project-files")) {

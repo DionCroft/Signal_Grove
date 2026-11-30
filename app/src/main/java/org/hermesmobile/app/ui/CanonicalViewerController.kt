@@ -48,6 +48,10 @@ internal sealed interface CanonicalProjectFiles {
     class Unavailable(val message: Words) : CanonicalProjectFiles
 }
 
+internal class VerifiedWorkerWorkspace(val project: AttachedWorkerProject, val observedAt: Long) {
+    override fun toString() = "VerifiedWorkerWorkspace(redacted)"
+}
+
 internal data class CanonicalTranscriptRead(
     val page: CanonicalTranscriptPage? = null,
     val older: Boolean = false,
@@ -68,7 +72,8 @@ internal data class CanonicalViewerState(
     val workspaceSnapshot:CanonicalSessionSnapshot?=null,val workspaceChanging:Boolean=false,val workspaceNotice:Words?=null,
     val hermesContext: HermesContextRead? = null,
     val transcript: CanonicalTranscriptRead = CanonicalTranscriptRead(),
-    val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false
+    val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false,
+    val verifiedWorkspace: VerifiedWorkerWorkspace? = null
 ) {
     val busy get()=phase in setOf(CanonicalViewerPhase.Loading,CanonicalViewerPhase.Opening)
     override fun toString()="CanonicalViewerState("+phase+")"
@@ -440,12 +445,21 @@ internal class CanonicalViewerController(
                 request.ensureCurrentProjectRead()
                 val result = request.block(link)
                 request.ensureCurrentProjectRead()
-                state.update { it.copy(projectFiles = result) }
+                state.update {
+                    val verified = when {
+                        result is CanonicalProjectFiles.Folder && result.pages.size == 1 && result.current.path.isEmpty() ->
+                            VerifiedWorkerWorkspace(result.binding.project, now())
+                        result is CanonicalProjectFiles.Review -> null
+                        else -> it.verifiedWorkspace
+                    }
+                    it.copy(projectFiles = result, verifiedWorkspace = verified)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (holdsScope()) state.update {
-                    it.copy(projectFiles = CanonicalProjectFiles.Unavailable(projectReadError(error)))
+                    it.copy(projectFiles = CanonicalProjectFiles.Unavailable(projectReadError(error)),
+                        verifiedWorkspace = null)
                 }
             } finally {
                 if (generation == viewer && connection === link) state.update { it.copy(projectReading = false) }
@@ -477,7 +491,7 @@ internal class CanonicalViewerController(
         closeProjectFiles()
         projectTask?.cancel()
         projectTask = null
-        state.update { it.copy(projectReading = false) }
+        state.update { it.copy(projectReading = false, verifiedWorkspace = null) }
     }
 
     fun workspaceCurrent(snapshot:CanonicalSessionSnapshot)=state.value.workspaceSnapshot===snapshot &&
@@ -488,7 +502,7 @@ internal class CanonicalViewerController(
         val access=checkNotNull(acceptedContext);val id=generation;val owner=Any()
         clearContextRead()
         closeProjectFiles()
-        state.value=state.value.copy(workspaceChanging=true,workspaceNotice=null);guard(owner,true)
+        state.value=state.value.copy(workspaceChanging=true,workspaceNotice=null,verifiedWorkspace=null);guard(owner,true)
         workspaceTask=scope.launch {
             try {
                 requireCurrent(id,access)

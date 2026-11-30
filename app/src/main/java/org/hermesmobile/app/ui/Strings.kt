@@ -885,6 +885,8 @@ enum class Words(val en: String, val zh: String, val pin: String) {
     ViewerContextCompressions("Compressions · {count}", "压缩次数 · {count}", "Yāsuō cìshù · {count}"),
     ViewerContextObserved("Read at {time}", "读取时间 {time}", "Dúqǔ shíjiān {time}"),
     ViewerProjectFiles("Project files", "项目文件", "Xiàngmù wénjiàn"),
+    ViewerVerifyWorkspace("Verify worker workspace", "验证工作节点的工作区", "Yànzhèng gōngzuò jiédiǎn de gōngzuòqū"),
+    ViewerVerifiedWorkspace("Worker workspace verified at {time}", "工作节点的工作区验证于 {time}", "Gōngzuò jiédiǎn de gōngzuòqū yànzhèng yú {time}"),
     ViewerFilesBrowse("Browse project files", "浏览项目文件", "Liúlǎn xiàngmù wénjiàn"),
     ViewerFilesReview("Review the registered worker and workspace for this conversation before opening the files. Browsing is read-only.", "打开文件前，请核对已为此对话登记的工作节点和工作区。浏览为只读。", "Dǎkāi wénjiàn qián, qǐng héduì yǐ wèi cǐ duìhuà dēngjì de gōngzuò jiédiǎn hé gōngzuòqū. Liúlǎn wéi zhǐdú."),
     ViewerFilesOpenRoot("Open folder", "打开文件夹", "Dǎkāi wénjiànjiā"),

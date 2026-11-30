@@ -685,6 +685,40 @@ class CanonicalViewerUiTest {
         assertEquals(1, repo.adoptions)
     }
 
+    @Test fun continuedProjectChatShowsVerifiedWorkspaceOnlyAfterOpeningTheReviewedRoot() {
+        sharedMode = true
+        val project = HostProjectInfo("project-fixture", "fixture-project", "Fixture project", null, null, null,
+            null, "/fixture/catalog-path", false, 1, emptyList())
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId, sourceProject = project))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+
+        scroll("canonical-viewer-list", "canonical-project-files").assertTextContains("Verify worker workspace").performClick()
+        scroll("project-files-dialog", "project-files-reviewed-root").assertTextEquals("E:\\fixture\\project")
+        assertNull(viewer.state.value.verifiedWorkspace)
+        assertEquals(0, repo.link.workerPrepares)
+        compose.onNodeWithTag("project-files-close").performClick()
+        compose.onNodeWithTag("canonical-verified-workspace").assertDoesNotExist()
+
+        scroll("canonical-viewer-list", "canonical-project-files").performClick()
+        scroll("project-files-dialog", "project-files-reviewed-root").assertTextEquals("E:\\fixture\\project")
+        compose.onNodeWithTag("project-files-confirm").performClick()
+        scroll("project-files-dialog", "project-files-entry").assertIsDisplayed()
+        compose.onNodeWithTag("project-files-close").performClick()
+        scroll("canonical-viewer-list", "canonical-verified-workspace")
+            .assertTextContains("Worker workspace verified at", substring = true)
+        scroll("canonical-viewer-list", "canonical-verified-root").assertTextEquals("E:\\fixture\\project")
+        compose.onNodeWithText("FIXTURE-WORKER · fixture-project").assertIsDisplayed()
+        assertEquals(1, repo.link.workerPrepares)
+        assertEquals(1, repo.adoptions)
+        assertTrue(sent.isEmpty())
+
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Closed }
+        assertNull(viewer.state.value.verifiedWorkspace)
+    }
+
     @Test fun continuingChatShowsLastSyncAndOffersANewReviewAfterReturning() {
         sharedMode = true
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))

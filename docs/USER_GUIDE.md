@@ -102,8 +102,11 @@ A closed stream or completed assistant reply may leave server work running. Use 
 Open an existing conversation from a project’s conversation list and confirm
 the reviewed connection and session. The continuation screen shows the
 selected project, the authenticated management profile and the workspace
-directory reported by Hermes. Use **Project files** to review the registered
-worker and project root when the gateway provides that binding.
+directory reported by Hermes. Choose **Verify worker workspace** when
+the gateway provides a registered worker, review the project and path,
+then tap **Open folder**. Once the root opens successfully, the chat shows
+the worker, registered project ID, verified root and check time. The
+observation stays visible for that connection.
 
 **Saved messages** opens the newest page of the selected conversation. Choose
 **Load earlier messages** to browse older pages and **Newest messages** to
