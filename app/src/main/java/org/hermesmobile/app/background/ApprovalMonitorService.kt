@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -19,7 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
+
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -82,7 +83,11 @@ internal class ApprovalMonitorService : Service() {
         watch = jobs.launch {
             try {
                 mutableStatus.value = withContext(Dispatchers.IO) {
-                    monitor(application as HermesApplication)
+                    val app = application as HermesApplication
+                    val routes = ApprovalNetworkChanges()
+                    routes.listen(app.getSystemService(ConnectivityManager::class.java)).use {
+                        monitor(app, routes)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -110,7 +115,7 @@ internal class ApprovalMonitorService : Service() {
             .setContentIntent(open).addAction(0, Words.ApprovalMonitorStop.localized(language), stop).build()
     }
 
-    private suspend fun monitor(app: HermesApplication): Words {
+    private suspend fun monitor(app: HermesApplication, routes: ApprovalNetworkChanges): Words {
         val selected = app.credentials.readConfig() ?: return Words.ApprovalMonitorSignIn
         val login = app.credentials.management(selected.scope) ?: return Words.ApprovalMonitorSignIn
         val profile = login.text("profile").takeIf(String::isNotBlank) ?: return Words.ApprovalMonitorSignIn
@@ -121,6 +126,7 @@ internal class ApprovalMonitorService : Service() {
         val repository = CanonicalSessionsRepository(app.database.dao(), app.managementReady)
         var profileHome: String? = null
         var retry = 0
+        var clientRevision = routes.current
         val coroutine = currentCoroutineContext()
         fun sameSignIn() = app.credentials.readConfig() == selected && app.credentials.management(selected.scope) == login
         fun freshTokens() = tokens.expiresAt > System.currentTimeMillis() / 1000
@@ -129,12 +135,24 @@ internal class ApprovalMonitorService : Service() {
             if (!prefs.notifications || prefs.demo || !BackgroundChecks.permitted(app)) return Words.ApprovalMonitorInactive
             if (!sameSignIn()) return Words.ApprovalMonitorSignIn
             if (!freshTokens()) return Words.ManagementExpired
+            val revision = routes.current
+            if (clientRevision != revision) {
+                api.discardIdleConnections()
+                clientRevision = revision
+            }
             try {
-                val observed = withTimeoutOrNull(35_000) {
-                    val home = profileHome ?: api.profiles(tokens).singleOrNull { it.name == profile }
-                        ?.pluginHome?.identity()?.also { profileHome = it } ?: throw CanonicalScopeChanged()
-                    repository.observeApprovals(target, home, api, tokens)
-                } ?: throw GatewayUnavailable()
+                val observed = routes.observe(revision) {
+                    withTimeoutOrNull(35_000) {
+                        val home = profileHome ?: api.profiles(tokens).singleOrNull { it.name == profile }
+                            ?.pluginHome?.identity()?.also { profileHome = it } ?: throw CanonicalScopeChanged()
+                        repository.observeApprovals(target, home, api, tokens)
+                    } ?: throw GatewayUnavailable()
+                }
+                if (observed == null) {
+                    retry = 0
+                    mutableStatus.value = Words.ApprovalMonitorRetry
+                    continue
+                }
                 if (!sameSignIn()) return Words.ApprovalMonitorSignIn
                 if (!freshTokens()) return Words.ManagementExpired
                 for (observation in observed) {
@@ -158,7 +176,8 @@ internal class ApprovalMonitorService : Service() {
                     }
                 }
             }
-            delay(when (retry) { 0 -> 12_000L; 1 -> 15_000L; 2 -> 30_000L; else -> 60_000L })
+            val interval = when (retry) { 0 -> 12_000L; 1 -> 15_000L; 2 -> 30_000L; else -> 60_000L }
+            routes.waitForNextCheck(revision, interval)
         }
         return Words.ApprovalMonitorInactive
     }

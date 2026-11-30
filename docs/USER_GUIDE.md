@@ -233,6 +233,8 @@ Start approval monitor**. Signal Grove uses your existing connection to check
 that profile while the app is in the background. The ongoing Android notice
 shows that the monitor is running and offers **Stop monitoring**. Approval
 notices contain generic text. Tap one to open and review its current request.
+When Android reports a network change, the running monitor checks again
+without waiting for its next scheduled check.
 Android's background network restrictions can delay checks, and a force-stop
 ends monitoring. Start again after a connection change or sign-in renewal.
 

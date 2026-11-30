@@ -36,6 +36,11 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
     // Mutation, token and ticket requests keep the original one-send client.
     private val metadataHttp=http.newBuilder().retryOnConnectionFailure(true).build()
     private val hubHttp=http.newBuilder().readTimeout(180,TimeUnit.SECONDS).callTimeout(210,TimeUnit.SECONDS).build()
+
+    internal fun discardIdleConnections() {
+        http.connectionPool.evictAll()
+    }
+
     private suspend fun element(path:String,token:String?=null,body:JsonObject?=null,profile:String?=null,method:String=if(body==null) "GET" else "POST",tail:List<String> = emptyList(),query:Map<String,String> = emptyMap(),slow:Boolean=false,relayMint:Boolean=false):JsonElement=suspendCancellableCoroutine {continuation ->
         dns.checkHost(base.host)
         val endpoint=base.newBuilder().addPathSegments(path).apply {tail.forEach {addPathSegment(it)};query.forEach {(key,value)->addQueryParameter(key,value)};profile?.let {require(it.isNotBlank() && it.length<=128);addQueryParameter("profile",it)}}.build()

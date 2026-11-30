@@ -1,5 +1,32 @@
 # Current development validation — audit follow-up
 
+## Approval monitor recovery after a network change
+
+When Android reports a default network change, the foreground monitor
+cancels an obsolete approval lookup, discards idle connections and checks
+the authenticated profile again without waiting for its usual timer.
+Successes and errors from the previous route are discarded. The monitor
+resumes reading pending approvals. Previously posted notices retain the
+same duplicate protection, and decisions still require a current review.
+
+The exact source passed 1,298 JVM tests and both lint variants and built
+the debug app and companion. The first JVM run caught an assertion that
+expected the same exception object across a coroutine boundary. The
+corrected tests check the reported type and message and cover a stale
+read, stale failure and interrupted backoff. Six Android 17 tests with a
+synthetic Hermes gateway passed, covering background posting, exact tap
+routing, stale requests, individual decisions, chat sync and saved history.
+The local Android 8 emulator failed to finish booting.
+
+On the Xiaomi, both private Pi HTTPS ports were reachable over Wi-Fi
+and Tailscale. Android did not make mobile data available during the
+test. The original radio and VPN settings were verified afterward.
+The exact debug APK installed with its existing signer and app UID.
+Android notification permission was enabled for the debug app. It still
+needs its own Hermes connection and matching management sign-in. Live
+cross-device continuation, locked approvals and cellular delivery remain
+open.
+
 ## Saved messages in a continued Hermes project
 
 Project conversation selection opens the reviewed continuation flow with the
