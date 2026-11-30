@@ -1,5 +1,26 @@
 # Current development validation — audit follow-up
 
+## Recover approval monitor setup from its error
+
+A missing verified profile stopped monitoring on the physical Xiaomi.
+The monitor card now opens the existing Hermes management dialog when
+it needs a profile or renewed sign-in. Closing the dialog returns to
+the monitor controls.
+
+The corrected exact source passed 1,300 JVM tests, both lint variants,
+both debug APK builds and nine Android 17 connected tests. The new
+Settings test started the monitor with a linked sign-in and no selected
+profile, opened the management dialog from the error and returned to
+the card. The direct management entry retained its existing behavior.
+
+In a separate run with the same APKs, Android keyguard was observed
+before the generic approval notice appeared and remained active when
+the notice was observed. The fixture then passed and the prior emulator
+lock setting was restored. Delivery used an emulator fixture, while
+physical Xiaomi chat continuation and locked approval decisions over
+Wi-Fi and mobile data remain open.
+
+
 ## Continue the exact session while it is live
 
 A native CLI test on the deployed Pi produced one durable completed

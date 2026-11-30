@@ -35,6 +35,7 @@ import org.hermesmobile.app.BuildConfig
     var clear by remember {mutableStateOf(false)}
     var licences by remember {mutableStateOf(false)}
     var setupGuide by androidx.compose.runtime.saveable.rememberSaveable {mutableStateOf(false)}
+    var managementOpen by remember { mutableStateOf(false) }
     val uri=LocalUriHandler.current
     val context=LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
@@ -58,10 +59,10 @@ import org.hermesmobile.app.BuildConfig
             TextButton(vm::forgetServer,enabled=!busy && !connecting) {Text(label(Words.Forget))}
         }
         ConnectionProfiles(vm)
-        ManagementEntry(vm, management)
+        ManagementEntry(vm, management, managementOpen) { managementOpen = it }
         TextButton(openServer) {Text(label(Words.ServerDetails))}
         TaskFiles(vm)
-        BackgroundSettings(vm)
+        BackgroundSettings(vm) { managementOpen = true }
         Word(Words.Appearance)
         val selectedTheme = HermesTheme.from(p.theme)
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

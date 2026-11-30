@@ -16,15 +16,24 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.data.*
 
-@Composable fun ManagementEntry(api:HermesViewModel,vm:ManagementViewModel=viewModel()) {
+@Composable fun ManagementEntry(api: HermesViewModel, vm: ManagementViewModel = viewModel()) {
+    var open by remember { mutableStateOf(false) }
+    ManagementEntry(api, vm, open) { open = it }
+}
+
+@Composable internal fun ManagementEntry(
+    api: HermesViewModel, vm: ManagementViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit
+) {
     val scope by api.profileScope.collectAsStateWithLifecycle()
     val apiPreferences by api.preferences.collectAsStateWithLifecycle()
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(scope) {vm.bind(scope)}
-    var show by remember {mutableStateOf(false)}
-    TextButton({show=true},Modifier.testTag("management-open")) {Text(label(Words.Management))}
-    if(show) {
-        ManagementDialog(vm,s,apiPreferences.url,scope=="demo" || scope=="unconfigured") {vm.cancel();show=false}
+    TextButton({ onOpenChange(true) }, Modifier.testTag("management-open")) { Text(label(Words.Management)) }
+    if (open) {
+        ManagementDialog(vm, s, apiPreferences.url, scope == "demo" || scope == "unconfigured") {
+            vm.cancel()
+            onOpenChange(false)
+        }
         ProviderOAuthInspector(vm,s)
     }
 }

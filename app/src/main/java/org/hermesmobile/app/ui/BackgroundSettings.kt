@@ -12,10 +12,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.hermesmobile.app.background.*
 
-@Composable fun BackgroundSettings(vm: HermesViewModel) {
+@Composable internal fun BackgroundSettings(vm: HermesViewModel, openManagement: () -> Unit) {
     val p by vm.preferences.collectAsStateWithLifecycle()
     val context=LocalContext.current
     var permissionBlocked by remember {mutableStateOf(false)}
@@ -44,9 +46,15 @@ import org.hermesmobile.app.background.*
         Word(Words.ApprovalMonitorTitle)
         Text(label(Words.ApprovalMonitorInfo))
         Text(label(monitor))
+        if (monitor == Words.ApprovalMonitorSignIn || monitor == Words.ManagementExpired) {
+            TextButton(openManagement, Modifier.heightIn(min = 48.dp).testTag("approval-monitor-management")) {
+                Text(label(Words.Management))
+            }
+        }
         TextButton(onClick = {
             if (running) ApprovalMonitorService.stop(context) else ApprovalMonitorService.start(context, p)
-        }, enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
+        }, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-monitor-toggle"),
+            enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
             Text(label(if (running) Words.ApprovalMonitorStop else Words.ApprovalMonitorStart))
         }
     }

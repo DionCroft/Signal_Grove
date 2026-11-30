@@ -240,6 +240,9 @@ When Android reports a network change, the running monitor checks again
 without waiting for its next scheduled check.
 Android's background network restrictions can delay checks, and a force-stop
 ends monitoring. Start again after a connection change or sign-in renewal.
+If the monitor asks for a verified profile or renewed sign-in, tap
+**Hermes management** on its card, complete sign-in or select the profile,
+then return to **Start approval monitor**.
 
 Add the task widget from Settings where pinning is supported, or your launcher's widget picker. It shows local open/due counts, Refresh and Manage tasks. Compact widget text uses English/Chinese; accessibility labels include your selected language/pinyin. Titles/notes and credentials stay inside the app. Complete/edit tasks after opening the app.
 

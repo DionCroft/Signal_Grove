@@ -224,6 +224,46 @@ class TodayLiveApprovalUiTest {
         }
     }
 
+    @Test fun monitorProfileErrorOpensExistingManagementSetup() {
+        GatewayFixture().use { fixture ->
+            val token = credentials.uniqueToken("approval-monitor-profile")
+            val application = app
+            val address = fixture.address
+            compose.runOnUiThread { vm.configure(address, token, true) }
+            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            application.credentials.saveManagement(vm.profileScope.value, buildJsonObject {
+                put("url", fixture.dashboard)
+                put("profile", "")
+                put("debugHttp", true)
+                put("tokens", fixture.tokens.json())
+            })
+            if (Build.VERSION.SDK_INT >= 33) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                    application.packageName, Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
+            val previous = vm.preferences.value
+            val enabled = previous.copy(notifications = true)
+            try {
+                runBlocking { application.preferences.patchUserSettings(enabled, previous) }
+                compose.waitUntil(10_000) { vm.preferences.value.notifications }
+                compose.onNodeWithContentDescription(Words.Settings.localized(vm.preferences.value), useUnmergedTree = true)
+                    .performClick()
+                compose.onNodeWithTag("approval-monitor-toggle").performScrollTo().assertIsEnabled().performClick()
+                compose.waitUntil(15_000) { ApprovalMonitorService.status.value == Words.ApprovalMonitorSignIn }
+                compose.onNodeWithTag("approval-monitor-management").performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithTag("management-list").assertIsDisplayed()
+                assertEquals(Words.ApprovalMonitorSignIn, ApprovalMonitorService.status.value)
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("approval.respond") })
+                compose.onNodeWithTag("management-close").performClick()
+                compose.onNodeWithTag("approval-monitor-management").performScrollTo().assertIsDisplayed()
+            } finally {
+                ApprovalMonitorService.stop(application)
+                runBlocking { application.preferences.patchUserSettings(previous, enabled) }
+            }
+        }
+    }
+
     @Test fun monitorPostsAnExactGenericAlertAfterTheActivityStops() {
         GatewayFixture().use { fixture ->
             fixture.approvalWaiting.set(false)
