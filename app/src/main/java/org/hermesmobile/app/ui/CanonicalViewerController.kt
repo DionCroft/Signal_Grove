@@ -151,10 +151,18 @@ internal class CanonicalViewerController(
         approvalNotice = notice
         state.value=CanonicalViewerState(phase=CanonicalViewerPhase.Loading,scope=selected)
         launch(id,access) {
-            val inventory=repository.prepare(access.target,access.home,access.api,access.tokens,selected)
-            requireCurrent(id,access)
+            val first = repository.prepare(access.target, access.home, access.api, access.tokens, selected)
+            requireCurrent(id, access)
+            val inventory = if (continueChat && selection != null && selected == CanonicalSessionScope.Stored &&
+                first.rows.none { it.sessionId == selection.sessionId }) {
+                // Some owners expose recent CLI sessions only in the Live inventory.
+                val live = repository.prepare(access.target, access.home, access.api, access.tokens, CanonicalSessionScope.Live)
+                requireCurrent(id, access)
+                if (!first.binding.sameAuthority(live.binding)) throw CanonicalReviewChanged()
+                live
+            } else first
             if (notice != null && !notice.matches(inventory)) throw CanonicalReviewChanged()
-            state.value=state.value.copy(phase=CanonicalViewerPhase.Inventory,inventory=inventory)
+            state.value=state.value.copy(phase=CanonicalViewerPhase.Inventory,scope=inventory.scope,inventory=inventory)
             if(selection!=null) {
                 if(inventory.rows.none {it.sessionId==selection.sessionId}) state.value=state.value.copy(error=if (continuing) Words.SharedChatUnavailable else Words.ProjectConversationNotListed)
                 else review(selection.sessionId)

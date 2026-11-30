@@ -53,8 +53,7 @@ internal class CanonicalResumeReview private constructor(
         if (!consumed.compareAndSet(false, true)) throw CanonicalApprovalUsed()
         val old = expected.binding
         val now = current.binding
-        if (expected.scope != current.scope || old.target != now.target || old.homeId != now.homeId || old.profileId != now.profileId ||
-            old.instanceId != now.instanceId || old.authorityEpoch != now.authorityEpoch ||
+        if (expected.scope != current.scope || !old.sameAuthority(now) ||
             current.rows.singleOrNull { it.sessionId == row.sessionId }?.fingerprint != row.fingerprint) throw CanonicalReviewChanged()
     }
     internal fun summary() = buildJsonObject {

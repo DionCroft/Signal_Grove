@@ -42,11 +42,13 @@ class CanonicalViewerControllerTest {
         var savedPrevious:CanonicalReplayCheckpoint?=null
         var prepareGate:CompletableDeferred<Unit>?=null;var adoptGate:CompletableDeferred<Unit>?=null
         var prepareError:Exception?=null;var adoptError:Exception?=null
+        var inventoryReader: (CanonicalSessionScope) -> CanonicalSessionInventory =
+            { CanonicalViewerFixtures.inventory(it) }
         val saves=mutableListOf<CanonicalReplayCheckpoint>();val savedKeys=mutableListOf<String>()
         var save:suspend ()->Unit={}
         override suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,scope:CanonicalSessionScope):CanonicalSessionInventory {
             prepares++;prepareGate?.let {withContext(NonCancellable) {it.await()}};prepareError?.let {throw it}
-            return CanonicalViewerFixtures.inventory(scope)
+            return inventoryReader(scope)
         }
         override suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,previous:CanonicalReplayCheckpoint?,requireHeartbeat:Boolean):CanonicalViewerLink {
             adoptions++;this.previous=previous;this.requireHeartbeat=requireHeartbeat
@@ -212,6 +214,38 @@ class CanonicalViewerControllerTest {
         assertNull(viewer.state.value.hermesContext)
         assertEquals(CanonicalViewerPhase.Closed, viewer.state.value.phase)
         assertEquals(1, repo.link.closes)
+    } }
+
+    @Test fun aLiveOnlySelectedChatStillNeedsExactResumeReview() = runTest { exercise {
+        val reads = mutableListOf<CanonicalSessionScope>()
+        repo.inventoryReader = { scope ->
+            reads += scope
+            if (scope == CanonicalSessionScope.Stored) CanonicalSessionInventory(f.binding, emptyList(), scope)
+            else f.inventory(scope)
+        }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        runCurrent()
+        assertEquals(listOf(CanonicalSessionScope.Stored, CanonicalSessionScope.Live), reads)
+        val review = checkNotNull(viewer.state.value.review)
+        assertEquals(CanonicalSessionScope.Live, review.approval.expected.scope)
+        assertEquals("history", review.approval.row.sessionId)
+        assertEquals(0, repo.adoptions)
+        viewer.approve(review, fresh = false)
+        runCurrent()
+        assertEquals(1, repo.adoptions)
+    } }
+
+    @Test fun liveFallbackRefusesAnAuthorityChangeBeforeReview() = runTest { exercise {
+        val changed = CanonicalRuntimeBinding(f.target, f.home, f.profile, "other-instance", f.binding.authorityEpoch)
+        repo.inventoryReader = { scope ->
+            if (scope == CanonicalSessionScope.Stored) CanonicalSessionInventory(f.binding, emptyList(), scope)
+            else CanonicalSessionInventory(changed, f.inventory(scope).rows, scope)
+        }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        runCurrent()
+        assertEquals(Words.ManagementReviewChanged, viewer.state.value.error)
+        assertNull(viewer.state.value.review)
+        assertEquals(0, repo.adoptions)
     } }
 
     @Test fun projectSelectionLoadsStoredInventoryAndRequiresSeparateResumeApproval()=runTest {exercise {

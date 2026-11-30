@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## Continue the exact session while it is live
+
+A native CLI test on the deployed Pi produced one durable completed
+admission and a saved reply. The app-facing authenticated history read
+found the test session. While the session was active, the canonical
+gateway listed it under Live only. After idle retirement it appeared in
+Stored. Native resume by exact ID preserved the logical and stored IDs,
+and transcript readback returned the original reply.
+
+Continue in Hermes now checks Live when the exact selected ID is absent
+from Stored. Both reads must identify the same authenticated gateway
+authority. The exact live row still requires the existing review before
+attachment. The final build passed 1,300 JVM tests, both lints, both
+debug APK builds and eight Android 17 connected tests. The two new JVM
+cases checked explicit review of the live-only session and rejection
+when the gateway instance changes between the reads.
+
+The physical debug app connected to Hermes. The approval monitor asked
+for a verified management profile and the phone disconnected from USB
+before the live retest. A dedicated approval pilot finished without an
+observed tool event or human approval. The registered workspace RPC
+returned method unavailable on the tested Pi connection. Phone-to-CLI
+continuation, verified worker attribution and locked approval delivery
+over Wi-Fi and mobile data remain open.
+
+
 ## Verified worker workspace in a continued project
 
 The continued chat keeps the selected project and authenticated profile in

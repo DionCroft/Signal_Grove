@@ -36,6 +36,10 @@ internal class CanonicalRuntimeBinding(
     val authorityEpoch: Long,
     val capabilities: Set<String> = emptySet()
 ) {
+    fun sameAuthority(other: CanonicalRuntimeBinding): Boolean =
+        target == other.target && homeId == other.homeId && profileId == other.profileId &&
+            instanceId == other.instanceId && authorityEpoch == other.authorityEpoch
+
     override fun toString() = "CanonicalRuntimeBinding(redacted)"
 
     companion object {
