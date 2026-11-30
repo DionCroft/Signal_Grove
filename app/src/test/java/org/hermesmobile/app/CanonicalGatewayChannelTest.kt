@@ -25,6 +25,7 @@ class CanonicalGatewayChannelTest {
         val server = MockWebServer()
         val http = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false).build()
         val calls = CopyOnWriteArrayList<JsonObject>()
+        private var desktopApprovalReads = 0
         val ticket = "c".repeat(43)
         val ready = """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"skin":{},"change_events":true,"replay_epoch":"fixture-replay","heartbeat":true,"session_authority":true}}}"""
         val identity = """{"instance_id":"fixture-instance","profile_id":"/fixture/default","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}"""
@@ -64,11 +65,44 @@ class CanonicalGatewayChannelTest {
                                         """"error":{"code":-32601,"message":"Method not found"}"""
                                     mode == "approval-partial" && session == JsonPrimitive("other") ->
                                         """"error":{"code":4001,"message":"not_found","data":{"reason":"not_found"}}"""
-                                    session == JsonPrimitive("desktop") ->
-                                        """"result":{"approvals":[{"request_id":"desktop-request","command":"fixture read","description":"Read fixture","choices":["once","always","deny"],"allow_permanent":true}]}"""
+                                    session == JsonPrimitive("desktop") -> {
+                                        desktopApprovalReads++
+                                        val command = if (mode == "approval-replay-replaced" && desktopApprovalReads > 1)
+                                            "different action" else "fixture read"
+                                        """"result":{"approvals":[{"request_id":"desktop-request","command":"$command","description":"Read fixture","choices":["once","always","deny"],"allow_permanent":true}]}"""
+                                    }
                                     else -> """"result":{"approvals":[]}"""
                                 }
                                 ws.send("""{"jsonrpc":"2.0","id":$id,$fields}""")
+                                return
+                            }
+                            JsonPrimitive("session.events.since") -> {
+                                val params = request.getValue("params").jsonObject
+                                val sequence = params.getValue("last_sequence").jsonPrimitive.long
+                                val probe = "replay_epoch" !in params
+                                val epoch = "desktop-replay"
+                                val session = if (mode == "approval-replay-foreign") "other" else "desktop"
+                                val gap = probe || mode == "approval-replay-expired"
+                                val rows = if (gap) emptyList() else (sequence + 1..2L).map { index ->
+                                    val settled = index == 2L && mode == "approval-replay-settled"
+                                    buildJsonObject {
+                                        put("session_id", session); put("seq", index); put("replay_epoch", epoch)
+                                        put("type", if (settled) "approval.settled" else if (index == 1L) "approval.request" else "message.delta")
+                                        put("payload", buildJsonObject {
+                                            if (index == 1L || settled) {
+                                                put("prompt_id", "desktop-request")
+                                                put("execution_generation", 9)
+                                            }
+                                            if (index == 1L) {
+                                                put("kind", "approval"); put("command", "fixture read"); put("description", "Read fixture")
+                                                put("choices", buildJsonArray { add("once"); add("deny"); add("always") })
+                                            }
+                                        })
+                                    }
+                                }
+                                val events = JsonArray(rows)
+                                val size = rows.size
+                                ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"events":$events,"latest_seq":2,"last_sequence":2,"epoch":"$epoch","replay_epoch":"$epoch","snapshot_required":$gap,"truncated":$gap,"count":$size}}""")
                                 return
                             }
                             else -> Unit
@@ -201,6 +235,42 @@ class CanonicalGatewayChannelTest {
             val upgrade = fixture.server.takeRequest(3, TimeUnit.SECONDS)!!
             assertEquals("/prefix/api/ws", upgrade.path)
             for (header in listOf("Authorization", "Cookie", "Origin")) assertNull(upgrade.getHeader(header))
+        }
+    }
+
+    @Test fun unattachedObservationConfirmsTheReplayedGenerationAndFreshPendingRequest() = runBlocking {
+        Fixture("approval-replay-open").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val observation = channel.pendingApprovalObservations().single()
+                    assertEquals(fixture.target, observation.owner.target)
+                    assertEquals("desktop", observation.owner.sessionId)
+                    assertEquals("desktop-request", observation.request.id)
+                    assertEquals(9L, observation.request.generation)
+                    assertEquals(setOf("once", "deny"), observation.request.choices)
+                }
+            }
+            assertEquals(listOf("runtime.describe", "session.list", "approval.pending", "approval.pending",
+                "session.events.since", "session.events.since", "approval.pending"),
+                fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+            assertEquals(buildJsonObject { put("session_id", "desktop"); put("last_sequence", 0) }, fixture.calls[4]["params"])
+            assertEquals(buildJsonObject {
+                put("session_id", "desktop"); put("last_sequence", 0); put("replay_epoch", "desktop-replay")
+            }, fixture.calls[5]["params"])
+        }
+    }
+
+    @Test fun unattachedObservationNeverAlertsFromForeignExpiredSettledOrReplacedRequests() = runBlocking {
+        for (suffix in listOf("foreign", "expired", "settled", "replaced")) {
+            Fixture("approval-replay-$suffix").use { fixture ->
+                withTimeout(4000) {
+                    CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                        assertTrue(suffix, channel.pendingApprovalObservations().isEmpty())
+                    }
+                }
+                assertTrue(fixture.calls.none { it["method"] in listOf(
+                    JsonPrimitive("session.resume"), JsonPrimitive("approval.respond"), JsonPrimitive("approval.received")) })
+            }
         }
     }
 

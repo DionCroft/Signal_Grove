@@ -67,16 +67,28 @@ internal class CanonicalSessionsRepository(private val dao: HermesDao, private v
     }
     suspend fun discoverApprovals(
         target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens
-    ): CanonicalApprovalInbox = withContext(Dispatchers.IO) {
+    ): CanonicalApprovalInbox = readApprovalState(target, homeId, api, tokens) { it.pendingApprovalInbox() }
+
+    suspend fun observeApprovals(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens
+    ): List<CanonicalApprovalObservation> = readApprovalState(target, homeId, api, tokens) {
+        it.pendingApprovalObservations()
+    }
+
+    private suspend fun <T : Any> readApprovalState(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        read: suspend (CanonicalGatewayChannel) -> T
+    ): T = withContext(Dispatchers.IO) {
         ready.await()
         scope(target, homeId, api, tokens)
         withTimeoutOrNull(30_000) {
             api.canonicalGateway(tokens, target, homeId).use { channel ->
-                val inbox = channel.pendingApprovalInbox()
+                val binding = channel.binding
+                val result = read(channel)
                 api.identity(tokens)
                 home(target, homeId, api, tokens)
-                if (channel.binding !== inbox.binding) throw CanonicalScopeChanged()
-                inbox
+                if (channel.binding !== binding) throw CanonicalScopeChanged()
+                result
             }
         } ?: throw GatewayUnavailable()
     }

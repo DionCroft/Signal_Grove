@@ -331,16 +331,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         var truncated = inventory.rows.size == 200
         for (session in inventory.rows) {
             if (budget.elapsedNow() >= 18.seconds || notices.size == 128) break
-            val result = try {
-                call(SharedChatProtocol.PendingApproval, buildJsonObject {
-                    put("session_id", session.sessionId)
-                })
-            } catch (error: SharedChatRefused) {
-                if (error.code == -32601) throw CanonicalNotSupported()
-                continue
-            }
-            if (binding !== owner) throw CanonicalScopeChanged()
-            val available = SharedChatProtocol.pendingApprovals(result)
+            val available = pendingApprovals(owner, session.sessionId) ?: continue
             checked++
             val remaining = 128 - notices.size
             truncated = truncated || available.size > remaining
@@ -349,6 +340,83 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         if (binding !== owner) throw CanonicalScopeChanged()
         return CanonicalApprovalInbox(owner, notices.toList(), checked, inventory.rows.size,
             truncated || checked != inventory.rows.size)
+    }
+
+    private suspend fun pendingApprovals(owner: CanonicalRuntimeBinding, sessionId: String): List<SharedApprovalNotice>? {
+        val result = try {
+            call(SharedChatProtocol.PendingApproval, buildJsonObject { put("session_id", sessionId) })
+        } catch (error: SharedChatRefused) {
+            if (error.code == -32601) throw CanonicalNotSupported()
+            return null
+        }
+        if (binding !== owner) throw CanonicalScopeChanged()
+        return SharedChatProtocol.pendingApprovals(result)
+    }
+
+    /** Reads the exact generation over the authenticated inventory socket, without attaching. */
+    internal suspend fun pendingApprovalObservations(): List<CanonicalApprovalObservation> {
+        val inbox = pendingApprovalInbox()
+        val authority = inbox.binding
+        val bySession = inbox.notices.filter { it.request.reviewable }.groupBy { it.session.sessionId }
+        val observations = mutableListOf<CanonicalApprovalObservation>()
+        for ((session, notices) in bySession) {
+            val owner = CanonicalFeedOwner(authority.target, authority.homeId, authority.profileId,
+                authority.instanceId, session, authority.authorityEpoch)
+            val waiting = notices.map { it.request }.associateBy { it.id }
+            val replay = recentApprovalReplay(owner)
+            val opened = mutableMapOf<String, SharedApproval>()
+            for (event in replay) {
+                when (event.type) {
+                    "approval.request" -> {
+                        val id = CanonicalFeedEvent.text(event.payload, "prompt_id", 256)
+                        opened.remove(id)
+                        SharedChatProtocol.approval(event.payload)?.takeIf { waiting[id]?.matches(it) == true }
+                            ?.let { opened[id] = it }
+                    }
+                    "approval.settled" -> {
+                        val id = CanonicalFeedEvent.text(event.payload, "prompt_id", 256)
+                        if (opened[id]?.let { SharedChatProtocol.settled(it, event.payload) } == true) opened.remove(id)
+                    }
+                }
+            }
+            if (opened.isEmpty()) continue
+            val current = pendingApprovals(authority, session) ?: continue
+            observations += current.mapNotNull { pending ->
+                opened[pending.id]?.takeIf(pending::matches)?.let { CanonicalApprovalObservation(owner, it) }
+            }
+        }
+        if (binding !== authority) throw CanonicalScopeChanged()
+        return observations
+    }
+
+    private suspend fun recentApprovalReplay(owner: CanonicalFeedOwner): List<CanonicalFeedEvent> {
+        suspend fun replay(sequence: Long, epoch: String? = null) = call("session.events.since", buildJsonObject {
+            put("session_id", owner.sessionId)
+            put("last_sequence", sequence)
+            if (epoch != null) put("replay_epoch", epoch)
+        })
+        // Without an epoch the deployed gateway returns the latest watermark and an empty gap.
+        val baseline = replay(0)
+        val epoch = CanonicalFeedEvent.text(baseline, "replay_epoch", 256)
+        val latest = CanonicalFeedEvent.number(baseline, "latest_seq")
+        if (CanonicalFeedEvent.text(baseline, "epoch", 256) != epoch ||
+            CanonicalFeedEvent.number(baseline, "last_sequence") != latest ||
+            baseline["snapshot_required"] != JsonPrimitive(true) || baseline["truncated"] != JsonPrimitive(true) ||
+            baseline["events"] != JsonArray(emptyList()) || baseline["count"] != JsonPrimitive(0)) {
+            throw GatewayProtocolException()
+        }
+        if (latest == 0L) return emptyList()
+        // The success response has no backward page. Bound the amount of replay and recover
+        // from smaller retained rings without opening a viewer or fetching prior history.
+        for (lookback in listOf(128L, 32L, 8L, 1L).map { it.coerceAtMost(latest) }.distinct()) {
+            val start = CanonicalReplayCursor(epoch, latest - lookback)
+            val result = CanonicalReplayWindow(owner, start).use { it.reconcile(owner, replay(start.sequence, epoch)) }
+            if (result.status.phase == CanonicalFeedPhase.Following && result.status.cursor.sequence >= latest) {
+                return result.events
+            }
+            if (result.status.failure != CanonicalFeedFailure.ReplayTruncated) return emptyList()
+        }
+        return emptyList()
     }
 
     internal suspend fun cronExecutionHistory(jobId: String): CronExecutionHistory {

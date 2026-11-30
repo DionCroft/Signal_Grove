@@ -1,6 +1,7 @@
 package org.hermesmobile.app
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
 import androidx.compose.ui.test.*
@@ -8,11 +9,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.hermesmobile.app.background.ApprovalAlert
 import org.hermesmobile.app.background.ApprovalAlertKey
+import org.hermesmobile.app.background.ApprovalMonitorService
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
 import org.hermesmobile.app.network.SharedApproval
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import java.net.InetAddress
 import java.util.UUID
@@ -50,6 +53,7 @@ class TodayLiveApprovalUiTest {
         val online = AtomicBoolean(true)
         val requestId = AtomicReference("desktop-request")
         val approvalSupported = AtomicBoolean(true)
+        val approvalWaiting = AtomicBoolean(true)
         val calls = CopyOnWriteArrayList<JsonObject>()
         val refused = CopyOnWriteArrayList<String>()
         val routes = CopyOnWriteArrayList<String>()
@@ -118,9 +122,18 @@ class TodayLiveApprovalUiTest {
                 val body = when (method) {
                     "runtime.describe" -> """"result":{"instance_id":"today-runtime-fixture","profile_id":"/fixture/default","authority_epoch":4,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}"""
                     "session.list" -> """"result":{"scope":"live","sessions":[{"id":"desktop","session_id":"desktop","title":"Desktop fixture conversation","source":"cli","message_count":7,"running":false}]}"""
-                    "approval.pending" -> if (approvalSupported.get()) {
-                        """"result":{"approvals":[{"request_id":"${requestId.get()}","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}]}"""
-                    } else """"error":{"code":-32601,"message":"Method not found"}"""
+                    "approval.pending" -> when {
+                        !approvalSupported.get() -> """"error":{"code":-32601,"message":"Method not found"}"""
+                        !approvalWaiting.get() -> """"result":{"approvals":[]}"""
+                        else -> """"result":{"approvals":[{"request_id":"${requestId.get()}","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}]}"""
+                    }
+                    "session.events.since" -> {
+                        val gap = "replay_epoch" !in call.getValue("params").jsonObject
+                        val request = requestId.get()
+                        val rows = if (gap) "[]" else """[{"session_id":"desktop","seq":1,"replay_epoch":"fixture-epoch","type":"approval.request","payload":{"kind":"approval","prompt_id":"$request","execution_generation":3,"command":"fixture read","description":"Read fixture","choices":["once","deny"]}}]"""
+                        val count = if (gap) 0 else 1
+                        """"result":{"events":$rows,"epoch":"fixture-epoch","replay_epoch":"fixture-epoch","last_sequence":1,"latest_seq":1,"snapshot_required":$gap,"truncated":$gap,"count":$count}"""
+                    }
                     else -> {
                         refused += method
                         """"error":{"code":-32601,"message":"Method not found"}"""
@@ -207,6 +220,67 @@ class TodayLiveApprovalUiTest {
             } finally {
                 notifications.cancel(tag, 0)
                 runBlocking { app.preferences.patchUserSettings(previous, optedIn) }
+            }
+        }
+    }
+
+    @Test fun monitorPostsAnExactGenericAlertAfterTheActivityStops() {
+        GatewayFixture().use { fixture ->
+            fixture.approvalWaiting.set(false)
+            fixture.requestId.set("background-request")
+            val token = credentials.uniqueToken("background-approval")
+            val activity = compose.activity
+            val scenario = compose.activityRule.scenario
+            val application = app
+            val address = fixture.address
+            compose.runOnUiThread { vm.configure(address, token, true) }
+            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            val scope = vm.profileScope.value
+            application.credentials.saveManagement(scope, buildJsonObject {
+                put("url", fixture.dashboard)
+                put("profile", "default")
+                put("debugHttp", true)
+                put("tokens", fixture.tokens.json())
+            })
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                    application.packageName, Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
+            val previous = vm.preferences.value
+            val optedIn = previous.copy(notifications = true, monitorRuns = false)
+            val home = "/fixture/default"
+            val owner = CanonicalFeedOwner(ManagementTarget(scope, fixture.dashboard, "default", "password · today-owner"),
+                checkNotNull(PluginHome.project(JsonPrimitive(home))).identity(), home,
+                "today-runtime-fixture", "desktop", 4)
+            val approval = SharedApproval("background-request", 3, "fixture read", "Read fixture", setOf("once", "deny"))
+            val key = ApprovalAlertKey.from(owner, approval)
+            val tag = "approval:${key.value}"
+            val notifications = application.getSystemService(NotificationManager::class.java)
+            try {
+                runBlocking { application.preferences.patchUserSettings(optedIn, previous) }
+                compose.runOnUiThread { ApprovalMonitorService.start(activity, optedIn) }
+                compose.waitUntil(15_000) { ApprovalMonitorService.status.value == Words.ApprovalMonitorActive }
+                assertTrue(notifications.activeNotifications.none { it.tag == tag })
+
+                scenario.moveToState(Lifecycle.State.CREATED)
+                fixture.approvalWaiting.set(true)
+                compose.waitUntil(25_000) { notifications.activeNotifications.any { it.tag == tag } }
+                assertEquals(Lifecycle.State.CREATED, scenario.state)
+                val posted = notifications.activeNotifications.single { it.tag == tag }.notification
+                assertEquals(Words.ApprovalAlertText.localized(optedIn), posted.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(Words.ApprovalAlertText.localized(optedIn),
+                    posted.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertTrue(posted.actions.isNullOrEmpty())
+                assertTrue(fixture.calls.any { it["method"] == JsonPrimitive("session.events.since") })
+                assertTrue(fixture.calls.none { it["method"] in listOf(
+                    JsonPrimitive("session.resume"), JsonPrimitive("approval.respond"), JsonPrimitive("approval.received")) })
+            } finally {
+                ApprovalMonitorService.stop(application)
+                notifications.cancel(tag, 0)
+                runBlocking { application.preferences.patchUserSettings(previous, optedIn) }
+                scenario.moveToState(Lifecycle.State.RESUMED)
             }
         }
     }

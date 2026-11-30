@@ -14,6 +14,11 @@ internal class CanonicalApprovalInbox(
     override fun toString() = "CanonicalApprovalInbox(redacted)"
 }
 
+/** A pending request whose exact generation was independently observed on its canonical feed. */
+internal class CanonicalApprovalObservation(val owner: CanonicalFeedOwner, val request: SharedApproval) {
+    override fun toString() = "CanonicalApprovalObservation(redacted)"
+}
+
 internal class CanonicalApprovalNotice(
     val binding: CanonicalRuntimeBinding,
     val session: CanonicalStoredSession,

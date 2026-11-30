@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
 import org.hermesmobile.app.R
+import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.data.CanonicalApprovalNotice
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.NotificationReceipt
@@ -74,13 +75,16 @@ internal object ApprovalAlert {
     private fun uri(key: ApprovalAlertKey): Uri = Uri.Builder().scheme(scheme).authority(host)
         .appendPath(key.value).build()
 
-    suspend fun post(app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval): Unit =
-        withContext(Dispatchers.IO) {
+    suspend fun post(
+        app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval,
+        monitorCurrent: (() -> Boolean)? = null
+    ): Unit = withContext(Dispatchers.IO) {
+            fun allowed(prefs: AppPreferences) =
+                prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
+                    BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope
+
             val preferences = app.preferences.flow.first()
-            if (!preferences.notifications || !preferences.monitorRuns || preferences.demo ||
-                !BackgroundChecks.permitted(app) || app.credentials.readConfig()?.scope != owner.target.apiScope) {
-                return@withContext
-            }
+            if (!allowed(preferences)) return@withContext
             BackgroundChecks.channel(app, preferences)
             val key = ApprovalAlertKey.from(owner, request)
             val tag = "approval:${key.value}"
@@ -98,9 +102,7 @@ internal object ApprovalAlert {
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
                 .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(public).build()
-            val latest = app.preferences.flow.first()
-            if (latest.notifications && latest.monitorRuns && !latest.demo &&
-                BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope) {
+            if (allowed(app.preferences.flow.first())) {
                 try {
                     app.getSystemService(NotificationManager::class.java).notify(tag, 0, alert)
                 } catch (_: SecurityException) {

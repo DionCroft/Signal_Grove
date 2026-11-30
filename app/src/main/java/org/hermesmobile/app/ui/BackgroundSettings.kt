@@ -39,6 +39,18 @@ import org.hermesmobile.app.background.*
         if(queued) Text(label(Words.CheckQueued))
     }
     HermesCard {
+        val monitor by ApprovalMonitorService.status.collectAsStateWithLifecycle()
+        val running = ApprovalMonitorService.running(monitor)
+        Word(Words.ApprovalMonitorTitle)
+        Text(label(Words.ApprovalMonitorInfo))
+        Text(label(monitor))
+        TextButton(onClick = {
+            if (running) ApprovalMonitorService.stop(context) else ApprovalMonitorService.start(context, p)
+        }, enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
+            Text(label(if (running) Words.ApprovalMonitorStop else Words.ApprovalMonitorStart))
+        }
+    }
+    HermesCard {
         Word(Words.TaskWidget);Text(label(Words.WidgetInfo))
         val manager=AppWidgetManager.getInstance(context)
         if(manager.isRequestPinAppWidgetSupported) Button({manager.requestPinAppWidget(ComponentName(context,TaskWidget::class.java),null,null)}) {Text(label(Words.AddWidget))}

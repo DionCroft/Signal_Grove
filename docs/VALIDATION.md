@@ -1,5 +1,32 @@
 # Current development validation — audit follow-up
 
+## Hermes approval monitor while the app is backgrounded
+
+Start the monitor explicitly in notification settings. The Android foreground
+service checks the selected authenticated profile over its existing private
+connection even when the conversation and app activity are closed. The lookup
+uses the live session inventory, pending approvals and bounded recent replay
+to verify the exact execution generation. It reads pending requests again
+before posting. Observations with foreign, expired, settled or changed
+replay evidence cannot produce a notice from that evidence. The same opaque
+alert key and fresh review are used for decisions.
+
+The exact source passed 1,289 JVM tests, both lint variants and the debug
+app and companion builds. The first JVM run recorded an updater cancellation
+assertion failure. An unchanged rerun and the final run passed. The first
+Android run exposed a fixture address lookup on the UI thread. The corrected
+fixture and four related Android 17 tests passed. In a second monitor run,
+Android keyguard was observed before a new exact alert was enqueued and was
+still showing when the enqueue was verified. The fixture assertion passed
+after the display was restored. The alert carries generic private and public
+text and offers review through its content intent.
+
+The exact certificate-matched debug APK installed on the Xiaomi with its
+existing debug UID and production APK path retained. The debug app reports
+that it needs its Hermes connection re-entered. Real desktop or CLI
+approvals, live chat continuation, Wi-Fi-to-mobile recovery and Xiaomi
+delivery during extended idle remain open.
+
 ## Conversation sync and reviewed reconnect
 
 The live view shows the last successful conversation sync after its replay

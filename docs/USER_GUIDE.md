@@ -213,6 +213,15 @@ Notifications are off initially. Enable them in Settings and grant Android permi
 
 WorkManager checks are best effort, about every 15 minutes. Battery restrictions, force-stop, permissions and network conditions may delay or suppress them. This is not push delivery or an exact alarm. Disable notices to cancel future work and current notices. Android's notification settings control the channel too.
 
+For cross-device approvals, sign in to the selected Hermes management profile,
+enable notifications, then choose **Settings → Hermes approval monitor →
+Start approval monitor**. Signal Grove uses your existing connection to check
+that profile while the app is in the background. The ongoing Android notice
+shows that the monitor is running and offers **Stop monitoring**. Approval
+notices contain generic text. Tap one to open and review its current request.
+Android's background network restrictions can delay checks, and a force-stop
+ends monitoring. Start again after a connection change or sign-in renewal.
+
 Add the task widget from Settings where pinning is supported, or your launcher's widget picker. It shows local open/due counts, Refresh and Manage tasks. Compact widget text uses English/Chinese; accessibility labels include your selected language/pinyin. Titles/notes and credentials stay inside the app. Complete/edit tasks after opening the app.
 
 On Android 17, Settings includes **Allow local network access** for LAN or private VPN servers. The app opens Android’s permission dialog only when you tap that control. Denial leaves public internet connections available. After granting access, connect or refresh the run status again; no uncertain operation is automatically repeated. If Android stops showing the dialog, open **App permission settings**. Revoking permission blocks subsequent private-address connections, including background checks.
