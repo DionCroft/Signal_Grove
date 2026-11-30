@@ -45,6 +45,8 @@ internal class SharedApprovalNotice(
     val reviewable: Boolean,
     private val fingerprint: String
 ) {
+    internal val alertFingerprint get() = fingerprint
+
     fun matches(approval: SharedApproval): Boolean =
         reviewable && id == approval.id &&
             fingerprint == SharedChatProtocol.approvalFingerprint(id, approval.command, approval.description, approval.choices)

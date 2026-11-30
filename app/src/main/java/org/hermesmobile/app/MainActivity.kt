@@ -23,6 +23,7 @@ import org.hermesmobile.app.ui.*
 class MainActivity : ComponentActivity() {
     private val destination=mutableStateOf<String?>(null)
     private val notebookToken = mutableStateOf<String?>(null)
+    private val approvalAlert = mutableStateOf<String?>(null)
 
     companion object {
         internal const val NOTEBOOK_HANDOFF_TOKEN = "notebook_handoff_token"
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.isLauncherEntry()) return
         intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)?.let { notebookToken.value = it }
+        org.hermesmobile.app.background.ApprovalAlert.read(intent)?.let { approvalAlert.value = it }
         // A delivered request updates saved review state and leaves the activity launch identity intact.
         launcherRouting?.cancel()
         destination.value=intent.getStringExtra("destination")?.takeIf {it in setOf("Tasks","Chat")}
@@ -47,6 +49,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("hermes_opened", hermesOpened)
         outState.putBoolean("image_share_consumed",shareConsumed)
         outState.putString("requested_destination",destination.value)
+        outState.putString("pending_approval_alert", approvalAlert.value)
         sharedImages.value?.let {pending ->
             outState.putParcelableArrayList("pending_image_uris",ArrayList(pending.uris))
             outState.putString("pending_image_caption",pending.caption)
@@ -57,6 +60,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) notebookToken.value = intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)
+        approvalAlert.value = if (savedInstanceState == null) org.hermesmobile.app.background.ApprovalAlert.read(intent)
+            else savedInstanceState.getString("pending_approval_alert")
         shareConsumed=savedInstanceState?.getBoolean("image_share_consumed") ?: false
         if(!shareConsumed) {
             if(savedInstanceState?.containsKey("pending_image_uris")==true) {
@@ -128,7 +133,8 @@ class MainActivity : ComponentActivity() {
             HermesAppTheme(p, window) {
                 AppUpdateHost(updates,activeRun || activeControl || activeJob || connecting) {
                     HermesApp(vm,destination.value,handled={destination.value=null},sharedImages=sharedImages.value,
-                        shareHandled={shareConsumed=true;sharedImages.value=null})
+                        shareHandled={shareConsumed=true;sharedImages.value=null},
+                        approvalAlert = approvalAlert.value, approvalHandled = { approvalAlert.value = null })
                     transfer?.let { NotebookHandoffDialog(vm, it) { destination.value = "Chat" } }
                 }
             }

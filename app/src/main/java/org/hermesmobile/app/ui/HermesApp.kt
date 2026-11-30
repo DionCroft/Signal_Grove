@@ -32,7 +32,7 @@ import androidx.navigation.compose.*
 data class Destination(val word: Words, val icon: ImageVector) { val route get()=word.name }
 val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(Words.Chat,Icons.Outlined.ChatBubbleOutline),Destination(Words.Tasks,Icons.Outlined.CheckCircleOutline),Destination(Words.Automation,Icons.Outlined.Schedule),Destination(Words.Voice,Icons.Outlined.MicNone),Destination(Words.Settings,Icons.Outlined.Tune))
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun HermesApp(vm: HermesViewModel,requestedRoute: String? = null,handled: ()->Unit = {},sharedImages:org.hermesmobile.app.data.SharedImages?=null,shareHandled:()->Unit={}) {
+@Composable fun HermesApp(vm: HermesViewModel,requestedRoute: String? = null,handled: ()->Unit = {},sharedImages:org.hermesmobile.app.data.SharedImages?=null,shareHandled:()->Unit={}, approvalAlert: String? = null, approvalHandled: () -> Unit = {}) {
     val brand=stringResource(R.string.app_name)
     val nav=rememberNavController()
     val management: ManagementViewModel = viewModel()
@@ -67,6 +67,9 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
             go(requestedRoute)
             handled()
         }
+    }
+    LaunchedEffect(approvalAlert, navigationReady) {
+        if (approvalAlert != null && navigationReady && current != "Home") go("Home")
     }
     sharedImages?.let {ImageShareReview(vm,it,shareHandled) {go("Chat")}}
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelPaper(MaterialTheme.colorScheme.onBackground)) {
@@ -121,7 +124,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
                     if(error!=null) ErrorBanner(error.orEmpty(),vm::dismissError)
                     if(busy && current!="Chat") TextButton({go("Chat")},Modifier.fillMaxWidth()) { Text(label(Words.Running)) }
                     NavHost(nav,"Home",Modifier.fillMaxSize(),enterTransition={if(reduced) EnterTransition.None else fadeIn(tween(180))+slideInHorizontally(tween(220)) {it/24}},exitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))},popEnterTransition={if(reduced) EnterTransition.None else fadeIn(tween(160))},popExitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))+slideOutHorizontally(tween(180)) {it/24}}) {
-                        composable("Home") { HomeScreen(vm, management) { go(it) } }
+                        composable("Home") { HomeScreen(vm, management, approvalAlert, approvalHandled) { go(it) } }
                         composable("Chat") { ChatScreen(vm, management) }
                         composable("Tasks") { TasksScreen(vm) }
                         composable("Automation") { JobsScreen(vm) }

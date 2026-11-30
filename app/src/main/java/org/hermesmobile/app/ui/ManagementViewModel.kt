@@ -180,7 +180,17 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private val canonicalOperations=CanonicalSessionsRepository(app.database.dao(),app.managementReady)
     private val canonicalDelegate=lazy {
         CanonicalViewerController(viewModelScope,canonicalOperations,::canonicalAccess,
-            {owner,busy->app.updateWorkGuard.set(owner,busy)})
+            {owner,busy->app.updateWorkGuard.set(owner,busy)}, alertApproval = { owner, request ->
+                viewModelScope.launch {
+                    try {
+                        org.hermesmobile.app.background.ApprovalAlert.post(app, owner, request)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // Notification delivery is separate from the authenticated chat stream.
+                    }
+                }
+            })
     }
     internal val canonicalViewer get()=canonicalDelegate.value
     internal fun canonicalAvailable()= !state.value.busy && canonicalAccess()!=null

@@ -19,6 +19,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import org.hermesmobile.app.data.CanonicalApprovalInbox
+import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
@@ -30,13 +31,15 @@ private data class ApprovalCheck(
     val attemptedAt: Long,
     val observedAt: Long,
     val inbox: CanonicalApprovalInbox?,
-    val failure: Words? = null
+    val failure: Words? = null,
+    val alert: String? = null
 )
 
 @Composable
 internal fun TodayLiveApprovals(
     vm: HermesViewModel, scope: String, generation: Long, connected: Boolean, busy: Boolean,
-    now: Instant, formatted: DateTimeFormatter, management: ManagementViewModel
+    now: Instant, formatted: DateTimeFormatter, management: ManagementViewModel,
+    approvalAlert: String? = null, approvalHandled: () -> Unit = {}
 ) {
     LaunchedEffect(management, scope) { management.bind(scope) }
     val state by management.state.collectAsStateWithLifecycle()
@@ -52,16 +55,16 @@ internal fun TodayLiveApprovals(
     var showList by remember(scope, managementGeneration) { mutableStateOf(false) }
     var selection by remember(scope, managementGeneration, generation) { mutableStateOf<CanonicalViewerSelection?>(null) }
 
-    LaunchedEffect(scope, managementGeneration, generation, reason, request) {
+    LaunchedEffect(scope, managementGeneration, generation, reason, request, approvalAlert) {
         if (reason != null) return@LaunchedEffect
         val previous = lookup
         val time = System.currentTimeMillis()
-        if (previous != null && previous.generation == generation && previous.request == request &&
+        if (previous != null && previous.generation == generation && previous.request == request && previous.alert == approvalAlert &&
             time - previous.attemptedAt in 0..120_000L) return@LaunchedEffect
         loading = true
         try {
             val inbox = management.discoverTodayApprovals(scope)
-            lookup = ApprovalCheck(generation, request, time, System.currentTimeMillis(), inbox)
+            lookup = ApprovalCheck(generation, request, time, System.currentTimeMillis(), inbox, alert = approvalAlert)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -72,7 +75,7 @@ internal fun TodayLiveApprovals(
                 is HermesHttpException -> if (error.code == 401) Words.ManagementExpired else Words.TodayApprovalReadFailed
                 else -> Words.TodayApprovalReadFailed
             }
-            lookup = ApprovalCheck(generation, request, time, previous?.observedAt ?: 0L, previous?.inbox, word)
+            lookup = ApprovalCheck(generation, request, time, previous?.observedAt ?: 0L, previous?.inbox, word, approvalAlert)
         } finally {
             loading = false
         }
@@ -82,10 +85,48 @@ internal fun TodayLiveApprovals(
     val inbox = cached?.inbox
     val currentTime = remember(now, cached) { System.currentTimeMillis() }
     val fresh = reason == null && !loading && cached != null && cached.failure == null &&
-        cached.generation == generation && cached.request == request &&
+        cached.generation == generation && cached.request == request && cached.alert == approvalAlert &&
         currentTime - cached.observedAt in 0..120_000L
 
     LaunchedEffect(reason) { if (reason != null) selection = null }
+    LaunchedEffect(approvalAlert) {
+        if (approvalAlert != null) {
+            selection = null
+            showList = false
+        }
+    }
+
+    val alert = remember(approvalAlert) { ApprovalAlertKey.parse(approvalAlert) }
+    val matchingNotice = if (fresh && alert != null) inbox?.notices?.singleOrNull(alert::matches) else null
+    if (alert != null) {
+        val status = reason ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {
+            !fresh -> Words.TodayChecking
+            matchingNotice == null && inbox?.incomplete == true -> Words.TodayApprovalPartial
+            matchingNotice == null -> Words.ApprovalAlertUnavailable
+            else -> Words.ApprovalAlertText
+        }
+        AlertDialog(
+            onDismissRequest = approvalHandled,
+            title = { Text(label(Words.SharedApprovalReview)) },
+            text = { Text(label(status), Modifier.testTag("approval-alert-status")) },
+            confirmButton = {
+                TextButton({
+                    val notice = matchingNotice?.forAlert(alert.generation)
+                    if (notice != null && vm.profileScope.value == scope &&
+                        vm.todayConnectionGeneration.value == generation &&
+                        vm.connectionStatus.value == "connected") {
+                        selection = management.reviewTodayApproval(scope, notice)
+                        if (selection != null) approvalHandled()
+                    } else if (reason == Words.ManagementVerify) {
+                        management.refreshSharedChatAccess(scope)
+                    } else request++
+                }, Modifier.testTag("approval-alert-action"), enabled = !loading && (reason == null || reason == Words.ManagementVerify)) {
+                    Text(label(if (matchingNotice == null) Words.Refresh else Words.SharedApprovalReview))
+                }
+            },
+            dismissButton = { TextButton(approvalHandled) { Text(label(Words.Close)) } }
+        )
+    }
 
     Word(Words.TodayLiveApprovals)
     if (state.apiScope == scope && state.profile.isNotBlank()) Text(state.profile, style = MaterialTheme.typography.labelMedium)

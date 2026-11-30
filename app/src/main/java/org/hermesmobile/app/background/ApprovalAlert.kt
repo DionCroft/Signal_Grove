@@ -1,0 +1,111 @@
+package org.hermesmobile.app.background
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.hermesmobile.app.HermesApplication
+import org.hermesmobile.app.MainActivity
+import org.hermesmobile.app.R
+import org.hermesmobile.app.data.CanonicalApprovalNotice
+import org.hermesmobile.app.data.CanonicalFeedOwner
+import org.hermesmobile.app.data.NotificationReceipt
+import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.network.SharedApproval
+import org.hermesmobile.app.network.SharedChatProtocol
+import org.hermesmobile.app.ui.Words
+import org.hermesmobile.app.ui.localized
+import java.security.MessageDigest
+
+/** Navigation hint only. The current authority supplies and revalidates all review details. */
+internal data class ApprovalAlertKey(val digest: String, val generation: Long) {
+    val value get() = "$digest.$generation"
+
+    fun matches(notice: CanonicalApprovalNotice): Boolean {
+        val owner = notice.binding
+        return notice.request.reviewable && digest == fingerprint(
+            owner.target, owner.homeId, owner.profileId, owner.instanceId, owner.authorityEpoch,
+            notice.session.sessionId, notice.request.alertFingerprint
+        )
+    }
+
+    companion object {
+        private val pattern = Regex("([a-f0-9]{64})\\.(0|[1-9][0-9]{0,18})")
+        fun parse(value: String?): ApprovalAlertKey? {
+            val match = value?.takeIf { it.length <= 84 }?.let(pattern::matchEntire) ?: return null
+            return ApprovalAlertKey(match.groupValues[1], match.groupValues[2].toLongOrNull() ?: return null)
+        }
+
+        fun from(owner: CanonicalFeedOwner, approval: SharedApproval): ApprovalAlertKey {
+            val request = SharedChatProtocol.approvalFingerprint(
+                approval.id, approval.command, approval.description, approval.choices
+            )
+            return ApprovalAlertKey(fingerprint(owner.target, owner.homeId, owner.profileId, owner.instanceId,
+                owner.authorityEpoch, owner.sessionId, request), approval.generation)
+        }
+
+        private fun fingerprint(
+            target: ManagementTarget, home: String, profile: String, instance: String, epoch: Long,
+            session: String, request: String
+        ): String {
+            val fields = listOf("approval-alert-v1", target.apiScope, target.url, target.profile,
+                target.actor, home, profile, instance, epoch.toString(), session, request)
+            val data = fields.joinToString("") { "${it.length}:$it" }
+            return MessageDigest.getInstance("SHA-256").digest(data.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+internal object ApprovalAlert {
+    private const val action = "org.hermesmobile.app.action.REVIEW_APPROVAL"
+    private const val scheme = "signal-grove-approval"
+    private const val host = "review"
+
+    fun read(intent: Intent): String? {
+        val uri = intent.data ?: return null
+        val key = uri.pathSegments.singleOrNull()?.let(ApprovalAlertKey::parse) ?: return null
+        return key.value.takeIf { intent.action == action && uri == uri(key) }
+    }
+
+    private fun uri(key: ApprovalAlertKey): Uri = Uri.Builder().scheme(scheme).authority(host)
+        .appendPath(key.value).build()
+
+    suspend fun post(app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval): Unit =
+        withContext(Dispatchers.IO) {
+            val preferences = app.preferences.flow.first()
+            if (!preferences.notifications || !preferences.monitorRuns || preferences.demo ||
+                !BackgroundChecks.permitted(app) || app.credentials.readConfig()?.scope != owner.target.apiScope) {
+                return@withContext
+            }
+            BackgroundChecks.channel(app, preferences)
+            val key = ApprovalAlertKey.from(owner, request)
+            val tag = "approval:${key.value}"
+            if (app.database.dao().claimNotification(NotificationReceipt(tag, System.currentTimeMillis())) == -1L) {
+                return@withContext
+            }
+            val intent = Intent(app, MainActivity::class.java).setAction(action).setData(uri(key))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            val title = app.getString(R.string.app_name)
+            val text = Words.ApprovalAlertText.localized(preferences)
+            val public = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text).build()
+            val alert = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+                .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(public).build()
+            val latest = app.preferences.flow.first()
+            if (latest.notifications && latest.monitorRuns && !latest.demo &&
+                BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope) {
+                try {
+                    app.getSystemService(NotificationManager::class.java).notify(tag, 0, alert)
+                } catch (_: SecurityException) {
+                    // Android may revoke permission independently of the display preferences.
+                }
+            }
+        }
+}

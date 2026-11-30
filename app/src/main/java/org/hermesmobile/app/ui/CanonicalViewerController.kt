@@ -71,7 +71,8 @@ internal class CanonicalViewerController(
     private val guard:(Any,Boolean)->Unit,
     private val now:()->Long=System::currentTimeMillis,
     private val heartbeatDelay:Long=15_000,
-    private val heartbeatDeadline:Long=20_000
+    private val heartbeatDeadline:Long=20_000,
+    private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> }
 ) {
     val state=MutableStateFlow(CanonicalViewerState())
     val sharedChat = SharedChatController(scope, guard)
@@ -215,7 +216,16 @@ internal class CanonicalViewerController(
         val before=state.value
         if(before.cursor?.let {it.epoch!=delivery.status.cursor.epoch || it.sequence>delivery.status.cursor.sequence}==true)
             throw GatewayProtocolException()
-        if (continuing) sharedChat.apply(delivery.events)
+        if (continuing) {
+            val previouslyPending = sharedChat.state.value.approvals
+            sharedChat.apply(delivery.events)
+            if (approvalNotice == null && before.phase == CanonicalViewerPhase.Following) {
+                val owner = link.attachment.snapshot.owner
+                sharedChat.state.value.approvals.filterNot(previouslyPending::contains).forEach { approval ->
+                    alertApproval(owner, approval)
+                }
+            }
+        }
         val activities=delivery.events.map(::activity)
         require(delivery.events.size.toLong()<=Long.MAX_VALUE-before.observed)
         // "Applied" means committed to this viewer's projection, not merely queued by the socket.

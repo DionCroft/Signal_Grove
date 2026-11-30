@@ -443,6 +443,8 @@ enum class Words(val en: String, val zh: String, val pin: String) {
     TodayApprovalEmpty("No pending approvals in the checked live conversations.","已检查的实时对话中没有待审批请求。","Yǐ jiǎnchá de shíshí duìhuà zhōng méiyǒu dài shěnpī qǐngqiú."),
     TodayApprovalNoLive("Hermes listed no live conversations for this profile.","Hermes 未列出此配置的实时对话。","Hermes wèi lièchū cǐ pèizhì de shíshí duìhuà."),
     TodayApprovalCount("{count} live approval requests","{count} 个实时审批请求","{count} gè shíshí shěnpī qǐngqiú"),
+    ApprovalAlertText("Hermes approval requested.", "Hermes 请求审批。", "Hermes qǐngqiú shěnpī."),
+    ApprovalAlertUnavailable("This approval is no longer pending for the current profile.", "当前配置中此审批已不再待处理。", "Dāngqián pèizhì zhōng cǐ shěnpī yǐ bù zài dài chǔlǐ."),
     TodayApprovalUnreviewable("Review is unavailable for this request.","此请求无法审核。","Cǐ qǐngqiú wúfǎ shěnhé."),
     TodayApprovalRequestId("Request ID","请求标识","Qǐngqiú biāozhì"),
     TodayApprovalRunId("Run ID","运行标识","Yùnxíng biāozhì"),

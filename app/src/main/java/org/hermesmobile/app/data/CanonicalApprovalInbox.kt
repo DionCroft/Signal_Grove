@@ -17,8 +17,12 @@ internal class CanonicalApprovalInbox(
 internal class CanonicalApprovalNotice(
     val binding: CanonicalRuntimeBinding,
     val session: CanonicalStoredSession,
-    val request: SharedApprovalNotice
+    val request: SharedApprovalNotice,
+    private val requiredGeneration: Long? = null
 ) {
+    fun forAlert(generation: Long): CanonicalApprovalNotice =
+        CanonicalApprovalNotice(binding, session, request, generation)
+
     fun matches(inventory: CanonicalSessionInventory): Boolean {
         val current = inventory.binding
         return request.reviewable && inventory.scope == CanonicalSessionScope.Live &&
@@ -32,7 +36,8 @@ internal class CanonicalApprovalNotice(
         return owner.target == binding.target && owner.homeId == binding.homeId && owner.profileId == binding.profileId &&
             owner.instanceId == binding.instanceId && owner.authorityEpoch == binding.authorityEpoch &&
             snapshot.requestedSessionId == session.sessionId && owner.sessionId == session.sessionId &&
-            snapshot.executionGeneration == approval.generation && request.matches(approval)
+            snapshot.executionGeneration == approval.generation &&
+            (requiredGeneration == null || requiredGeneration == approval.generation) && request.matches(approval)
     }
 
     override fun toString() = "CanonicalApprovalNotice(redacted)"

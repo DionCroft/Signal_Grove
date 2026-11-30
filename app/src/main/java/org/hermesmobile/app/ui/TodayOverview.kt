@@ -37,7 +37,8 @@ import org.hermesmobile.app.data.duePhoneTasks
 
 @Composable
 internal fun TodayOverview(
-    vm: HermesViewModel, management: ManagementViewModel, tasks: List<LocalTask>, go: (String) -> Unit
+    vm: HermesViewModel, management: ManagementViewModel, tasks: List<LocalTask>, go: (String) -> Unit,
+    approvalAlert: String? = null, approvalHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val date by todayClock()
@@ -122,7 +123,7 @@ internal fun TodayOverview(
             }
         }
         TodayLiveApprovals(vm, scope, connectionGeneration, connected, connecting || busy || controlBusy,
-            date.first, formatted, management)
+            date.first, formatted, management, approvalAlert, approvalHandled)
         if (activeRuns.isNotEmpty()) {
             Word(Words.TodayCompleted)
             activeRuns.forEach { run ->

@@ -1,6 +1,17 @@
 package org.hermesmobile.app
 
+import android.Manifest
+import android.app.NotificationManager
+import android.os.Build
 import androidx.compose.ui.test.*
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.hermesmobile.app.background.ApprovalAlert
+import org.hermesmobile.app.background.ApprovalAlertKey
+import org.hermesmobile.app.data.CanonicalFeedOwner
+import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.PluginHome
+import org.hermesmobile.app.network.SharedApproval
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import java.net.InetAddress
@@ -128,6 +139,76 @@ class TodayLiveApprovalUiTest {
         compose.waitUntil(15_000) { !vm.connecting.value && !vm.controlBusy.value }
         compose.runOnUiThread { vm.forgetServer() }
         compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
+    }
+
+    @Test fun notificationTapRechecksTheExactRequestAndCannotOpenAReplacement() {
+        GatewayFixture().use { fixture ->
+            val token = credentials.uniqueToken("today-alert")
+            val address = fixture.address
+            compose.runOnUiThread { vm.configure(address, token, true) }
+            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            val scope = vm.profileScope.value
+            app.credentials.saveManagement(scope, buildJsonObject {
+                put("url", fixture.dashboard)
+                put("profile", "default")
+                put("debugHttp", true)
+                put("tokens", fixture.tokens.json())
+            })
+            compose.restoreFixtureManagement(management, scope)
+            compose.waitUntil(15_000) { management.state.value.signedIn }
+            compose.onNodeWithTag("today-live-approval-verify").performScrollTo().performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("today-live-approval-list").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                    app.packageName, Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
+            val previous = vm.preferences.value
+            val optedIn = previous.copy(notifications = true, monitorRuns = true)
+            val home = "/fixture/default"
+            val owner = CanonicalFeedOwner(ManagementTarget(scope, fixture.dashboard, "default", "password · today-owner"),
+                checkNotNull(PluginHome.project(JsonPrimitive(home))).identity(), home,
+                "today-runtime-fixture", "desktop", 4)
+            val approval = SharedApproval("desktop-request", 3, "fixture read", "Read fixture", setOf("once", "deny"))
+            val key = ApprovalAlertKey.from(owner, approval)
+            val tag = "approval:${key.value}"
+            val notifications = app.getSystemService(NotificationManager::class.java)
+            try {
+                runBlocking {
+                    app.preferences.patchUserSettings(optedIn, previous)
+                    ApprovalAlert.post(app, owner, approval)
+                    ApprovalAlert.post(app, owner, approval)
+                }
+                val posted = notifications.activeNotifications.single { it.tag == tag }
+                assertEquals(Words.ApprovalAlertText.localized(optedIn),
+                    posted.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+                posted.notification.contentIntent.send()
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("approval-alert-action").assertIsEnabled().performClick()
+                compose.waitUntil(15_000) {
+                    management.canonicalViewer.state.value.review?.approval?.row?.sessionId == "desktop"
+                }
+
+                fixture.requestId.set("replacement-request")
+                posted.notification.contentIntent.send()
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText(Words.ApprovalAlertUnavailable.localized(optedIn))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("approval-alert-action").assertTextEquals(Words.Refresh.localized(optedIn))
+                assertTrue(fixture.calls.none { call -> call["method"] == JsonPrimitive("approval.respond") })
+                compose.onNodeWithText(Words.Close.localized(optedIn)).performClick()
+            } finally {
+                notifications.cancel(tag, 0)
+                runBlocking { app.preferences.patchUserSettings(previous, optedIn) }
+            }
+        }
     }
 
     @Test fun authenticatedInboxSeparatesCachedUnsupportedAndCurrentApprovals() {

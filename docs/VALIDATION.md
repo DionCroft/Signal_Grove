@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## Hermes approval alerts in an attached conversation
+
+A new approval observed on a verified, attached Hermes conversation produces
+a generic Android notice when notifications and run monitoring are enabled.
+The notification carries an opaque target and the execution generation. On
+tap, Today reads current approvals through the authenticated profile and
+matches the request before offering review. The existing live review checks
+generation, authority, session and request identity again before decisions.
+
+The final debug snapshot passed 1,286 JVM tests and lint and assembled the
+app and companion. Two Android 17 tests passed. The alert regression posted
+a real Android notification twice, observed one card, sent its content
+intent, opened the matching desktop session review, and confirmed that a
+replacement request required a fresh lookup without any approval decision.
+The test used a synthetic gateway. The Pi's deployed runtime source exposes
+the canonical pending-approval lookup and attached session events. A
+server-originated delivery transport for profiles with no attached phone
+session, and the locked Xiaomi Wi-Fi and mobile-data acceptance, remain open.
+
 ## Kokoro v1.1 read-aloud integration
 
 The beta.18 candidate (version code 123) introduces manual Kokoro read-aloud
