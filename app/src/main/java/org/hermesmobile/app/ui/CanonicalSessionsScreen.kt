@@ -54,7 +54,19 @@ import java.util.Date
                 if(!available) item {Text(label(Words.ManagementVerify))}
             }
             if(s.busy) item {QuietProgress();Text(label(Words.Loading))}
-            if(s.phase==CanonicalViewerPhase.Closed) item {Text(label(Words.ViewerClosed))}
+            val canReviewAgain = s.phase == CanonicalViewerPhase.Closed || s.phase == CanonicalViewerPhase.Held ||
+                (s.phase == CanonicalViewerPhase.Inventory && s.review == null)
+            if (continuing && selection != null && approval == null && canReviewAgain) {
+                item {
+                    TextButton({ controller.loadSelection(selection, continueChat = true) },
+                        enabled = available && !pending,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-reconnect")) {
+                        Text(label(Words.ViewerReconnect))
+                    }
+                }
+            } else if (s.phase == CanonicalViewerPhase.Closed) {
+                item { Text(label(Words.ViewerClosed)) }
+            }
             if(pending) item {
                 Text(label(Words.ViewerReceiptNote))
                 TextButton(close,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-return-receipts")) {Text(label(Words.ViewerReturnReceipts))}
@@ -75,6 +87,13 @@ import java.util.Date
             if(s.sessionId.isNotBlank() && s.phase in setOf(CanonicalViewerPhase.Following,CanonicalViewerPhase.Held)) {
                 item {Text(s.title.ifBlank {s.sessionId},style=MaterialTheme.typography.titleMedium);SelectionContainer {Text(s.sessionId)};Text(label(Words.ViewerSnapshotNote))}
                 if(s.phase==CanonicalViewerPhase.Following) item {Text(label(Words.ViewerFollowing),modifier=Modifier.testTag("canonical-following"))}
+                s.lastSyncedAt?.let { time ->
+                    item {
+                        Text(label(Words.ViewerLastSync).replace("{time}",
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))),
+                            modifier = Modifier.testTag("canonical-last-sync"))
+                    }
+                }
                 if (continuing) {
                     item(key = "shared-status") { SharedChatStatus(shared, controller.sharedChat, approval != null) }
                     if (s.phase == CanonicalViewerPhase.Following && !shared.available) {

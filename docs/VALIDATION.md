@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## Conversation sync and reviewed reconnect
+
+The live view shows the last successful conversation sync after its replay
+checkpoint is saved. A heartbeat or a failed checkpoint write cannot advance
+that timestamp. After returning or losing the connection, Review reconnect
+opens a fresh review of the same selected conversation. Confirming the review
+uses its saved cursor and leaves prompt recovery to the existing receipt
+check.
+
+The exact debug source passed 1,287 JVM tests and both lint variants and built
+the debug APK and companion. Four Android 17 emulator tests passed, covering
+reconnect, a continued conversation, individual approval decisions, and the
+live approval inbox and notification tap. The JVM fixture also checked that
+a reviewed reconnect recovered a reply received during the disconnect from
+the same conversation cursor.
+
+On the Xiaomi, Tailscale reached the private Pi port over Wi-Fi using the
+installed client's automation action with Tailscale open. The original
+disconnected VPN state was restored. The certificate-matched beta.18 debug
+app and companion installed in place. The physical reconnect test did not
+finish launching its Compose host and the debug run was stopped. The
+production package path was unchanged. Locked alert delivery and live
+cross-client chat and approval checks remain open.
+
 ## Hermes approval alerts in an attached conversation
 
 A new approval observed on a verified, attached Hermes conversation produces

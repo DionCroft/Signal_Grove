@@ -53,6 +53,7 @@ internal data class CanonicalViewerState(
     val inventory:CanonicalSessionInventory?=null,val review:CanonicalViewerReview?=null,
     val title:String="",val sessionId:String="",val receiptKey:String="",
     val cursor:CanonicalReplayCursor?=null,val observed:Long=0,
+    val lastSyncedAt: Long? = null,
     val activities:List<CanonicalActivity> = emptyList(),val heartbeatAt:Long?=null,val error:Words?=null,
     val workspace:CanonicalWorkspaceDirectory?=null,val workspaceObservedAt:Long?=null,
     val workspaceSnapshot:CanonicalSessionSnapshot?=null,val workspaceChanging:Boolean=false,val workspaceNotice:Words?=null,
@@ -233,6 +234,7 @@ internal class CanonicalViewerController(
             activities=(before.activities+activities).takeLast(40))
         withContext(NonCancellable) {repository.recordApplied(link.receipt.key,link.attachment.snapshot.owner,delivery.status.cursor)}
         requireCurrent(id,access)
+        state.update { it.copy(lastSyncedAt = now()) }
     }
     private fun activity(event:CanonicalFeedEvent):CanonicalActivity {
         val type=event.type

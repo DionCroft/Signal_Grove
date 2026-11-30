@@ -648,6 +648,24 @@ class CanonicalViewerUiTest {
         assertEquals(1,repo.adoptions);assertEquals(1,repo.reads.size)
         compose.onNodeWithTag("canonical-following").assertDoesNotExist()
     }
+    @Test fun continuingChatShowsLastSyncAndOffersANewReviewAfterReturning() {
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+        scroll("canonical-viewer-list", "canonical-last-sync")
+            .assertTextContains("Last conversation sync:", substring = true)
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+        compose.waitUntil(5000) { !guard.active.value && repo.link.closes == 1 }
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+        scroll("canonical-viewer-list", "canonical-reconnect").performClick()
+        compose.waitUntil(5000) { viewer.state.value.review != null }
+        compose.onNodeWithTag("canonical-open-confirm").assertIsNotEnabled()
+        assertEquals(1, repo.adoptions)
+        assertEquals(listOf(CanonicalSessionScope.Stored, CanonicalSessionScope.Stored), repo.reads)
+    }
+
     @Test fun removingTheDialogFromCompositionClosesItsLink() {
         render();open();compose.runOnUiThread {shown=false}
         compose.waitUntil(5000) {!guard.active.value && repo.link.closes==1}

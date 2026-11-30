@@ -32,7 +32,7 @@ class CanonicalViewerControllerTest {
         override fun close() {if(closes==0) {closes++;events.close()}}
     }
     private class Repo:CanonicalViewerRepository {
-        val link=Link();var prepares=0;var adoptions=0;var cursorReads=0
+        var link=Link();var prepares=0;var adoptions=0;var cursorReads=0
         var workspaceCalls=0;var workspaceGate:CompletableDeferred<Unit>?=null;var workspaceError:Exception?=null
         val contextOwners = mutableListOf<CanonicalFeedOwner>()
         var contextReader: suspend () -> HermesContextStats = { HermesContextStats(8192, null, 1024, 1050, 3) }
@@ -311,6 +311,54 @@ class CanonicalViewerControllerTest {
         assertEquals(CanonicalViewerPhase.Closed,viewer.state.value.phase);assertEquals(Words.ManagementReviewChanged,viewer.state.value.error)
         assertEquals(1,repo.link.beats);assertEquals(1,repo.link.closes);assertEquals(1,repo.adoptions)
     }}
+    @Test fun lastSyncAdvancesAfterSavedReplayAndReconnectUsesTheSameConversationCursor() = runTest { exercise {
+        val selection = CanonicalViewerSelection(f.target, f.home, 1, "history")
+        viewer.loadSelection(selection, continueChat = true)
+        runCurrent()
+        assertNull(viewer.state.value.lastSyncedAt)
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        val firstSync = checkNotNull(viewer.state.value.lastSyncedAt)
+
+        advanceTimeBy(105)
+        runCurrent()
+        assertTrue(checkNotNull(viewer.state.value.heartbeatAt) > firstSync)
+        assertEquals(firstSync, viewer.state.value.lastSyncedAt)
+
+        repo.link.events.send(f.delivery(5, listOf(event(5, "message.complete", mapOf("text" to "Reply from desktop")))))
+        runCurrent()
+        val latestSync = checkNotNull(viewer.state.value.lastSyncedAt)
+        assertTrue(latestSync > firstSync)
+        val lastApplied = repo.saves.last()
+        assertEquals(5L, lastApplied.cursor.sequence)
+        assertEquals("Reply from desktop", viewer.state.value.activities.single().text)
+
+        repo.link.events.close()
+        runCurrent()
+        assertEquals(CanonicalViewerPhase.Held, viewer.state.value.phase)
+        assertEquals(latestSync, viewer.state.value.lastSyncedAt)
+        assertEquals(1, repo.adoptions)
+
+        advanceTimeBy(25)
+        repo.savedPrevious = lastApplied
+        repo.link = Link().apply {
+            attachment = CanonicalGatewayChannel.Attachment(attachment.snapshot, f.delivery(6,
+                listOf(event(6, "message.complete", mapOf("text" to "Reply while disconnected")))))
+        }
+        viewer.loadSelection(selection, continueChat = true)
+        runCurrent()
+        assertEquals(1, repo.adoptions)
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        assertEquals(2, repo.adoptions)
+        assertEquals(lastApplied, repo.previous)
+        assertEquals(lastApplied.owner.sessionId, viewer.state.value.sessionId)
+        assertEquals(selection.sessionId, repo.link.attachment.snapshot.requestedSessionId)
+        assertEquals("Reply while disconnected", viewer.state.value.activities.single().text)
+        assertEquals(6L, repo.saves.last().cursor.sequence)
+        assertEquals(currentTime, viewer.state.value.lastSyncedAt)
+    } }
+
     @Test fun heartbeatTimeoutHoldsAndClosesWithoutAnAutomaticReopen()=runTest {exercise {
         opened();repo.link.beat={awaitCancellation()};advanceTimeBy(301);runCurrent()
         assertEquals(CanonicalViewerPhase.Held,viewer.state.value.phase);assertEquals(Words.ViewerHeld,viewer.state.value.error)
@@ -329,8 +377,12 @@ class CanonicalViewerControllerTest {
         assertEquals(CanonicalViewerPhase.Following,state.phase);assertFalse(state.toString().contains("Private fixture reply"))
     }}
     @Test fun failedCheckpointWriteHoldsWithoutReplayingTheSessionOperation()=runTest {exercise {
-        opened();repo.save={throw IOException("fixture failure")};repo.link.events.send(f.delivery(5,listOf(f.event(5))));runCurrent()
+        opened()
+        val lastSync = checkNotNull(viewer.state.value.lastSyncedAt)
+        advanceTimeBy(10)
+        repo.save={throw IOException("fixture failure")};repo.link.events.send(f.delivery(5,listOf(f.event(5))));runCurrent()
         assertEquals(CanonicalViewerPhase.Held,viewer.state.value.phase);assertEquals(4L,repo.saves.single().cursor.sequence)
+        assertEquals(lastSync, viewer.state.value.lastSyncedAt)
         assertEquals(1,repo.adoptions);assertEquals(1,repo.link.closes);assertTrue(guards.isEmpty())
     }}
     @Test fun previewTruncationNeverSplitsAUnicodeScalar()=runTest {exercise {

@@ -841,6 +841,8 @@ enum class Words(val en: String, val zh: String, val pin: String) {
     ViewerFresh("Start from the current snapshot","从当前快照开始","Cóng dāngqián kuàizhào kāishǐ"),
     ViewerFreshNote("Normally resume from the last applied cursor when available. Starting fresh skips older activity; it does not delete messages.","通常从已保存的上次应用位置继续。重新开始会跳过旧活动，但不会删除消息。","Tōngcháng cóng yǐ bǎocún de shàng cì yìngyòng wèizhì jìxù. Chóngxīn kāishǐ huì tiàoguò jiù huódòng, dàn bú huì shānchú xiāoxi."),
     ViewerFollowing("Following live activity","正在跟踪实时活动","Zhèngzài gēnzōng shíshí huódòng"),
+    ViewerLastSync("Last conversation sync: {time}", "上次会话同步：{time}", "Shàng cì huìhuà tóngbù: {time}"),
+    ViewerReconnect("Review reconnect", "审阅并重新连接", "Shěnyuè bìng chóngxīn liánjiē"),
     ViewerClosed("The live view is closed. Refresh a list to open a session with a new review.","实时视图已关闭。请刷新列表并重新确认后打开会话。","Shíshí shìtú yǐ guānbì. Qǐng shuāxīn lièbiǎo bìng chóngxīn quèrèn hòu dǎkāi huìhuà."),
     ViewerSnapshotNote("This view follows activity, not execution completion. Earlier messages remain in Chat history.","此视图跟踪活动，不确认执行是否完成。较早的消息仍在对话历史中。","Cǐ shìtú gēnzōng huódòng, bù quèrèn zhíxíng shìfǒu wánchéng. Jiào zǎo de xiāoxi réng zài duìhuà lìshǐ zhōng."),
     ViewerHeld("The live view stopped. Review Hermes before opening it again. This does not prove that its work stopped.","实时视图已停止。再次打开前请检查 Hermes。这并不表示任务已停止。","Shíshí shìtú yǐ tíngzhǐ. Zàicì dǎkāi qián qǐng jiǎnchá Hermes. Zhè bìng bù biǎoshì rènwu yǐ tíngzhǐ."),
