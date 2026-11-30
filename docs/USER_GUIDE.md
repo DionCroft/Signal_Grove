@@ -91,11 +91,25 @@ its saved messages. Refresh history explicitly to try another read; this does
 not resend a chat turn. An existing cache is replaced only after a complete
 successful import. These changes are not yet a published APK release.
 
-Chat supports a conversation browser, search/source filters over loaded records, explicit pagination, local pin/hide and supported server rename/delete. Desktop, Discord and other origins are included for the selected profile. Use Load more conversations for older chats. Non-API and unknown origins are read-only: their original interface retains reply/control ownership. Removing a read-only row removes only its phone cache. Server deletion is separately confirmed. Active/unknown turns retain their receipts and cannot be deleted through the browser. Settled sessions can refresh saved server history; interrupted imports keep the old cache.
+Chat supports a conversation browser, search/source filters over loaded records, explicit pagination, local pin/hide and supported server rename/delete. Desktop, Discord and other origins are included for the selected profile. Use Load more conversations for older chats. Imported history opens read-only. A verified shared Hermes conversation also offers **Continue in Hermes** when the gateway supports it. Removing a read-only row removes only its phone cache. Server deletion is separately confirmed. Active/unknown turns retain their receipts and cannot be deleted through the browser. Settled sessions can refresh saved server history; interrupted imports keep the old cache.
 
 Tool activity shows visible previews, timestamps and supplied durations. Tool errors do not by themselves decide the run outcome. An approval requires a current visible request, exact identity and an explicit allow-once or deny. Questions require a reviewed answer and Submit. There are no bulk/permanent or automatic decisions. Incomplete consent disables allowing; you can deny or inspect the server.
 
 A closed stream or completed assistant reply may leave server work running. Use Check / recover run. Saved run IDs/cursors resume without submitting new work. Replay gaps fall back to status-only recovery. Uncertain decision delivery requires status review. An advertised interrupted-execution acknowledgement is separately confirmed and never reruns the lost work. If the server has expired its records, inspect Hermes directly before starting anything new.
+
+### Continue a Hermes project (development)
+
+Open an existing conversation from a project’s conversation list and confirm
+the reviewed connection and session. The continuation screen shows the
+selected project, the authenticated management profile and the workspace
+directory reported by Hermes. Use **Project files** to review the registered
+worker and project root when the gateway provides that binding.
+
+**Saved messages** opens the newest page of the selected conversation. Choose
+**Load earlier messages** to browse older pages and **Newest messages** to
+return to the latest page. New reply events refresh the newest page while it
+is open. After a connection interruption, use **Review reconnect** to review
+the same conversation. Check the original receipt if a send was interrupted.
 
 ### Durable recovery (development)
 

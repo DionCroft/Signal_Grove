@@ -1383,7 +1383,8 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if(state.value.busy || visibleHostProjects(state.value).conversations!==snapshot || snapshot.rows.none {it===row}) return null
         val access=canonicalAccess() ?: return null
         if(access.target!=snapshot.owner || access.home!=snapshot.homeId) return null
-        return CanonicalViewerSelection(access.target,access.home,access.generation,row.id)
+        return CanonicalViewerSelection(access.target, access.home, access.generation, row.id,
+            sourceProject = snapshot.project)
     }
     fun closeHostProjectDetail() {if(state.value.busy) cancel() else {generation++;state.value=state.value.copy(projects=state.value.projects.copy(detail=null,conversations=null))}}
     fun closeHostProjects() {if(state.value.busy) cancel() else {generation++;state.value=state.value.copy(projects=HostProjectsState())}}

@@ -162,6 +162,12 @@ class HostProjectsFlowTest {
                         compose.onNodeWithTag("host-project-detail").performScrollToNode(hasText(Words.ProjectConversationsUnsupported.en,substring=true));compose.onNodeWithText(Words.ProjectConversationsUnsupported.en).assertIsDisplayed()
                     } else {
                         val snapshot=checkNotNull(management.state.value.projects.conversations);assertEquals("worker",snapshot.owner.profile);assertEquals(1,snapshot.rows.size)
+                        compose.runOnUiThread {
+                            val selection = checkNotNull(management.prepareProjectConversationOpen(snapshot, snapshot.rows.single()))
+                            assertSame(snapshot.project, selection.sourceProject)
+                            assertEquals(snapshot.owner, selection.target)
+                            assertEquals(snapshot.rows.single().id, selection.sessionId)
+                        }
                         compose.onNodeWithTag("host-project-detail").performScrollToNode(hasTestTag("project-conversation-open-0"));compose.onNodeWithTag("project-conversation-open-0").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                         compose.onNodeWithText("PRIVATE_PROJECT_PREVIEW_MUST_STAY_HIDDEN").assertDoesNotExist();assertEquals(5,tickets.get());assertEquals(3,details.get())
                         capture("project-conversations-reviewed-metadata")

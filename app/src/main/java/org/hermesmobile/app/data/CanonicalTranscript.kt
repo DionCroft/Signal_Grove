@@ -1,0 +1,67 @@
+package org.hermesmobile.app.data
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.hermesmobile.app.network.GatewayProtocolException
+
+internal enum class TranscriptRole { User, Assistant }
+
+internal class CanonicalTranscriptMessage(val role: TranscriptRole, val text: String, val truncated: Boolean) {
+    override fun toString() = "CanonicalTranscriptMessage(redacted)"
+}
+
+internal class CanonicalTranscriptPage(
+    val messages: List<CanonicalTranscriptMessage>,
+    val nextCursor: String?,
+    val reset: Boolean
+) {
+    override fun toString() = "CanonicalTranscriptPage(redacted)"
+
+    companion object {
+        const val Limit = 20
+
+        fun parse(result: JsonObject, sessionId: String, requestedCursor: String?): CanonicalTranscriptPage {
+            if (result["session_id"] != JsonPrimitive(sessionId)) throw GatewayProtocolException()
+            val reset = flag(result["reset"])
+            val cursor = when (val raw = result["next_cursor"]) {
+                JsonNull -> null
+                is JsonPrimitive -> raw.takeIf {
+                    it.isString && it.content.isNotBlank() && it.content.length <= 1024 &&
+                        it.content.none(Char::isISOControl)
+                }?.content ?: throw GatewayProtocolException()
+                else -> throw GatewayProtocolException()
+            }
+            if (!reset && cursor != null && cursor == requestedCursor) throw GatewayProtocolException()
+            val rows = result["rows"] as? JsonArray ?: throw GatewayProtocolException()
+            if (rows.size > Limit + 64) throw GatewayProtocolException()
+            val messages = rows.mapNotNull { value ->
+                val row = value as? JsonObject ?: throw GatewayProtocolException()
+                if (row["row_kind"] != JsonPrimitive("message") ||
+                    row["display_kind"] == JsonPrimitive("hidden")) return@mapNotNull null
+                val role = when (row["role"]) {
+                    JsonPrimitive("user") -> TranscriptRole.User
+                    JsonPrimitive("assistant") -> TranscriptRole.Assistant
+                    else -> return@mapNotNull null
+                }
+                // Hermes can supply a redacted display override. Honor even an empty override.
+                val valueToShow = if (role == TranscriptRole.Assistant && "display_content" in row)
+                    row["display_content"] else row["text"]
+                val text = (valueToShow as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                    .filter { it == '\n' || it == '\t' || !it.isISOControl() }
+                if (text.isBlank()) return@mapNotNull null
+                val clip = text.take(32_768).trimEnd(Char::isHighSurrogate)
+                val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
+                CanonicalTranscriptMessage(role, clip, trimmedByHermes || clip.length < text.length)
+            }
+            return CanonicalTranscriptPage(messages, cursor, reset)
+        }
+
+        private fun flag(value: kotlinx.serialization.json.JsonElement?): Boolean = when (value) {
+            JsonPrimitive(true) -> true
+            JsonPrimitive(false) -> false
+            else -> throw GatewayProtocolException()
+        }
+    }
+}

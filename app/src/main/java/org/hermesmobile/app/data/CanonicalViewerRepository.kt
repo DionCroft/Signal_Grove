@@ -30,6 +30,8 @@ internal interface CanonicalViewerRepository {
     suspend fun changeWorkspace(review:CanonicalWorkspaceReview,api:ManagementClient,tokens:ManagementTokens):CanonicalWorkspaceAcknowledgement =
         throw CanonicalNotSupported()
     suspend fun readContext(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens): HermesContextStats
+    suspend fun readTranscript(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
+                               cursor: String?): CanonicalTranscriptPage = throw CanonicalNotSupported()
     suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint?
     suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor)
 }

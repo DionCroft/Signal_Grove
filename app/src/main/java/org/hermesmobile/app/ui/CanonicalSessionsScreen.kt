@@ -85,7 +85,19 @@ import java.util.Date
                 }
             }
             if(s.sessionId.isNotBlank() && s.phase in setOf(CanonicalViewerPhase.Following,CanonicalViewerPhase.Held)) {
-                item {Text(s.title.ifBlank {s.sessionId},style=MaterialTheme.typography.titleMedium);SelectionContainer {Text(s.sessionId)};Text(label(Words.ViewerSnapshotNote))}
+                item {
+                    Text(s.title.ifBlank {s.sessionId}, style = MaterialTheme.typography.titleMedium)
+                    SelectionContainer { Text(s.sessionId) }
+                    if (!continuing) Text(label(Words.ViewerSnapshotNote))
+                    if (continuing && approval == null && selection != null) {
+                        Text(label(Words.ManagementProfile))
+                        Text(selection.target.profile, Modifier.testTag("canonical-profile"))
+                        selection.sourceProject?.let { project ->
+                            Text(label(Words.ViewerOpenedFromProject))
+                            Text(project.name, Modifier.testTag("canonical-source-project"))
+                        }
+                    }
+                }
                 if(s.phase==CanonicalViewerPhase.Following) item {Text(label(Words.ViewerFollowing),modifier=Modifier.testTag("canonical-following"))}
                 s.lastSyncedAt?.let { time ->
                     item {
@@ -100,7 +112,39 @@ import java.util.Date
                         item { Text(label(Words.SharedChatUnavailable)) }
                     }
                 }
-                s.workspace?.takeUnless { continuing }?.let {directory->item {
+                if (continuing && approval == null) {
+                    val transcript = s.transcript
+                    val canRead = s.phase == CanonicalViewerPhase.Following && !transcript.reading &&
+                        transcript.problem != Words.ViewerTranscriptUnsupported
+                    item(key = "saved-transcript") {
+                        Text(label(if (transcript.older) Words.ViewerTranscriptEarlier else Words.ViewerTranscriptTitle),
+                            style = MaterialTheme.typography.titleMedium)
+                        if (transcript.reading) QuietProgress()
+                        transcript.problem?.let { Text(label(it)) }
+                        if (transcript.returnedToLatest) Text(label(Words.ViewerTranscriptReset))
+                        TextButton({ controller.readTranscript() }, enabled = canRead,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-transcript-latest")) {
+                            Text(label(if (transcript.older) Words.ViewerTranscriptLatest else Words.Refresh))
+                        }
+                        if (transcript.page?.nextCursor != null) {
+                            TextButton({ controller.readTranscript(older = true) }, enabled = canRead,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-transcript-older")) {
+                                Text(label(Words.ViewerTranscriptLoadEarlier))
+                            }
+                        }
+                        if (transcript.page?.messages?.isEmpty() == true)
+                            Text(label(Words.ViewerTranscriptEmpty))
+                    }
+                    items(transcript.page?.messages.orEmpty()) { message ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(if (message.role == TranscriptRole.User) label(Words.ViewerTranscriptYou) else "Hermes",
+                                style = MaterialTheme.typography.labelMedium)
+                            SelectionContainer { Text(message.text) }
+                            if (message.truncated) Text(label(Words.ViewerPreviewLimited))
+                        }
+                    }
+                }
+                s.workspace?.takeIf { approval == null }?.let {directory->item {
                     TextButton({workspaceDetails=!workspaceDetails},Modifier.heightIn(min=48.dp).testTag("canonical-workspace-open")) {Text(label(Words.ViewerWorkspace))}
                     if(workspaceDetails) Column(Modifier.testTag("canonical-workspace-details"),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Text(label(Words.ViewerWorkspaceSnapshot))
@@ -110,19 +154,23 @@ import java.util.Date
                         } else Text(label(Words.ViewerWorkspaceUnavailable))
                         s.workspaceObservedAt?.let {time->Text(DateFormat.getDateTimeInstance().format(Date(time)))}
                         Text(label(Words.ViewerWorkspaceBoundary),style=MaterialTheme.typography.bodySmall)
-                        val ready=s.workspaceSnapshot?.let(controller::workspaceCurrent)==true
-                        TextButton({workspaceEdit=true},Modifier.heightIn(min=48.dp).testTag("workspace-edit"),enabled=ready && !pending,shape=MaterialTheme.shapes.small) {Text(label(Words.WorkspaceChange))}
-                        if(!ready) Text(label(Words.WorkspaceUnavailable))
-                        if(pending) Text(label(Words.ManagementOutcomePending))
+                        if (!continuing) {
+                            val ready=s.workspaceSnapshot?.let(controller::workspaceCurrent)==true
+                            TextButton({workspaceEdit=true},Modifier.heightIn(min=48.dp).testTag("workspace-edit"),enabled=ready && !pending,shape=MaterialTheme.shapes.small) {Text(label(Words.WorkspaceChange))}
+                            if(!ready) Text(label(Words.WorkspaceUnavailable))
+                            if(pending) Text(label(Words.ManagementOutcomePending))
+                        }
                     }
                 }}
-                if (!continuing && s.phase == CanonicalViewerPhase.Following) {
+                if (approval == null && s.phase == CanonicalViewerPhase.Following) {
                     item(key = "project-files") {
                         TextButton(controller::reviewProjectFiles, enabled = !s.workspaceChanging && !s.projectReading,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-project-files")) {
                             Text(label(if (s.projectReading && s.projectFiles == null) Words.Loading else Words.ViewerFilesBrowse))
                         }
                     }
+                }
+                if (!continuing && s.phase == CanonicalViewerPhase.Following) {
                     item(key = "hermes-context") {
                         val reading = s.hermesContext
                         TextButton(controller::readContext, enabled = !s.workspaceChanging && reading != HermesContextRead.Loading,

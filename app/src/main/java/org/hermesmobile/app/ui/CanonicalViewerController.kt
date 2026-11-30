@@ -20,7 +20,8 @@ internal data class CanonicalViewerSelection(
     val home: String,
     val contextGeneration: Long,
     val sessionId: String,
-    val approval: CanonicalApprovalNotice? = null
+    val approval: CanonicalApprovalNotice? = null,
+    val sourceProject: HostProjectInfo? = null
 ) {
     override fun toString() = "CanonicalViewerSelection(redacted)"
 }
@@ -47,6 +48,14 @@ internal sealed interface CanonicalProjectFiles {
     class Unavailable(val message: Words) : CanonicalProjectFiles
 }
 
+internal data class CanonicalTranscriptRead(
+    val page: CanonicalTranscriptPage? = null,
+    val older: Boolean = false,
+    val reading: Boolean = false,
+    val problem: Words? = null,
+    val returnedToLatest: Boolean = false
+)
+
 internal data class CanonicalViewerState(
     val phase:CanonicalViewerPhase=CanonicalViewerPhase.Closed,
     val scope:CanonicalSessionScope=CanonicalSessionScope.Live,
@@ -58,6 +67,7 @@ internal data class CanonicalViewerState(
     val workspace:CanonicalWorkspaceDirectory?=null,val workspaceObservedAt:Long?=null,
     val workspaceSnapshot:CanonicalSessionSnapshot?=null,val workspaceChanging:Boolean=false,val workspaceNotice:Words?=null,
     val hermesContext: HermesContextRead? = null,
+    val transcript: CanonicalTranscriptRead = CanonicalTranscriptRead(),
     val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false
 ) {
     val busy get()=phase in setOf(CanonicalViewerPhase.Loading,CanonicalViewerPhase.Opening)
@@ -83,6 +93,8 @@ internal class CanonicalViewerController(
     private var task:Job?=null
     private var workspaceTask:Job?=null
     private var contextTask: Job? = null
+    private var transcriptTask: Job? = null
+    private var transcriptRefreshQueued = false
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
     private var connection:CanonicalViewerLink?=null
@@ -181,6 +193,7 @@ internal class CanonicalViewerController(
                 apply(id,access,attached,attached.attachment.initial)
                 state.value=state.value.copy(phase=CanonicalViewerPhase.Following,heartbeatAt=now())
                 if (continuing) sharedChat.start()
+                if (continuing && notice == null) readTranscript()
                 coroutineScope {
                     launch {
                         while(isActive) {
@@ -202,6 +215,7 @@ internal class CanonicalViewerController(
                 if (connection === link) {
                     connection = null
                     sharedChat.hold()
+                    stopTranscriptRead()
                     clearContextRead()
                     clearProjectRead()
                 }
@@ -235,6 +249,11 @@ internal class CanonicalViewerController(
         withContext(NonCancellable) {repository.recordApplied(link.receipt.key,link.attachment.snapshot.owner,delivery.status.cursor)}
         requireCurrent(id,access)
         state.update { it.copy(lastSyncedAt = now()) }
+        if (continuing && approvalNotice == null && before.phase == CanonicalViewerPhase.Following &&
+            delivery.events.any { it.type == "message.complete" } && !state.value.transcript.older &&
+            state.value.transcript.problem != Words.ViewerTranscriptUnsupported) {
+            if (state.value.transcript.reading) transcriptRefreshQueued = true else readTranscript()
+        }
     }
     private fun activity(event:CanonicalFeedEvent):CanonicalActivity {
         val type=event.type
@@ -266,6 +285,62 @@ internal class CanonicalViewerController(
         val end=clean.offsetByCodePoints(0,minOf(512,clean.codePointCount(0,clean.length)))
         return CanonicalActivity(event.sequence,kind,clean.substring(0,end),end<clean.length)
     }
+    fun readTranscript(older: Boolean = false) {
+        val access = acceptedContext ?: return
+        val link = connection ?: return
+        val id = generation
+        val view = state.value
+        if (!continuing || approvalNotice != null || view.phase != CanonicalViewerPhase.Following ||
+            view.transcript.reading || !current(id, access)) return
+        val requested = if (older) view.transcript.page?.nextCursor ?: return else null
+        state.update { it.copy(transcript = it.transcript.copy(reading = true, problem = null, returnedToLatest = false)) }
+        transcriptTask = scope.launch {
+            var cursor = requested
+            try {
+                do {
+                    transcriptRefreshQueued = false
+                    val page = repository.readTranscript(link.attachment.snapshot.owner, access.api, access.tokens, cursor)
+                    currentCoroutineContext().ensureActive()
+                    requireCurrent(id, access)
+                    if (connection !== link) return@launch
+                    val isOlder = cursor != null && !page.reset
+                    val repeatLatest = transcriptRefreshQueued && !isOlder
+                    state.update { it.copy(transcript = CanonicalTranscriptRead(
+                        page = page, older = isOlder, reading = repeatLatest,
+                        returnedToLatest = cursor != null && page.reset
+                    )) }
+                    cursor = null
+                } while (repeatLatest)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                requireCurrent(id, access)
+                if (connection !== link) return@launch
+                val problem = when {
+                    error is CanonicalNotSupported || (error is GatewayRpcException && error.code == -32601) ->
+                        Words.ViewerTranscriptUnsupported
+                    error is CanonicalScopeChanged || error is CanonicalReviewChanged -> Words.ManagementReviewChanged
+                    error is HermesHttpException && error.code == 401 -> Words.ManagementExpired
+                    else -> Words.ViewerTranscriptUnavailable
+                }
+                state.update {
+                    val result = if (problem == Words.ManagementReviewChanged || problem == Words.ManagementExpired)
+                        CanonicalTranscriptRead(problem = problem)
+                    else it.transcript.copy(reading = false, problem = problem)
+                    it.copy(transcript = result)
+                }
+            }
+        }
+    }
+
+    private fun stopTranscriptRead() {
+        transcriptTask?.cancel()
+        transcriptTask = null
+        transcriptRefreshQueued = false
+        state.update { it.copy(transcript = it.transcript.copy(reading = false)) }
+    }
+
     fun readContext() {
         val access = acceptedContext ?: return
         val link = connection ?: return
@@ -444,6 +519,7 @@ internal class CanonicalViewerController(
         approvalNotice = null
         sharedChat.close()
         generation++;task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
+        stopTranscriptRead()
         clearContextRead()
         clearProjectRead()
         state.value=CanonicalViewerState()

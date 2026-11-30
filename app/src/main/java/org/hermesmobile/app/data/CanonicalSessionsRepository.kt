@@ -170,6 +170,17 @@ internal class CanonicalSessionsRepository(private val dao: HermesDao, private v
         return result
     }
 
+    override suspend fun readTranscript(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+    ): CanonicalTranscriptPage = withContext(Dispatchers.IO) {
+        ready.await()
+        scope(owner.target, owner.homeId, api, tokens)
+        withTimeoutOrNull(25_000) {
+            api.canonicalGateway(tokens, owner.target, owner.homeId).use { it.readTranscript(owner, cursor) }
+                .also { api.identity(tokens); home(owner.target, owner.homeId, api, tokens) }
+        } ?: throw GatewayUnavailable()
+    }
+
     override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {
         ready.await()
         val rows=dao.canonicalViewerReceipts(target.apiScope,target.url,target.profile,target.actor,homeId,requested)

@@ -33,7 +33,8 @@ internal class CanonicalRuntimeBinding(
     val homeId: String,
     val profileId: String,
     val instanceId: String,
-    val authorityEpoch: Long
+    val authorityEpoch: Long,
+    val capabilities: Set<String> = emptySet()
 ) {
     override fun toString() = "CanonicalRuntimeBinding(redacted)"
 
@@ -67,7 +68,7 @@ internal class CanonicalRuntimeBinding(
             // Validate the complete descriptor before permitting a different ticket handshake.
             // No session/adoption/mutation has been sent on this unverified channel.
             if (actualHome != homeId) throw CanonicalTicketProfileMismatch()
-            return CanonicalRuntimeBinding(target, homeId, profile, instance, epoch)
+            return CanonicalRuntimeBinding(target, homeId, profile, instance, epoch, features)
         }
     }
 }
@@ -88,7 +89,10 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     private var describeAnswered = false
     private var notificationCount = 0
     private var receivedBytes = 0L
-    private data class Pending(val id: String, val waiter: CompletableDeferred<JsonObject>,val workspace:Boolean, val attachedRead: Boolean, val sharedChat: Boolean)
+    private data class Pending(
+        val id: String, val waiter: CompletableDeferred<JsonObject>, val workspace: Boolean,
+        val attachedRead: Boolean, val sharedChat: Boolean, val transcript: Boolean
+    )
     private val requests = Mutex()
     private var nextId = 1L
     private var pending: Pending? = null
@@ -128,7 +132,12 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
 
     /** Bound depth before invoking the JSON parser, including escaped object keys. */
     private fun frame(text: String): JsonObject {
-        val maximum = if (verified == null) 262144 else 2097152
+        val maximum = when {
+            verified == null -> 262_144
+            // Hermes budgets up to 2 MiB for rows before adding the response envelope.
+            pending?.transcript == true -> 2_097_152 + 16_384
+            else -> 2_097_152
+        }
         require(text.length <= maximum)
         val bytes = text.toByteArray(Charsets.UTF_8).size
         if (verified == null) receivedBytes += bytes
@@ -282,7 +291,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     }
 
     private suspend fun call(method: String, params: JsonObject): JsonObject = requests.withLock {
-        require(method in setOf("session.list", "session.stats", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
+        require(method in setOf("session.list", "session.stats", "session.transcript", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read) ||
             method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || method in SharedChatProtocol.methods)
@@ -293,7 +302,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             request = Pending((++nextId).toString(), CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
-                method in SharedChatProtocol.methods)
+                method in SharedChatProtocol.methods, method == "session.transcript")
             pending = request
             val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",params) }
             if (socket?.send(frame.toString()) != true) {
@@ -639,6 +648,20 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val result = call("session.stats", buildJsonObject { put("session_id", expected.sessionId) })
         if (binding !== current) throw CanonicalScopeChanged()
         return HermesContextStats.parse(result)
+    }
+
+    internal suspend fun readTranscript(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage {
+        val current = requireUnattachedOwner(expected)
+        if ("session-transcript-v1" !in current.capabilities) throw CanonicalNotSupported()
+        val result = call("session.transcript", buildJsonObject {
+            put("session_id", expected.sessionId)
+            put("order", "latest")
+            put("limit", CanonicalTranscriptPage.Limit)
+            put("inline_images", false)
+            if (cursor != null) put("cursor", cursor)
+        })
+        if (binding !== current) throw CanonicalScopeChanged()
+        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor)
     }
 
     private suspend fun attachedWorkerCall(

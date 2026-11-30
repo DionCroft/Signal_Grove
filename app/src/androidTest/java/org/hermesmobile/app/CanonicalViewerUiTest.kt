@@ -107,6 +107,7 @@ class CanonicalViewerUiTest {
         val link=Link();val reads=mutableListOf<CanonicalSessionScope>()
         var workspaceChanges=0
         var contextReads = 0
+        var transcriptFixture = false
         var workspaceError:Exception?=null
         var adoptions=0;var requireHeartbeat=false;var saves=0;var previousReads=0
         var expectedApplied=cursor
@@ -127,6 +128,15 @@ class CanonicalViewerUiTest {
             assertEquals(this@CanonicalViewerUiTest.owner, owner)
             contextReads++
             return HermesContextStats(8192, 12288, 1024, 1050, 3)
+        }
+        override suspend fun readTranscript(
+            owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+        ): CanonicalTranscriptPage {
+            if (!transcriptFixture) throw CanonicalNotSupported()
+            assertEquals(this@CanonicalViewerUiTest.owner, owner)
+            return CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(TranscriptRole.Assistant,
+                if (cursor == null) "Newest fixture message" else "Earlier fixture message", false)),
+                if (cursor == null) "earlier-cursor" else null, false)
         }
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {previousReads++;return null}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {
@@ -648,6 +658,33 @@ class CanonicalViewerUiTest {
         assertEquals(1,repo.adoptions);assertEquals(1,repo.reads.size)
         compose.onNodeWithTag("canonical-following").assertDoesNotExist()
     }
+    @Test fun continuedChatLoadsEarlierSavedMessagesAndReturnsToNewest() {
+        sharedMode = true
+        repo.transcriptFixture = true
+        val project = HostProjectInfo("project-fixture", "fixture-project", "Fixture project", null, null, null,
+            null, "/fixture/catalog-path", false, 1, emptyList())
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId, sourceProject = project))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.transcript.page != null }
+        scroll("canonical-viewer-list", "canonical-profile").assertTextEquals(target.profile)
+        scroll("canonical-viewer-list", "canonical-source-project").assertTextEquals(project.name)
+        scroll("canonical-viewer-list", "canonical-workspace-open").performClick()
+        scroll("canonical-viewer-list", "canonical-workspace-path").assertTextEquals("/fixture/private-project")
+        compose.onNodeWithTag("workspace-edit").assertDoesNotExist()
+        val list = compose.onNodeWithTag("canonical-viewer-list")
+        list.performScrollToNode(hasText("Newest fixture message"))
+        compose.onNodeWithText("Newest fixture message").assertIsDisplayed()
+        scroll("canonical-viewer-list", "canonical-transcript-older").performClick()
+        list.performScrollToNode(hasText("Earlier fixture message"))
+        compose.onNodeWithText("Earlier fixture message").assertIsDisplayed()
+        scroll("canonical-viewer-list", "canonical-transcript-latest").performClick()
+        list.performScrollToNode(hasText("Newest fixture message"))
+        compose.onNodeWithText("Newest fixture message").assertIsDisplayed()
+        assertTrue(sent.isEmpty())
+        assertEquals(1, repo.adoptions)
+    }
+
     @Test fun continuingChatShowsLastSyncAndOffersANewReviewAfterReturning() {
         sharedMode = true
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))

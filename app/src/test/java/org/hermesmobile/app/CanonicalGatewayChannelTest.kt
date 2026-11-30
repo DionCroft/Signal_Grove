@@ -16,6 +16,7 @@ import org.hermesmobile.app.data.CanonicalSessionSnapshot
 import org.hermesmobile.app.data.HermesContextStats
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
+import org.hermesmobile.app.data.TranscriptRole
 import org.hermesmobile.app.network.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -108,6 +109,25 @@ class CanonicalGatewayChannelTest {
                             else -> Unit
                         }
                     }
+                    if (request["method"] == JsonPrimitive("session.transcript")) {
+                        val id = request.getValue("id")
+                        val session = if (mode == "transcript-wrong-session") "different" else "desktop"
+                        val params = request.getValue("params").jsonObject
+                        val older = "cursor" in params
+                        val cursor = if (!older || mode == "transcript-repeating") "\"fixture-page\"" else "null"
+                        val fullSizeText = if (mode == "transcript-frame-limit") "x".repeat(2_097_092) else ""
+                        val rows = if (fullSizeText.isNotEmpty())
+                            """[{"row_kind":"message","role":"assistant","text":"$fullSizeText"}]"""
+                        else if (older) """[{"row_kind":"message","role":"user","text":"Earlier question"}]""" else
+                            """[{"row_kind":"message","role":"user","text":"Recent question"},
+                                {"row_kind":"message","role":"assistant","text":"Private display source","display_content":"Recent reply","reasoning":"Never visible"},
+                                {"row_kind":"message","role":"assistant","text":"Private alias","display_kind":"hidden"},
+                                {"row_kind":"message","role":"assistant","text":"Withheld","display_content":""},
+                                {"row_kind":"message","role":"tool","text":"Private tool output"},
+                                {"row_kind":"compaction","role":"system","text":"Private handoff"}]"""
+                        ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$rows,"next_cursor":$cursor,"reset":false}}""")
+                        return
+                    }
                     if (request["method"] == JsonPrimitive("session.stats")) {
                         val id = request.getValue("id")
                         if (mode == "stats-missing") {
@@ -124,7 +144,9 @@ class CanonicalGatewayChannelTest {
                         "flood" -> repeat(65) { ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}""") }
                         "disconnect" -> ws.close(1000, "fixture")
                         else -> {
-                            var result = identity
+                            var result = if (mode.startsWith("transcript-") && mode != "transcript-unsupported")
+                                identity.replace("\"event-replay-v1\"", "\"event-replay-v1\",\"session-transcript-v1\"")
+                            else identity
                             result = when (mode) {
                                 "epoch-string" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":\"7\"")
                                 "epoch-bool" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":true")
@@ -311,6 +333,61 @@ class CanonicalGatewayChannelTest {
             JsonObject(row + ("choices" to JsonArray(listOf(JsonPrimitive("always"), JsonPrimitive("always")))))
         )) assertNotNull(runCatching { decode(ambiguous) }.exceptionOrNull())
         assertNotNull(runCatching { decode(row, row) }.exceptionOrNull())
+    }
+
+    @Test fun transcriptPagesUseTheExactBoundSessionAndDisplayOnlyReviewedText() = runBlocking {
+        Fixture("transcript-present").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val latest = channel.readTranscript(owner, null)
+                    assertEquals(listOf("Recent question", "Recent reply"), latest.messages.map { it.text })
+                    assertEquals(listOf(TranscriptRole.User, TranscriptRole.Assistant), latest.messages.map { it.role })
+                    val older = channel.readTranscript(owner, latest.nextCursor)
+                    assertEquals("Earlier question", older.messages.single().text)
+                    assertNull(older.nextCursor)
+                    assertTrue(runCatching { channel.readTranscript(owner.copy(instanceId = "wrong"), null) }
+                        .exceptionOrNull() is CanonicalReviewChanged)
+                }
+            }
+            assertEquals(listOf("runtime.describe", "session.transcript", "session.transcript"),
+                fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+            val latest = buildJsonObject {
+                put("session_id", "desktop"); put("order", "latest"); put("limit", 20); put("inline_images", false)
+            }
+            assertEquals(latest, fixture.calls[1]["params"])
+            assertEquals(JsonObject(latest + ("cursor" to JsonPrimitive("fixture-page"))), fixture.calls[2]["params"])
+        }
+    }
+
+    @Test fun transcriptAcceptsADocumentedMaximumPageAndClipsItsDisplayText() = runBlocking {
+        Fixture("transcript-frame-limit").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val message = channel.readTranscript(owner, null).messages.single()
+                    assertEquals(32_768, message.text.length)
+                    assertTrue(message.truncated)
+                }
+            }
+        }
+    }
+
+    @Test fun transcriptRefusesForeignResponsesRepeatedCursorsAndUnadvertisedMethods() = runBlocking {
+        for (mode in listOf("transcript-wrong-session", "transcript-repeating", "transcript-unsupported")) {
+            Fixture(mode).use { fixture ->
+                withTimeout(4000) {
+                    CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                        val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                        val cursor = if (mode == "transcript-repeating") "fixture-page" else null
+                        val failure = runCatching { channel.readTranscript(owner, cursor) }.exceptionOrNull()
+                        if (mode == "transcript-unsupported") assertTrue(failure is CanonicalNotSupported)
+                        else assertTrue(failure is GatewayProtocolException)
+                    }
+                }
+                assertEquals(if (mode == "transcript-unsupported") 1 else 2, fixture.calls.size)
+            }
+        }
     }
 
     @Test fun contextReadUsesOnlyTheAlreadyReviewedSessionAndRejectsAnotherRuntime() = runBlocking {

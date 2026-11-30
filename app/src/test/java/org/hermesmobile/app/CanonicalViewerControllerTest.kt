@@ -35,6 +35,8 @@ class CanonicalViewerControllerTest {
         var link=Link();var prepares=0;var adoptions=0;var cursorReads=0
         var workspaceCalls=0;var workspaceGate:CompletableDeferred<Unit>?=null;var workspaceError:Exception?=null
         val contextOwners = mutableListOf<CanonicalFeedOwner>()
+        val transcriptCursors = mutableListOf<String?>()
+        var transcriptReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
         var contextReader: suspend () -> HermesContextStats = { HermesContextStats(8192, null, 1024, 1050, 3) }
         var requireHeartbeat=false;var previous:CanonicalReplayCheckpoint?=null
         var savedPrevious:CanonicalReplayCheckpoint?=null
@@ -61,6 +63,12 @@ class CanonicalViewerControllerTest {
         override suspend fun readContext(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens): HermesContextStats {
             contextOwners += owner
             return contextReader()
+        }
+        override suspend fun readTranscript(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
+                                            cursor: String?): CanonicalTranscriptPage {
+            assertEquals(link.attachment.snapshot.owner, owner)
+            transcriptCursors += cursor
+            return transcriptReader(cursor)
         }
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {cursorReads++;return savedPrevious}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {save();savedKeys+=key;saves+=CanonicalReplayCheckpoint(owner,cursor)}
@@ -311,6 +319,60 @@ class CanonicalViewerControllerTest {
         assertEquals(CanonicalViewerPhase.Closed,viewer.state.value.phase);assertEquals(Words.ManagementReviewChanged,viewer.state.value.error)
         assertEquals(1,repo.link.beats);assertEquals(1,repo.link.closes);assertEquals(1,repo.adoptions)
     }}
+    @Test fun liveReplyRefreshesLatestSavedMessagesWhileEarlierPageKeepsItsPlace() = runTest { exercise {
+        var reply = "Saved reply"
+        repo.transcriptReader = { cursor ->
+            val text = if (cursor == null) reply else "Earlier reply"
+            CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(TranscriptRole.Assistant, text, false)),
+                if (cursor == null) "older" else null, false)
+        }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        runCurrent()
+        assertTrue(repo.transcriptCursors.isEmpty())
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        assertEquals("Saved reply", viewer.state.value.transcript.page?.messages?.single()?.text)
+
+        reply = "Desktop reply persisted"
+        repo.link.events.send(f.delivery(5, listOf(f.event(5, "message.complete"))))
+        runCurrent()
+        assertEquals("Desktop reply persisted", viewer.state.value.transcript.page?.messages?.single()?.text)
+        viewer.readTranscript(older = true)
+        runCurrent()
+        assertTrue(viewer.state.value.transcript.older)
+        assertEquals("Earlier reply", viewer.state.value.transcript.page?.messages?.single()?.text)
+
+        reply = "Another desktop reply"
+        repo.link.events.send(f.delivery(6, listOf(f.event(6, "message.complete"))))
+        runCurrent()
+        assertEquals(listOf(null, null, "older"), repo.transcriptCursors)
+        assertEquals("Earlier reply", viewer.state.value.transcript.page?.messages?.single()?.text)
+        viewer.readTranscript()
+        runCurrent()
+        assertEquals("Another desktop reply", viewer.state.value.transcript.page?.messages?.single()?.text)
+        assertEquals(1, repo.adoptions)
+    } }
+
+    @Test fun aTranscriptReplyFromThePreviousProfileIsDiscarded() = runTest { exercise {
+        val gate = CompletableDeferred<Unit>().also { gates += it }
+        repo.transcriptReader = {
+            withContext(NonCancellable) { gate.await() }
+            CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(TranscriptRole.Assistant, "Previous profile", false)),
+                null, false)
+        }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        runCurrent()
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        assertTrue(viewer.state.value.transcript.reading)
+
+        access = CanonicalViewerAccess(f.target, f.home, 2, checkNotNull(access).api, f.tokens)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CanonicalViewerPhase.Closed, viewer.state.value.phase)
+        assertNull(viewer.state.value.transcript.page)
+    } }
+
     @Test fun lastSyncAdvancesAfterSavedReplayAndReconnectUsesTheSameConversationCursor() = runTest { exercise {
         val selection = CanonicalViewerSelection(f.target, f.home, 1, "history")
         viewer.loadSelection(selection, continueChat = true)

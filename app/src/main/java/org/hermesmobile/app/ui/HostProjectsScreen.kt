@@ -85,7 +85,12 @@ private fun projectTime(ms:Long)=DateFormat.getDateTimeInstance().format(Date(ms
         edit={action->editor=vm.prepareHostProjectEditor(action,detail.project.id)},
         action={action->visible.inventory?.let {offer(HostProjectChange.action(it,detail.project.id,action))}},
         folder={path,primary->visible.inventory?.let {offer(HostProjectChange.folder(it,detail.project.id,path,primary))}})}
-    conversationSelection?.let {selection->CanonicalSessionsDialog(vm.canonicalViewer,vm.canonicalAvailable(),pending,selection) {vm.canonicalViewer.close();conversationSelection=null}}
+    conversationSelection?.let { selection ->
+        CanonicalSessionsDialog(vm.canonicalViewer, vm.canonicalAvailable(), pending, selection, continuing = true) {
+            vm.canonicalViewer.close()
+            conversationSelection = null
+        }
+    }
     editor?.takeIf(vm::hostProjectEditorCurrent)?.let {draft->HostProjectForm(draft,{editor=null},::offer)}
     change?.takeIf(vm::hostProjectChangeCurrent)?.let {frozen->HostProjectChangeReview(frozen,!s.busy,{change=null}) {change=null;vm.performHostProjectChange(frozen)}}
 }

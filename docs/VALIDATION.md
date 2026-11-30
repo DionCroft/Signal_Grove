@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## Saved messages in a continued Hermes project
+
+Project conversation selection opens the reviewed continuation flow with the
+selected project and management profile. The attached session reports its
+directory. The project files review shows the worker and registered root when
+the runtime provides that binding.
+
+The continued conversation reads saved messages through Hermes's paged
+transcript API on a separate authenticated connection. New reply events
+refresh the newest page. Earlier pages stay selected until the reader
+returns to the newest messages. A Hermes transcript reset returns the reader
+to the newest page with an explanation. The display uses Hermes's visible
+user and assistant text. The transcript read leaves submission and recovery
+to the shared conversation's existing receipt controls.
+
+The exact source passed 1,294 JVM tests and both lint variants and assembled
+the debug app and companion. Wire tests verified the documented maximum page
+size, exact session and authority, profile changes, earlier-page cursors and
+the display-text projection. Nine Android 17 tests passed, covering the
+continued project display, earlier pages, shared prompt and approval
+controls, reconnect, the project-profile fence and background approvals.
+The production Pi source advertises the transcript API. The real Xiaomi
+pairing and cross-device approval and project checks remain open.
+
 ## Hermes approval monitor while the app is backgrounded
 
 Start the monitor explicitly in notification settings. The Android foreground
