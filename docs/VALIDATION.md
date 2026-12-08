@@ -1,5 +1,21 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Private gateway sign-in preflight
+
+Read-only checks found separate profile homes for the live Hermes gateway and
+standalone dashboard. The gateway's private startup environment contains
+its owner-login pair. After the private Webapp is enabled, Signal Grove
+needs a fresh sign-in on that origin. The integrated renderer uses the
+gateway's own profile and session authority.
+
+The prepared renderer still matches its verified package digest. The
+planned loopback listener and private HTTPS port are free, the Pi has
+the encryption tool for rollback, and the live configuration is
+owner-readable with mode 0600. The rollout still needs approval, verified
+rollback of the exact live configuration, and a fresh idle check before
+restarting the gateway. These observations came from read-only probes.
+
+
 ## 8 December 2026 - Complete Android rerun on source `36066e77`
 
 The [Android rerun][complete-36066-device] finished. Android 17 passed
