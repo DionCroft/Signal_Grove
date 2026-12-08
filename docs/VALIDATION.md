@@ -9,6 +9,17 @@ the interrupted-send regression
 `lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting` in the
 instrumentation APK. Android 8 and 17 execution was still running.
 
+A fresh Android 14 emulator passed all seven targeted tests with the verified
+APK pair. The tests covered earlier messages, continuation in the same chat,
+reviewed workspace attribution and a single acknowledged workspace change,
+both approval choices, a generic alert after the activity stopped, and
+opening only the exact revalidated request. The interrupted-send regression
+recovered the retained submission without sending it again. These tests
+used isolated fixtures. Live Pi traffic and physical lock-screen delivery
+remain open. Test log SHA-256 values are
+`e933da8fc5883ec7cb5564fcbffaae0e67c57420c259f8118287d43ad0d8aee6`
+and `4a7b0937ab224247df1068773e0d9e7c10bc2f2e21af314bedc0bb151d6837e4`.
+
 The candidate debug APK SHA-256 is
 `5c9bcc027b32865171a17c8a0d3da15350793f561e80b349b3ec30e98ad7cc0b`.
 A fresh USB read verified the APK on the Xiaomi, and `apksigner` verified
