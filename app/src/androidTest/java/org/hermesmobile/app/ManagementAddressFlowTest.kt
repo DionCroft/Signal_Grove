@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
 import org.hermesmobile.app.data.*
+import org.hermesmobile.app.network.ManagementTokens
 import org.hermesmobile.app.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -48,6 +49,35 @@ class ManagementAddressFlowTest {
             } finally {f.assertClean()}
         }
     }
+    @Test fun closingDialogDuringBindStillRestoresTheSavedManagementProfile() {
+        val connection = ServerConfig(
+            "https://inference.example.test/", credentials.uniqueToken("restore-inference")
+        )
+        val dashboard = "https://dashboard.example.test/"
+        val savedTokens = ManagementTokens("fixture-access", "fixture-refresh", "password", "fixture-user", 4102444800L)
+        app.credentials.writeConfig(connection)
+        app.credentials.saveManagement(connection.scope, buildJsonObject {
+            put("url", dashboard)
+            put("profile", "worker")
+            put("tokens", savedTokens.json())
+        })
+        compose.waitForIdle()
+        val viewModel = management
+        compose.runOnUiThread {
+            viewModel.bind(connection.scope)
+            // Dismiss before the IO read can deliver its result back to the main thread.
+            assertFalse(viewModel.state.value.signedIn)
+            viewModel.cancel()
+            viewModel.bind(connection.scope)
+        }
+        compose.waitUntil(10_000) { viewModel.state.value.signedIn }
+        val restored = viewModel.state.value
+        assertEquals(connection.scope, restored.apiScope)
+        assertEquals(dashboard, restored.url)
+        assertEquals("worker", restored.profile)
+        assertFalse(restored.busy)
+    }
+
     @Test fun browsingUsesReadOnlyActiveAddressAndKeepsCredentialNavigationReachable()=exercise {f,requests,_->
         compose.onNodeWithTag("management-list").performScrollToKey(1003);compose.onNodeWithTag("management-address").assert(hasText(f.base)).assertIsDisplayed();compose.onNodeWithTag("management-url").assertDoesNotExist();compose.onNodeWithTag("management-sign-in").assertDoesNotExist();val count=requests.get()
         compose.onNodeWithTag("management-list").performScrollToKey(1023);compose.waitForIdle();compose.onNodeWithTag("credential-pool-open").assertIsDisplayed().assertIsEnabled().performClick();compose.onNodeWithTag("credential-pool-list").assertExists();assertEquals(count,requests.get());assertEquals(0,f.writes.get())

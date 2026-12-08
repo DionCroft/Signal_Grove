@@ -296,6 +296,8 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private var generation:Long
         get()=reviewGenerationState.value
         set(value) {reviewGenerationState.value=value}
+    // Closing a dialog cancels its operations, while the bound connection still needs its saved sign-in.
+    private var credentialRestore: Job? = null
     private var work:Job?=null
     private var login:NativeLogin?=null
     private var tokens:ManagementTokens?=null
@@ -454,15 +456,30 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if(state.value.apiScope==scope) return
         closeForegroundReaders()
         generation++;login?.close();login=null;work?.cancel();tokens=null
-        val id=generation;state.value=ManagementState(apiScope=scope)
-        if(!scope.matches(Regex("[a-f0-9]{64}"))) return
-        work=viewModelScope.launch {try {
-            val saved=withContext(Dispatchers.IO) {app.credentials.management(scope)}
-            if(id!=generation || saved==null) return@launch
-            val restored=ManagementTokens.parse(saved["tokens"]!!.jsonObject)
-            val next=state.value.copy(url=saved.text("url"),debugHttp=saved["debugHttp"]?.jsonPrimitive?.booleanOrNull==true,signedIn=true,profile=saved.text("profile"))
-            baseUrl(next);tokens=restored;state.value=next
-        } catch(e:CancellationException) {throw e} catch(e:Exception) {if(id==generation) state.value=state.value.copy(error=managementError(e))}}
+        credentialRestore?.cancel()
+        state.value = ManagementState(apiScope = scope)
+        if (!scope.matches(Regex("[a-f0-9]{64}"))) return
+        credentialRestore = viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { app.credentials.management(scope) } ?: return@launch
+                ensureActive()
+                val restored = ManagementTokens.parse(saved["tokens"]!!.jsonObject)
+                val next = state.value.copy(
+                    url = saved.text("url"),
+                    debugHttp = saved["debugHttp"]?.jsonPrimitive?.booleanOrNull == true,
+                    signedIn = true,
+                    profile = saved.text("profile")
+                )
+                baseUrl(next)
+                tokens = restored
+                state.value = next
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                state.value = state.value.copy(error = managementError(e))
+            }
+        }
     }
     private suspend fun save(s:ManagementState,t:ManagementTokens) {withContext(Dispatchers.IO) {
         // Never restore management access for a removed inference credential.
@@ -471,6 +488,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     }}
     private fun operation(keepSchedulerReview: Boolean = false, block:suspend (Long)->Unit) {
         if(state.value.busy || !state.value.apiScope.matches(Regex("[a-f0-9]{64}"))) return
+        credentialRestore?.cancel()
         closeForegroundReaders(keepSchedulerReview)
         val id=++generation;state.value=state.value.copy(busy=true,error=null,notice=null,observation=null)
         work=viewModelScope.launch {try {block(id)} catch(e:CancellationException) {throw e}
