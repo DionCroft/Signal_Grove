@@ -1,5 +1,35 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Packaged Webapp gateway authentication
+
+The verified packaged renderer served successfully through an isolated
+Windows gateway listener. Five listener, launcher and router source files
+matched the live Pi byte for byte. The fixture used a disposable local
+profile and stayed on loopback.
+
+The authenticated HTML matched the packaged index after its expected
+authentication bootstrap insertion. The compiled JavaScript matched
+byte for byte. A foreign Host was rejected with HTTP 400. Unauthenticated
+API and ticket requests returned HTTP 401.
+
+A disposable password sign-in completed Native PKCE and acquired a signed
+dashboard ticket. The ticket opened the canonical WebSocket. Its ready
+frame advertised the canonical authority and heartbeat. The runtime
+response confirmed the fixture's exact instance and profile and
+advertised durable admission and event replay. The stored session
+inventory was empty, and the fixture shut down cleanly.
+
+An earlier upgrade attempt stopped before the dashboard ticket gate
+because the partial fixture runner omitted the native TicketStore.
+Initializing the store as the vendor fixture does produced the passing
+result. The verification receipt SHA-256 is
+`b7dcbedddfd63cdb1899381b58b42a4985d9e75eaa9cba9c414aa1c1ff793e72`.
+
+Production activation remains subject to owner approval and live rollback
+and idle checks. The device suites for the exact Android restore fix were
+still running at this checkpoint.
+
+
 ## 8 December 2026 - Source-matched private Webapp renderer
 
 The existing Windows Git store reproduced all 2,933 Webapp inputs of the
