@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Follow-up in the original desktop conversation
+
+The isolated packaged gateway authenticated three fresh WebSocket tickets.
+It reopened the seeded desktop CLI chat by its exact original ID and accepted
+one Android-shaped `prompt.submit` request. The client disconnected after
+receiving the admission acknowledgement and before the turn completed.
+
+After reconnect, `prompt.receipt` recovered the same completed admission and
+its final reply. Replay returned one matching completion event. An independent
+desktop-style connection saw the two original messages and the new question
+and reply in the original chat. The durable store retained one session and
+one admission. Repeated receipt reads caused no additional execution.
+
+The fixture supplied deterministic turn execution and seeded the two new
+transcript rows. Hermes used its production submission, settlement, replay
+and receipt handlers. The fixture blocked Git and network attempts outside
+its test scope. No worker execution occurred. The receipt SHA-256 is
+`0316f01710bf2c2306f682100e546e1d94e047913a352ef4e6c5a117dea343b1`.
+
+This run covered interruption after acknowledgement. If the acknowledgement
+is lost, Android currently retains the original submission UUID and asks
+the owner to check the chat. It does not yet resolve the UUID to a server
+admission before clearing that uncertainty. Live phone and worker checks
+remain open.
+
+
 ## 8 December 2026 - Native approval decisions after reconnect
 
 The isolated packaged gateway used a disposable profile and a synthetic
