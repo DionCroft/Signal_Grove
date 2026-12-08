@@ -1,5 +1,28 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Native approval decisions after reconnect
+
+The isolated packaged gateway used a disposable profile and a synthetic
+admitted turn with two native pending approvals. Before session attachment,
+the authenticated `approval.pending` read found both exact requests and their
+choices. The gateway rejected a stale generation. Each direct
+`approval.respond` acknowledgement matched the intended request. The two
+native waiters received `once` and `deny`, respectively.
+
+A fresh authenticated connection recovered two request events and two
+settlement events. The pending read returned no requests. Two deliberate
+duplicate probes, including one after reconnect, returned `already_resolved`
+and produced no additional decisions or events. The direct acknowledgements
+and waiter values confirmed the choices. Replay confirmed the settlements.
+
+The synthetic admission retired as terminal and rejected. The fixture guard
+blocked eight Git subprocess attempts and four network connection attempts
+outside its single loopback listener. Its final zero-attempt assertion failed.
+The approval assertions passed. The diagnostic receipt SHA-256 is
+`93f7ef497669adb65b16c710f6697c8d4d6d890d351a2b289397549a8e129330`.
+Physical Xiaomi delivery over Wi-Fi and mobile data remains open.
+
+
 ## 8 December 2026 - Stored CLI transcript over the packaged gateway
 
 The isolated Windows gateway used the source-matched Webapp and a disposable
@@ -15,8 +38,12 @@ RPCs. A combined check for zero SQLite changes and no in-memory attachment
 failed. Separate read-only SQLite checks after shutdown verified both original
 CLI session records and all 24 seeded messages. The selected chat retained its
 ownership fields, close reason, and stored runtime and transcript revisions.
-The check leaves transient attachment and byte-level database identity
-unverified.
+A repeat isolated the earlier failure to two gateway heartbeat upserts at
+initial WebSocket setup and refresh. The stored inventory and transcript reads
+made zero SQLite changes. The authority live-session map and subscriber
+counts stayed at zero, and the heartbeat rows were gone after shutdown.
+The focused trace receipt SHA-256 is
+`e2cf80273a6d61f5c11e8f1ac37b717b7b118b2677c7c3b4800dceb9828a3c54`.
 
 The RPC and database receipts are SHA-256
 `c8f3b1f564685efca7fe0d56bbcdfb4d66feba4e9151bfb4b93e1be76d42566c`
