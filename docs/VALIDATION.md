@@ -1,5 +1,37 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Xiaomi debug upgrade and live Hermes history
+
+The Xiaomi accepted the in-place beta.18 debug update from source
+`2768f9f476e5895bae2a98987282c6193c7f3787`. Android verified the
+installed signature during the update. The on-device APK SHA-256 was
+`48ac1596616e38b715fc5e6ae4d1184fabfbcf95f7595b46f115841bd443f8a6`.
+The debug package kept its UID, and the production package path matched
+the pre-install check. Small USB transfers and a one-time transfer over
+the private LAN recovered the APK after an interrupted USB stream.
+The complete device copy matched the expected digest before installation.
+
+Over Wi-Fi and Tailscale, the saved Hermes connection passed and Signal
+Grove opened the dedicated desktop-started CLI conversation from page 7
+of authenticated history. The Xiaomi displayed the original saved reply.
+The native Pi transcript confirmed the same conversation and exactly
+one saved desktop reply. Continue in Hermes required a signed-in
+management profile. The browser opened the private dashboard sign-in.
+The phone follow-up, reconnect catch-up, and locked-screen Allow once
+and Deny checks remain open.
+
+The live Pi returned JSON-RPC `-32601 unknown_method` for the exact
+workspace attachment read. The management relay and native gateway
+used the same deployed source generation. Verified Windows workspace
+and worker attribution on this connection remain open.
+
+Android reported no validated cellular connection during the isolated
+mobile-data trial with roaming off. The original radio settings were
+restored and Android again reported validated Wi-Fi and an active
+Tailscale VPN. The post-restore shell HTTPS probe did not confirm private
+dashboard reachability. No live approval request was queued.
+
+
 ## Recover approval monitor setup from its error
 
 A missing verified profile stopped monitoring on the physical Xiaomi.
