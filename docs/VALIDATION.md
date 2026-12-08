@@ -1,5 +1,41 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Source-matched private Webapp renderer
+
+The existing Windows Git store reproduced all 2,933 Webapp inputs of the
+running Pi, including 17 matching line-ending projections. The official
+renderer input digest was
+`7b5ee4b52cc983f261bc0f2b2d14533196c2581313b86499afa87b0be117f630`.
+The two additional source-builder helpers matched the live SHA-256 metadata
+and completed the static build imports. Source and work remained on E:.
+
+The upstream browser build completed using verified Node 26.12.1, pnpm
+12.15.0, and frozen workspace dependencies. The official output freshness
+check passed. A loopback HTTP check returned the exact bytes for nine entry
+resources. Archive readback matched the hashes of all 1,079 output files.
+The 16,249,791-byte renderer archive has SHA-256
+`9aedfc8b18fc4080cc6d2a5d66c8aed15d650f89e4336258d6805e82bd728fcd`.
+The archive is retained on Windows for reviewed private staging.
+
+Nine rollback checks passed on synthetic gateway files using a verified
+Windows age v1.3.1 archive and disposable keys. They covered exclusive
+ciphertext creation, round-trip readback, tamper and wrong-key refusal,
+drift checks, and restoration of bytes and of an absent drop-in. The
+live configuration preimages still need their own verified rollback
+receipt before changing the gateway.
+
+[Android CI for the restore fix][restore-ci] passed all 1,261 native policy
+checks and 1,300 JVM tests, plus debug and release lint with zero errors.
+The published build artifact compiled the new instrumentation case. The
+API 26 and 37 device shards were running at this checkpoint.
+
+The existing Tailscale forwards on 443 and 8443 were present. The prospective
+private forward and loopback listener were unused. The Pi activation and
+the exact chat, workspace and locked approval checks remain open.
+
+[restore-ci]: https://github.com/DionCroft/Signal_Grove/actions/runs/48151382439
+
+
 ## 8 December 2026 - Live handset sign-in and authority checks
 
 The installed beta.18 debug app retained its API connection. Reconnecting
