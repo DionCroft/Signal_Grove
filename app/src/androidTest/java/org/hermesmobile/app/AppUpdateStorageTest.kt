@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.hermesmobile.app.updates.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -46,5 +47,23 @@ class AppUpdateStorageTest {
     @Test fun completedOrStaleReadyMetadataCannotReinstallAnOldVersion()=runBlocking {
         val file=ownApk();val release=candidate(file);val stored=File(fixture.folder,release.sha256+".apk");check(file.renameTo(stored));context.getSharedPreferences("app_updates",0).edit().putString("ready",release.json().toString()).commit()
         assertNull(repository.restored());assertFalse(context.getSharedPreferences("app_updates",0).contains("ready"));assertFalse(stored.exists())
+    }
+
+    @Test fun rejectedReadyMetadataRemovesOnlyStagedUpdateFiles() = runBlocking {
+        val file = File(fixture.folder, "fixture.apk").apply { writeText("test update") }
+        val release = candidate(file)
+        val staged = File(fixture.folder, release.sha256 + ".apk")
+        check(file.renameTo(staged))
+        val partial = File(fixture.folder, release.sha256 + ".part.apk").apply { writeText("partial update") }
+        val unrelated = File(fixture.folder, "unrelated.txt").apply { writeText("keep this file") }
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        val oversized = JSONObject(release.json().toString()).put("bytes", AppRelease.MAX_APK_BYTES + 1)
+        check(prefs.edit().putString("ready", oversized.toString()).commit())
+
+        assertNull(repository.restored())
+        assertFalse("Rejected ready metadata was retained", prefs.contains("ready"))
+        assertFalse("A rejected APK was left in the staging folder", staged.exists())
+        assertFalse("A partial APK was left in the staging folder", partial.exists())
+        assertEquals("keep this file", unrelated.readText())
     }
 }

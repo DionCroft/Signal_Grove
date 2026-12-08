@@ -76,12 +76,24 @@ class AppUpdateRepository(private val context:Context,private val client:GitHubU
             VerifiedAppUpdate(verified.release,file,verified.versionCode)
         } finally {partial.delete()}
     }}
-    suspend fun restored():VerifiedAppUpdate?=withContext(Dispatchers.IO) {
-        val json=prefs.getString("ready",null) ?: run {discard();return@withContext null}
-        var staged:File?=null
-        try {val release=AppRelease.restore(Json.parseToJsonElement(json).jsonObject,BuildConfig.DEBUG);staged=File(folder,release.sha256+".apk");validate(staged,release)}
-        catch(e:CancellationException) {throw e}
-        catch(e:Exception) {staged?.takeIf {it.canonicalFile.parentFile==folder}?.delete();prefs.edit().remove("ready").apply();null}
+    suspend fun restored(): VerifiedAppUpdate? = withContext(Dispatchers.IO) {
+        downloads.withLock {
+            val verified = try {
+                prefs.getString("ready", null)?.let { json ->
+                    val release = AppRelease.restore(Json.parseToJsonElement(json).jsonObject, BuildConfig.DEBUG)
+                    validate(File(folder, release.sha256 + ".apk"), release)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (verified == null) {
+                currentCoroutineContext().ensureActive()
+                discard()
+            }
+            verified
+        }
     }
     fun canInstall()=context.packageManager.canRequestPackageInstalls()
     @Suppress("DEPRECATION")
