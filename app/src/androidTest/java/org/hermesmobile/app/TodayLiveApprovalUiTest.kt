@@ -195,6 +195,8 @@ class TodayLiveApprovalUiTest {
                     ApprovalAlert.post(app, owner, approval)
                     ApprovalAlert.post(app, owner, approval)
                 }
+                // Android publishes queued notifications asynchronously.
+                compose.waitUntil(15_000) { notifications.activeNotifications.any { it.tag == tag } }
                 val posted = notifications.activeNotifications.single { it.tag == tag }
                 assertEquals(Words.ApprovalAlertText.localized(optedIn),
                     posted.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
