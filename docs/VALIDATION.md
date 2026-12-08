@@ -1,5 +1,35 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Stored CLI transcript over the packaged gateway
+
+The isolated Windows gateway used the source-matched Webapp and a disposable
+default profile. The operator signed in through Native PKCE and opened a
+ticketed canonical WebSocket. Stored inventory included the seeded closed CLI
+chat. Its exact transcript returned the latest 20 of 22 messages. A fresh
+ticket restored the same instance, profile and authority epoch, and the old
+cursor returned the two earlier messages. The gateway returned `not_found`
+for the separately stamped foreign chat.
+
+The fixture sent only runtime description, session inventory and transcript
+RPCs. A combined check for zero SQLite changes and no in-memory attachment
+failed. Separate read-only SQLite checks after shutdown verified both original
+CLI session records and all 24 seeded messages. The selected chat retained its
+ownership fields, close reason, and stored runtime and transcript revisions.
+The check leaves transient attachment and byte-level database identity
+unverified.
+
+The RPC and database receipts are SHA-256
+`c8f3b1f564685efca7fe0d56bbcdfb4d66feba4e9151bfb4b93e1be76d42566c`
+and `6ee6c5e34170e2b95f0724ab147b830e9cb05456e1b1bcbfda64a815d25751bf`.
+
+The maintained Pi approval handler and Android parser agree on the native
+request ID, execution generation and `once` and `deny` choices. The direct
+decision acknowledgement confirms resolution. A replayed settlement indicates
+that a request closed, while the event carries no choice. If the decision
+acknowledgement is lost, the prompt receipt only confirms the associated chat
+turn. Real handset continuation and locked-screen decision tests remain open.
+
+
 ## 8 December 2026 - Android restore results and Xiaomi signing check
 
 [Android CI for source `4acd661`][restore-device-ci] passed 1,261 policy
