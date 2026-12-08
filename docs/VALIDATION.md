@@ -1,5 +1,45 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Android restore results and Xiaomi signing check
+
+[Android CI for source `4acd661`][restore-device-ci] passed 1,261 policy
+checks, 1,300 JVM tests and debug and release lint with zero errors. The
+saved management profile restoration regression passed on both device APIs.
+
+| Device suite | Passed | Started | Failure |
+| --- | ---: | ---: | --- |
+| Android 8, shard 0 | 604 | 604 | None |
+| Android 8, shard 1 | 683 | 684 | Rejected updater metadata left a staged APK |
+| Android 17, shard 0 | 604 | 605 | Notification fixture read Android's queue before publication |
+| Android 17, shard 1 | 683 | 684 | Rejected updater metadata left a staged APK |
+
+The CI debug APK was 144,770,131 bytes, above the updater's 128 MiB
+metadata limit. The released beta.18 APK was 117,155,609 bytes. The
+size check rejected the metadata before the updater resolved the staged
+filename. The updater now clears its staging files under the
+download lock, retains unrelated files and preserves cancellation. The
+new storage test feeds the same rejection with small fixture files. The
+approval notification fixture now waits for Android to publish its exact
+tag before it checks the request and replacement behavior.
+
+A JVM replay of the exact updater restore and cleanup code reproduced four
+failures on the prior source. All seven scenarios passed on the fixed source,
+including preservation of a valid package, cancellation, and waiting for
+the download lock. The replay used temporary files and Android platform
+stubs. The report SHA-256 is
+`f489ee8de37923209b2be8a6d7439ef6075f98945cb5ee47d7c1e1ce279e046d`.
+
+The verified CI APK supports the Xiaomi's architecture. Its debug
+signing certificate differs from the installed debug APK, so the phone
+keeps the existing in-place build and stored sign-in. The saved Hermes
+chat was verified on that build. The phone still needs a verified
+canonical gateway route for the same-chat follow-up, workspace attachment,
+and real locked-screen approvals. Android reported no validated cellular
+route with the existing roaming preference.
+
+[restore-device-ci]: https://github.com/DionCroft/Signal_Grove/actions/runs/48151382439
+
+
 ## 8 December 2026 - Packaged Webapp gateway authentication
 
 The verified packaged renderer served successfully through an isolated
