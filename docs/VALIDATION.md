@@ -1,5 +1,25 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Complete Android rerun on source `36066e77`
+
+The [Android rerun][complete-36066-device] finished. Android 17 passed
+all 1,290 recorded tests across both shards. Android 8 passed 1,283
+of 1,289. Both versions passed the saved management sign-in restore,
+exact notification targeting, and both updater cleanup regressions.
+
+The six Android 8 failures are the history, archived capture, and four
+host-project fixture cases recorded below. The overall standard two-version
+gate remains failed. The pushed fixture corrections await emulator
+verification. The earlier interrupted-send recovery run on `79fb5e8`
+started after this rerun finished.
+
+The final Android 17 shard passed all 684 tests. Its completed archive
+SHA-256 is
+`799c9d5fd1c74ce91df42c7c7c7099b93bbf97557b1cdfda78e931147e60ed5a`.
+
+[complete-36066-device]: https://github.com/DionCroft/Signal_Grove/actions/runs/48167734962
+
+
 ## 8 December 2026 - Notification and updater device results
 
 On source `36066e77`, Android 8 and Android 17 shard 0 both passed the
