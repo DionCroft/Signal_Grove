@@ -1,5 +1,49 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Live handset sign-in and authority checks
+
+The installed beta.18 debug app retained its API connection. Reconnecting
+Tailscale and retesting the unchanged connection restored the Wi-Fi path.
+Browser sign-in succeeded and the phone selected the verified default
+management profile. It opened the original desktop-started conversation and
+displayed its saved reply.
+
+Continue in Hermes and its reviewed reconnect both stopped at the verified
+live-view requirement. Android had granted notification permission. Starting
+the approval monitor reached the same compatibility error and its foreground
+service stopped. The phone follow-up, missed activity catch-up and the two
+locked-screen decisions remain pending.
+
+The live management URL reaches the standalone dashboard. Its deployed
+WebSocket code marks a session authority available only when the gateway
+has bound one. The standalone application does not bind it. A separate
+authenticated native gateway read confirmed live session listing, durable
+admissions and event replay. Those native capabilities do not establish
+authority for the phone's standalone WebSocket.
+
+One read-only prepare over the existing pinned Pi-to-Windows worker route
+returned the exact request, fresh worker instance, enrolled workspace scope
+and registered Windows root. The initial status observation reported
+Starting and sent no prepare. This lower-hop result leaves the phone's exact
+workspace attachment open. The live Hermes attachment RPC returned
+`-32601 unknown_method` in the preceding handset check.
+
+At the end of the test Android reported service registered for roaming data.
+The owner's data-roaming setting was off and no validated mobile data route
+was available. Wi-Fi, the Tailscale connection and the saved app connection
+were verified in the final handset check.
+
+Closing the management dialog during initial restore could cancel the saved
+sign-in read and leave the screen blank on reopen. The [restore fix][restore]
+adds an Android regression for this sequence. A Kotlin replay of the exact
+binding code reproduced the issue and verified same-scope restoration,
+scope-switch cancellation and view-model finish cancellation. [Android CI][ci]
+covers the full build and device suite.
+
+[restore]: https://github.com/DionCroft/Signal_Grove/commit/4acd6619f079416a771c75651bc96f0be9cd41ca
+[ci]: https://github.com/DionCroft/Signal_Grove/actions/runs/48151382439
+
+
 ## 8 December 2026 - Xiaomi debug upgrade and live Hermes history
 
 The Xiaomi accepted the in-place beta.18 debug update from source
