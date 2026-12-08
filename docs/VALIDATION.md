@@ -1,5 +1,39 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Native approval registration
+
+Four maintained Hermes checks passed through the isolated Windows runtime.
+The native approval waiter reached the real turn runner and authority, which
+registered the pending control and rejected foreign and retired identities.
+Separate checks verified the owner approval projection and the deadline
+fields for local and Telegram viewers.
+
+The fixtures used a disposable adapter and native state. They submitted no
+model work, invoked no shell tool, and recorded no external access or
+process spawns. The receipt SHA-256 is
+`8d603e3dc92b2ef86cf3140b7f5494f8fa3530308b7a50b61e9421d06deec135`.
+Desktop and CLI acceptance through the live Pi and physical lock-screen
+delivery still need verification.
+
+
+## 8 December 2026 - Android rerun and Xiaomi signer
+
+[Android CI for source `36066e77`][device-fix-rerun] passed 1,261 policy checks,
+1,300 JVM tests and debug and release lint with zero errors. Its verified
+APK pair contains the updater cleanup, management sign-in restore and exact
+approval-notification regressions. The Android 8 and 17 device suites were
+still running at this checkpoint. The separate interrupted-send recovery
+build was queued.
+
+The newest completed CI debug APK has SHA-256
+`9452a984fcfd392b26b7815f9eced88d2809edc3d28d263db1c6e4bf7b1b9624`.
+It uses a different debug certificate from the handset. A fresh USB read
+matched the installed app to the retained in-place APK from source
+`2768f9f`. The debug installation and saved sign-in remain intact.
+
+[device-fix-rerun]: https://github.com/DionCroft/Signal_Grove/actions/runs/48167734962
+
+
 ## 8 December 2026 - Recover a follow-up with an unread acknowledgement
 
 The corrected isolated gateway fixture retained one submitted turn, then
