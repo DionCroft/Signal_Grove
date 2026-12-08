@@ -40,6 +40,7 @@ internal class CanonicalSessionConnection(
     override suspend fun pendingPrompt() = sharedChat.pending()
     override suspend fun sendPrompt(text: String) = sharedChat.send(text)
     override suspend fun checkPrompt(pending: SharedChatPending) = sharedChat.observe(pending)
+    override suspend fun recoverPrompt(pending: SharedChatPending) = sharedChat.recover(pending)
     override suspend fun reviewUnknownPrompt(pending: SharedChatPending) = sharedChat.reviewUnknown(pending)
     override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean =
         readWorker { channel.answerApproval(it, approval, choice) }

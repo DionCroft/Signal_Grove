@@ -59,8 +59,7 @@ internal class SharedChatController(
 
     fun start() {
         ready = true
-        val link = attached ?: return
-        state.value.pending?.takeIf { it.admissionId != null }?.let { watch(link, it) }
+        state.value.pending?.let(::checkPending)
     }
 
     fun apply(events: List<CanonicalFeedEvent>) {
@@ -107,12 +106,38 @@ internal class SharedChatController(
         }
     }
 
+    fun checkPending(pending: SharedChatPending) {
+        val before = state.value
+        if (before.pending !== pending || before.busy || before.checking) return
+        val link = attached ?: return
+        if (!ready || !current(link)) return
+        if (pending.admissionId != null) {
+            watch(link, pending)
+            return
+        }
+        run(Words.SharedPromptUnknown) { link ->
+            val receipt = link.recoverPrompt(pending)
+            applyRecovery(link, receipt, Words.SharedPromptUnknown)
+        }
+    }
+
     fun reviewedUnknown(pending: SharedChatPending) {
         if (state.value.pending !== pending || pending.admissionId != null) return
         run(Words.SharedPromptUnknown) { link ->
-            link.reviewUnknownPrompt(pending)
-            if (current(link)) state.value = state.value.copy(pending = null, status = null, draft = "")
+            val receipt = link.reviewUnknownPrompt(pending)
+            applyRecovery(link, receipt, null)
         }
+    }
+
+    private suspend fun applyRecovery(link: CanonicalViewerLink, receipt: SharedPromptReceipt?, fallback: Words?) {
+        if (!current(link)) return
+        val pending = link.pendingPrompt()
+        if (!current(link)) return
+        state.value = state.value.copy(
+            pending = pending, draft = "", status = receipt?.let(::status) ?: fallback,
+            reply = receipt?.reply.orEmpty(), replyTruncated = receipt?.replyTruncated == true
+        )
+        if (pending?.admissionId != null && receipt?.status != SharedPromptStatus.Unknown) watch(link, pending)
     }
 
     fun decide(approval: SharedApproval, choice: String) {

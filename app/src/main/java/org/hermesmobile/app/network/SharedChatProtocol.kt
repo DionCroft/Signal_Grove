@@ -2,16 +2,18 @@ package org.hermesmobile.app.network
 
 import java.security.MessageDigest
 import kotlinx.serialization.json.*
+import org.hermesmobile.app.data.CanonicalFeedEvent
 import org.hermesmobile.app.data.CanonicalFeedOwner
+import org.hermesmobile.app.data.CanonicalReviewChanged
 
-internal class SharedChatRefused private constructor(code: Int) : GatewayRpcException(code) {
+internal class SharedChatRefused private constructor(code: Int, val missingReceiptEvidence: Boolean) : GatewayRpcException(code) {
     companion object {
         fun parse(code: Int, error: JsonObject): SharedChatRefused? {
-            if (code == -32601) return SharedChatRefused(code)
+            if (code == -32601) return SharedChatRefused(code, missingReceiptEvidence = true)
             val reason = (error["data"] as? JsonObject)?.get("reason")
             return if (code == 4001 && error["message"] == reason && reason in listOf(
                     JsonPrimitive("permission_denied"), JsonPrimitive("not_found"), JsonPrimitive("invalid_params")))
-                SharedChatRefused(code) else null
+                SharedChatRefused(code, missingReceiptEvidence = reason == JsonPrimitive("not_found")) else null
         }
     }
 }
@@ -27,6 +29,10 @@ internal class SharedPromptReceipt(
     val replyTruncated: Boolean = false
 ) {
     override fun toString() = "SharedPromptReceipt(redacted)"
+}
+
+internal data class SharedPromptReference(val admissionId: String, val sequence: Long?) {
+    override fun toString() = "SharedPromptReference(redacted)"
 }
 
 internal data class SharedApproval(
@@ -98,6 +104,71 @@ internal object SharedChatProtocol {
         } else ""
         return SharedPromptReceipt(id, sequence, status, outcome,
             reply.take(MaxReply).trimEnd { Character.isHighSurrogate(it) }, reply.length > MaxReply)
+    }
+
+    /** Keep only correlation metadata from the snapshot; prompt bodies are not retained here. */
+    fun pendingPromptMetadata(rows: JsonArray): JsonArray = buildJsonArray {
+        for (value in rows) {
+            val row = value as? JsonObject ?: continue
+            val input = row["input_id"] as? JsonPrimitive ?: continue
+            if (!input.isString) continue
+            add(buildJsonObject {
+                put("input_id", input)
+                (row["admission_id"] as? JsonPrimitive)?.let { put("admission_id", it) }
+                row["sequence"]?.let { put("sequence", it as? JsonPrimitive ?: JsonPrimitive("")) }
+                (row["ref"] as? JsonObject)?.let { ref ->
+                    put("ref", buildJsonObject {
+                        (ref["profile_id"] as? JsonPrimitive)?.let { put("profile_id", it) }
+                        (ref["session_id"] as? JsonPrimitive)?.let { put("session_id", it) }
+                    })
+                }
+            })
+        }
+    }
+
+    fun recoveryReference(
+        owner: CanonicalFeedOwner,
+        submissionId: String,
+        pending: JsonArray = JsonArray(emptyList()),
+        replay: List<CanonicalFeedEvent> = emptyList()
+    ): SharedPromptReference? {
+        val input = JsonPrimitive(identifier(JsonPrimitive(submissionId)))
+        var reference: SharedPromptReference? = null
+
+        fun record(admissionId: JsonElement?, sequence: Long?) {
+            val id = identifier(admissionId)
+            val previous = reference
+            if (previous != null && (previous.admissionId != id ||
+                    (previous.sequence != null && sequence != null && previous.sequence != sequence))) {
+                throw GatewayProtocolException()
+            }
+            reference = SharedPromptReference(id, sequence ?: previous?.sequence)
+        }
+
+        fun observePending(rows: JsonArray) {
+            if (rows.size > 256) throw GatewayProtocolException()
+            for (value in rows) {
+                val row = value as? JsonObject ?: continue
+                if (row["input_id"] != input) continue
+                val ref = row["ref"] as? JsonObject ?: throw GatewayProtocolException()
+                if (ref["profile_id"] != JsonPrimitive(owner.profileId) ||
+                    ref["session_id"] != JsonPrimitive(owner.sessionId)) throw CanonicalReviewChanged()
+                val sequence = row["sequence"]?.takeUnless { it == JsonNull }?.let(::number)
+                record(row["admission_id"], sequence)
+            }
+        }
+
+        observePending(pending)
+        for (event in replay) {
+            when (event.type) {
+                "session.info" -> (event.payload["pending"] as? JsonArray)?.let(::observePending)
+                "message.complete" -> {
+                    val turn = event.payload["persisted_turn"] as? JsonObject
+                    if (turn?.get("submission_id") == input) record(event.payload["admission_id"], null)
+                }
+            }
+        }
+        return reference
     }
 
     // The shared gateway can consume a typed stop phrase while voice mode is active.

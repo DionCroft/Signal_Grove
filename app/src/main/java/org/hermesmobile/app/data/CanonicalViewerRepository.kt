@@ -13,7 +13,8 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun pendingPrompt(): SharedChatPending? = null
     suspend fun sendPrompt(text: String): SharedPromptReceipt? = throw CanonicalNotSupported()
     suspend fun checkPrompt(pending: SharedChatPending): SharedPromptReceipt = throw CanonicalNotSupported()
-    suspend fun reviewUnknownPrompt(pending: SharedChatPending): Unit = throw CanonicalNotSupported()
+    suspend fun recoverPrompt(pending: SharedChatPending): SharedPromptReceipt? = throw CanonicalNotSupported()
+    suspend fun reviewUnknownPrompt(pending: SharedChatPending): SharedPromptReceipt? = throw CanonicalNotSupported()
     suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean = throw CanonicalNotSupported()
     suspend fun describeWorker(): AttachedWorkerProject = throw CanonicalNotSupported()
     suspend fun prepareWorker(project: AttachedWorkerProject): AttachedWorkerBinding = throw CanonicalNotSupported()

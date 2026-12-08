@@ -840,6 +840,7 @@ enum class Words(val en: String, val zh: String, val pin: String) {
     SharedPromptEnded("This turn ended. Open the conversation history for details.","此轮已结束。请打开对话历史查看详情。","Cǐ lún yǐ jiéshù. Qǐng dǎkāi duìhuà lìshǐ chákàn xiángqíng."),
     SharedReceiptUnavailable("The receipt is unavailable. Reopen this chat to check the same message.","回执不可用。请重新打开此对话以检查同一消息。","Huízhí bù kěyòng. Qǐng chóngxīn dǎkāi cǐ duìhuà yǐ jiǎnchá tóng yī xiāoxī."),
     SharedVoiceStopped("Hermes stopped voice mode.","Hermes 已停止语音模式。","Hermes yǐ tíngzhǐ yǔyīn móshì."),
+    SharedCheckOriginalMessage("Check original message","检查原消息","Jiǎnchá yuán xiāoxī"),
     SharedReviewUnknown("I checked the original chat","我已检查原对话","Wǒ yǐ jiǎnchá yuán duìhuà"),
     SharedApprovalReview("Review approval","查看批准请求","Chákàn pīzhǔn qǐngqiú"),
     SharedApprovalRecorded("Hermes recorded your decision.","Hermes 已记录你的决定。","Hermes yǐ jìlù nǐ de juédìng."),

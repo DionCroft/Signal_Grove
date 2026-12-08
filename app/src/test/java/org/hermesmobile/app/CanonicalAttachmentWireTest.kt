@@ -23,10 +23,32 @@ class CanonicalAttachmentWireTest {
         private val worker = "11111111-2222-4333-8444-555555555555"
         val target get()=ManagementTarget("b".repeat(64),server.url("/prefix/").toString(),"default","fixture · owner")
         val home=checkNotNull(PluginHome.project(JsonPrimitive("/fixture/home"))).identity()
+        private fun pendingPrompt(admissionId: String = "admission-1", session: String = "history") = buildJsonObject {
+            put("input_id", "lost-submission")
+            put("admission_id", admissionId)
+            put("ref", buildJsonObject { put("profile_id", "/fixture/home"); put("session_id", session) })
+            if (mode != "recover-snapshot-no-sequence") put("sequence", if (mode == "recover-bad-sequence") 99 else 1)
+            put("text", "Fixture prompt body")
+        }
         private fun event(seq:Long,session:String="history",text:String="event-"+seq)=buildJsonObject {
             put("jsonrpc","2.0");put("method","event");put("params",buildJsonObject {
-                put("type","status.update");put("session_id",session);put("replay_epoch","ring");put("seq",seq)
-                put("authority_epoch",7);put("payload",buildJsonObject {put("text",text)})
+                val type = when {
+                    seq == 2L && mode in setOf("recover-pending-event", "recover-conflict") -> "session.info"
+                    seq == 3L && mode in setOf("recover-completion", "recover-conflict") -> "message.complete"
+                    else -> "status.update"
+                }
+                put("type",type);put("session_id",session);put("replay_epoch","ring");put("seq",seq)
+                put("authority_epoch",7);put("payload",buildJsonObject {
+                    when (type) {
+                        "session.info" -> put("pending", JsonArray(listOf(
+                            pendingPrompt(if (mode == "recover-conflict") "different-admission" else "admission-1"))))
+                        "message.complete" -> {
+                            put("admission_id", "admission-1")
+                            put("persisted_turn", buildJsonObject { put("submission_id", "lost-submission") })
+                        }
+                        else -> put("text",text)
+                    }
+                })
             })
         }
         fun send(seq:Long)=checkNotNull(peer).send(event(seq).toString())
@@ -60,23 +82,45 @@ class CanonicalAttachmentWireTest {
                                 put("session_id","history");put("stored_session_id","reported-history");put("messages",JsonArray(emptyList()));put("messages_omitted",true)
                                 put("message_count",2);put("running",false);put("authority_epoch",7);put("replay_epoch","ring")
                                 put("last_sequence",if(mode=="checkpoint") 3 else 1);put("subscription_id","subscription");put("revision",2);put("execution_generation",0)
-                                put("pending",JsonArray(emptyList()));put("prompts",JsonArray(emptyList()))
+                                val pending = when (mode) {
+                                    "recover-snapshot", "recover-snapshot-no-sequence", "recover-receipt-missing",
+                                    "recover-bad-sequence" -> listOf(pendingPrompt())
+                                    "recover-foreign-snapshot" -> listOf(pendingPrompt(session = "other-chat"))
+                                    else -> emptyList()
+                                }
+                                put("pending",JsonArray(pending));put("prompts",JsonArray(emptyList()))
                                 put("info",buildJsonObject {put("desktop_protocol","hermes-gateway-v1")})
                             })
                         }
                         "session.events.since"->{
                             if(mode=="replay-drop") {ws.close(1000,"fixture-drop");return}
                             if(mode=="invalid-reply") {reply(JsonArray(emptyList()));return}
-                            ws.send(event(3).toString())
+                            val params = q.getValue("params").jsonObject
+                            val recovery = mode.startsWith("recover-")
+                            val gap = recovery && params["replay_epoch"] == null
+                            if (gap && mode == "recover-replay-unavailable") {
+                                ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":-32601,"message":"unknown_method"}}""")
+                                return
+                            }
+                            if (!recovery || (!gap && params["last_sequence"] == JsonPrimitive(1))) ws.send(event(3).toString())
                             if(mode=="covered-late") ws.send(event(1).toString())
+                            val events = when {
+                                gap -> emptyList()
+                                recovery -> (params.getValue("last_sequence").jsonPrimitive.long + 1..3L).map { event(it)["params"]!! }
+                                else -> listOf(event(2)["params"]!!, event(3)["params"]!!)
+                            }
                             reply(buildJsonObject {
-                                put("events",JsonArray(listOf(event(2)["params"]!!,event(3)["params"]!!)))
+                                put("events",JsonArray(events))
                                 put("latest_seq",3);put("last_sequence",3);put("epoch","ring");put("replay_epoch","ring")
-                                put("truncated",mode=="truncated");put("snapshot_required",mode=="truncated");put("count",2)
+                                put("truncated",gap || mode=="truncated");put("snapshot_required",gap || mode=="truncated");put("count",events.size)
                             })
                         }
                         SharedChatProtocol.Submit, SharedChatProtocol.Receipt -> {
                             val lookup = q["method"] == JsonPrimitive(SharedChatProtocol.Receipt)
+                            if (lookup && mode == "recover-receipt-missing") {
+                                ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"not_found","data":{"reason":"not_found"}}}""")
+                                return
+                            }
                             val ref = if (mode == "foreign-prompt") "other-chat" else "history"
                             reply(buildJsonObject {
                                 put("admission_id", "admission-1")
@@ -200,6 +244,75 @@ class CanonicalAttachmentWireTest {
                 assertEquals(1, f.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Respond) })
             }
         }}
+    }
+
+    private fun recover(
+        mode: String,
+        block: suspend (CanonicalGatewayChannel, CanonicalSessionSnapshot, Fixture) -> Unit
+    ) = runBlocking {
+        Fixture(mode).use { fixture -> withTimeout(6000) {
+            fixture.connect().use { channel ->
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                block(channel, snapshot, fixture)
+                assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive("session.resume") })
+                assertFalse(fixture.calls.any { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
+            }
+        }}
+    }
+
+    @Test fun promptRecoveryUsesBoundSnapshotMetadataWithoutReadingReplayAgain() {
+        for (mode in listOf("recover-snapshot", "recover-snapshot-no-sequence")) {
+            recover(mode) { channel, snapshot, fixture ->
+                assertFalse(snapshot.pendingPromptRows.single().jsonObject.containsKey("text"))
+                val receipt = channel.recoverPromptReceipt(snapshot, "lost-submission")
+                assertEquals("admission-1", receipt?.id)
+                assertEquals(SharedPromptStatus.Terminal, receipt?.status)
+                assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive("session.events.since") })
+                assertEquals(Json.parseToJsonElement(
+                    """{"session_id":"history","admission_id":"admission-1","include_result":true}"""),
+                    fixture.calls.last()["params"])
+            }
+        }
+    }
+
+    @Test fun promptRecoveryReadsExactReceiptForRetainedPendingAndCompletionEvents() {
+        for (mode in listOf("recover-pending-event", "recover-completion")) {
+            recover(mode) { channel, snapshot, fixture ->
+                assertEquals("admission-1", channel.recoverPromptReceipt(snapshot, "lost-submission")?.id)
+                val replay = fixture.calls.filter { it["method"] == JsonPrimitive("session.events.since") }
+                assertEquals(3, replay.size)
+                assertNull(replay[1].getValue("params").jsonObject["replay_epoch"])
+                assertEquals(JsonPrimitive("ring"), replay[2].getValue("params").jsonObject["replay_epoch"])
+                assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) })
+            }
+        }
+    }
+
+    @Test fun promptRecoveryRefusesForeignAndConflictingEvidenceBeforeRequestingAReceipt() {
+        for (mode in listOf("recover-foreign-snapshot", "recover-conflict")) {
+            recover(mode) { channel, snapshot, fixture ->
+                val error = runCatching { channel.recoverPromptReceipt(snapshot, "lost-submission") }.exceptionOrNull()
+                assertTrue(error is CanonicalReviewChanged || error is GatewayProtocolException)
+                assertFalse(fixture.calls.any { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) })
+            }
+        }
+    }
+
+    @Test fun promptRecoveryRefusesAChangedReceiptSequence() = recover("recover-bad-sequence") { channel, snapshot, fixture ->
+        assertTrue(runCatching { channel.recoverPromptReceipt(snapshot, "lost-submission") }
+            .exceptionOrNull() is CanonicalReviewChanged)
+        assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) })
+    }
+
+    @Test fun promptRecoveryLeavesUnknownWhenEvidenceOrReceiptIsUnavailable() {
+        for (mode in listOf("recover-empty", "recover-replay-unavailable", "recover-receipt-missing")) {
+            recover(mode) { channel, snapshot, fixture ->
+                assertNull(channel.recoverPromptReceipt(snapshot, "lost-submission"))
+                assertEquals(if (mode == "recover-receipt-missing") 1 else 0,
+                    fixture.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) })
+            }
+        }
     }
 
     @Test fun sharedChatRejectsAnAdmissionForADifferentChat() = runBlocking {

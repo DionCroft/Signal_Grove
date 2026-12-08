@@ -47,6 +47,10 @@ class CanonicalSessionAttachmentContractTest {
         val projectReads=AtomicInteger()
         val server=MockWebServer()
         val failures=AtomicInteger()
+        val lostPromptId = UUID.randomUUID().toString()
+        val recoveredAdmissionId = "a".repeat(32)
+        val promptReceiptReads = AtomicInteger()
+        val promptSubmissions = AtomicInteger()
         private val pending=AtomicReference<Pending>()
         private val tickets=ConcurrentHashMap.newKeySet<String>()
         private val code="project-code-"+UUID.randomUUID().toString().replace("-","")
@@ -58,6 +62,28 @@ class CanonicalSessionAttachmentContractTest {
             put("type",type);put("session_id","shared-fixture");put("replay_epoch","fixture-ring");put("seq",sequence)
             put("payload",buildJsonObject {put("text",text);if(type=="status.update") put("kind","status")})
         }
+        private fun promptCompletion(sequence: Int, submissionId: String, admissionId: String): JsonObject =
+            buildJsonObject {
+                val userRow = 100 + (sequence * 2)
+                put("type", "message.complete")
+                put("session_id", "shared-fixture")
+                put("replay_epoch", "fixture-ring")
+                put("seq", sequence)
+                put("payload", buildJsonObject {
+                    put("text", "Fixture reply after reconnect")
+                    put("status", "complete")
+                    put("outcome", "completed")
+                    put("admission_id", admissionId)
+                    put("persisted_turn", buildJsonObject {
+                        put("row_ids", buildJsonArray { add(userRow); add(userRow + 1) })
+                        put("user_row_id", userRow)
+                        put("user_row_ids", buildJsonArray { add(userRow) })
+                        put("final_assistant_row_id", userRow + 1)
+                        put("submission_id", submissionId)
+                        put("complete", true)
+                    })
+                })
+            }
         private fun publish(ws:WebSocket,sequence:Int) {
             ws.send(buildJsonObject {put("jsonrpc","2.0");put("method","event");put("params",activity(sequence))}.toString())
         }
@@ -141,6 +167,13 @@ class CanonicalSessionAttachmentContractTest {
                             if(mode=="drop-resume") {ws.close(1000,"fixture-drop");return}
                             ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","session_id":"","payload":{}}}""")
                             val raw=Json.parseToJsonElement("""{"session_id":"shared-fixture","stored_session_id":"shared-fixture","messages":[],"messages_omitted":true,"message_count":2,"running":false,"authority_epoch":1,"replay_epoch":"fixture-ring","last_sequence":0,"subscription_id":"fixture-subscription","revision":0,"execution_generation":0,"pending":[],"prompts":[],"info":{"desktop_protocol":"hermes-gateway-v1","profile_id":"/fixture/homes/default"}}""").jsonObject
+                            if (mode == "viewer-lost-prompt-ack") {
+                                reply(JsonObject(raw + mapOf(
+                                    "last_sequence" to JsonPrimitive(2),
+                                    "message_count" to JsonPrimitive(6)
+                                )))
+                                return
+                            }
                             val roundTrip=mode in setOf("workspace-roundtrip","workspace-drop-roundtrip","workspace-refusal-turn-lease","workspace-refusal-compression-lock","attached-project");val changed=mutations.get()>0 && !mode.startsWith("workspace-refusal-")
                             reply(if(roundTrip) JsonObject(raw+mapOf(
                                 "message_count" to JsonPrimitive(0),"revision" to JsonPrimitive(if(changed) 3 else 2),
@@ -149,11 +182,61 @@ class CanonicalSessionAttachmentContractTest {
                             if(mode=="viewer-activity") (1..3).forEach {publish(ws,it)}
                         }
                         "session.events.since"->{
+                            val read = replays.incrementAndGet()
+                            if (mode == "viewer-lost-prompt-ack") {
+                                if (read == 2) {
+                                    check(params == buildJsonObject {
+                                        put("session_id", "shared-fixture")
+                                        put("last_sequence", 0)
+                                    })
+                                    // Hermes answers an unbound epoch with the watermark and an empty gap.
+                                    reply(Json.parseToJsonElement("""
+                                        {"events":[],"latest_seq":2,"last_sequence":2,"epoch":"fixture-ring",
+                                         "replay_epoch":"fixture-ring","truncated":true,"snapshot_required":true,"count":0}
+                                    """.trimIndent()).jsonObject)
+                                    return
+                                }
+                                check(read == 1 || read == 3)
+                            }
                             check(params==Json.parseToJsonElement("""{"session_id":"shared-fixture","last_sequence":0,"replay_epoch":"fixture-ring"}"""))
-                            replays.incrementAndGet()
                             if(mode=="drop-replay") {ws.close(1000,"fixture-drop");return}
                             val result=Json.parseToJsonElement("""{"events":[],"latest_seq":0,"last_sequence":0,"epoch":"fixture-ring","replay_epoch":"fixture-ring","truncated":false,"snapshot_required":false,"count":0}""").jsonObject
-                            reply(if(mode=="viewer-activity") JsonObject(result+mapOf("events" to JsonArray((1..3).map(::activity)),"latest_seq" to JsonPrimitive(3),"last_sequence" to JsonPrimitive(3),"count" to JsonPrimitive(3))) else result)
+                            val events = when (mode) {
+                                "viewer-activity" -> (1..3).map(::activity)
+                                "viewer-lost-prompt-ack" -> listOf(
+                                    promptCompletion(1, "00000000-0000-4000-8000-000000000000", "b".repeat(32)),
+                                    promptCompletion(2, lostPromptId, recoveredAdmissionId)
+                                )
+                                else -> emptyList()
+                            }
+                            reply(if (events.isEmpty()) result else JsonObject(result + mapOf(
+                                "events" to JsonArray(events),
+                                "latest_seq" to JsonPrimitive(events.size),
+                                "last_sequence" to JsonPrimitive(events.size),
+                                "count" to JsonPrimitive(events.size)
+                            )))
+                        }
+                        "prompt.submit" -> {
+                            promptSubmissions.incrementAndGet()
+                            error("The reconnect fixture cannot accept another submission.")
+                        }
+                        "prompt.receipt" -> {
+                            promptReceiptReads.incrementAndGet()
+                            check(mode == "viewer-lost-prompt-ack" && replays.get() == 3)
+                            check(params == buildJsonObject {
+                                put("session_id", "shared-fixture")
+                                put("admission_id", recoveredAdmissionId)
+                                put("include_result", true)
+                            })
+                            reply(Json.parseToJsonElement("""
+                                {
+                                  "ref":{"session_id":"shared-fixture","profile_id":"/fixture/homes/default"},
+                                  "admission_id":"$recoveredAdmissionId",
+                                  "authority_epoch":1,"sequence":7,"execution_generation":2,
+                                  "status":"terminal","outcome":"completed",
+                                  "result":{"final_response":"Fixture reply after reconnect"}
+                                }
+                            """.trimIndent()).jsonObject)
                         }
                         AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read -> {
                             check(mode == "attached-project")
@@ -302,8 +385,7 @@ class CanonicalSessionAttachmentContractTest {
         } finally {browser.connectionPool.evictAll();browser.dispatcher.executorService.shutdown()}
     }
     private fun database()=Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext,HermesDatabase::class.java).build()
-    private inline fun <T> withDatabase(block:(HermesDatabase)->T):T {
-        val db=database()
+    private inline fun <T> withDatabase(db: HermesDatabase = database(), block: (HermesDatabase) -> T): T {
         return try {block(db)} finally {db.close()}
     }
     private fun base(f:Fixture)=f.server.url("/dashboard/").newBuilder().host("127.0.0.1").build().toString()
@@ -680,6 +762,87 @@ class CanonicalSessionAttachmentContractTest {
             } finally {
                 read.cancelAndJoin()
             }
+        }
+    }
+
+    @Test fun lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "canonical-lost-prompt-" + UUID.randomUUID() + ".db"
+        try {
+            Fixture("viewer-lost-prompt-ack").use { fixture ->
+                withTimeout(30_000) {
+                    val api = ManagementClient(base(fixture), true, true)
+                    val tokens = signIn(api)
+                    val target = target(api, tokens)
+                    val home = home(api, tokens)
+                    val session = "shared-fixture"
+                    val profileId = "/fixture/homes/default"
+                    val operation = ManagementOperation(
+                        key = fixture.lostPromptId,
+                        resourceScope = target.resourceScope,
+                        apiScope = target.apiScope,
+                        url = target.url,
+                        profile = target.profile,
+                        actor = target.actor,
+                        action = "SharedChatPrompt",
+                        target = session,
+                        requestSummary = buildJsonObject { put("profile_id", profileId) }.toString(),
+                        state = "sending",
+                        resultSummary = "",
+                        createdAt = System.currentTimeMillis(),
+                        projectHome = home
+                    )
+                    // Recreate the row left by an interrupted send, then reopen the actual Room file.
+                    withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) { db ->
+                        db.dao().claimSharedPrompt(operation)
+                    }
+                    withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) { db ->
+                        val dao = db.dao()
+                        dao.recoverManagementOperations()
+                        assertEquals(operation.copy(state = "unknown"), dao.managementOperation(operation.key))
+
+                        val repo = CanonicalSessionsRepository(dao, CompletableDeferred(Unit))
+                        val inventory = repo.prepare(target, home, api, tokens)
+                        val checkpoint = CanonicalReplayCheckpoint(
+                            CanonicalFeedOwner(target, home, profileId, inventory.binding.instanceId, session,
+                                inventory.binding.authorityEpoch),
+                            CanonicalReplayCursor("fixture-ring", 0)
+                        )
+                        val viewer: CanonicalViewerLink = repo.adopt(inventory.review(session), api, tokens, checkpoint)
+                        viewer.use {
+                            assertEquals(checkpoint.owner, viewer.attachment.snapshot.owner)
+                            val pending = checkNotNull(viewer.pendingPrompt())
+                            assertEquals(operation.key, pending.key)
+                            assertNull(pending.admissionId)
+                            assertNull(pending.sequence)
+                            assertEquals(1, fixture.replays.get())
+                            assertEquals(0, fixture.promptReceiptReads.get())
+
+                            val recovered = checkNotNull(viewer.recoverPrompt(pending))
+                            assertEquals(fixture.recoveredAdmissionId, recovered.id)
+                            assertEquals(7L, recovered.sequence)
+                            assertEquals(SharedPromptStatus.Terminal, recovered.status)
+                            assertEquals("completed", recovered.outcome)
+                            assertEquals("Fixture reply after reconnect", recovered.reply)
+                            assertNull(viewer.pendingPrompt())
+                        }
+
+                        val metadata = buildJsonObject {
+                            put("admission_id", fixture.recoveredAdmissionId)
+                            put("sequence", 7)
+                        }.toString()
+                        assertEquals(operation.copy(state = "confirmed", resultSummary = metadata),
+                            dao.managementOperation(operation.key))
+                        assertEquals(1, fixture.resumes.get())
+                        assertEquals(3, fixture.replays.get())
+                        assertEquals(1, fixture.promptReceiptReads.get())
+                        assertEquals(0, fixture.promptSubmissions.get())
+                        assertEquals(0, fixture.failures.get())
+                    }
+                }
+            }
+        } finally {
+            context.deleteDatabase(dbName)
         }
     }
 

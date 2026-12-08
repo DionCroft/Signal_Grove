@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.network.CanonicalRuntimeBinding
 import org.hermesmobile.app.network.GatewayProtocolException
+import org.hermesmobile.app.network.SharedChatProtocol
 
 internal object CanonicalResumeAction { const val Id = "CanonicalResume" }
 
@@ -86,7 +87,8 @@ internal class CanonicalSessionSnapshot(
     val messageCount: Long,
     val messagesOmitted: Boolean,
     val workspace:CanonicalWorkspaceDirectory=CanonicalWorkspaceDirectory.NotReported,
-    val approvalRows: JsonArray = JsonArray(emptyList())
+    val approvalRows: JsonArray = JsonArray(emptyList()),
+    val pendingPromptRows: JsonArray = JsonArray(emptyList())
 ) {
     override fun toString() = "CanonicalSessionSnapshot(redacted)"
     internal fun receiptSummary() = buildJsonObject {
@@ -170,6 +172,7 @@ internal object CanonicalSessionProtocol {
         val owner = CanonicalFeedOwner(binding.target,binding.homeId,binding.profileId,binding.instanceId,text(j,"session_id"),epoch)
         return CanonicalSessionSnapshot(owner,requested,text(j,"stored_session_id"),text(j,"subscription_id",256),
             CanonicalReplayCursor(text(j,"replay_epoch",256),number(j,"last_sequence")),number(j,"revision"),
-            number(j,"execution_generation"),flag(j,"running"),count,omitted,CanonicalWorkspaceDirectory.parse(info["cwd"]),j["prompts"]!!.jsonArray)
+            number(j,"execution_generation"),flag(j,"running"),count,omitted,CanonicalWorkspaceDirectory.parse(info["cwd"]),
+            j["prompts"]!!.jsonArray, SharedChatProtocol.pendingPromptMetadata(j["pending"]!!.jsonArray))
     }
 }

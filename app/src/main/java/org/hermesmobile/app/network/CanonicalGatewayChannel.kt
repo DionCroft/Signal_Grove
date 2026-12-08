@@ -294,7 +294,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         }
     }
 
-    private suspend fun call(method: String, params: JsonObject): JsonObject = requests.withLock {
+    private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
         require(method in setOf("session.list", "session.stats", "session.transcript", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read) ||
@@ -306,7 +306,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             request = Pending((++nextId).toString(), CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
-                method in SharedChatProtocol.methods, method == "session.transcript")
+                method in SharedChatProtocol.methods || sharedReplay, method == "session.transcript")
             pending = request
             val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",params) }
             if (socket?.send(frame.toString()) != true) {
@@ -376,7 +376,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             val owner = CanonicalFeedOwner(authority.target, authority.homeId, authority.profileId,
                 authority.instanceId, session, authority.authorityEpoch)
             val waiting = notices.map { it.request }.associateBy { it.id }
-            val replay = recentApprovalReplay(owner)
+            val replay = recentSessionReplay(owner) { params -> call("session.events.since", params) }
             val opened = mutableMapOf<String, SharedApproval>()
             for (event in replay) {
                 when (event.type) {
@@ -402,8 +402,12 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return observations
     }
 
-    private suspend fun recentApprovalReplay(owner: CanonicalFeedOwner): List<CanonicalFeedEvent> {
-        suspend fun replay(sequence: Long, epoch: String? = null) = call("session.events.since", buildJsonObject {
+    private suspend fun recentSessionReplay(
+        owner: CanonicalFeedOwner,
+        requiredCursor: CanonicalReplayCursor? = null,
+        read: suspend (JsonObject) -> JsonObject
+    ): List<CanonicalFeedEvent> {
+        suspend fun replay(sequence: Long, epoch: String? = null) = read(buildJsonObject {
             put("session_id", owner.sessionId)
             put("last_sequence", sequence)
             if (epoch != null) put("replay_epoch", epoch)
@@ -418,6 +422,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             baseline["events"] != JsonArray(emptyList()) || baseline["count"] != JsonPrimitive(0)) {
             throw GatewayProtocolException()
         }
+        if (requiredCursor != null && (epoch != requiredCursor.epoch || latest < requiredCursor.sequence)) {
+            throw CanonicalReviewChanged()
+        }
         if (latest == 0L) return emptyList()
         // The success response has no backward page. Bound the amount of replay and recover
         // from smaller retained rings without opening a viewer or fetching prior history.
@@ -427,7 +434,10 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             if (result.status.phase == CanonicalFeedPhase.Following && result.status.cursor.sequence >= latest) {
                 return result.events
             }
-            if (result.status.failure != CanonicalFeedFailure.ReplayTruncated) return emptyList()
+            if (result.status.failure != CanonicalFeedFailure.ReplayTruncated) {
+                if (requiredCursor != null) throw GatewayProtocolException()
+                return emptyList()
+            }
         }
         return emptyList()
     }
@@ -689,7 +699,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             if (resuming || snapshot !== expected || feed == null ||
                 expected.owner.sessionId != expected.requestedSessionId) throw CanonicalReviewChanged()
         }
-        val result = call(method, params)
+        val result = call(method, params, sharedReplay = method == "session.events.since")
         if (binding !== current) throw CanonicalScopeChanged()
         return result
     }
@@ -707,6 +717,26 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             put("include_result", true)
         }
         return SharedChatProtocol.receipt(expected.owner, sharedCall(expected, SharedChatProtocol.Receipt, params), id)
+    }
+
+    internal suspend fun recoverPromptReceipt(
+        expected: CanonicalSessionSnapshot,
+        submissionId: String
+    ): SharedPromptReceipt? {
+        try {
+            val reference = SharedChatProtocol.recoveryReference(expected.owner, submissionId, expected.pendingPromptRows)
+                ?: SharedChatProtocol.recoveryReference(expected.owner, submissionId, replay =
+                    recentSessionReplay(expected.owner, expected.cursor) { params ->
+                        sharedCall(expected, "session.events.since", params)
+                    })
+                ?: return null
+            val receipt = promptReceipt(expected, reference.admissionId)
+            if (reference.sequence != null && receipt.sequence != reference.sequence) throw CanonicalReviewChanged()
+            return receipt
+        } catch (error: SharedChatRefused) {
+            if (!error.missingReceiptEvidence) throw error
+            return null
+        }
     }
 
     internal suspend fun answerApproval(expected: CanonicalSessionSnapshot, approval: SharedApproval, choice: String): Boolean {

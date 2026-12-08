@@ -67,6 +67,13 @@ import org.hermesmobile.app.network.SharedChatProtocol
         s.status?.let { Text(label(it), Modifier.testTag("shared-chat-status")) }
         if (s.reply.isNotBlank()) SelectionContainer { Text(s.reply, Modifier.testTag("shared-chat-reply")) }
         if (s.replyTruncated) Text(label(Words.ViewerPreviewLimited))
+        s.pending?.takeIf { s.available }?.let { pending ->
+            if (pending.admissionId == null || s.status in setOf(Words.SharedPromptUnknown, Words.SharedReceiptUnavailable)) {
+                TextButton({ controller.checkPending(pending) }, enabled = !s.busy && !s.checking) {
+                    Text(label(Words.SharedCheckOriginalMessage))
+                }
+            }
+        }
         s.pending?.takeIf { s.available && it.admissionId == null }?.let { pending ->
             TextButton({ unknownReview = true }, enabled = !s.busy) { Text(label(Words.SharedReviewUnknown)) }
             if (unknownReview) AlertDialog(onDismissRequest = { unknownReview = false },

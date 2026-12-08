@@ -1,5 +1,36 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Recover a follow-up with an unread acknowledgement
+
+The corrected isolated gateway fixture retained one submitted turn, then
+closed the sending socket before the client read the acknowledgement.
+A new authenticated connection matched the original submission UUID to its
+one replayed completion and read the corresponding terminal receipt.
+Independent transcript readback matched both new message row IDs in the
+original chat. A deterministic executor stood in for model execution.
+The gateway accepted one submission and ran one turn. Verified fixture
+binding SHA-256 `1917a873644ffeef1f800d24ba7c44ab856d02593df7d407485987cc177b2aeb`.
+
+Signal Grove now searches the verified pending snapshot and bounded replay
+for the saved UUID. It reads the exact admission receipt when it finds an
+unambiguous match and updates only the original unknown operation. A missing
+or conflicting match leaves the follow-up unresolved. The user can check an
+existing admission again after an unavailable receipt. This uses read calls
+and never repeats the prompt submission.
+
+Six exact-source Kotlin wiring cases passed with simulated Room and gateway
+boundaries. They cover recovered completion, missing evidence, an explicit
+review, a late result, a changed profile scope, and rechecking an existing
+admission. Local receipt SHA-256
+`fe9bfc5885656b6b39865ed77b93889dcbb65ea88898d95430596ccb29f8cd2f`.
+Ten focused Kotlin cases passed against the exact parser and replay methods
+with a simulated transport. The result SHA-256 is
+`2ef7a9eddee3a2dafd3c7a1df4993df623e16b53498186b7f297156cd228847a`.
+The branch also adds wire, controller and real Room tests for the new
+recovery path. The full hosted app and device checks still need to run on
+this source.
+
+
 ## 8 December 2026 - Follow-up in the original desktop conversation
 
 The isolated packaged gateway authenticated three fresh WebSocket tickets.
@@ -19,11 +50,9 @@ and receipt handlers. The fixture blocked Git and network attempts outside
 its test scope. No worker execution occurred. The receipt SHA-256 is
 `0316f01710bf2c2306f682100e546e1d94e047913a352ef4e6c5a117dea343b1`.
 
-This run covered interruption after acknowledgement. If the acknowledgement
-is lost, Android currently retains the original submission UUID and asks
-the owner to check the chat. It does not yet resolve the UUID to a server
-admission before clearing that uncertainty. Live phone and worker checks
-remain open.
+This run covered interruption after acknowledgement. A separate test below
+exercises a connection lost before the sender reads the acknowledgement.
+Live phone and worker checks remain open.
 
 
 ## 8 December 2026 - Native approval decisions after reconnect

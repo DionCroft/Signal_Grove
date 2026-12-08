@@ -20,6 +20,17 @@ class CanonicalViewerControllerTest {
         val events=Channel<CanonicalFeedDelivery>(Channel.UNLIMITED)
         var beats=0;var closes=0;var beat:suspend ()->Unit={}
         override var sharedChatAvailable = false
+        var pending: SharedChatPending? = null
+        var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
+        var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
+        var submissions = 0
+        override suspend fun pendingPrompt() = pending
+        override suspend fun recoverPrompt(pending: SharedChatPending) = recover(pending)
+        override suspend fun checkPrompt(pending: SharedChatPending) = readReceipt(pending)
+        override suspend fun sendPrompt(text: String): SharedPromptReceipt? {
+            submissions++
+            error("Unexpected prompt submission")
+        }
         val decisions = mutableListOf<Pair<SharedApproval, String>>()
         var decisionFailure: Exception? = null
         override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean {
@@ -112,6 +123,90 @@ class CanonicalViewerControllerTest {
             ).jsonArray)
         repo.link.attachment = CanonicalGatewayChannel.Attachment(snapshot, f.delivery())
         repo.link.sharedChatAvailable = true
+    }
+
+    @Test fun reconnectRecoversAnUnknownSubmissionWithoutSendingAgain() = runTest {
+        val link = Link().apply { sharedChatAvailable = true }
+        val pending = SharedChatPending("original-submission", null, null)
+        link.pending = pending
+        var receiptReads = 0
+        link.recover = { requested ->
+            assertSame(pending, requested)
+            receiptReads++
+            link.pending = null
+            SharedPromptReceipt("original-admission", 7, SharedPromptStatus.Terminal, "completed", "Recovered reply")
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            runCurrent()
+            assertEquals(1, receiptReads)
+            assertEquals(Words.SharedPromptCompleted, chat.state.value.status)
+            assertEquals("Recovered reply", chat.state.value.reply)
+            assertNull(chat.state.value.pending)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun missingRecoveryEvidenceKeepsTheOriginalSubmissionPending() = runTest {
+        val link = Link().apply { sharedChatAvailable = true }
+        val pending = SharedChatPending("original-submission", null, null)
+        link.pending = pending
+        var receiptReads = 0
+        link.recover = {
+            receiptReads++
+            null
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            runCurrent()
+            chat.edit("Do not send")
+            chat.send()
+            chat.checkPending(pending)
+            runCurrent()
+            assertEquals(2, receiptReads)
+            assertSame(pending, chat.state.value.pending)
+            assertEquals(Words.SharedPromptUnknown, chat.state.value.status)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun knownAdmissionCanBeCheckedAgainAfterHermesReportsAnUnknownOutcome() = runTest {
+        val link = Link().apply { sharedChatAvailable = true }
+        val pending = SharedChatPending("original-submission", "original-admission", 7)
+        link.pending = pending
+        var receiptReads = 0
+        link.readReceipt = { requested ->
+            assertSame(pending, requested)
+            if (++receiptReads == 1) SharedPromptReceipt("original-admission", 7, SharedPromptStatus.Unknown, null)
+            else SharedPromptReceipt("original-admission", 7, SharedPromptStatus.Terminal, "completed", "Recovered reply")
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            runCurrent()
+            assertSame(pending, chat.state.value.pending)
+            assertEquals(Words.SharedPromptUnknown, chat.state.value.status)
+            chat.checkPending(pending)
+            runCurrent()
+            assertEquals(2, receiptReads)
+            assertEquals(Words.SharedPromptCompleted, chat.state.value.status)
+            assertEquals("Recovered reply", chat.state.value.reply)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
     }
 
     @Test fun approvalSelectionFollowsOnlyTheExactReviewedRequestAndMakesOneDecision() = runTest {

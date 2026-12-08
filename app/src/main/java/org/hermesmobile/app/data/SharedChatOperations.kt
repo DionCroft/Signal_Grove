@@ -83,12 +83,25 @@ internal class SharedChatOperations(
         return receipt
     }
 
-    suspend fun reviewUnknown(expected: SharedChatPending) {
+    suspend fun recover(expected: SharedChatPending): SharedPromptReceipt? {
         require(available && expected.admissionId == null)
         verifyScope()
-        val saved = pending() ?: throw CanonicalReviewChanged()
-        if (saved.key != expected.key || saved.admissionId != null ||
-            dao.dismissUnknownSharedPrompt(saved.key) != 1) throw CanonicalReviewChanged()
+        val row = active() ?: throw CanonicalReviewChanged()
+        if (row.key != expected.key || row.state != "unknown") throw CanonicalReviewChanged()
+        val receipt = channel.recoverPromptReceipt(snapshot, row.key) ?: return null
+        verifyScope()
+        val state = if (receipt.status == SharedPromptStatus.Terminal) "confirmed" else "acknowledged"
+        withContext(NonCancellable) {
+            if (dao.recoverUnknownSharedPrompt(row.key, state, summary(receipt)) != 1) throw CanonicalReviewChanged()
+        }
+        return receipt
+    }
+
+    suspend fun reviewUnknown(expected: SharedChatPending): SharedPromptReceipt? {
+        recover(expected)?.let { return it }
+        verifyScope()
+        if (dao.dismissUnknownSharedPrompt(expected.key) != 1) throw CanonicalReviewChanged()
+        return null
     }
 
     private fun summary(receipt: SharedPromptReceipt?) = buildJsonObject {
