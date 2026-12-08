@@ -1,5 +1,32 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Interrupted-send build and phone certificate
+
+[Android CI for source `79fb5e8`][recovery-build-79fb] passed 1,261 policy
+checks and 1,308 JVM tests, including the eight new recovery cases. Both lint
+variants reported zero errors. The SHA-256-verified Android archive contains
+the interrupted-send regression
+`lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting` in the
+instrumentation APK. Android 8 and 17 execution was still running.
+
+The candidate debug APK SHA-256 is
+`5c9bcc027b32865171a17c8a0d3da15350793f561e80b349b3ec30e98ad7cc0b`.
+A fresh USB read verified the APK on the Xiaomi, and `apksigner` verified
+both files. The new CI build uses certificate `fd37d894…`, and the installed
+debug build uses `cab8b552…`. An in-place upgrade requires the original
+debug signing key. The existing installation and its Hermes sign-in were
+preserved. The handset still needs live workspace and locked-screen approval
+checks over Wi-Fi and mobile data.
+
+The maintained Pi patch and pinned baseline reconstructed the exact two
+deployed activity status modules by SHA-256. Their 17 registered activity
+counters match the existing repository validator. This source comparison
+does not establish current idleness, pending approvals, or receipt state.
+The Pi route and gateway were left unchanged.
+
+[recovery-build-79fb]: https://github.com/DionCroft/Signal_Grove/actions/runs/48176889885
+
+
 ## 8 December 2026 - Private gateway sign-in preflight
 
 Read-only checks found separate profile homes for the live Hermes gateway and
