@@ -1,6 +1,7 @@
 package org.hermesmobile.app
 
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -65,7 +66,15 @@ class PhoneCaptureLifecycleUiTest {
                 (keyIndex?.invoke(note.id) ?: -1) >= 0
             }
             compose.onNodeWithTag("capture-list").performScrollToKey(note.id)
-            compose.onNodeWithTag(rowTag).performClick()
+            val archivedRow = compose.onNodeWithTag(rowTag)
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag(rowTag).fetchSemanticsNodes().size == 1 && archivedRow.isDisplayed()
+            }
+            // Exercise the row action after scrolling while the keyboard can still change touch bounds.
+            archivedRow.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+                .performSemanticsAction(SemanticsActions.OnClick) { click ->
+                    assertTrue("The archived capture row refused its click action.", click())
+                }
             await("capture-content")
             compose.onNodeWithTag("capture-content").assertTextEquals(editedText)
 

@@ -136,7 +136,14 @@ class ExistingSessionHistoryFlowTest {
         }
     }
     private fun browser()=compose.onNodeWithContentDescription(text(Words.History)).performClick()
-    private fun reveal(id:String) {compose.onNodeWithTag("conversation-browser").performScrollToNode(hasTestTag("history-open-"+id));compose.onNodeWithTag("history-open-"+id).assertIsDisplayed()}
+    private fun reveal(id: String) {
+        compose.waitUntil(5_000) { vm.conversations.value.any { it.remoteId == id } }
+        val row = vm.conversations.value.single { it.remoteId == id }
+        compose.onNodeWithTag("conversation-browser").performScrollToKey("conversation:" + row.key)
+        val open = compose.onNodeWithTag("history-open-" + id)
+        compose.waitUntil(5_000) { open.isDisplayed() }
+        open.assertIsDisplayed().assertHasClickAction()
+    }
     private fun source(value:String) {compose.onNodeWithTag("conversation-browser").performScrollToNode(hasTestTag("history-source-filter"));compose.onNodeWithTag("history-source-filter").performClick();compose.onNodeWithTag("history-source-"+value).performClick()}
     private fun open(id:String) {browser();reveal(id);compose.onNodeWithTag("history-open-"+id).performClick();compose.waitUntil(10000) {vm.selectedConversation.value?.remoteId==id && vm.messages.value.any {it.role=="assistant"}}}
     private fun readableChat() {

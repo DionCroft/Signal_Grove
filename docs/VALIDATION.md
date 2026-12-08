@@ -1,5 +1,28 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Android 8 shard 1 follow-up
+
+The [Android 8 shard 1 report][android-eight-followup] on `36066e77`
+records 682 successful tests out of 684 starts. The prior stale updater
+cleanup failure now passes. The saved management sign-in restoration
+regression passes again.
+
+The existing API chat fixture stopped when its target history row still
+wasn't visible after scrolling. It had yet to select the chat or send a
+turn. The capture lifecycle fixture timed out waiting for the selected
+archived note to open. Both tests passed in the previous Android 8 build,
+and their application code was unchanged between those two builds.
+
+The history test now scrolls to the actual conversation key and waits
+for its visible action. The capture test waits for the exact visible,
+enabled archived row and invokes its click action once. Both retain their
+original postconditions. These fixture changes still need emulator
+verification. The shard archive SHA-256 is
+`aa5c06abf7b274bbbfbeea195dbb6f75add8692e6ad0bf8a4eba6c511523d9b4`.
+
+[android-eight-followup]: https://github.com/DionCroft/Signal_Grove/actions/runs/48167734962/job/147854261160
+
+
 ## 8 December 2026 - Native approval registration
 
 Four maintained Hermes checks passed through the isolated Windows runtime.
