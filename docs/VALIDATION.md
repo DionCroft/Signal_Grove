@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 8 December 2026 - Notification and updater device results
+
+On source `36066e77`, Android 8 and Android 17 shard 0 both passed the
+notification tap regression that verifies the exact request again and rejects
+a replacement. Both also passed the new regression that clears rejected
+updater staging files while preserving unrelated files.
+
+[Android 17 shard 0][android-notify-37] passed all 606 tests.
+[Android 8 shard 0][android-notify-26] passed 601 of 605. Four host-project
+fixture cases stopped while Espresso was looking for a focused dialog to
+dismiss the keyboard. The same four cases passed on the previous build with
+identical host-project application code. The fixture now fills the existing
+visible form field through its Compose text action. Its exact review and wire
+assertions remain, and the dedicated keyboard tests keep their native focus
+checks. The fixture change still needs an emulator run.
+
+The Android 8 and 17 shard archive hashes are
+`542ce7747372ee14e0e45a3de52e032e18fc347b7afe41a6d87d31759573aa91` and
+`51c6f2bc06195eb251b31043b0eeb6ed2675e93a25ee6c3604107c65449c56f8`.
+
+[android-notify-26]: https://github.com/DionCroft/Signal_Grove/actions/runs/48167734962/job/147854261327
+[android-notify-37]: https://github.com/DionCroft/Signal_Grove/actions/runs/48167734962/job/147854261334
+
+
 ## 8 December 2026 - Android 8 shard 1 follow-up
 
 The [Android 8 shard 1 report][android-eight-followup] on `36066e77`

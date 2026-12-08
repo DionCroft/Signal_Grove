@@ -3,8 +3,10 @@ package org.hermesmobile.app
 import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,7 +39,14 @@ class HostProjectManagementFlowTest {
     private fun answer(j:JsonObject)=HostProjectChangeFixture.answer(j)
     private fun wire(vararg pairs:Pair<String,JsonElement>)=JsonObject(mapOf("profile" to JsonPrimitive("worker"))+mapOf(*pairs))
     private fun tap(list:String,tag:String) {compose.onNodeWithTag(list).performScrollToNode(hasTestTag(tag));compose.onNodeWithTag(tag).assertIsDisplayed().performClick()}
-    private fun input(tag:String,value:String) {compose.onNodeWithTag("project-form").performScrollToNode(hasTestTag(tag));compose.onNodeWithTag(tag).performTextReplacement(value);closeDialogKeyboard()}
+    private fun input(tag: String, value: String) {
+        compose.onNodeWithTag("project-form").performScrollToNode(hasTestTag(tag))
+        val field = compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+        field.performSemanticsAction(SemanticsActions.SetText) { setText ->
+            check(setText(AnnotatedString(value))) { "The project form field rejected its input" }
+        }
+        field.assert(hasText(value))
+    }
     private fun read() {
         tap("host-projects-list","host-projects-read");compose.onNodeWithTag("host-projects-read-confirm").performClick()
         compose.waitUntil(10000) {!vm.state.value.busy && vm.state.value.projects.inventory!=null}
