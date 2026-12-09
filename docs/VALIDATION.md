@@ -1,14 +1,19 @@
 # Current development validation — audit follow-up
 
-## 9 December 2026 - Android 8 rerun and live upgrade readiness
+## 9 December 2026 - Android 8 and 17 rerun and live upgrade readiness
 
 The [fixture-correction run][android-fixture-follow-up] on `5704156` passed
-all 1,290 Android 8 tests. Both report digests, disjoint shard inventories,
-and exact APK and native log bindings were verified. Previously failing
-project creation, archived capture, and existing chat history tests passed.
-The lost-acknowledgement recovery and exact notification targeting also
-passed. The pushed branch differs from this tested revision only in the
-validation log. Android 17 reports were still running at this checkpoint.
+all 1,290 Android 8 tests and all 1,291 Android 17 tests. All four report
+digests, the disjoint shard inventories, the exact APK and native log
+bindings, and the official aggregate were independently verified.
+Previously failing project creation, archived capture, existing chat
+history and phone Voice cases passed. Lost-acknowledgement recovery and
+all four approval monitor and notification UI cases passed on both
+versions. The pushed branch differs from this tested revision only in
+the validation log.
+
+The combined verification receipt SHA-256 is
+`bd9c319c4ddb54c921c05ab8233cbada4400d49fcff0dadfd63e23ecb404b524`.
 
 The Xiaomi is attached by USB and has the debuggable package at version
 code 123, beta.18. The verified emulator APK uses code 121, beta.16, and
