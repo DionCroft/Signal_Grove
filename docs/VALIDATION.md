@@ -1,5 +1,56 @@
 # Current development validation — audit follow-up
 
+## 9 December 2026 - Android chat against isolated Hermes
+
+The exact Android debug APK from `79fb5e8` used its ordinary Setup, browser
+sign-in and Chat screens on Android 14. A packaged Hermes Webapp and the
+real Hermes bearer API listened only on the test host's loopback. Chrome
+completed the owner PKCE flow with disposable credentials. The app selected
+the default profile and loaded both original CLI messages from Conversation
+history. Its **Continue in Hermes** review named the original conversation
+and profile.
+
+The live host recorded one successful `session.resume` for the reviewed
+session, one successful initial event read and one independent transcript
+read. Signal Grove showed the original conversation and its last sync. The
+attached socket lasted until the fixture stopped at its configured deadline.
+The retained database still held one session, its two original messages and
+zero submitted turns or worker executions. The receipt also records eight
+attempts that the fixture refused. A follow-up, real workspace attribution
+and locked-screen decisions over the home Pi and Xiaomi remain open.
+
+Evidence SHA-256 values for the visible Chat history, native RPC timeline
+and fixture terminal receipt follow in that order.
+
+- `f99332ab8e94d0503b831c0effbcbb75fe43a3b886d3f49e0c6f7d853a8e4488`
+- `21d556755e59850da3ea744663fa588aac28af7e143fd6e85ed6b697d4f570f5`
+- `5f6f612709b1a7f73f9bc7aa1c3d9183fdc2a7ea481504a05c4cdd3fc3616022`
+
+Hermes rejected an expired code on the first browser run. A fresh flow
+completed, and the second fixture completed sign-in with its own owner and
+code. All test servers and the Android instance used disposable local state.
+
+## 9 December 2026 - Android 8 and 17 recovery results
+
+[The exact recovery run][recovery-build-79fb] verified
+`lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting` on both
+Android 8 and Android 17. Android 8 passed 1,288 of 1,290 tests. Android 17
+passed 1,290 of 1,291 tests. The three failures leave the standard device
+gate open.
+
+- Android 8 reported one unexpected ticket count during the project-create
+  review test and timed out opening an archived phone capture.
+- Android 17 timed out opening the phone Voice screen before the microphone
+  or transcript assertions.
+
+The independent report receipt SHA-256 is
+`18a3b5391c0b2222d281af9f3bb1c5a701f1c4e39c2498398f8dd885318c7346`.
+The [fixture-correction run][android-fixture-follow-up] started on the same
+application source with the targeted test fixture changes.
+
+[android-fixture-follow-up]: https://github.com/DionCroft/Signal_Grove/actions/runs/48183804701
+
+
 ## 8 December 2026 - Interrupted-send build and phone certificate
 
 [Android CI for source `79fb5e8`][recovery-build-79fb] passed 1,261 policy
