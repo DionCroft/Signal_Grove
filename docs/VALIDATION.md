@@ -1,5 +1,33 @@
 # Current development validation — audit follow-up
 
+## 9 December 2026 - Same-chat follow-up and reconnect
+
+The exact `79fb5e8` debug APK signed into a fresh isolated Hermes owner
+profile through the normal browser flow. On Android 14, Signal Grove
+opened the original CLI chat in Conversation history, loaded its saved
+messages, and used **Continue in Hermes** to send one follow-up. The app
+displayed the reply. The native timeline recorded one accepted
+`prompt.submit` and one terminal receipt read. The isolated Hermes
+executor returned a deterministic reply without invoking a model or tool.
+
+A separate read through the real Hermes bearer API and a read-only SQLite
+check confirmed the same session ID, the two original messages, one new
+question, one new answer and one completed admission. After the app was
+backgrounded and reopened, its reconnect review restored the original
+conversation and showed its last sync. The host recorded fresh event and
+transcript reads. The ordinary Chat view then showed all four messages,
+with exactly one copy of the follow-up and its reply.
+
+The terminal fixture still held one session, four messages, one completed
+admission and zero worker executions. It stopped cleanly on the explicit
+test marker. The evidence manifest SHA-256 is `2dff35edbda8825f7ba7f54bd3aa0c40297ebd71edf4c63b33fc31afc459f4f1`, the independent
+readback is `297642f0823545185724501055e94ed977208e7d6d0b54a9accb3cf37d8ea3e8`, and the final Android history check is `428cd0720db85954fdabb9a24b63e6b6900bbbcd7806091cfd86dc4f994c7f3b`.
+
+This closes the isolated Android-to-Hermes same-chat send and reconnect
+check. Live Pi-to-Windows workspace attribution, the Xiaomi upgrade and
+physical locked-screen approvals over Wi-Fi and mobile data remain open.
+
+
 ## 9 December 2026 - Android chat against isolated Hermes
 
 The exact Android debug APK from `79fb5e8` used its ordinary Setup, browser
