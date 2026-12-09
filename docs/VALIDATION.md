@@ -1,5 +1,38 @@
 # Current development validation — audit follow-up
 
+## 9 December 2026 - Locked Android approval decisions
+
+The exact `79fb5e8` debug APK used normal browser owner sign-in and the
+foreground approval monitor on a disposable Android 14 emulator with
+secure keyguard. The packaged local Hermes Webapp created two distinct
+CLI sessions and registered one inert native approval for each. Each was
+armed after Android reported that the screen was locked. Both
+notifications appeared while locked and showed only generic approval
+text. Tapping each went through the normal PIN and authenticated request
+review.
+
+Signal Grove opened the exact session and verified each request ID and
+execution generation before the decision. The app sent **Allow once** for
+the first request and **Deny** for the second. The real Hermes authority
+recorded one matching decision and settlement event for each. Each
+waiter was cleared without invoking a model, tool or worker.
+
+Removing the emulator's isolated management TCP route made the monitor
+report a connection interruption. Restoring the route returned the app
+to monitoring. Fresh native reads found zero pending approvals, Android
+held zero approval notifications, and Hermes still recorded exactly two
+decisions. The test monitor and isolated listeners stopped cleanly.
+
+In a preliminary fixture the setup viewer left too early, and Hermes
+retired the idle sessions before an approval could be registered. The
+verified run kept the originating viewer connected. The terminal receipt
+SHA-256 is `a72791b3c5c7f9029137dbd1b3b50bc555ba485f7356c8b5b68876e1127f5571` and the Android reconnect receipt is `91e10a222740e36040d1548b4d5e05e40cfc4ac818175be89039829996b00778`. The complete evidence
+manifest is `13e8365fbf4ebdd418cf4e9c1591d28a4f64e572047ba5f85ed0a253b0074bb1`.
+
+Physical Xiaomi behavior over Wi-Fi and mobile data and the live
+Pi-to-Windows workspace fixture remain separate acceptance checks.
+
+
 ## 9 December 2026 - Same-chat follow-up and reconnect
 
 The exact `79fb5e8` debug APK signed into a fresh isolated Hermes owner
