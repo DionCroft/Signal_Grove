@@ -1,5 +1,25 @@
 # Current development validation — audit follow-up
 
+## 10 December 2026 - Xiaomi live conversation follow and send receipt
+
+On the Xiaomi beta.18 debug build, a fresh browser authorization completed
+the callback and the app saved the new private Webapp address and its default
+managed profile. The first attempt had timed out at the phone callback.
+The existing desktop test opened with **Following live activity** and a
+**Last conversation sync** timestamp. An owner-side read independently
+matched its original stored transcript.
+
+The phone submitted one tool-free prompt to that exact session. The
+gateway recorded the exact prompt and one terminal failure. A fresh owner
+connection read the original receipt and verified both earlier transcript
+rows were intact, with zero added transcript rows. The receipt-bound
+gateway trace identified the maintained admission consumer.
+The `SessionAuthority.db` access failed before inference.
+
+The authenticated Pi workspace Describe probe returned JSON-RPC -32601.
+Completed phone replies, verified workspace access and real locked-screen
+approval decisions remain open.
+
 ## 10 December 2026 - Pi Webapp rollout verification
 
 The reviewed Webapp archive staged with its expected SHA-256 and 1,079
