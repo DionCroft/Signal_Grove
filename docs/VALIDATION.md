@@ -1,5 +1,27 @@
 # Current development validation — audit follow-up
 
+## 10 December 2026 - Pi Webapp rollout verification
+
+The reviewed Webapp archive staged with its expected SHA-256 and 1,079
+verified files. An age-encrypted backup of the live gateway configuration,
+unit and private routing preimages decrypted back to the exact original
+bytes. The first live attempt restored the gateway and its original routes
+when the new listener failed its authentication check.
+
+An isolated listener using the installed Hermes runtime returned 401 to
+unsigned identity requests and 400 for a foreign Host on the public status
+endpoint. Subsequent attempts deferred or rolled back before restart when
+new Hermes work appeared. During a verified idle window, the existing
+gateway restarted with the Webapp behind the new tailnet-only HTTPS route.
+The previous API and dashboard routes passed their checks.
+
+Windows verified TLS, the browser sign-in redirect, the public status
+response and the unsigned identity denial. The installed native owner
+client connected to the new listener with a one-use ticket, matched the
+profile, instance and authority epoch, confirmed durable admission and
+event replay, and read one stored session listing. Physical phone sign-in,
+same-session sending and locked-screen approvals remain open.
+
 ## 10 December 2026 - Xiaomi Wi-Fi Hermes history
 
 On the physical Xiaomi, the installed beta.18 debug build opened the
