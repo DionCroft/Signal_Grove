@@ -1,5 +1,23 @@
 # Current development validation — audit follow-up
 
+## 10 December 2026 - Physical Xiaomi USB navigation
+
+The authorized Xiaomi running the installed beta.18 debug build was
+controlled over USB. With scrcpy 4.1 on display 0 and `--mouse=sdk`, a
+click opened Conversation history. The reopened mirror then closed the
+dialog and returned to Chat. Fresh Android UI checks independently
+verified both transitions. The saved launcher selects the authorized
+Xiaomi by USB and uses hardware keyboard mode, with audio and clipboard
+sharing disabled.
+
+Android keyboard navigation also opened Chat and Conversation history
+by activating their exact verified focus targets. Direct ADB coordinate
+and timed touches had left the app screen unchanged. The temporary
+Show taps diagnostic was restored to its original setting. This proves
+physical phone navigation for testing. The live integrated Hermes route
+and signed in-place upgrade remain separate acceptance checks.
+
+
 ## 9 December 2026 - Android 8 and 17 rerun and live upgrade readiness
 
 The [fixture-correction run][android-fixture-follow-up] on `5704156` passed
