@@ -1,5 +1,16 @@
 # Current development validation — audit follow-up
 
+## 10 December 2026 - Xiaomi Wi-Fi Hermes history
+
+On the physical Xiaomi, the installed beta.18 debug build opened the
+existing desktop-started test conversation over the saved Wi-Fi/Tailscale
+connection. The saved desktop reply rendered in Chat in read-only history.
+**Continue in Hermes** then reported that the saved management sign-in
+needed a refresh to verify identity and available profiles.
+
+The live acceptance checks still include same-session sending, workspace
+attribution and locked-screen approval delivery on the Xiaomi.
+
 ## 10 December 2026 - Physical Xiaomi USB navigation
 
 The authorized Xiaomi running the installed beta.18 debug build was
