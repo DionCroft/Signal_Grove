@@ -1,5 +1,28 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Native chat admission during external drain
+
+An in-process Webapp test used five gate modules that matched the Pi's
+installed file digests. The fixture activated the external drain
+callback, used a synthetic Webapp sign-in and recorded admissions in
+SQLite. The callback requested a draining status while canonical
+admission stayed open. A fresh prompt on an existing socket and
+another on a new ticketed socket were both durably queued. The
+previously accepted receipt kept its original identity and remained
+readable. The fixture isolated admission from message execution.
+
+A source candidate applies the external drain check to the canonical
+submit path and repeats it in the existing pre-write gate. Its
+isolated Webapp test rejected fresh submissions on both sockets while
+the prior receipt remained readable. The same request ID resolved to
+its original receipt after drain release, and a fresh prompt queued
+after release. A race that activated drain before the writer check
+left the SQLite admission count unchanged.
+
+The candidate is staged for review. Other producers, live marker
+transitions and the complete maintenance window still require
+verification before deployment.
+
 ## 12 December 2026 - Rehearsed dispatcher registry recovery
 
 The Pi and CADMUS dispatcher candidates register the currently
@@ -11,8 +34,11 @@ unapplied when one preimage failed the check. Production remains at
 the observed baseline.
 
 The read-only queue checks found CADMUS clear of restart-sensitive
-requests. The Pi reported registered gateway activity idle and the
-fleet unready to switch. Two dispatcher jobs had unknown status.
+requests. The active Pi gateway reported zero work across all 17
+registered activity counters. Its installed gateway status code
+always returns false for the fleet-readiness field. Use the counters
+as registered-work evidence and verify the maintenance fence and
+approval separately. Two dispatcher jobs had unknown status.
 One matched the intentionally held Surface commissioning operation
 with a previously recorded cancelled native receipt and zero tools.
 The other had no stored dispatcher assistant reply. Both original
