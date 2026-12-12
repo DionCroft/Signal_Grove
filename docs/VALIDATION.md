@@ -1,5 +1,23 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled inbox rotation after an unavailable chat
+
+The monitor now checks one subscribed conversation and one transcript page
+per turn after verifying the current profile, home and gateway. A denied
+or transiently unavailable conversation yields to other subscriptions.
+The monitor retains committed checkpoints and retries the failed chat on
+a later pass. A failed check supplies no content for an alert. Sign-in
+errors, authority changes and route cancellation still take precedence.
+
+The exact patch passed 1,374 JVM tests, 48 Android inventory checks, both
+lint variants, and debug app and test builds. Five JVM regressions cover
+timeout rotation, denial with no notice, wraparound, verification failure
+before selecting a chat, and authentication or route-change handling.
+The signed debug pair passed 13 Android 8 emulator tests for Room inbox
+storage, alert previews, generic notifications and unlock-gated routing.
+This emulator cohort used a disposable Swipe keyguard.
+
+
 ## 12 December 2026 - Scheduled video and link after Android reconnect
 
 The unchanged Android 8 debug app authenticated to isolated Hermes 0.23.6

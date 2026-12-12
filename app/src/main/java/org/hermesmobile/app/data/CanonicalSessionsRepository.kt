@@ -1,7 +1,9 @@
 package org.hermesmobile.app.data
 
 import java.io.Closeable
+import java.io.IOException
 import java.util.UUID
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -55,10 +57,41 @@ internal data class ScopedScheduledInboxNotice(val owner: CanonicalFeedOwner, va
     override fun toString() = "ScopedScheduledInboxNotice(redacted)"
 }
 
-internal class ScheduledInboxMonitorCheck(
-    val nextSessionKey: String?, val subscribed: Boolean, val notices: List<ScopedScheduledInboxNotice>
+internal data class ScheduledInboxMonitorCheck(
+    val nextSessionKey: String?,
+    val subscribed: Boolean,
+    val notices: List<ScopedScheduledInboxNotice>,
+    val retry: Boolean = false,
+    val catchingUp: Boolean = false
 ) {
     override fun toString() = "ScheduledInboxMonitorCheck(redacted)"
+
+    companion object {
+        /** Remember rotation after authentication, even if the selected transcript closes its channel. */
+        suspend fun scan(
+            read: suspend (attempting: (nextSessionKey: String?) -> Unit) -> ScheduledInboxMonitorCheck
+        ): ScheduledInboxMonitorCheck {
+            var attempted: ScheduledInboxMonitorCheck? = null
+            return try {
+                read { nextSessionKey ->
+                    attempted = ScheduledInboxMonitorCheck(nextSessionKey, true, emptyList(), retry = true)
+                }
+            } catch (error: Exception) {
+                val failed = attempted ?: throw error
+                when {
+                    error is GatewayRpcException && error.code == 4001 -> failed.copy(retry = false)
+                    error is GatewayRpcException && error.code != -32601 -> failed
+                    error is GatewayUnavailable || error is GatewayProtocolException -> failed
+                    error is HermesHttpException -> {
+                        if (error.code != 408 && error.code != 429 && error.code !in 500..599) throw error
+                        failed
+                    }
+                    error is IOException && error !is SSLException -> failed
+                    else -> throw error
+                }
+            }
+        }
+    }
 }
 
 internal class OpenedScheduledInboxAlert(
@@ -279,9 +312,9 @@ internal class CanonicalSessionsRepository(
     ): T = withContext(Dispatchers.IO) {
         val store = inbox ?: throw CanonicalNotSupported()
         if (!api.base.isHttps) throw CanonicalNotSupported()
-        ready.await()
         scope(target, homeId, api, tokens)
         withTimeoutOrNull(25_000) {
+            ready.await()
             api.canonicalGateway(tokens, target, homeId).use { channel ->
                 val binding = channel.binding
                 if (CanonicalTranscriptPage.DeliveryCapability !in binding.capabilities ||
@@ -299,12 +332,12 @@ internal class CanonicalSessionsRepository(
     private suspend fun syncInboxPages(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
         store: CanonicalInboxDao, channel: CanonicalGatewayChannel,
-        subscription: CanonicalInboxSubscription? = null
+        subscription: CanonicalInboxSubscription? = null, pageLimit: Int = 4
     ): CanonicalInboxSyncStatus? {
         val binding = channel.binding
         var checkpoint = store.checkpoint(owner)
         // Each successful page is committed before proceeding. A later scan resumes from there.
-        repeat(4) {
+        repeat(pageLimit) {
             val requested = CanonicalInboxDao.cursorFor(owner, checkpoint)
             val response = channel.readScheduledDeliveries(owner, requested)
             api.identity(tokens)
@@ -341,25 +374,22 @@ internal class CanonicalSessionsRepository(
     suspend fun observeScheduledInbox(
         target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
         afterSessionKey: String?
-    ): ScheduledInboxMonitorCheck = readScheduledInbox(target, homeId, api, tokens) { store, channel ->
-        val binding = channel.binding
-        val batch = store.activeSubscriptions(target, homeId, binding.profileId, afterSessionKey, limit = 4)
-        val notices = mutableListOf<ScopedScheduledInboxNotice>()
-        for (subscription in batch) {
+    ): ScheduledInboxMonitorCheck = ScheduledInboxMonitorCheck.scan { attempting ->
+        readScheduledInbox(target, homeId, api, tokens) { store, channel ->
+            val binding = channel.binding
+            val batch = store.activeSubscriptions(target, homeId, binding.profileId, afterSessionKey, limit = 2)
+            val subscription = batch.firstOrNull()
+                ?: return@readScheduledInbox ScheduledInboxMonitorCheck(null, false, emptyList())
+            val nextSessionKey = subscription.sessionKey.takeIf { batch.size > 1 }
+            attempting(nextSessionKey)
+            // Limit one socket and one transcript page to each conversation's turn.
             val owner = binding.inboxOwner(subscription.sessionRef)
-            try {
-                if (syncInboxPages(owner, api, tokens, store, channel, subscription) != null) {
-                    notices += store.pendingAlerts(owner, limit = 4)
-                        .filter { it.consentRevision == subscription.consentRevision }
-                        .map { ScopedScheduledInboxNotice(owner, it) }
-                }
-            } catch (error: GatewayRpcException) {
-                // A removed or inaccessible conversation must not block other subscribed chats.
-                // An authority refusal gives no basis to display any pending alert for this chat.
-                if (error.code != 4001) throw error
-            }
+            val status = syncInboxPages(owner, api, tokens, store, channel, subscription, pageLimit = 1)
+            val notices = if (status == null) emptyList() else store.pendingAlerts(owner, limit = 4)
+                .filter { it.consentRevision == subscription.consentRevision }
+                .map { ScopedScheduledInboxNotice(owner, it) }
+            ScheduledInboxMonitorCheck(nextSessionKey, true, notices, catchingUp = status?.caughtUp == false)
         }
-        ScheduledInboxMonitorCheck(batch.lastOrNull()?.sessionKey.takeIf { batch.size == 4 }, batch.isNotEmpty(), notices)
     }
 
     suspend fun openScheduledInboxAlert(

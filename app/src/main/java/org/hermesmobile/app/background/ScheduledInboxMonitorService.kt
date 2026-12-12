@@ -39,6 +39,7 @@ import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
+import org.hermesmobile.app.network.GatewayRpcException
 import org.hermesmobile.app.network.GatewayUnavailable
 import org.hermesmobile.app.network.HermesHttpException
 import org.hermesmobile.app.network.LocalNetworkAccess
@@ -144,6 +145,7 @@ internal class ScheduledInboxMonitorService : Service() {
                 revision = route
                 afterSessionKey = null
             }
+            var pollSoon = false
             try {
                 if (!unexpired()) {
                     if (verifiedHome == null) return Words.ManagementExpired
@@ -152,12 +154,12 @@ internal class ScheduledInboxMonitorService : Service() {
                 }
                 val end = afterSessionKey
                 val observed = routes.observe(route) {
-                    withTimeoutOrNull(35_000) {
-                        val home = api.profiles(tokens).singleOrNull { it.name == profile }?.pluginHome?.identity()
+                    val home = withTimeoutOrNull(10_000) {
+                        api.profiles(tokens).singleOrNull { it.name == profile }?.pluginHome?.identity()
                             ?: throw CanonicalScopeChanged()
-                        if (verifiedHome != null && home != verifiedHome) throw CanonicalScopeChanged()
-                        home to repository.observeScheduledInbox(target, home, api, tokens, end)
                     } ?: throw GatewayUnavailable()
+                    if (verifiedHome != null && home != verifiedHome) throw CanonicalScopeChanged()
+                    home to repository.observeScheduledInbox(target, home, api, tokens, end)
                 }
                 if (observed == null) {
                     statusValue.value = ScheduledInboxWords.MonitorRetry
@@ -168,6 +170,7 @@ internal class ScheduledInboxMonitorService : Service() {
                 verifiedHome = home
                 if (!cycle.subscribed && end == null) return ScheduledInboxWords.MonitorNoChats
                 afterSessionKey = cycle.nextSessionKey
+                pollSoon = afterSessionKey != null || cycle.catchingUp
                 for ((owner, pending) in cycle.notices) {
                     val key = ScheduledInboxAlertKey.parse(pending.noticeId) ?: continue
                     val current: suspend () -> Boolean = {
@@ -179,8 +182,8 @@ internal class ScheduledInboxMonitorService : Service() {
                         ScheduledInboxAlert.cancel(app, key)
                     }
                 }
-                failures = 0
-                statusValue.value = ScheduledInboxWords.MonitorActive
+                failures = if (cycle.retry) (failures + 1).coerceAtMost(3) else 0
+                statusValue.value = if (cycle.retry) ScheduledInboxWords.MonitorRetry else ScheduledInboxWords.MonitorActive
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -194,18 +197,21 @@ internal class ScheduledInboxMonitorService : Service() {
                         if (routes.current != route) continue
                         return ScheduledInboxWords.MonitorSignIn
                     }
-                    error is CanonicalNotSupported || error is CanonicalProfileTransportUnavailable ->
+                    error is CanonicalNotSupported || error is CanonicalProfileTransportUnavailable ||
+                        (error is GatewayRpcException && error.code == -32601) ->
                         return ScheduledInboxWords.MonitorUnsupported
                     else -> {
+                        pollSoon = false
                         failures = (failures + 1).coerceAtMost(3)
                         statusValue.value = ScheduledInboxWords.MonitorRetry
                     }
                 }
             }
-            val interval = when (failures) {
-                0 -> if (afterSessionKey == null) 15_000L else 1_000L
-                1 -> 20_000L
-                2 -> 35_000L
+            val interval = when {
+                pollSoon -> 1_000L
+                failures == 0 -> 15_000L
+                failures == 1 -> 20_000L
+                failures == 2 -> 35_000L
                 else -> 60_000L
             }
             routes.waitForNextCheck(route, interval)
