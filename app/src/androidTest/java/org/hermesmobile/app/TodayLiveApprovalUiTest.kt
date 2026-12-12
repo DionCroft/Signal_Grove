@@ -54,6 +54,8 @@ class TodayLiveApprovalUiTest {
         val requestId = AtomicReference("desktop-request")
         val approvalSupported = AtomicBoolean(true)
         val approvalWaiting = AtomicBoolean(true)
+        val holdNextPending = AtomicBoolean(false)
+        val pendingHeld = AtomicBoolean(false)
         val calls = CopyOnWriteArrayList<JsonObject>()
         val refused = CopyOnWriteArrayList<String>()
         val routes = CopyOnWriteArrayList<String>()
@@ -123,6 +125,10 @@ class TodayLiveApprovalUiTest {
                     "runtime.describe" -> """"result":{"instance_id":"today-runtime-fixture","profile_id":"/fixture/default","authority_epoch":4,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}"""
                     "session.list" -> """"result":{"scope":"live","sessions":[{"id":"desktop","session_id":"desktop","title":"Desktop fixture conversation","source":"cli","message_count":7,"running":false}]}"""
                     "approval.pending" -> when {
+                        holdNextPending.compareAndSet(true, false) -> {
+                            pendingHeld.set(true)
+                            return
+                        }
                         !approvalSupported.get() -> """"error":{"code":-32601,"message":"Method not found"}"""
                         !approvalWaiting.get() -> """"result":{"approvals":[]}"""
                         else -> """"result":{"approvals":[{"request_id":"${requestId.get()}","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}]}"""
@@ -205,11 +211,15 @@ class TodayLiveApprovalUiTest {
                     compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
+                fixture.holdNextPending.set(true)
                 compose.onNodeWithTag("approval-alert-action").assertIsEnabled().performClick()
                 compose.waitUntil(15_000) {
                     management.canonicalViewer.state.value.review?.approval?.row?.sessionId == "desktop"
                 }
 
+                // Leave the ordinary refresh awaiting a reply. A second tap must use its own lookup.
+                compose.waitUntil(15_000) { fixture.pendingHeld.get() }
+                val pendingBeforeRetap = fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") }
                 fixture.requestId.set("replacement-request")
                 posted.notification.contentIntent.send()
                 compose.waitUntil(15_000) {
@@ -217,6 +227,18 @@ class TodayLiveApprovalUiTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("approval-alert-action").assertTextEquals(Words.Refresh.localized(optedIn))
+                assertEquals(pendingBeforeRetap + 1,
+                    fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") })
+
+                // A repeated delivery also refreshes while the previous alert dialog is still open.
+                fixture.requestId.set("desktop-request")
+                posted.notification.contentIntent.send()
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(pendingBeforeRetap + 2,
+                    fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") })
                 assertTrue(fixture.calls.none { call -> call["method"] == JsonPrimitive("approval.respond") })
                 compose.onNodeWithText(Words.Close.localized(optedIn)).performClick()
             } finally {

@@ -1,5 +1,16 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Approval notification rechecks
+
+Every approval notification tap starts a fresh authenticated lookup.
+The emulator test holds an ordinary refresh open, taps the same
+notification again, and verifies that the old request cannot open
+a review after Hermes replaces it. A third tap refreshes the already
+open dialog. The fixture records no approval decision. This ran as
+part of the 15 offline Android 14 device checks with the scheduled
+picture feature. Physical locked-screen decisions remain open.
+
+
 ## 12 December 2026 - Scheduled pictures
 
 An exact signed-in conversation can show a picture control when the

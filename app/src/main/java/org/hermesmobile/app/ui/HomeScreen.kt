@@ -14,8 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.hermesmobile.app.background.ApprovalAlertOpen
 
-@Composable fun HomeScreen(vm: HermesViewModel, management: ManagementViewModel, approvalAlert: String? = null,
+@Composable internal fun HomeScreen(vm: HermesViewModel, management: ManagementViewModel, approvalAlert: ApprovalAlertOpen? = null,
     approvalHandled: () -> Unit = {}, go: (String)->Unit) {
     val allConversations by vm.conversations.collectAsStateWithLifecycle()
     val conversations=allConversations.filterNot {it.hidden}

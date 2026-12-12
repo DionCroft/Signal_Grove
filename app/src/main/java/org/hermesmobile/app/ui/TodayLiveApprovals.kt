@@ -19,7 +19,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import org.hermesmobile.app.data.CanonicalApprovalInbox
-import org.hermesmobile.app.background.ApprovalAlertKey
+import org.hermesmobile.app.background.ApprovalAlertOpen
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
@@ -32,14 +32,14 @@ private data class ApprovalCheck(
     val observedAt: Long,
     val inbox: CanonicalApprovalInbox?,
     val failure: Words? = null,
-    val alert: String? = null
+    val alert: ApprovalAlertOpen? = null
 )
 
 @Composable
 internal fun TodayLiveApprovals(
     vm: HermesViewModel, scope: String, generation: Long, connected: Boolean, busy: Boolean,
     now: Instant, formatted: DateTimeFormatter, management: ManagementViewModel,
-    approvalAlert: String? = null, approvalHandled: () -> Unit = {}
+    approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {}
 ) {
     LaunchedEffect(management, scope) { management.bind(scope) }
     val state by management.state.collectAsStateWithLifecycle()
@@ -96,7 +96,7 @@ internal fun TodayLiveApprovals(
         }
     }
 
-    val alert = remember(approvalAlert) { ApprovalAlertKey.parse(approvalAlert) }
+    val alert = approvalAlert?.key
     val matchingNotice = if (fresh && alert != null) inbox?.notices?.singleOrNull(alert::matches) else null
     if (alert != null) {
         val status = reason ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {

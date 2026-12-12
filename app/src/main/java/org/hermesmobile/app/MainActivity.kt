@@ -20,6 +20,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.hermesmobile.app.background.ApprovalAlert
+import org.hermesmobile.app.background.ApprovalAlertKey
+import org.hermesmobile.app.background.ApprovalAlertOpen
 import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.data.AppPreferences
@@ -28,7 +31,7 @@ import org.hermesmobile.app.ui.*
 class MainActivity : ComponentActivity() {
     private val destination=mutableStateOf<String?>(null)
     private val notebookToken = mutableStateOf<String?>(null)
-    private val approvalAlert = mutableStateOf<String?>(null)
+    private val approvalAlert = mutableStateOf<ApprovalAlertOpen?>(null)
     private val scheduledInboxAlert = mutableStateOf<String?>(null)
     private val scheduledInboxVisible = mutableStateOf(false)
 
@@ -54,7 +57,7 @@ class MainActivity : ComponentActivity() {
             openHermes()
             return
         }
-        org.hermesmobile.app.background.ApprovalAlert.read(intent)?.let { hint ->
+        ApprovalAlert.read(intent)?.let { hint ->
             scheduledInboxAlert.value = null
             approvalAlert.value = hint
             destination.value = null
@@ -74,7 +77,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("hermes_opened", hermesOpened)
         outState.putBoolean("image_share_consumed",shareConsumed)
         outState.putString("requested_destination",destination.value)
-        outState.putString("pending_approval_alert", approvalAlert.value)
+        outState.putString("pending_approval_alert", approvalAlert.value?.key?.value)
         outState.putString(PENDING_SCHEDULED_INBOX_ALERT, scheduledInboxAlert.value)
         sharedImages.value?.let {pending ->
             outState.putParcelableArrayList("pending_image_uris",ArrayList(pending.uris))
@@ -90,9 +93,9 @@ class MainActivity : ComponentActivity() {
             ?: ScheduledInboxAlertKey.parse(savedInstanceState?.getString(PENDING_SCHEDULED_INBOX_ALERT))?.value
         if (savedInstanceState == null && incomingScheduled == null) {
             notebookToken.value = intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)
-            approvalAlert.value = org.hermesmobile.app.background.ApprovalAlert.read(intent)
+            approvalAlert.value = ApprovalAlert.read(intent)
         } else if (scheduledInboxAlert.value == null && savedInstanceState != null) {
-            approvalAlert.value = savedInstanceState.getString("pending_approval_alert")
+            approvalAlert.value = ApprovalAlertKey.parse(savedInstanceState.getString("pending_approval_alert"))?.let(::ApprovalAlertOpen)
         }
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
@@ -178,6 +181,7 @@ class MainActivity : ComponentActivity() {
             val activeJob by vm.jobBusy.collectAsStateWithLifecycle()
             val transfer by vm.notebookHandoffDraft.collectAsStateWithLifecycle()
             val intake = notebookToken.value
+            val openedApproval = approvalAlert.value
             LaunchedEffect(intake) {
                 if (intake != null) {
                     vm.receiveNotebookHandoff(intake)
@@ -188,7 +192,9 @@ class MainActivity : ComponentActivity() {
                 AppUpdateHost(updates,activeRun || activeControl || activeJob || connecting) {
                     HermesApp(vm,destination.value,handled={destination.value=null},sharedImages=sharedImages.value,
                         shareHandled={shareConsumed=true;sharedImages.value=null},
-                        approvalAlert = approvalAlert.value, approvalHandled = { approvalAlert.value = null },
+                        approvalAlert = openedApproval, approvalHandled = {
+                            if (approvalAlert.value === openedApproval) approvalAlert.value = null
+                        },
                         scheduledAlert = scheduledInboxAlert.value, scheduledAlertVisible = scheduledInboxVisible.value,
                         scheduledAlertMayPresent = ::scheduledInboxMayPresent,
                         scheduledAlertHandled = { hint ->

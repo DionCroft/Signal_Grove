@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import org.hermesmobile.app.background.ApprovalAlertOpen
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -32,10 +33,10 @@ import androidx.navigation.compose.*
 data class Destination(val word: Words, val icon: ImageVector) { val route get()=word.name }
 val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(Words.Chat,Icons.Outlined.ChatBubbleOutline),Destination(Words.Tasks,Icons.Outlined.CheckCircleOutline),Destination(Words.Automation,Icons.Outlined.Schedule),Destination(Words.Voice,Icons.Outlined.MicNone),Destination(Words.Settings,Icons.Outlined.Tune))
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun HermesApp(
+@Composable internal fun HermesApp(
     vm: HermesViewModel, requestedRoute: String? = null, handled: () -> Unit = {},
     sharedImages: org.hermesmobile.app.data.SharedImages? = null, shareHandled: () -> Unit = {},
-    approvalAlert: String? = null, approvalHandled: () -> Unit = {},
+    approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {},
     scheduledAlert: String? = null, scheduledAlertVisible: Boolean = false,
     scheduledAlertMayPresent: () -> Boolean = { false }, scheduledAlertHandled: (String) -> Unit = {}
 ) {

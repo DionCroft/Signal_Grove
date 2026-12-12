@@ -28,6 +28,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 import org.hermesmobile.app.LocalAiActivity
+import org.hermesmobile.app.background.ApprovalAlertOpen
 import org.hermesmobile.app.data.LocalTask
 import org.hermesmobile.app.data.TodayApproval
 import org.hermesmobile.app.data.TodayRun
@@ -38,7 +39,7 @@ import org.hermesmobile.app.data.duePhoneTasks
 @Composable
 internal fun TodayOverview(
     vm: HermesViewModel, management: ManagementViewModel, tasks: List<LocalTask>, go: (String) -> Unit,
-    approvalAlert: String? = null, approvalHandled: () -> Unit = {}
+    approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val date by todayClock()

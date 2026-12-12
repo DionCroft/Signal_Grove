@@ -61,16 +61,19 @@ internal data class ApprovalAlertKey(val digest: String, val generation: Long) {
     }
 }
 
+/** Each notification open needs a fresh lookup, even when its request key matches. */
+internal class ApprovalAlertOpen(val key: ApprovalAlertKey)
+
 internal object ApprovalAlert {
     private val delivery = ApprovalAlertDelivery()
     private const val action = "org.hermesmobile.app.action.REVIEW_APPROVAL"
     private const val scheme = "signal-grove-approval"
     private const val host = "review"
 
-    fun read(intent: Intent): String? {
+    fun read(intent: Intent): ApprovalAlertOpen? {
         val uri = intent.data ?: return null
         val key = uri.pathSegments.singleOrNull()?.let(ApprovalAlertKey::parse) ?: return null
-        return key.value.takeIf { intent.action == action && uri == uri(key) }
+        return key.takeIf { intent.action == action && uri == uri(key) }?.let(::ApprovalAlertOpen)
     }
 
     private fun uri(key: ApprovalAlertKey): Uri = Uri.Builder().scheme(scheme).authority(host)
