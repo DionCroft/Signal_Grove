@@ -36,8 +36,9 @@ For project metadata, open **Settings → Hermes management**, refresh your reta
    for your connection and select the profile that owns the chat.
 2. In **Chat → Conversation history**, open an existing Hermes chat and
    tap **Continue in Hermes**. Refresh the saved management identity if
-   prompted. Check the profile and conversation in the review, then tap
-   **Open live view**.
+   prompted. Check the profile and conversation, read the opening and
+   closing effects, and check the acknowledgement. Tap **Open live view**
+   or **Continue chat**, depending on your app version.
 3. Write a follow-up in **Message this chat** and tap Send. Hermes admits
    or queues it in the original session. The live view follows activity
    and shows the final reply when Hermes returns its settled receipt.
@@ -52,6 +53,36 @@ readable in history. Reopen an attached chat to check a known receipt
 after a disconnect. If the submit acknowledgement was lost, check the
 original chat before clearing the unknown outcome.
 [Hermes shared-session contract](https://hermes-agent.nousresearch.com/docs/developer-guide/gateway-local-sessions).
+
+### Private scheduled messages (development)
+
+Use a trusted HTTPS Hermes Webapp on your private network, signed in as
+the owner of the conversation. Hermes must support scheduled delivery to
+that conversation. The app's reminder settings cannot set a job's delivery
+destination. Have the Hermes administrator verify the destination of an
+approved job before expecting alerts.
+
+1. Continue the destination chat. Under **Scheduled inbox**, choose **Refresh
+   scheduled inbox** until it shows that messages are up to date. Choose
+   **Enable alerts for this conversation**.
+2. In **Settings**, turn on **Notifications** and allow them in Android when
+   prompted. Then choose **Start scheduled inbox monitor**. The monitor
+   checks your selected Hermes profile while it is running.
+3. A lock-screen alert shows **New scheduled message**. Tap it and unlock
+   to open its read-only preview. Use **Load earlier messages** if the item
+   is older. If Hermes is temporarily unreachable, reconnect to your
+   private network and use **Retry**.
+4. Tap an attachment to preview it. In the live chat, **Keep on this phone**
+   saves an encrypted copy in app-private storage. Use **Remove saved copy**
+   on that attachment or **Settings → Saved media → Clear saved media**.
+   Tapping an HTTPS link opens its destination in your browser.
+
+Use **Mark read** in the chat to clear the unread state for that delivery.
+**Continue in Hermes** from the preview opens the usual chat review. You
+can stop the monitor in Settings or disable alerts for a single chat.
+These controls are in development builds. Complete physical delivery on
+Wi-Fi and mobile data is still being verified.
+[Validation status](VALIDATION.md#12-december-2026---read-only-scheduled-media-preview).
 
 ## Install and migrate
 

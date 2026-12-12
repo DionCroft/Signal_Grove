@@ -2,16 +2,19 @@ package org.hermesmobile.app.ui
 
 import android.net.ConnectivityManager
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -338,18 +341,70 @@ import java.util.Date
     s.review?.takeIf(controller::reviewCurrent)?.let {review->
         var consent by remember(review) {mutableStateOf(false)}
         var fresh by remember(review) {mutableStateOf(false)}
-        val inventory=review.approval.expected
-        AlertDialog(onDismissRequest=controller::cancelReview,title={Text(label(Words.ViewerReview))},text={
-            LazyColumn(Modifier.heightIn(max=360.dp).testTag("canonical-open-review"),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                item {Text(inventory.binding.target.url);Text(inventory.binding.target.profile);Text(inventory.binding.target.actor)}
-                item {SelectionContainer {Column {Text(review.approval.row.title.ifBlank {review.approval.row.sessionId});Text(review.approval.row.sessionId)}}}
-                approval?.let { request -> item { Text(label(Words.TodayApprovalRequestId)); Text(request.request.id) } }
-                item {Text(label(if (approval == null) Words.ViewerResumeEffect else Words.TodayApprovalAttach))}
-                item {Row {Checkbox(consent,{consent=it},modifier=Modifier.testTag("canonical-consent"));Text(label(Words.ViewerConsent))}}
-                if (approval == null) item {Row {Checkbox(fresh,{fresh=it},modifier=Modifier.testTag("canonical-fresh"));Text(label(Words.ViewerFresh))};Text(label(Words.ViewerFreshNote))}
+        val inventory = review.approval.expected
+        AlertDialog(
+            onDismissRequest = controller::cancelReview,
+            title = { Text(label(Words.ViewerReview)) },
+            text = {
+                Column {
+                    LazyColumn(
+                        Modifier.heightIn(max = 360.dp).weight(1f, fill = false).testTag("canonical-open-review"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            SelectionContainer {
+                                Column {
+                                    Text(review.approval.row.title.ifBlank { review.approval.row.sessionId })
+                                    Text(review.approval.row.sessionId)
+                                }
+                            }
+                            Text(label(if (approval == null) Words.ViewerResumeEffect else Words.TodayApprovalAttach))
+                        }
+                        item {
+                            Text(inventory.binding.target.url)
+                            Text(inventory.binding.target.profile)
+                            Text(inventory.binding.target.actor)
+                        }
+                        approval?.let { request ->
+                            item { Text(label(Words.TodayApprovalRequestId)); Text(request.request.id) }
+                        }
+                        if (approval == null) item {
+                            Row {
+                                Checkbox(fresh, { fresh = it }, modifier = Modifier.testTag("canonical-fresh"))
+                                Text(label(Words.ViewerFresh))
+                            }
+                            Text(label(Words.ViewerFreshNote))
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("canonical-consent")
+                            .toggleable(consent, role = Role.Checkbox, onValueChange = { consent = it })
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = consent, onCheckedChange = null)
+                        Text(label(Words.ViewerConsent))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    { controller.approve(review, fresh) },
+                    enabled = consent && !pending && controller.reviewCurrent(review),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-open-confirm")
+                ) {
+                    Text(label(if (continuing && approval == null) Words.ViewerContinueChat else Words.ViewerOpen))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    controller::cancelReview,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-open-cancel")
+                ) { Text(label(Words.Cancel)) }
             }
-        },confirmButton={TextButton({controller.approve(review,fresh)},enabled=consent && !pending && controller.reviewCurrent(review),modifier=Modifier.heightIn(min=48.dp).testTag("canonical-open-confirm")) {Text(label(Words.ViewerOpen))}},
-            dismissButton={TextButton(controller::cancelReview,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-open-cancel")) {Text(label(Words.Cancel))}})
+        )
     }
 }
 

@@ -259,7 +259,9 @@ class CanonicalViewerUiTest {
         scroll("canonical-viewer-list","canonical-review-fixture-history").performClick()
         compose.onNodeWithTag("canonical-open-confirm").assertIsNotEnabled()
     }
-    private fun consent() {scroll("canonical-open-review","canonical-consent").performClick()}
+    private fun consent() {
+        compose.onNodeWithTag("canonical-consent").assertIsDisplayed().assertIsOff().performClick()
+    }
     private fun capture(tag:String,name:String) {
         compose.onNodeWithTag(tag).assertIsDisplayed()
         val context=InstrumentationRegistry.getInstrumentation().targetContext
@@ -278,8 +280,21 @@ class CanonicalViewerUiTest {
     @Test fun continueExistingChatAndApproveOrDenyIndividually() {
         sharedMode = true
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        val confirm = compose.onNodeWithTag("canonical-open-confirm")
+        val consentRow = compose.onNodeWithTag("canonical-consent")
+        confirm.assertIsDisplayed().assertIsNotEnabled().assertTextEquals(Words.ViewerContinueChat.en)
+        compose.onNodeWithTag("shared-chat-draft").assertDoesNotExist()
+        val consentLabel = compose.onNodeWithText(Words.ViewerConsent.en, useUnmergedTree = true)
+        consentLabel.assertIsDisplayed().performTouchInput { click() }
+        consentRow.assertIsOn()
+        confirm.assertIsEnabled()
+        consentLabel.performTouchInput { click() }
+        consentRow.assertIsOff()
+        confirm.assertIsNotEnabled()
+        assertEquals(0, repo.adoptions)
+        assertTrue(sent.isEmpty())
         consent()
-        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        confirm.performClick()
         compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
         compose.onNodeWithTag("shared-chat-send").assertIsNotEnabled()
         compose.onNodeWithTag("shared-chat-draft").performTextInput("Continue this exact conversation")

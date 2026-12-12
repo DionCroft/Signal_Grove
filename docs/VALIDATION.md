@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Compact chat opening review
+
+The acknowledgement is reachable beside the open controls. Tapping
+its label checks or clears it. The chat remains read-only until
+confirmation and opening does not submit a prompt.
+
+On 360 × 640 dp Android 8 and 17 emulators, 13 selected checks passed
+on each version without networking. They cover same-conversation
+follow-up, approval choices, cancellation, large bilingual text,
+reconnect boundaries and the video decoder. Real fixture AVC MP4
+files with AAC-LC passed in either track order. An MP3 track was
+refused and the AAC fixture decoded to non-silent PCM. The full
+build passed 1355 JVM tests and both lint variants.
+
+
 ## 12 December 2026 - Read-only scheduled media preview
 
 An authenticated alert can open the exact saved delivery, fetch an

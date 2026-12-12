@@ -853,6 +853,7 @@ enum class Words(override val en: String, override val zh: String, override val 
     SharedApprovalAlreadyResolved("This approval was already resolved.","此批准请求已处理。","Cǐ pīzhǔn qǐngqiú yǐ chǔlǐ."),
     SharedApprovalUnknown("Check the original chat for the approval outcome.","请在原对话中检查批准结果。","Qǐng zài yuán duìhuà zhōng jiǎnchá pīzhǔn jiéguǒ."),
     ViewerOpen("Open live view","打开实时视图","Dǎkāi shíshí shìtú"),
+    ViewerContinueChat("Continue chat","继续对话","Jìxù duìhuà"),
     ViewerResumeEffect("Opening may restore or adopt this chat, refresh its settings and hooks, and attach a viewer. Leaving may trigger Hermes’ configured last-viewer close policy.","打开可能恢复或接管此对话、刷新设置和钩子，并连接查看端。离开可能触发 Hermes 配置的最后查看端关闭策略。","Dǎkāi kěnéng huīfù huò jiēguǎn cǐ duìhuà, shuāxīn shèzhì hé gōuzi, bìng liánjiē chákàn duān. Líkāi kěnéng chùfā Hermes pèizhì de zuìhòu chákàn duān guānbì cèlüè."),
     ViewerConsent("I understand these opening and closing effects.","我了解打开和关闭的影响。","Wǒ liǎojiě dǎkāi hé guānbì de yǐngxiǎng."),
     ViewerFresh("Start from the current snapshot","从当前快照开始","Cóng dāngqián kuàizhào kāishǐ"),
