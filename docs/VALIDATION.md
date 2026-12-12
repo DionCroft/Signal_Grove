@@ -27,8 +27,16 @@ input, tool store and uv cache. It reached dependency sync and
 stopped because the isolated cache lacked the locked
 google-api-python-client 2.201.0 wheel. The source and dependency
 locks were preserved. The exact public wheel was downloaded and
-checked by size and SHA-256 on Windows scratch. A complete frozen
-environment and process startup still need verification.
+checked by size and SHA-256 on Windows scratch.
+
+A subsequent fresh frozen build completed after fetching publicly
+available pinned package artifacts. It used separate copies of
+the source, vendor input, tools and cache. All 111 distributions
+in the new ARM64 environment matched the unchanged lock, including
+ContextGraph 0.8.1, Discord and the wheel missing from the first
+build. The editable Hermes package pointed to the isolated build
+source. The new environment still needs a process lifecycle
+rehearsal before the live service can switch to it.
 
 ## 12 December 2026 - Reading a scheduled message clears its alert
 

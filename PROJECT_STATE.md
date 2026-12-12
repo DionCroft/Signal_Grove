@@ -53,12 +53,13 @@ generation lacks the native workspace adapter and private **Run once**
 operator at the candidate's expected paths. The isolated Pi clone
 preserves the deployed custom source and locks and has passed
 synthetic receipt and media rollback. Hermes PM verified the
-maintained lock offline. The fresh environment build stopped at a
-missing cached dependency. The sealed HTTP Bot Chat test verified
+maintained lock offline. The fresh frozen build then installed all
+three maintained dependency sets and verified 111 distribution
+versions against that lock. The sealed HTTP Bot Chat test verified
 refusal of fresh work during maintenance and recovery of already
 owned work after client disconnect.
-Complete the frozen build and process lifecycle before requesting
-live activation. The Xiaomi trial still awaits installer
+Complete the process lifecycle rehearsal before requesting live
+activation. The Xiaomi trial still awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.
 
