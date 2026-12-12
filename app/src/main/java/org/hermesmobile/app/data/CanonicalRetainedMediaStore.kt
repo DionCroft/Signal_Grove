@@ -53,7 +53,7 @@ internal class CanonicalRetainedMediaStore(
         isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
     ): CanonicalRetainedMediaPresence = access {
         requireGrant(offer, grant, isCurrent)
-        val existing = existing(identity(offer), offer)
+        val existing = existing(offer)
         requireGrant(offer, grant, isCurrent)
         if (existing == null) CanonicalRetainedMediaPresence.Missing else CanonicalRetainedMediaPresence.Kept
     }
@@ -65,8 +65,7 @@ internal class CanonicalRetainedMediaStore(
     ): CanonicalRetainedMediaKeep = access {
         val offer = media.offer
         requireGrant(offer, grant, isCurrent)
-        val identity = identity(offer)
-        if (existing(identity, offer) != null) {
+        if (existing(offer) != null) {
             checkNotNull(open(offer, grant, isCurrent)).close()
             return@access CanonicalRetainedMediaKeep.AlreadyKept
         }
@@ -79,6 +78,7 @@ internal class CanonicalRetainedMediaStore(
             return@access CanonicalRetainedMediaKeep.Full
         }
         if (!directory.isDirectory && !directory.mkdirs()) throw CanonicalRetainedMediaUnavailable()
+        val identity = identity(offer)
         val target = file(identity)
         val staging = File(directory, "pending-${UUID.randomUUID()}.part")
         requireGrant(offer, grant, isCurrent)
@@ -88,6 +88,7 @@ internal class CanonicalRetainedMediaStore(
         try {
             write(staging, secret, identity, media) { requireGrant(offer, grant, isCurrent) }
             requireGrant(offer, grant, isCurrent)
+            if (Files.exists(target.toPath(), NOFOLLOW_LINKS)) throw CanonicalRetainedMediaUnavailable()
             Files.move(staging.toPath(), target.toPath(), ATOMIC_MOVE)
             published = true
             requireGrant(offer, grant, isCurrent)
@@ -106,9 +107,8 @@ internal class CanonicalRetainedMediaStore(
         isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
     ): CanonicalVerifiedCompletionMedia? = access {
         requireGrant(offer, grant, isCurrent)
-        val identity = identity(offer)
-        val source = existing(identity, offer)
-        if (source == null) {
+        val entry = existing(offer)
+        if (entry == null) {
             requireGrant(offer, grant, isCurrent)
             return@access null
         }
@@ -116,7 +116,7 @@ internal class CanonicalRetainedMediaStore(
         val payload = ByteArray(offer.sizeBytes)
         var released = false
         try {
-            read(source, secret, identity, payload) { requireGrant(offer, grant, isCurrent) }
+            read(entry.file, secret, entry.identity, payload) { requireGrant(offer, grant, isCurrent) }
             requireGrant(offer, grant, isCurrent)
             val media = CanonicalVerifiedCompletionMedia.restoreRetained(offer, payload)
             requireGrant(offer, grant, isCurrent)
@@ -134,11 +134,15 @@ internal class CanonicalRetainedMediaStore(
     ): Boolean = access {
         requireGrant(offer, grant, isCurrent)
         requireSafeDirectory()
-        val target = file(identity(offer))
-        if (!Files.exists(target.toPath(), NOFOLLOW_LINKS)) return@access false
-        if (!regular(target)) throw CanonicalRetainedMediaUnavailable()
-        requireGrant(offer, grant, isCurrent)
-        Files.deleteIfExists(target.toPath())
+        val targets = listOf(file(identity(offer, legacy = true)), file(identity(offer)))
+            .filter { Files.exists(it.toPath(), NOFOLLOW_LINKS) }
+        if (targets.any { !regular(it) }) throw CanonicalRetainedMediaUnavailable()
+        var removed = false
+        for (target in targets) {
+            requireGrant(offer, grant, isCurrent)
+            if (Files.deleteIfExists(target.toPath())) removed = true
+        }
+        removed
     }
 
     /** Explicit device-local action. No grant, scope inventory, or deletion outside this vault. */
@@ -183,12 +187,18 @@ internal class CanonicalRetainedMediaStore(
         }
     }
 
-    private fun existing(identity: ByteArray, offer: CanonicalCompletionMedia): File? {
+    private data class StoredEntry(val file: File, val identity: ByteArray)
+
+    private fun existing(offer: CanonicalCompletionMedia): StoredEntry? {
         requireSafeDirectory()
+        return existing(offer, identity(offer)) ?: existing(offer, identity(offer, legacy = true))
+    }
+
+    private fun existing(offer: CanonicalCompletionMedia, identity: ByteArray): StoredEntry? {
         val file = file(identity)
         if (!Files.exists(file.toPath(), NOFOLLOW_LINKS)) return null
         if (!regular(file) || file.length() != fileBytes(offer.sizeBytes)) throw CanonicalRetainedMediaUnavailable()
-        return file
+        return StoredEntry(file, identity)
     }
 
     private fun entries(): List<File> {
@@ -316,15 +326,18 @@ internal class CanonicalRetainedMediaStore(
             }.generateKey()
         }
 
-        private fun identity(offer: CanonicalCompletionMedia): ByteArray {
+        private fun identity(offer: CanonicalCompletionMedia, legacy: Boolean = false): ByteArray {
             val owner = offer.owner
             val target = owner.target
+            val fields = buildList {
+                add(if (legacy) "signal-grove-retained-completion-media-v1" else "signal-grove-retained-completion-media-v2")
+                addAll(listOf(target.apiScope, target.url, target.profile, target.actor, owner.homeId, owner.profileId))
+                // Old files can only be looked up with the original live owner identity.
+                if (legacy) addAll(listOf(owner.instanceId, owner.authorityEpoch.toString()))
+                addAll(listOf(owner.sessionId, offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256))
+            }
             val digest = MessageDigest.getInstance("SHA-256")
-            for (field in listOf(
-                "signal-grove-retained-completion-media-v1", target.apiScope, target.url, target.profile, target.actor,
-                owner.homeId, owner.profileId, owner.instanceId, owner.authorityEpoch.toString(), owner.sessionId,
-                offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256
-            )) {
+            for (field in fields) {
                 digest.update(ByteBuffer.allocate(4).putInt(field.length).array())
                 for (character in field) {
                     digest.update((character.code ushr 8).toByte())

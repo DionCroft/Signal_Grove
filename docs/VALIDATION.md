@@ -1,5 +1,35 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Kept media across verified Hermes restarts
+
+A newly kept attachment can reopen after a Hermes runtime restart when
+the app obtains a fresh grant for the same verified chat, profile and
+attachment. An expired grant or a grant from an earlier runtime cannot
+open it. Older encrypted copies still use their original runtime
+identity. Opening a saved attachment requires a verified conversation.
+
+An Android 8 emulator authenticated to isolated Hermes 0.23.6 and
+opened a picture from one completed scheduled delivery. The app
+downloaded the PNG once and kept an encrypted copy. With the media
+download route blocked and the authenticated control connection still
+available, the app reopened the copy without another download. Local
+retention reads under a different profile or chat scope were denied.
+Settings required confirmation before clearing kept media. After Clear,
+the next picture tap reached the blocked download route exactly once.
+
+The final fixture assertion read temporary staging rows already
+consumed by delivery. A separate read-only check of the durable
+delivery store matched the same terminal receipt and byte-identical
+PNG and WAV after Clear. The test reused the settled delivery when an
+initial tap arrived before the preview button was enabled. The
+scheduler ran once.
+
+The candidate passed 1,385 JVM tests, both lint variants and both APK
+builds. Android 8 and 17 each passed 16 inbox, notification and media
+checks. The Android Keystore tests reopened the same encrypted
+multiblock file with a freshly verified runtime identity and rejected
+the old grant. Live Pi and Xiaomi acceptance is pending.
+
 ## 12 December 2026 - Recover a reviewed Android send after losing the acknowledgement
 
 The Android 8 emulator used the production continuation dialog from

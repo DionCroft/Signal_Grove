@@ -18,12 +18,14 @@ import org.hermesmobile.app.data.CanonicalRetainedMediaGrant
 import org.hermesmobile.app.data.CanonicalRetainedMediaKeep
 import org.hermesmobile.app.data.CanonicalRetainedMediaPresence
 import org.hermesmobile.app.data.CanonicalRetainedMediaStore
+import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalVerifiedCompletionMedia
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.ui.completionDecoderSupports
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,8 +51,15 @@ class CanonicalRetainedMediaKeyStoreTest {
                 first.close()
             }
             assertTrue(keyStore.containsAlias(alias))
+            val savedFile = checkNotNull(root.listFiles()).single()
+            val ciphertext = savedFile.readBytes()
+            val restartedOwner = offer.owner.copy(instanceId = "fixture-restarted", authorityEpoch = 2)
+            val renewedOffer = offer(fixture, restartedOwner)
+            val renewedGrant = CanonicalRetainedMediaGrant(restartedOwner, 2, System.currentTimeMillis() / 1000 + 120)
             val reopened = CanonicalRetainedMediaStore.forAndroidKeyStore(root, alias)
-            val fromVault = checkNotNull(reopened.open(offer, grant) { it === grant })
+            assertThrows(CanonicalReviewChanged::class.java) { reopened.open(renewedOffer, grant) { it === grant } }
+            assertThrows(CanonicalReviewChanged::class.java) { reopened.open(offer, grant) { it === renewedGrant } }
+            val fromVault = checkNotNull(reopened.open(renewedOffer, renewedGrant) { it === renewedGrant })
             try {
                 assertTrue(completionDecoderSupports(fromVault))
                 val readback = ByteArray(fromVault.sizeBytes)
@@ -59,8 +68,10 @@ class CanonicalRetainedMediaKeyStoreTest {
             } finally {
                 fromVault.close()
             }
+            assertEquals(listOf(savedFile), checkNotNull(root.listFiles()).toList())
+            assertArrayEquals(ciphertext, savedFile.readBytes())
             assertEquals(1, reopened.clearAll().removedItems)
-            assertEquals(CanonicalRetainedMediaPresence.Missing, reopened.status(offer, grant) { it === grant })
+            assertEquals(CanonicalRetainedMediaPresence.Missing, reopened.status(renewedOffer, renewedGrant) { it === renewedGrant })
         } finally {
             try {
                 scoped.clearAll()
@@ -81,8 +92,8 @@ class CanonicalRetainedMediaKeyStoreTest {
         }.array()
     }
 
-    private fun offer(wave: ByteArray): CanonicalCompletionMedia {
-        val owner = CanonicalFeedOwner(ManagementTarget("a".repeat(64),
+    private fun offer(wave: ByteArray, currentOwner: CanonicalFeedOwner? = null): CanonicalCompletionMedia {
+        val owner = currentOwner ?: CanonicalFeedOwner(ManagementTarget("a".repeat(64),
             "https://fixture.invalid/dashboard/", "fixture", "fixture · owner"),
             "b".repeat(64), "fixture", "fixture", "fixture", 1)
         val delivery = "c".repeat(64)

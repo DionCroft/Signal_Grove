@@ -127,7 +127,7 @@ class CanonicalRetainedMediaStoreTest {
             owner.copy(target = owner.target.copy(profile = "other")),
             owner.copy(target = owner.target.copy(actor = "different")),
             owner.copy(homeId = "f".repeat(64)), owner.copy(profileId = "other"),
-            owner.copy(instanceId = "other"), owner.copy(authorityEpoch = 4), owner.copy(sessionId = "other")
+            owner.copy(sessionId = "other")
         )
         for (other in otherOwners) {
             assertThrows(CanonicalReviewChanged::class.java) { store.open(original, grant(other), ::current) }
@@ -140,6 +140,104 @@ class CanonicalRetainedMediaStoreTest {
         val expired = CanonicalRetainedMediaGrant(owner, revision, now / 1000)
         assertThrows(CanonicalReviewChanged::class.java) { store.status(original, expired, ::current) }
         assertEquals(1, checkNotNull(location.listFiles()).size)
+    }
+
+    @Test fun keptCopySurvivesRestartOnlyWithFreshCurrentAuthorization() {
+        val location = File(working.root, "vault")
+        val bytes = wave()
+        val original = offer(bytes)
+        val prior = grant()
+        val first = store(location, limit = 1)
+        verify(original, bytes).use {
+            assertEquals(CanonicalRetainedMediaKeep.Kept, first.retain(it, prior, ::current))
+        }
+        val previousFile = checkNotNull(location.listFiles()).single()
+        val savedCiphertext = previousFile.readBytes()
+
+        revision++
+        val restarted = owner.copy(instanceId = "new-runtime", authorityEpoch = owner.authorityEpoch + 1)
+        val renewedOffer = offer(bytes, owner = restarted)
+        val renewedGrant = grant(restarted)
+        val reopened = store(location, limit = 1)
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(original, prior, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(renewedOffer, prior, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(renewedOffer, grant(), ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(original, renewedGrant, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.remove(renewedOffer, prior, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(renewedOffer, renewedGrant) { false } }
+        assertEquals(CanonicalRetainedMediaPresence.Kept, reopened.status(renewedOffer, renewedGrant, ::current))
+        assertSavedBytes(bytes, checkNotNull(reopened.open(renewedOffer, renewedGrant, ::current)))
+        verify(renewedOffer, bytes).use {
+            assertEquals(CanonicalRetainedMediaKeep.AlreadyKept, reopened.retain(it, renewedGrant, ::current))
+        }
+        assertEquals(listOf(previousFile), location.listFiles().orEmpty().toList())
+        assertArrayEquals(savedCiphertext, previousFile.readBytes())
+        assertTrue(reopened.remove(renewedOffer, renewedGrant, ::current))
+        assertEquals(CanonicalRetainedMediaPresence.Missing, reopened.status(renewedOffer, renewedGrant, ::current))
+    }
+
+    @Test fun legacyCopyCanBeOpenedAndRemovedOnlyByItsExactGeneration() {
+        val location = File(working.root, "vault").apply { mkdirs() }
+        val legacy = writeLegacyFixture(location)
+        val bytes = wave(16)
+        val original = offer(bytes)
+        val store = store(location)
+        assertEquals(CanonicalRetainedMediaPresence.Kept, store.status(original, grant(), ::current))
+        assertSavedBytes(bytes, checkNotNull(store.open(original, grant(), ::current)))
+        verify(original, bytes).use {
+            assertEquals(CanonicalRetainedMediaKeep.AlreadyKept, store.retain(it, grant(), ::current))
+        }
+        assertEquals(listOf(legacy), location.listFiles().orEmpty().toList())
+
+        val restarted = owner.copy(instanceId = "new-runtime", authorityEpoch = owner.authorityEpoch + 1)
+        val renewedOffer = offer(bytes, owner = restarted)
+        assertNull(store.open(renewedOffer, grant(restarted), ::current))
+        assertFalse(store.remove(renewedOffer, grant(restarted), ::current))
+        assertTrue(legacy.exists())
+        assertTrue(store.remove(original, grant(), ::current))
+        assertFalse(legacy.exists())
+    }
+
+    @Test fun aDamagedCurrentCopyIsNeverOverwrittenOrBypassedByLegacy() {
+        val location = File(working.root, "vault").apply { mkdirs() }
+        val legacy = writeLegacyFixture(location)
+        val bytes = wave(16)
+        val restarted = owner.copy(instanceId = "new-runtime", authorityEpoch = owner.authorityEpoch + 1)
+        val renewedOffer = offer(bytes, owner = restarted)
+        val store = store(location)
+        verify(renewedOffer, bytes).use {
+            assertEquals(CanonicalRetainedMediaKeep.Kept, store.retain(it, grant(restarted), ::current))
+        }
+        val currentFile = location.listFiles().orEmpty().single { it != legacy }
+        currentFile.writeBytes(byteArrayOf(1, 2, 3))
+        val original = offer(bytes)
+        assertThrows(CanonicalRetainedMediaUnavailable::class.java) { store.open(original, grant(), ::current) }
+        verify(original, bytes).use { memory ->
+            assertThrows(CanonicalRetainedMediaUnavailable::class.java) { store.retain(memory, grant(), ::current) }
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3), currentFile.readBytes())
+        assertTrue(legacy.exists())
+        assertTrue(store.remove(original, grant(), ::current))
+        assertFalse(currentFile.exists())
+        assertFalse(legacy.exists())
+    }
+
+    private fun assertSavedBytes(expected: ByteArray, source: CanonicalVerifiedCompletionMedia) {
+        source.use {
+            val read = ByteArray(it.sizeBytes)
+            assertEquals(read.size, it.readAt(0, read, 0, read.size))
+            assertArrayEquals(expected, read)
+        }
+    }
+
+    private fun writeLegacyFixture(directory: File): File {
+        // Fixed SGCM1 ciphertext for wave(16), encoded with the original v1 identity and AAD.
+        return File(directory, "f1f98f8a896e79305390e49e5ccceca9f99d74251ddf1e24509e99b036deb06b.vault").apply {
+            writeBytes(Base64.getDecoder().decode(
+                "U0dDTTEBAgMEBQYHCAkKCwxXoxyT2JTwhhvjNQJ2fp4IUkPh/pZtUcXhQPkkHoh2xYbki98K1Jj+oKy6" +
+                    "5cXa+l6a80nn3JA8ejpwAsJgulWR1lH5dvbiVCjTDt+B"
+            ))
+        }
     }
 
     @Test fun revokedCommitRollsBackOnlyThisWriteAndLeavesNoTemporaryFile() {
