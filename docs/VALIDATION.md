@@ -1,5 +1,45 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Process-bound Pi rollback and maintenance checks
+
+The running gateway's interpreter identified the actual source
+generation. The compatibility checkout alias pointed elsewhere.
+The deployed persistence surface shared 169 of 171 source files
+with the pinned stock tree. The two differences were coordination
+and gateway delivery storage. The running generation lacked the
+native workspace adapter and private Run once operator at their
+reviewed module paths. The configured HTTPS proxies targeted
+loopback with Funnel disabled.
+
+A synthetic ARM64 rollback rehearsal on the Pi used 188 verified
+paths from the deployed source and the sealed 68-file candidate.
+The run exercised older source, candidate, older source again, and
+candidate reopen, using the same isolated PM interpreter. SQLite
+schema 34 and the original chat receipt survived all stages. The
+older source read the new ordinary receipt and scheduled note.
+It lacked typed attachment access, and the candidate reopened
+the exact retained 6,133-byte MP4 in seven integrity-checked
+ranges. The rehearsal switched no live database or service.
+
+The canonical WebSocket fixture used the real drain marker and
+watcher, preserved the existing receipt on two connections,
+refused new and repeated submits during drain, and accepted new
+work once the marker cleared. Follow-up canonical and native
+scheduled tests held a real SQLite writer across the drain
+transition and rejected a new admission before insert. The
+scheduled path could retain and later reuse its pre-existing
+session reservation.
+
+Three isolated direct provider tests used the normal cron-fire
+handler. The added checkpoint rejects a request whose token
+verification crosses into drain before it claims work. An
+already-admitted provider run remains counted until it finishes.
+Replaying the released occurrence returned its existing result.
+The maintenance source candidates remain separate from the
+tested Pi generation. Legacy and other dispatcher producers,
+complete activity accounting, and the integrated live cutover
+still need verification.
+
 ## 12 December 2026 - Recovered one same-chat reply on the sealed Pi runtime
 
 The reviewed dispatcher ran in a fresh synthetic profile with the

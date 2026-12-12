@@ -47,10 +47,14 @@ one picture and one Piper WAV to its original test chat. Both
 scenarios refused a read from another conversation. A third isolated
 scenario verified one same-chat dispatcher completion and receipt
 recovery after a lost acknowledgement using a synthetic reply.
-The live rollout still needs the native inbox, media producers and
-reviewed **Run once** handling.
-Finish private Xiaomi acceptance over both networks before the
-stable release gates.
+The synthetic rollback used the process-bound older source and
+preserved ordinary receipts and attachment data. The installed
+generation lacks the native workspace adapter and private **Run once**
+operator at the candidate's expected paths. The remaining cutover
+gate is the integrated maintenance hold across all producers, then
+the reviewed live inbox and media rollout. The Xiaomi trial still
+awaits installer confirmation and private acceptance over Wi-Fi
+and mobile data before the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
