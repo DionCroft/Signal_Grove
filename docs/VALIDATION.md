@@ -1,5 +1,25 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Recovered one same-chat reply on the sealed Pi runtime
+
+The reviewed dispatcher ran in a fresh synthetic profile with the
+verified Hermes 0.23.6 source and locked ARM64 runtime. Three
+separately ticketed connections observed one submit, one dispatcher
+callback, one completion in the original conversation and the same
+terminal receipt after the acknowledgement was lost. Event replay
+recovered the terminal admission. The fixture executed no durable
+worker action and recorded zero blocked or permitted external
+operations in the passing case.
+
+Earlier traces identified Git branch display and native vision
+capability discovery against the dummy model as the denied probes.
+The passing fixture disabled passive updates, returned an empty
+branch label only for its non-Git scratch directory and set a
+negative metadata-cache entry only for the synthetic loopback
+model. The dispatcher, native routes and audit denials stayed in
+use. The reply was synthetic. Actual Spark inference and Xiaomi
+acceptance still need to run against the live Hermes profile.
+
 ## 12 December 2026 - Verified picture and Piper voice on the sealed Pi runtime
 
 The media case reused the verified source and locked Web runtime in

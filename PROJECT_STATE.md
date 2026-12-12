@@ -44,10 +44,11 @@ The separate Pi generation verified the sealed ARM64 runtime and
 passed the stock scheduler's MP4 and link scenario on two ticketed
 connections. The separate media scenario generated and delivered
 one picture and one Piper WAV to its original test chat. Both
-scenarios refused a read from another conversation. The dispatcher
-smoke still needs to clear its resource guard. The live rollout
-still needs the native inbox, media producers and reviewed **Run once**
-handling.
+scenarios refused a read from another conversation. A third isolated
+scenario verified one same-chat dispatcher completion and receipt
+recovery after a lost acknowledgement using a synthetic reply.
+The live rollout still needs the native inbox, media producers and
+reviewed **Run once** handling.
 Finish private Xiaomi acceptance over both networks before the
 stable release gates.
 
