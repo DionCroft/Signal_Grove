@@ -383,6 +383,15 @@ internal class CanonicalViewerController(
         }
     }
 
+    fun setScheduledInboxAlerts(enabled: Boolean) {
+        runScheduledInbox(ScheduledInboxWords.ConsentFailed) { owner, _, inbox ->
+            val status = inbox.status ?: return@runScheduledInbox inbox
+            val consent = status.consent ?: return@runScheduledInbox inbox
+            if (consent.enabled == enabled || (enabled && !status.caughtUp)) return@runScheduledInbox inbox
+            inbox.copy(status = status.copy(consent = repository.setScheduledInboxAlerts(owner, consent, enabled)))
+        }
+    }
+
     fun markScheduledMessageRead(message: CanonicalTranscriptMessage) {
         val deliveryId = message.deliveryId ?: return
         val view = state.value
@@ -434,7 +443,7 @@ internal class CanonicalViewerController(
                 if (connection !== link) return@launch
                 val problem: LocalizedText = when {
                     error is CanonicalScopeChanged -> Words.ManagementReviewChanged
-                    error is CanonicalReviewChanged && failure != ScheduledInboxWords.MarkFailed ->
+                    error is CanonicalReviewChanged && failure == ScheduledInboxWords.RefreshFailed ->
                         Words.ManagementReviewChanged
                     error is HermesHttpException && error.code == 401 -> Words.ManagementExpired
                     else -> failure

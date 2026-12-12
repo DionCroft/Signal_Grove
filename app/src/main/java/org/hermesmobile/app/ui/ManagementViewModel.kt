@@ -230,14 +230,57 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if (state.value.apiScope != apiScope || tokens == null) return
         operation { id ->
             val saved = state.value
-            val api = client(saved)
-            val current = checkNotNull(tokens)
-            val identity = api.identity(current)
-            val profiles = api.profiles(current)
-            if (id == generation) state.value = state.value.copy(identity = identity, profiles = profiles,
-                profile = saved.profile.takeIf { name -> profiles.any { it.name == name } }.orEmpty())
+            refreshSharedChatIdentity(saved, checkNotNull(tokens), id)
         }
     }
+
+    private suspend fun refreshSharedChatIdentity(saved: ManagementState, current: ManagementTokens, id: Long) {
+        val api = client(saved)
+        val identity = api.identity(current)
+        val profiles = api.profiles(current)
+        currentCoroutineContext().ensureActive()
+        if (id == generation && tokens === current) state.value = state.value.copy(identity = identity, profiles = profiles,
+            profile = saved.profile.takeIf { name -> profiles.any { it.name == name } }.orEmpty())
+    }
+
+    internal fun prepareScheduledInboxAlertPresentation(): Boolean {
+        if (state.value.busy) return false
+        if (canonicalDelegate.isInitialized()) {
+            canonicalDelegate.value.close()
+            generation++
+        }
+        return true
+    }
+
+    internal suspend fun openScheduledInboxAlert(
+        apiScope: String, hint: org.hermesmobile.app.background.ScheduledInboxAlertKey
+    ): ScheduledInboxAlertView {
+        if (!apiScope.matches(Regex("[a-f0-9]{64}"))) throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SignIn)
+        bind(apiScope)
+        val id = generation
+        credentialRestore?.join()
+        currentCoroutineContext().ensureActive()
+        val saved = state.value
+        if (id != generation || saved.apiScope != apiScope || saved.busy) throw CanonicalScopeChanged()
+        val current = tokens ?: throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SignIn)
+        if (current.expiresAt <= System.currentTimeMillis() / 1000) throw ScheduledInboxAlertReadError(Words.ManagementExpired)
+        if (!saved.signedIn || saved.profile.isBlank()) throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SignIn)
+        if (!client(saved).base.isHttps) throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SecureConnection)
+        if (canonicalAccess() == null) refreshSharedChatIdentity(saved, current, id)
+        if (id != generation || tokens !== current || state.value.busy) throw CanonicalScopeChanged()
+        val access = canonicalAccess()?.takeIf { it.target.apiScope == apiScope && it.target.profile == saved.profile }
+            ?: throw CanonicalScopeChanged()
+        val opened = canonicalOperations.openScheduledInboxAlert(access.target, access.home, access.api, access.tokens, hint.value)
+        currentCoroutineContext().ensureActive()
+        if (state.value.busy) throw CanonicalScopeChanged()
+        return ScheduledInboxAlertView.verify(hint, access, canonicalAccess(), opened)
+    }
+
+    internal fun scheduledInboxAlertCurrent(view: ScheduledInboxAlertView, apiScope: String): Boolean =
+        !state.value.busy && view.current(apiScope, canonicalAccess())
+
+    internal fun scheduledInboxContinuation(view: ScheduledInboxAlertView, apiScope: String): CanonicalViewerSelection? =
+        view.selection(apiScope, canonicalAccess()?.takeUnless { state.value.busy })
 
     private fun canonicalAccess():CanonicalViewerAccess?=runCatching {
         val owner=target() ?: return null

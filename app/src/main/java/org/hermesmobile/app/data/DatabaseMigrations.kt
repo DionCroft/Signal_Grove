@@ -4,6 +4,16 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 object DatabaseMigrations {
+    val FROM_16_TO_17 = object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE canonical_inbox_checkpoints ADD COLUMN caughtUp INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE TABLE canonical_inbox_subscriptions (profileKey TEXT NOT NULL, sessionKey TEXT NOT NULL, sessionRef TEXT NOT NULL, consentRevision INTEGER NOT NULL, enabled INTEGER NOT NULL, PRIMARY KEY(profileKey, sessionKey))")
+            db.execSQL("CREATE TABLE canonical_inbox_alerts (noticeId TEXT NOT NULL PRIMARY KEY, profileKey TEXT NOT NULL, sessionKey TEXT NOT NULL, consentRevision INTEGER NOT NULL, arrival INTEGER NOT NULL, posted INTEGER NOT NULL, FOREIGN KEY(arrival) REFERENCES canonical_inbox_deliveries(arrival) ON DELETE CASCADE)")
+            db.execSQL("CREATE UNIQUE INDEX index_canonical_inbox_alerts_arrival ON canonical_inbox_alerts(arrival)")
+            db.execSQL("CREATE INDEX index_canonical_inbox_alerts_profileKey_sessionKey_consentRevision_posted_arrival ON canonical_inbox_alerts(profileKey, sessionKey, consentRevision, posted, arrival)")
+        }
+    }
+
     val FROM_15_TO_16 = object : Migration(15, 16) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("CREATE TABLE canonical_inbox_deliveries (profileKey TEXT NOT NULL, sessionKey TEXT NOT NULL, deliveryId TEXT NOT NULL, seen INTEGER NOT NULL, arrival INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)")
@@ -138,4 +148,4 @@ object DatabaseMigrations {
     }
 }
 
-val ALL_HERMES_MIGRATIONS = arrayOf(DatabaseMigrations.FROM_1_TO_2,DatabaseMigrations.FROM_2_TO_3,DatabaseMigrations.FROM_3_TO_4,DatabaseMigrations.FROM_4_TO_5,DatabaseMigrations.FROM_5_TO_6,DatabaseMigrations.FROM_6_TO_7,DatabaseMigrations.FROM_7_TO_8,DatabaseMigrations.FROM_8_TO_9,DatabaseMigrations.FROM_9_TO_10,DatabaseMigrations.FROM_10_TO_11,DatabaseMigrations.FROM_11_TO_12,DatabaseMigrations.FROM_12_TO_13,DatabaseMigrations.FROM_13_TO_14,DatabaseMigrations.FROM_14_TO_15,DatabaseMigrations.FROM_15_TO_16)
+val ALL_HERMES_MIGRATIONS = arrayOf(DatabaseMigrations.FROM_1_TO_2,DatabaseMigrations.FROM_2_TO_3,DatabaseMigrations.FROM_3_TO_4,DatabaseMigrations.FROM_4_TO_5,DatabaseMigrations.FROM_5_TO_6,DatabaseMigrations.FROM_6_TO_7,DatabaseMigrations.FROM_7_TO_8,DatabaseMigrations.FROM_8_TO_9,DatabaseMigrations.FROM_9_TO_10,DatabaseMigrations.FROM_10_TO_11,DatabaseMigrations.FROM_11_TO_12,DatabaseMigrations.FROM_12_TO_13,DatabaseMigrations.FROM_13_TO_14,DatabaseMigrations.FROM_14_TO_15,DatabaseMigrations.FROM_15_TO_16,DatabaseMigrations.FROM_16_TO_17)

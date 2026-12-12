@@ -24,7 +24,16 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun previewWorker(binding: AttachedWorkerBinding, entry: AttachedWorkerEntry): AttachedWorkerPreview =
         throw CanonicalNotSupported()
 }
-internal data class CanonicalInboxSyncStatus(val unread: Int, val caughtUp: Boolean)
+internal class ScheduledInboxConsent(
+    val checkpoint: CanonicalInboxCheckpoint, val subscription: CanonicalInboxSubscription?
+) {
+    val enabled get() = subscription?.enabled == true
+    override fun toString() = "ScheduledInboxConsent(redacted)"
+}
+
+internal data class CanonicalInboxSyncStatus(
+    val unread: Int, val caughtUp: Boolean, val consent: ScheduledInboxConsent? = null
+)
 
 internal interface CanonicalViewerRepository {
     suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,
@@ -41,6 +50,9 @@ internal interface CanonicalViewerRepository {
     ): CanonicalInboxSyncStatus = throw CanonicalNotSupported()
     suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int =
         throw CanonicalNotSupported()
+    suspend fun setScheduledInboxAlerts(
+        owner: CanonicalFeedOwner, consent: ScheduledInboxConsent, enabled: Boolean
+    ): ScheduledInboxConsent = throw CanonicalNotSupported()
     suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint?
     suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor)
 }

@@ -51,6 +51,22 @@ internal class CanonicalSessionConnection(
     override fun toString() = "CanonicalSessionConnection(redacted)"
 }
 
+internal data class ScopedScheduledInboxNotice(val owner: CanonicalFeedOwner, val notice: CanonicalInboxNotice) {
+    override fun toString() = "ScopedScheduledInboxNotice(redacted)"
+}
+
+internal class ScheduledInboxMonitorCheck(
+    val nextSessionKey: String?, val subscribed: Boolean, val notices: List<ScopedScheduledInboxNotice>
+) {
+    override fun toString() = "ScheduledInboxMonitorCheck(redacted)"
+}
+
+internal class OpenedScheduledInboxAlert(
+    val owner: CanonicalFeedOwner, val notice: CanonicalInboxNotice, val page: CanonicalTranscriptPage
+) {
+    override fun toString() = "OpenedScheduledInboxAlert(redacted)"
+}
+
 /** Explicit reviewed viewer adoption. Receipts never contain transcript/prompt content or credentials. */
 internal class CanonicalSessionsRepository(
     private val dao: HermesDao,
@@ -195,36 +211,116 @@ internal class CanonicalSessionsRepository(
 
     override suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
-    ): CanonicalInboxSyncStatus = withContext(Dispatchers.IO) {
+    ): CanonicalInboxSyncStatus = readScheduledInbox(owner.target, owner.homeId, api, tokens) { store, channel ->
+        syncInboxPages(owner, api, tokens, store, channel) ?: throw GatewayUnavailable()
+    }
+
+    private suspend fun <T : Any> readScheduledInbox(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        read: suspend (CanonicalInboxDao, CanonicalGatewayChannel) -> T
+    ): T = withContext(Dispatchers.IO) {
         val store = inbox ?: throw CanonicalNotSupported()
         if (!api.base.isHttps) throw CanonicalNotSupported()
         ready.await()
-        scope(owner.target, owner.homeId, api, tokens)
+        scope(target, homeId, api, tokens)
         withTimeoutOrNull(25_000) {
-            api.canonicalGateway(tokens, owner.target, owner.homeId).use { channel ->
+            api.canonicalGateway(tokens, target, homeId).use { channel ->
                 val binding = channel.binding
-                var checkpoint = store.checkpoint(owner)
-                // Bound the work of one refresh. Resume at the committed page on the next refresh.
-                repeat(4) {
-                    val requested = CanonicalInboxDao.cursorFor(owner, checkpoint)
-                    val response = channel.readScheduledDeliveries(owner, requested)
-                    api.identity(tokens)
-                    home(owner.target, owner.homeId, api, tokens)
+                if (CanonicalTranscriptPage.DeliveryCapability !in binding.capabilities ||
+                    "session-transcript-v1" !in binding.capabilities) throw CanonicalNotSupported()
+                api.identity(tokens)
+                home(target, homeId, api, tokens)
+                if (channel.binding !== binding) throw CanonicalScopeChanged()
+                read(store, channel).also {
                     if (channel.binding !== binding) throw CanonicalScopeChanged()
-                    val page = CanonicalInboxPage(
-                        checkNotNull(response.nextCursor),
-                        response.projectedRowCount,
-                        response.messages.mapNotNull { it.deliveryId }
-                    )
-                    checkpoint = store.applyPage(owner, checkpoint, requested, page) ?: throw CanonicalScopeChanged()
-                    if (!response.reset && page.rowCount == 0 && page.nextCursor == requested) {
-                        return@withTimeoutOrNull CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp = true)
-                    }
                 }
-                CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp = false)
             }
         } ?: throw GatewayUnavailable()
     }
+
+    private suspend fun syncInboxPages(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
+        store: CanonicalInboxDao, channel: CanonicalGatewayChannel,
+        subscription: CanonicalInboxSubscription? = null
+    ): CanonicalInboxSyncStatus? {
+        val binding = channel.binding
+        var checkpoint = store.checkpoint(owner)
+        // Each successful page is committed before proceeding. A later scan resumes from there.
+        repeat(4) {
+            val requested = CanonicalInboxDao.cursorFor(owner, checkpoint)
+            val response = channel.readScheduledDeliveries(owner, requested)
+            api.identity(tokens)
+            home(owner.target, owner.homeId, api, tokens)
+            if (channel.binding !== binding) throw CanonicalScopeChanged()
+            val page = CanonicalInboxPage(
+                checkNotNull(response.nextCursor),
+                response.projectedRowCount,
+                response.messages.mapNotNull { it.deliveryId },
+                reset = response.reset
+            )
+            checkpoint = store.applyPage(owner, checkpoint, requested, page, subscription) ?: return null
+            if (!response.reset && page.rowCount == 0 && page.nextCursor == requested) {
+                return inboxStatus(store, owner, checkNotNull(checkpoint), caughtUp = true)
+            }
+        }
+        return inboxStatus(store, owner, checkNotNull(checkpoint), caughtUp = false)
+    }
+
+    private suspend fun inboxStatus(
+        store: CanonicalInboxDao, owner: CanonicalFeedOwner, checkpoint: CanonicalInboxCheckpoint, caughtUp: Boolean
+    ) = CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp,
+        ScheduledInboxConsent(checkpoint, store.subscription(owner)))
+
+    override suspend fun setScheduledInboxAlerts(
+        owner: CanonicalFeedOwner, consent: ScheduledInboxConsent, enabled: Boolean
+    ): ScheduledInboxConsent {
+        val store = inbox ?: throw CanonicalNotSupported()
+        val saved = if (enabled) store.subscribe(owner, consent.checkpoint, consent.subscription)
+            else store.revoke(owner, consent.subscription ?: throw CanonicalReviewChanged())
+        return ScheduledInboxConsent(consent.checkpoint, saved ?: throw CanonicalReviewChanged())
+    }
+
+    suspend fun observeScheduledInbox(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        afterSessionKey: String?
+    ): ScheduledInboxMonitorCheck = readScheduledInbox(target, homeId, api, tokens) { store, channel ->
+        val binding = channel.binding
+        val batch = store.activeSubscriptions(target, homeId, binding.profileId, afterSessionKey, limit = 4)
+        val notices = mutableListOf<ScopedScheduledInboxNotice>()
+        for (subscription in batch) {
+            val owner = binding.inboxOwner(subscription.sessionRef)
+            try {
+                if (syncInboxPages(owner, api, tokens, store, channel, subscription) != null) {
+                    notices += store.pendingAlerts(owner, limit = 4)
+                        .filter { it.consentRevision == subscription.consentRevision }
+                        .map { ScopedScheduledInboxNotice(owner, it) }
+                }
+            } catch (error: GatewayRpcException) {
+                // A removed or inaccessible conversation must not block other subscribed chats.
+                // An authority refusal gives no basis to display any pending alert for this chat.
+                if (error.code != 4001) throw error
+            }
+        }
+        ScheduledInboxMonitorCheck(batch.lastOrNull()?.sessionKey.takeIf { batch.size == 4 }, batch.isNotEmpty(), notices)
+    }
+
+    suspend fun openScheduledInboxAlert(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        noticeId: String
+    ): OpenedScheduledInboxAlert = readScheduledInbox(target, homeId, api, tokens) { store, channel ->
+        val binding = channel.binding
+        val notice = store.findAlert(target, homeId, binding.profileId, noticeId) ?: throw CanonicalReviewChanged()
+        val owner = binding.inboxOwner(notice.sessionRef)
+        val page = channel.readTranscript(owner, null)
+        api.identity(tokens)
+        home(target, homeId, api, tokens)
+        val verified = store.findAlert(target, homeId, binding.profileId, noticeId)
+        if (channel.binding !== binding || verified?.sameAlert(notice) != true) throw CanonicalReviewChanged()
+        OpenedScheduledInboxAlert(owner, notice, page)
+    }
+
+    private fun CanonicalRuntimeBinding.inboxOwner(sessionId: String) =
+        CanonicalFeedOwner(target, homeId, profileId, instanceId, sessionId, authorityEpoch)
 
     override suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int {
         val store = inbox ?: throw CanonicalNotSupported()

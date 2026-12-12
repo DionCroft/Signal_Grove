@@ -59,6 +59,23 @@ import org.hermesmobile.app.background.*
         }
     }
     HermesCard {
+        val monitor by ScheduledInboxMonitorService.status.collectAsStateWithLifecycle()
+        val running = ScheduledInboxMonitorService.running(monitor)
+        Text(label(ScheduledInboxWords.MonitorTitle), style = MaterialTheme.typography.titleMedium)
+        Text(label(ScheduledInboxWords.MonitorInfo))
+        Text(label(monitor))
+        if (monitor == ScheduledInboxWords.MonitorSignIn || monitor == Words.ManagementExpired) {
+            TextButton(openManagement, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Management)) }
+        }
+        TextButton(onClick = {
+            if (running) ScheduledInboxMonitorService.stop(context) else ScheduledInboxMonitorService.start(context, p)
+        }, modifier = Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-monitor-toggle"),
+            enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
+            Text(label(if (running) ScheduledInboxWords.MonitorStop else ScheduledInboxWords.MonitorStart))
+        }
+        if (!p.notifications || !BackgroundChecks.permitted(context)) Text(label(Words.PermissionNeeded))
+    }
+    HermesCard {
         Word(Words.TaskWidget);Text(label(Words.WidgetInfo))
         val manager=AppWidgetManager.getInstance(context)
         if(manager.isRequestPinAppWidgetSupported) Button({manager.requestPinAppWidget(ComponentName(context,TaskWidget::class.java),null,null)}) {Text(label(Words.AddWidget))}

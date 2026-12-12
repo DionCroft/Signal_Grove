@@ -1,13 +1,16 @@
 package org.hermesmobile.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import java.security.MessageDigest
 
@@ -20,10 +23,14 @@ private fun inboxDigest(vararg fields: String): String {
 
 private data class InboxKeys(val profile: String, val session: String, val instance: String) {
     companion object {
+        fun profile(target: ManagementTarget, homeId: String, profileId: String): String {
+            require(inboxDeliveryId.matches(homeId))
+            require(profileId.isNotBlank() && profileId.length <= 8192 && profileId.none(Char::isISOControl))
+            return inboxDigest("inbox-profile-v1", target.apiScope, target.url, target.profile, target.actor, homeId, profileId)
+        }
+
         fun from(owner: CanonicalFeedOwner): InboxKeys {
-            val target = owner.target
-            val profile = inboxDigest("inbox-profile-v1", target.apiScope, target.url, target.profile, target.actor,
-                owner.homeId, owner.profileId)
+            val profile = profile(owner.target, owner.homeId, owner.profileId)
             return InboxKeys(profile, inboxDigest("inbox-session-v1", profile, owner.sessionId),
                 inboxDigest("inbox-instance-v1", owner.instanceId))
         }
@@ -52,14 +59,61 @@ internal data class CanonicalInboxCheckpoint(
     val instanceKey: String,
     val authorityEpoch: Long,
     val cursor: String,
-    val revision: Long
+    val revision: Long,
+    @ColumnInfo(defaultValue = "0") val caughtUp: Boolean = false
 ) {
     override fun toString() = "CanonicalInboxCheckpoint(redacted)"
 }
 
+@Entity(tableName = "canonical_inbox_subscriptions", primaryKeys = ["profileKey", "sessionKey"])
+internal data class CanonicalInboxSubscription(
+    val profileKey: String,
+    val sessionKey: String,
+    val sessionRef: String,
+    val consentRevision: Long,
+    val enabled: Boolean
+) {
+    override fun toString() = "CanonicalInboxSubscription(redacted)"
+}
+
+@Entity(tableName = "canonical_inbox_alerts", foreignKeys = [
+    ForeignKey(entity = CanonicalInboxDelivery::class, parentColumns = ["arrival"], childColumns = ["arrival"],
+        onDelete = ForeignKey.CASCADE)
+], indices = [
+    Index(value = ["arrival"], unique = true),
+    Index(value = ["profileKey", "sessionKey", "consentRevision", "posted", "arrival"])
+])
+internal data class CanonicalInboxAlert(
+    @PrimaryKey val noticeId: String,
+    val profileKey: String,
+    val sessionKey: String,
+    val consentRevision: Long,
+    val arrival: Long,
+    val posted: Boolean = false
+) {
+    override fun toString() = "CanonicalInboxAlert(redacted)"
+}
+
+/** An opaque navigation hint resolved against an authenticated profile before opening the exact session. */
+internal data class CanonicalInboxNotice(
+    val noticeId: String,
+    val sessionRef: String,
+    val deliveryId: String,
+    val consentRevision: Long,
+    val arrival: Long,
+    val posted: Boolean,
+    val seen: Boolean
+) {
+    internal fun sameAlert(other: CanonicalInboxNotice): Boolean =
+        noticeId == other.noticeId && sessionRef == other.sessionRef && deliveryId == other.deliveryId &&
+            consentRevision == other.consentRevision && arrival == other.arrival
+
+    override fun toString() = "CanonicalInboxNotice(redacted)"
+}
+
 /** The ordered scheduled IDs from one verified oldest-first transcript page. */
 internal class CanonicalInboxPage(
-    val nextCursor: String, val rowCount: Int, deliveryIds: List<String>
+    val nextCursor: String, val rowCount: Int, deliveryIds: List<String>, val reset: Boolean = false
 ) {
     val deliveryIds = deliveryIds.toList()
 
@@ -95,26 +149,84 @@ internal abstract class CanonicalInboxDao {
         }
     }
 
+    /** Only a foreground review calls this, using the exact verified quiet checkpoint and consent it showed. */
+    @Transaction
+    open suspend fun subscribe(
+        owner: CanonicalFeedOwner, baseline: CanonicalInboxCheckpoint, expected: CanonicalInboxSubscription?
+    ): CanonicalInboxSubscription? {
+        val keys = InboxKeys.from(owner)
+        if (owner.sessionId != owner.sessionId.trim() || !baseline.caughtUp ||
+            cursorFor(owner, baseline) == null || readCheckpoint(keys.profile, keys.session) != baseline) return null
+        val current = readSubscription(keys.profile, keys.session)
+        if (current != expected) return null
+        if (current?.enabled == true) return current
+        val next = CanonicalInboxSubscription(keys.profile, keys.session, owner.sessionId,
+            nextRevision(current?.consentRevision ?: 0L), enabled = true)
+        saveSubscription(next)
+        return next
+    }
+
+    suspend fun subscription(owner: CanonicalFeedOwner): CanonicalInboxSubscription? {
+        val keys = InboxKeys.from(owner)
+        return readSubscription(keys.profile, keys.session)
+    }
+
+    @Transaction
+    open suspend fun revoke(
+        owner: CanonicalFeedOwner, expected: CanonicalInboxSubscription
+    ): CanonicalInboxSubscription? {
+        val current = subscription(owner) ?: return null
+        if (current != expected) return null
+        if (!current.enabled) return current
+        val revoked = current.copy(enabled = false, consentRevision = nextRevision(current.consentRevision))
+        saveSubscription(revoked)
+        return revoked
+    }
+
+    suspend fun activeSubscriptions(
+        target: ManagementTarget, homeId: String, profileId: String, afterSessionKey: String? = null, limit: Int = 32
+    ): List<CanonicalInboxSubscription> {
+        require((afterSessionKey == null || inboxDeliveryId.matches(afterSessionKey)) && limit in 1..100)
+        return readActiveSubscriptions(InboxKeys.profile(target, homeId, profileId), afterSessionKey.orEmpty(), limit)
+    }
+
     @Transaction
     open suspend fun applyPage(
-        owner: CanonicalFeedOwner, expected: CanonicalInboxCheckpoint?, requestedCursor: String?, page: CanonicalInboxPage
+        owner: CanonicalFeedOwner, expected: CanonicalInboxCheckpoint?, requestedCursor: String?, page: CanonicalInboxPage,
+        expectedSubscription: CanonicalInboxSubscription? = null
     ): CanonicalInboxCheckpoint? {
         val keys = InboxKeys.from(owner)
         val current = readCheckpoint(keys.profile, keys.session)
         if (current != expected || requestedCursor != cursorFor(owner, current)) return null
         if (current?.instanceKey == keys.instance && owner.authorityEpoch < current.authorityEpoch) return null
+        val subscription = readSubscription(keys.profile, keys.session)?.takeIf { it.enabled }
+        if (expectedSubscription != null && subscription != expectedSubscription) return null
+        val caughtUp = page.nextCursor == requestedCursor && !page.reset
         if (page.nextCursor == requestedCursor) {
             require(page.rowCount == 0)
-            return current
+            if (current?.caughtUp == caughtUp) return current
         }
-        val revision = (current?.revision ?: 0L).also { check(it < Long.MAX_VALUE) } + 1L
         val next = CanonicalInboxCheckpoint(keys.profile, keys.session, keys.instance, owner.authorityEpoch,
-            page.nextCursor, revision)
-        insertDeliveries(page.deliveryIds.map { CanonicalInboxDelivery(keys.profile, keys.session, it) })
+            page.nextCursor, nextRevision(current?.revision ?: 0L), caughtUp)
+        val arrivals = insertDeliveries(page.deliveryIds.map { CanonicalInboxDelivery(keys.profile, keys.session, it) })
+        if (subscription != null) {
+            insertAlerts(page.deliveryIds.zip(arrivals).mapNotNull { (id, arrival) ->
+                if (arrival == -1L) null
+                else CanonicalInboxAlert(
+                    inboxDigest("inbox-alert-v1", keys.profile, keys.session, subscription.consentRevision.toString(), id),
+                    keys.profile, keys.session, subscription.consentRevision, arrival
+                )
+            })
+        }
         if (current == null) insertCheckpoint(next)
         else check(advanceCheckpoint(keys.profile, keys.session, current.revision, next.instanceKey,
-            next.authorityEpoch, next.cursor, next.revision) == 1)
+            next.authorityEpoch, next.cursor, next.revision, next.caughtUp) == 1)
         return next
+    }
+
+    private fun nextRevision(previous: Long): Long {
+        check(previous < Long.MAX_VALUE)
+        return previous + 1L
     }
 
     fun recent(owner: CanonicalFeedOwner, beforeArrival: Long = Long.MAX_VALUE, limit: Int = 40):
@@ -142,6 +254,81 @@ internal abstract class CanonicalInboxDao {
         return updateSeen(keys.profile, keys.session, presented.deliveryId, presented.arrival) == 1
     }
 
+    suspend fun pendingAlerts(owner: CanonicalFeedOwner, limit: Int = 20): List<CanonicalInboxNotice> {
+        require(limit in 1..100)
+        val keys = InboxKeys.from(owner)
+        return readPendingAlerts(keys.profile, keys.session, limit)
+    }
+
+    suspend fun findAlert(
+        target: ManagementTarget, homeId: String, profileId: String, noticeId: String
+    ): CanonicalInboxNotice? {
+        if (!inboxDeliveryId.matches(noticeId)) return null
+        return readAlert(InboxKeys.profile(target, homeId, profileId), noticeId)
+    }
+
+    /** Only a current pending alert may be handed to Android. Use its opaque key as the stable notification tag. */
+    suspend fun isCurrentAlert(owner: CanonicalFeedOwner, notice: CanonicalInboxNotice): Boolean =
+        exactAlert(owner, notice)?.let { !it.posted && !it.seen } == true
+
+    @Transaction
+    open suspend fun markAlertPosted(owner: CanonicalFeedOwner, notice: CanonicalInboxNotice): Boolean {
+        val current = exactAlert(owner, notice) ?: return false
+        return current.posted || updatePosted(current.noticeId) == 1
+    }
+
+    /** Call only after the content associated with this exact active notice has been authenticated and presented. */
+    @Transaction
+    open suspend fun acknowledgeAlert(owner: CanonicalFeedOwner, notice: CanonicalInboxNotice): Boolean {
+        val current = exactAlert(owner, notice) ?: return false
+        val keys = InboxKeys.from(owner)
+        return current.seen || updateSeen(keys.profile, keys.session, current.deliveryId, current.arrival) == 1
+    }
+
+    private suspend fun exactAlert(owner: CanonicalFeedOwner, notice: CanonicalInboxNotice): CanonicalInboxNotice? =
+        findAlert(owner.target, owner.homeId, owner.profileId, notice.noticeId)
+            ?.takeIf { it.sessionRef == owner.sessionId && it.sameAlert(notice) }
+
+    @Query("SELECT * FROM canonical_inbox_subscriptions WHERE profileKey = :profile AND sessionKey = :session")
+    protected abstract suspend fun readSubscription(profile: String, session: String): CanonicalInboxSubscription?
+
+    @Upsert
+    protected abstract suspend fun saveSubscription(subscription: CanonicalInboxSubscription)
+
+    @Query("""
+        SELECT * FROM canonical_inbox_subscriptions
+        WHERE profileKey = :profile AND enabled = 1 AND sessionKey > :afterSessionKey ORDER BY sessionKey LIMIT :limit
+    """)
+    protected abstract suspend fun readActiveSubscriptions(profile: String, afterSessionKey: String, limit: Int):
+        List<CanonicalInboxSubscription>
+
+    @Query("""
+        SELECT a.noticeId, s.sessionRef, d.deliveryId, a.consentRevision, a.arrival, a.posted, d.seen
+        FROM canonical_inbox_alerts a
+        JOIN canonical_inbox_subscriptions s ON s.profileKey = a.profileKey AND s.sessionKey = a.sessionKey
+            AND s.consentRevision = a.consentRevision AND s.enabled = 1
+        JOIN canonical_inbox_deliveries d ON d.arrival = a.arrival AND d.profileKey = a.profileKey AND d.sessionKey = a.sessionKey
+        WHERE a.profileKey = :profile AND a.sessionKey = :session AND a.posted = 0 AND d.seen = 0
+        ORDER BY a.arrival LIMIT :limit
+    """)
+    protected abstract suspend fun readPendingAlerts(profile: String, session: String, limit: Int): List<CanonicalInboxNotice>
+
+    @Query("""
+        SELECT a.noticeId, s.sessionRef, d.deliveryId, a.consentRevision, a.arrival, a.posted, d.seen
+        FROM canonical_inbox_alerts a
+        JOIN canonical_inbox_subscriptions s ON s.profileKey = a.profileKey AND s.sessionKey = a.sessionKey
+            AND s.consentRevision = a.consentRevision AND s.enabled = 1
+        JOIN canonical_inbox_deliveries d ON d.arrival = a.arrival AND d.profileKey = a.profileKey AND d.sessionKey = a.sessionKey
+        WHERE a.profileKey = :profile AND a.noticeId = :noticeId
+    """)
+    protected abstract suspend fun readAlert(profile: String, noticeId: String): CanonicalInboxNotice?
+
+    @Query("UPDATE canonical_inbox_alerts SET posted = 1 WHERE noticeId = :noticeId AND posted = 0")
+    protected abstract suspend fun updatePosted(noticeId: String): Int
+
+    @Insert
+    protected abstract suspend fun insertAlerts(alerts: List<CanonicalInboxAlert>)
+
     @Query("SELECT * FROM canonical_inbox_checkpoints WHERE profileKey = :profile AND sessionKey = :session")
     protected abstract suspend fun readCheckpoint(profile: String, session: String): CanonicalInboxCheckpoint?
 
@@ -150,15 +337,16 @@ internal abstract class CanonicalInboxDao {
 
     @Query("""
         UPDATE canonical_inbox_checkpoints SET instanceKey = :instance, authorityEpoch = :epoch,
-            cursor = :cursor, revision = :revision
+            cursor = :cursor, revision = :revision, caughtUp = :caughtUp
         WHERE profileKey = :profile AND sessionKey = :session AND revision = :previousRevision
     """)
     protected abstract suspend fun advanceCheckpoint(
-        profile: String, session: String, previousRevision: Long, instance: String, epoch: Long, cursor: String, revision: Long
+        profile: String, session: String, previousRevision: Long, instance: String, epoch: Long, cursor: String,
+        revision: Long, caughtUp: Boolean
     ): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    protected abstract suspend fun insertDeliveries(deliveries: List<CanonicalInboxDelivery>)
+    protected abstract suspend fun insertDeliveries(deliveries: List<CanonicalInboxDelivery>): List<Long>
 
     @Query("""
         SELECT * FROM canonical_inbox_deliveries WHERE profileKey = :profile AND sessionKey = :session AND arrival < :beforeArrival

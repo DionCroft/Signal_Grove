@@ -1,0 +1,104 @@
+package org.hermesmobile.app.background
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.hermesmobile.app.HermesApplication
+import org.hermesmobile.app.MainActivity
+import org.hermesmobile.app.R
+import org.hermesmobile.app.data.AppPreferences
+import org.hermesmobile.app.ui.LocalizedText
+import org.hermesmobile.app.ui.localized
+
+/** Opaque routing hint. A receiver must reauthenticate and resolve it against current enrollment. */
+@JvmInline
+internal value class ScheduledInboxAlertKey private constructor(val value: String) {
+    val notificationTag: String get() = "scheduled-inbox:$value"
+
+    override fun toString() = "ScheduledInboxAlertKey(redacted)"
+
+    companion object {
+        internal const val Length = 64
+        private val pattern = Regex("[a-f0-9]{$Length}")
+
+        fun parse(value: String?): ScheduledInboxAlertKey? = value
+            ?.takeIf { it.length == Length && pattern.matches(it) }
+            ?.let(::ScheduledInboxAlertKey)
+    }
+}
+
+private object ScheduledInboxAlertText : LocalizedText {
+    override val en = "New scheduled message"
+    override val zh = "有新的定时消息"
+    override val pin = "Yǒu xīn de dìngshí xiāoxi"
+}
+
+internal object ScheduledInboxAlert {
+    internal const val Action = "org.hermesmobile.app.action.OPEN_SCHEDULED_INBOX"
+    internal const val NotificationId = 0
+    private const val UriPrefix = "signal-grove-inbox://delivery/"
+
+    internal fun uri(key: ScheduledInboxAlertKey): String = UriPrefix + key.value
+
+    fun read(intent: Intent): ScheduledInboxAlertKey? = read(intent.action, intent.dataString)
+
+    internal fun read(action: String?, encodedUri: String?): ScheduledInboxAlertKey? {
+        // Match the complete encoded URI, without normalizing escapes, separators or authority.
+        if (action != Action || encodedUri?.length != UriPrefix.length + ScheduledInboxAlertKey.Length ||
+            !encodedUri.startsWith(UriPrefix)
+        ) return null
+        return ScheduledInboxAlertKey.parse(encodedUri.substring(UriPrefix.length))
+    }
+
+    fun cancel(context: Context, key: ScheduledInboxAlertKey) {
+        context.getSystemService(NotificationManager::class.java).cancel(key.notificationTag, NotificationId)
+    }
+
+    /** True when Android accepts the generic alert. The caller owns durable posting receipts. */
+    suspend fun post(
+        app: HermesApplication,
+        key: ScheduledInboxAlertKey,
+        monitorCurrent: suspend () -> Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        suspend fun allowed(preferences: AppPreferences): Boolean =
+            preferences.notifications && !preferences.demo && BackgroundChecks.permitted(app) && monitorCurrent()
+
+        val preferences = app.preferences.flow.first()
+        if (!allowed(preferences)) return@withContext false
+        try {
+            BackgroundChecks.channel(app, preferences)
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val channel = manager.getNotificationChannel(BackgroundChecks.CHANNEL) ?: return@withContext false
+            if (channel.importance == NotificationManager.IMPORTANCE_NONE) return@withContext false
+
+            val intent = Intent(app, MainActivity::class.java).setAction(Action).setData(Uri.parse(uri(key)))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            val title = app.getString(R.string.app_name)
+            val text = ScheduledInboxAlertText.localized(preferences)
+            fun generic() = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+                .setLocalOnly(true)
+
+            val public = generic().setVisibility(NotificationCompat.VISIBILITY_PUBLIC).build()
+            val alert = generic().setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build()
+
+            if (!allowed(app.preferences.flow.first())) return@withContext false
+            currentCoroutineContext().ensureActive()
+            manager.notify(key.notificationTag, NotificationId, alert)
+            true
+        } catch (_: SecurityException) {
+            // Notification access can change after the last permission check.
+            false
+        }
+    }
+}

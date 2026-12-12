@@ -1,5 +1,33 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Private scheduled message alerts
+
+In a verified live conversation, refresh the scheduled inbox through its
+catch-up boundary and enable alerts for that conversation. Start the scheduled
+inbox monitor in Settings after enabling Android notifications. Android shows
+an ongoing monitor notice and offers a Stop action.
+
+The user-started monitor checks subscribed conversations over the same HTTPS
+Hermes profile. It records pending alerts with each transcript page and
+retries the same opaque notification tag. Revoking consent invalidates old
+links and in-flight writes from that consent revision. The Android alert has
+generic text and an immutable intent. Its preview reads the exact conversation
+under the current verified profile in the unlocked app. Continuing the live
+chat still requires explicit review.
+
+The exact candidate passed 1,319 JVM tests, both Android lint variants and
+both debug APK assembly tasks. The generated Room v17 migration keeps the
+earlier history and changes the existing checkpoint with a default of not
+caught up. Ten Android 14 emulator checks passed after an in-place upgrade,
+including real NotificationManager post, generic public and private content,
+one tag after retry, the immutable intent and a revoked post guard.
+
+Physical unlock, live background delivery and Wi-Fi/mobile data recovery are
+still open. The device test used a synthetic notice and local persisted consent.
+The Pi media source candidate remains isolated. The earlier Android 8 shard
+has a separate HostProjectsFlowTest fixture failure before the project read.
+
+
 ## 12 December 2026 - Foreground scheduled inbox
 
 The supported, authenticated conversation viewer reads the forward cursor from

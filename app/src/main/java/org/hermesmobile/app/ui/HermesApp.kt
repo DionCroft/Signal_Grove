@@ -32,7 +32,13 @@ import androidx.navigation.compose.*
 data class Destination(val word: Words, val icon: ImageVector) { val route get()=word.name }
 val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(Words.Chat,Icons.Outlined.ChatBubbleOutline),Destination(Words.Tasks,Icons.Outlined.CheckCircleOutline),Destination(Words.Automation,Icons.Outlined.Schedule),Destination(Words.Voice,Icons.Outlined.MicNone),Destination(Words.Settings,Icons.Outlined.Tune))
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun HermesApp(vm: HermesViewModel,requestedRoute: String? = null,handled: ()->Unit = {},sharedImages:org.hermesmobile.app.data.SharedImages?=null,shareHandled:()->Unit={}, approvalAlert: String? = null, approvalHandled: () -> Unit = {}) {
+@Composable fun HermesApp(
+    vm: HermesViewModel, requestedRoute: String? = null, handled: () -> Unit = {},
+    sharedImages: org.hermesmobile.app.data.SharedImages? = null, shareHandled: () -> Unit = {},
+    approvalAlert: String? = null, approvalHandled: () -> Unit = {},
+    scheduledAlert: String? = null, scheduledAlertVisible: Boolean = false,
+    scheduledAlertMayPresent: () -> Boolean = { false }, scheduledAlertHandled: (String) -> Unit = {}
+) {
     val brand=stringResource(R.string.app_name)
     val nav=rememberNavController()
     val management: ManagementViewModel = viewModel()
@@ -72,6 +78,9 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
         if (approvalAlert != null && navigationReady && current != "Home") go("Home")
     }
     sharedImages?.let {ImageShareReview(vm,it,shareHandled) {go("Chat")}}
+    if (scheduledAlertVisible && approvalAlert == null) {
+        ScheduledInboxAlertHost(vm, management, scheduledAlert, scheduledAlertMayPresent, scheduledAlertHandled)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelPaper(MaterialTheme.colorScheme.onBackground)) {
         val wide=maxWidth>=840.dp
         val compactChat = current == "Chat" && maxHeight < 620.dp

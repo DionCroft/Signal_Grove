@@ -1,5 +1,6 @@
 package org.hermesmobile.app
 
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
@@ -59,7 +60,10 @@ class CanonicalInboxStorageTest {
                 assertFalse(inbox.markSeen(owner, firstRow))
                 val reset = checkNotNull(inbox.applyPage(owner, checkpoint, "initial", page("reset", first, third)))
                 assertEquals(firstRow.arrival, checkNotNull(inbox.find(owner, first)).arrival)
-                assertEquals(reset, inbox.applyPage(owner, reset, "reset", page("reset")))
+                val caughtUp = checkNotNull(inbox.applyPage(owner, reset, "reset", page("reset")))
+                assertTrue(caughtUp.caughtUp)
+                assertEquals(reset.revision + 1, caughtUp.revision)
+                assertEquals(caughtUp, inbox.applyPage(owner, caughtUp, "reset", page("reset")))
             }
             database(name).useDatabase { db ->
                 val inbox = db.canonicalInbox()
@@ -105,16 +109,19 @@ class CanonicalInboxStorageTest {
         database().useDatabase { db ->
             val inbox = db.canonicalInbox()
             val start = checkNotNull(inbox.applyPage(owner, null, null, page("start", first)))
+            val caughtUp = checkNotNull(inbox.applyPage(owner, start, "start", page("start")))
+            val consent = checkNotNull(inbox.subscribe(owner, caughtUp, null))
             db.openHelper.writableDatabase.execSQL("""
                 CREATE TRIGGER reject_inbox_advance BEFORE UPDATE ON canonical_inbox_checkpoints
                 BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END
             """.trimIndent())
             try {
-                inbox.applyPage(owner, start, "start", page("blocked", second, third))
+                inbox.applyPage(owner, caughtUp, "start", page("blocked", second, third), consent)
                 fail("The checkpoint trigger must abort the whole transaction")
             } catch (_: SQLiteException) {
-                assertEquals(start, inbox.checkpoint(owner))
+                assertEquals(caughtUp, inbox.checkpoint(owner))
                 assertEquals(listOf(first), inbox.recent(owner).first().map { it.deliveryId })
+                assertTrue(inbox.pendingAlerts(owner).isEmpty())
             }
         }
     }
@@ -161,27 +168,102 @@ class CanonicalInboxStorageTest {
         }
     }
 
+    @Test fun optInRequiresVerifiedQuietBaselineAndNeverAlertsEarlierDeliveries() = runBlocking {
+        database().useDatabase { db ->
+            val inbox = db.canonicalInbox()
+            val start = checkNotNull(inbox.applyPage(owner, null, null, page("start", first)))
+            assertNull(inbox.subscribe(owner, start, null))
+            val quiet = checkNotNull(inbox.applyPage(owner, start, "start", page("start")))
+            assertTrue(quiet.caughtUp)
+            val reset = checkNotNull(inbox.applyPage(owner, quiet, "start", CanonicalInboxPage("start", 0, emptyList(), reset = true)))
+            assertFalse(reset.caughtUp)
+            assertNull(inbox.subscribe(owner, quiet, null))
+            assertNull(inbox.subscribe(owner, reset, null))
+            val baseline = checkNotNull(inbox.applyPage(owner, reset, "start", page("start")))
+            val subscribed = checkNotNull(inbox.subscribe(owner, baseline, null))
+            assertEquals(owner.sessionId, subscribed.sessionRef)
+            assertEquals(listOf(subscribed), inbox.activeSubscriptions(owner.target, owner.homeId, owner.profileId))
+            assertTrue(inbox.activeSubscriptions(owner.target, owner.homeId, owner.profileId, subscribed.sessionKey).isEmpty())
+            assertTrue(inbox.activeSubscriptions(owner.target.copy(actor = "other"), owner.homeId, owner.profileId).isEmpty())
+            assertTrue(inbox.pendingAlerts(owner).isEmpty())
+            val later = checkNotNull(inbox.applyPage(owner, baseline, "start", page("later", first, second), subscribed))
+            assertFalse(later.caughtUp)
+            assertEquals(2, inbox.unreadCount(owner).first())
+            assertFalse(checkNotNull(inbox.find(owner, first)).seen)
+            assertEquals(second, inbox.pendingAlerts(owner).single().deliveryId)
+        }
+    }
+
+    @Test fun pendingNoticeSurvivesReopenUntilPostedOrAcknowledged() = runBlocking {
+        val name = "canonical-inbox-notice-${UUID.randomUUID()}"
+        try {
+            val persisted = database(name).useDatabase { db ->
+                val inbox = db.canonicalInbox()
+                val start = checkNotNull(inbox.applyPage(owner, null, null, page("start")))
+                val quiet = checkNotNull(inbox.applyPage(owner, start, "start", page("start")))
+                val consent = checkNotNull(inbox.subscribe(owner, quiet, null))
+                checkNotNull(inbox.applyPage(owner, quiet, "start", page("arrival", first, second), consent))
+                inbox.pendingAlerts(owner)
+            }
+            database(name).useDatabase { db ->
+                val inbox = db.canonicalInbox()
+                val (post, acknowledge) = persisted
+                assertEquals(persisted, inbox.pendingAlerts(owner))
+                assertTrue(inbox.isCurrentAlert(owner, post))
+                assertNull(inbox.findAlert(owner.target, "f".repeat(64), owner.profileId, post.noticeId))
+                assertFalse(inbox.isCurrentAlert(owner.copy(sessionId = "different"), post))
+                assertFalse(inbox.acknowledgeAlert(owner.copy(sessionId = "different"), acknowledge))
+                assertTrue(inbox.markAlertPosted(owner, post))
+                assertTrue(inbox.markAlertPosted(owner, post))
+                assertFalse(inbox.isCurrentAlert(owner, post))
+                assertEquals(listOf(acknowledge), inbox.pendingAlerts(owner))
+                val route = checkNotNull(inbox.findAlert(owner.target, owner.homeId, owner.profileId, post.noticeId))
+                assertEquals(post.sessionRef, route.sessionRef)
+                assertTrue(route.posted)
+                assertFalse(route.seen)
+                assertTrue(inbox.acknowledgeAlert(owner, acknowledge))
+                assertTrue(inbox.pendingAlerts(owner).isEmpty())
+                assertEquals(1, inbox.unreadCount(owner).first())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun revokedConsentFencesInFlightPageAndDoesNotResurrectItsAlertsOnReenable() = runBlocking {
+        database().useDatabase { db ->
+            val inbox = db.canonicalInbox()
+            val start = checkNotNull(inbox.applyPage(owner, null, null, page("start")))
+            val quiet = checkNotNull(inbox.applyPage(owner, start, "start", page("start")))
+            val oldConsent = checkNotNull(inbox.subscribe(owner, quiet, null))
+            val prior = checkNotNull(inbox.applyPage(owner, quiet, "start", page("old", first), oldConsent))
+            val oldNotice = inbox.pendingAlerts(owner).single()
+            val revoked = checkNotNull(inbox.revoke(owner, oldConsent))
+            assertFalse(revoked.enabled)
+            assertTrue(inbox.pendingAlerts(owner).isEmpty())
+            assertNull(inbox.findAlert(owner.target, owner.homeId, owner.profileId, oldNotice.noticeId))
+            assertNull(inbox.applyPage(owner, prior, "old", page("stale", second), oldConsent))
+            assertEquals(prior, inbox.checkpoint(owner))
+            val manual = checkNotNull(inbox.applyPage(owner, prior, "old", page("manual", second)))
+            val baseline = checkNotNull(inbox.applyPage(owner, manual, "manual", page("manual")))
+            val renewed = checkNotNull(inbox.subscribe(owner, baseline, revoked))
+            assertTrue(renewed.consentRevision > oldConsent.consentRevision)
+            assertNull(inbox.revoke(owner, oldConsent))
+            assertFalse(inbox.markAlertPosted(owner, oldNotice))
+            assertFalse(inbox.acknowledgeAlert(owner, oldNotice))
+            assertNull(inbox.applyPage(owner, baseline, "manual", page("stale", third), oldConsent))
+            checkNotNull(inbox.applyPage(owner, baseline, "manual", page("continued", first, second, third), renewed))
+            assertEquals(third, inbox.pendingAlerts(owner).single().deliveryId)
+            assertNull(inbox.findAlert(owner.target, owner.homeId, owner.profileId, oldNotice.noticeId))
+            assertEquals(3, inbox.unreadCount(owner).first())
+        }
+    }
+
     @Test fun upgradesVersion15KeepingExistingNotificationReceipts() = runBlocking {
         val name = "canonical-inbox-migration-${UUID.randomUUID()}"
         try {
-            val schema = instrumentation.context.assets
-                .open("org.hermesmobile.app.data.HermesDatabase/15.json").bufferedReader()
-                .use { JSONObject(it.readText()).getJSONObject("database") }
-            context.openOrCreateDatabase(name, 0, null).use { sql ->
-                val entities = schema.getJSONArray("entities")
-                for (position in 0 until entities.length()) {
-                    val entity = entities.getJSONObject(position)
-                    sql.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", entity.getString("tableName")))
-                    val indices = entity.optJSONArray("indices") ?: continue
-                    for (index in 0 until indices.length()) {
-                        val createIndex = indices.getJSONObject(index).getString("createSql")
-                        sql.execSQL(createIndex.replace("\${TABLE_NAME}", entity.getString("tableName")))
-                    }
-                }
-                val setup = schema.getJSONArray("setupQueries")
-                for (index in 0 until setup.length()) sql.execSQL(setup.getString(index))
-                sql.execSQL("INSERT INTO notification_receipts VALUES ('fixture-alert', 1)")
-                sql.version = 15
+            createLegacyFixture(name, 15) {
+                execSQL("INSERT INTO notification_receipts VALUES ('fixture-alert', 1)")
             }
             database(name).useDatabase { db ->
                 assertEquals(-1L, db.dao().claimNotification(NotificationReceipt("fixture-alert", 2L)))
@@ -193,6 +275,61 @@ class CanonicalInboxStorageTest {
             }
         } finally {
             context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun upgradesVersion16WithoutMarkingHistoryCaughtUpOrEnablingAlerts() = runBlocking {
+        val name = "canonical-inbox-v16-${UUID.randomUUID()}"
+        try {
+            createLegacyFixture(name, 16) {
+                execSQL("INSERT INTO canonical_inbox_checkpoints(profileKey,sessionKey,instanceKey,authorityEpoch,cursor,revision) VALUES ('profile','session','instance',7,'opaque',3)")
+                execSQL("INSERT INTO canonical_inbox_deliveries(profileKey,sessionKey,deliveryId,seen,arrival) VALUES ('profile','session','earlier',1,4)")
+            }
+            database(name).useDatabase { db ->
+                val sql = db.openHelper.readableDatabase
+                sql.query("SELECT cursor, revision, caughtUp FROM canonical_inbox_checkpoints").use { rows ->
+                    assertTrue(rows.moveToFirst())
+                    assertEquals("opaque", rows.getString(0))
+                    assertEquals(3L, rows.getLong(1))
+                    assertEquals(0, rows.getInt(2))
+                    assertFalse(rows.moveToNext())
+                }
+                sql.query("SELECT deliveryId, seen, arrival FROM canonical_inbox_deliveries").use { rows ->
+                    assertTrue(rows.moveToFirst())
+                    assertEquals("earlier", rows.getString(0))
+                    assertEquals(1, rows.getInt(1))
+                    assertEquals(4L, rows.getLong(2))
+                    assertFalse(rows.moveToNext())
+                }
+                sql.query("SELECT (SELECT COUNT(*) FROM canonical_inbox_alerts) + (SELECT COUNT(*) FROM canonical_inbox_subscriptions)").use { rows ->
+                    assertTrue(rows.moveToFirst())
+                    assertEquals(0, rows.getInt(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun createLegacyFixture(name: String, version: Int, seed: SQLiteDatabase.() -> Unit) {
+        val schema = instrumentation.context.assets
+            .open("org.hermesmobile.app.data.HermesDatabase/$version.json").bufferedReader()
+            .use { JSONObject(it.readText()).getJSONObject("database") }
+        context.openOrCreateDatabase(name, 0, null).use { sql ->
+            val entities = schema.getJSONArray("entities")
+            for (position in 0 until entities.length()) {
+                val entity = entities.getJSONObject(position)
+                sql.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", entity.getString("tableName")))
+                val indices = entity.optJSONArray("indices") ?: continue
+                for (index in 0 until indices.length()) {
+                    val createIndex = indices.getJSONObject(index).getString("createSql")
+                    sql.execSQL(createIndex.replace("\${TABLE_NAME}", entity.getString("tableName")))
+                }
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (index in 0 until setup.length()) sql.execSQL(setup.getString(index))
+            sql.seed()
+            sql.version = version
         }
     }
 }

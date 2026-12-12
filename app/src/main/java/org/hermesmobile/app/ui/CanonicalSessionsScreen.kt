@@ -162,6 +162,18 @@ import java.util.Date
                             modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-scheduled-inbox-refresh")) {
                             Text(label(ScheduledInboxWords.Refresh))
                         }
+                        inbox.status?.let { status ->
+                            status.consent?.let { consent ->
+                                Text(label(if (consent.enabled) ScheduledInboxWords.AlertsEnabled
+                                    else ScheduledInboxWords.AlertsDisabled))
+                                TextButton({ controller.setScheduledInboxAlerts(!consent.enabled) },
+                                    enabled = !inbox.busy && (consent.enabled || status.caughtUp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-scheduled-inbox-alerts")) {
+                                    Text(label(if (consent.enabled) ScheduledInboxWords.AlertsDisable
+                                        else ScheduledInboxWords.AlertsEnable))
+                                }
+                            }
+                        }
                     }
                     val canRead = s.phase == CanonicalViewerPhase.Following && !transcript.reading &&
                         transcript.problem != Words.ViewerTranscriptUnsupported

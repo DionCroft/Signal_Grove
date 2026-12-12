@@ -2640,7 +2640,31 @@ internal enum class ScheduledInboxWords(
     RefreshFailed("Could not refresh scheduled messages. Try again when Hermes is reachable.", "无法刷新定时消息。请在 Hermes 可连接时重试。", "Wúfǎ shuāxīn dìngshí xiāoxi. Qǐng zài Hermes kě liánjiē shí chóngshì."),
     MarkFailed("Could not mark the message read. Refresh the scheduled inbox and try again.", "无法将此消息标为已读。请刷新定时消息收件箱后重试。", "Wúfǎ jiāng cǐ xiāoxi biāo wéi yǐ dú. Qǐng shuāxīn dìngshí xiāoxi shōujiànxiāng hòu chóngshì."),
     MarkRead("Mark read", "标为已读", "Biāo wéi yǐ dú"),
-    Read("Marked read", "已标为已读", "Yǐ biāo wéi yǐ dú")
+    Read("Marked read", "已标为已读", "Yǐ biāo wéi yǐ dú"),
+    AlertsEnabled("Alerts enabled for this conversation. Start the scheduled inbox monitor in Settings.",
+        "已为此对话开启提醒。请在设置中启动定时消息监控。", "Yǐ wèi cǐ duìhuà kāiqǐ tíxǐng. Qǐng zài shèzhì zhōng qǐdòng dìngshí xiāoxi jiānkòng."),
+    AlertsDisabled("Alerts are off for this conversation.", "此对话的提醒已关闭。", "Cǐ duìhuà de tíxǐng yǐ guānbì."),
+    AlertsEnable("Enable alerts for this conversation", "开启此对话的提醒", "Kāiqǐ cǐ duìhuà de tíxǐng"),
+    AlertsDisable("Disable alerts for this conversation", "关闭此对话的提醒", "Guānbì cǐ duìhuà de tíxǐng"),
+    ConsentFailed("Could not change alerts. Refresh the scheduled inbox and try again.",
+        "无法更改提醒。请刷新定时消息收件箱后重试。", "Wúfǎ gēnggǎi tíxǐng. Qǐng shuāxīn dìngshí xiāoxi shōujiànxiāng hòu chóngshì."),
+    MonitorTitle("Scheduled inbox monitor", "定时消息监控", "Dìngshí xiāoxi jiānkòng"),
+    MonitorInfo("Get generic alerts for conversations where you enabled them. Signal Grove checks your signed-in Hermes profile while this monitor runs.",
+        "仅为已开启提醒的对话接收通用提醒。监控运行时，Signal Grove 会检查已登录的 Hermes 档案。",
+        "Jǐn wèi yǐ kāiqǐ tíxǐng de duìhuà jiēshōu tōngyòng tíxǐng. Jiānkòng yùnxíng shí, Signal Grove huì jiǎnchá yǐ dēnglù de Hermes dàng’àn."),
+    MonitorStart("Start scheduled inbox monitor", "启动定时消息监控", "Qǐdòng dìngshí xiāoxi jiānkòng"),
+    MonitorStop("Stop scheduled inbox monitor", "停止定时消息监控", "Tíngzhǐ dìngshí xiāoxi jiānkòng"),
+    MonitorChecking("Checking subscribed conversations…", "正在检查已订阅的对话…", "Zhèngzài jiǎnchá yǐ dìngyuè de duìhuà…"),
+    MonitorActive("Monitoring scheduled messages.", "正在监控定时消息。", "Zhèngzài jiānkòng dìngshí xiāoxi."),
+    MonitorRetry("Waiting to reconnect to Hermes.", "正在等待重新连接 Hermes。", "Zhèngzài děngdài chóngxīn liánjiē Hermes."),
+    MonitorInactive("Scheduled inbox monitor stopped.", "定时消息监控已停止。", "Dìngshí xiāoxi jiānkòng yǐ tíngzhǐ."),
+    MonitorUnavailable("Scheduled inbox monitor could not start.", "无法启动定时消息监控。", "Wúfǎ qǐdòng dìngshí xiāoxi jiānkòng."),
+    MonitorSignIn("Sign in to Hermes management and select the owning profile.", "请登录 Hermes 管理并选择所属档案。",
+        "Qǐng dēnglù Hermes guǎnlǐ bìng xuǎnzé suǒshǔ dàng’àn."),
+    MonitorNoChats("Open a Hermes conversation and enable its alerts first.", "请先打开 Hermes 对话并开启提醒。",
+        "Qǐng xiān dǎkāi Hermes duìhuà bìng kāiqǐ tíxǐng."),
+    MonitorUnsupported("This Hermes gateway does not support scheduled message alerts.", "此 Hermes 网关不支持定时消息提醒。",
+        "Cǐ Hermes wǎngguān bù zhīchí dìngshí xiāoxi tíxǐng.")
 }
 
 val LocalPreferences=staticCompositionLocalOf { AppPreferences() }

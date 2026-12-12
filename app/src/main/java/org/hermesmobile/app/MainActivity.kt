@@ -1,5 +1,6 @@
 package org.hermesmobile.app
 
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +8,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
@@ -17,6 +20,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.hermesmobile.app.background.ScheduledInboxAlert
+import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.ui.*
 
@@ -24,8 +29,12 @@ class MainActivity : ComponentActivity() {
     private val destination=mutableStateOf<String?>(null)
     private val notebookToken = mutableStateOf<String?>(null)
     private val approvalAlert = mutableStateOf<String?>(null)
+    private val scheduledInboxAlert = mutableStateOf<String?>(null)
+    private val scheduledInboxVisible = mutableStateOf(false)
 
     companion object {
+        private const val PENDING_SCHEDULED_INBOX_ALERT = "pending_scheduled_inbox_alert"
+
         internal const val NOTEBOOK_HANDOFF_TOKEN = "notebook_handoff_token"
     }
     private val sharedImages=mutableStateOf<org.hermesmobile.app.data.SharedImages?>(null)
@@ -36,8 +45,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.isLauncherEntry()) return
+        ScheduledInboxAlert.read(intent)?.let { hint ->
+            approvalAlert.value = null
+            scheduledInboxAlert.value = hint.value
+            destination.value = null
+            launcherRouting?.cancel()
+            checkScheduledInboxVisibility()
+            openHermes()
+            return
+        }
+        org.hermesmobile.app.background.ApprovalAlert.read(intent)?.let { hint ->
+            scheduledInboxAlert.value = null
+            approvalAlert.value = hint
+            destination.value = null
+            launcherRouting?.cancel()
+            openHermes()
+            return
+        }
         intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)?.let { notebookToken.value = it }
-        org.hermesmobile.app.background.ApprovalAlert.read(intent)?.let { approvalAlert.value = it }
         // A delivered request updates saved review state and leaves the activity launch identity intact.
         launcherRouting?.cancel()
         destination.value=intent.getStringExtra("destination")?.takeIf {it in setOf("Tasks","Chat")}
@@ -50,6 +75,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("image_share_consumed",shareConsumed)
         outState.putString("requested_destination",destination.value)
         outState.putString("pending_approval_alert", approvalAlert.value)
+        outState.putString(PENDING_SCHEDULED_INBOX_ALERT, scheduledInboxAlert.value)
         sharedImages.value?.let {pending ->
             outState.putParcelableArrayList("pending_image_uris",ArrayList(pending.uris))
             outState.putString("pending_image_caption",pending.caption)
@@ -59,24 +85,52 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) notebookToken.value = intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)
-        approvalAlert.value = if (savedInstanceState == null) org.hermesmobile.app.background.ApprovalAlert.read(intent)
-            else savedInstanceState.getString("pending_approval_alert")
+        val incomingScheduled = if (savedInstanceState == null) ScheduledInboxAlert.read(intent) else null
+        scheduledInboxAlert.value = incomingScheduled?.value
+            ?: ScheduledInboxAlertKey.parse(savedInstanceState?.getString(PENDING_SCHEDULED_INBOX_ALERT))?.value
+        if (savedInstanceState == null && incomingScheduled == null) {
+            notebookToken.value = intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)
+            approvalAlert.value = org.hermesmobile.app.background.ApprovalAlert.read(intent)
+        } else if (scheduledInboxAlert.value == null && savedInstanceState != null) {
+            approvalAlert.value = savedInstanceState.getString("pending_approval_alert")
+        }
+        lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> checkScheduledInboxVisibility()
+                Lifecycle.Event.ON_PAUSE -> scheduledInboxVisible.value = false
+                else -> Unit
+            }
+        })
         shareConsumed=savedInstanceState?.getBoolean("image_share_consumed") ?: false
-        if(!shareConsumed) {
+        if(!shareConsumed && incomingScheduled == null) {
             if(savedInstanceState?.containsKey("pending_image_uris")==true) {
                 @Suppress("DEPRECATION")
                 val uris=if(android.os.Build.VERSION.SDK_INT>=33) savedInstanceState.getParcelableArrayList("pending_image_uris",android.net.Uri::class.java) else savedInstanceState.getParcelableArrayList<android.net.Uri>("pending_image_uris")
                 sharedImages.value=org.hermesmobile.app.data.SharedImages(uris.orEmpty(),savedInstanceState.getString("pending_image_caption").orEmpty(),savedInstanceState.getBoolean("pending_image_invalid"))
             } else sharedImages.value=org.hermesmobile.app.data.SharedImages.parse(intent)
         }
-        destination.value=(if(savedInstanceState?.containsKey("requested_destination")==true) savedInstanceState.getString("requested_destination") else intent.getStringExtra("destination"))?.takeIf {it in setOf("Tasks","Chat")}
+        if (incomingScheduled == null) destination.value=(if(savedInstanceState?.containsKey("requested_destination")==true) savedInstanceState.getString("requested_destination") else intent.getStringExtra("destination"))?.takeIf {it in setOf("Tasks","Chat")}
         WindowCompat.enableEdgeToEdge(window)
-        if (savedInstanceState?.getBoolean("hermes_opened") != true && intent.isLauncherEntry()) {
+        if (scheduledInboxAlert.value == null && savedInstanceState?.getBoolean("hermes_opened") != true && intent.isLauncherEntry()) {
             routeLauncher()
         } else {
             openHermes()
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        checkScheduledInboxVisibility()
+    }
+
+    private fun scheduledInboxMayPresent(): Boolean {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
+        return !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
+    }
+
+    private fun checkScheduledInboxVisibility() {
+        scheduledInboxVisible.value = scheduledInboxMayPresent()
     }
 
     private fun Intent.isLauncherEntry(): Boolean =
@@ -134,7 +188,12 @@ class MainActivity : ComponentActivity() {
                 AppUpdateHost(updates,activeRun || activeControl || activeJob || connecting) {
                     HermesApp(vm,destination.value,handled={destination.value=null},sharedImages=sharedImages.value,
                         shareHandled={shareConsumed=true;sharedImages.value=null},
-                        approvalAlert = approvalAlert.value, approvalHandled = { approvalAlert.value = null })
+                        approvalAlert = approvalAlert.value, approvalHandled = { approvalAlert.value = null },
+                        scheduledAlert = scheduledInboxAlert.value, scheduledAlertVisible = scheduledInboxVisible.value,
+                        scheduledAlertMayPresent = ::scheduledInboxMayPresent,
+                        scheduledAlertHandled = { hint ->
+                            if (scheduledInboxAlert.value == hint) scheduledInboxAlert.value = null
+                        })
                     transfer?.let { NotebookHandoffDialog(vm, it) { destination.value = "Chat" } }
                 }
             }
