@@ -10,6 +10,11 @@ from unittest.mock import patch,Mock
 spec=importlib.util.spec_from_file_location('device_ci',Path(__file__).resolve().parents[1]/'ci_android_device.py')
 device_ci=importlib.util.module_from_spec(spec);spec.loader.exec_module(device_ci)
 
+# A lock-screen fixture deliberately fails on a real device or without its opt-in,
+# unlike external model/resource cases that use JUnit assumptions.
+LOCKSCREEN_GATE = 'org.hermesmobile.app.ScheduledInboxLockedScreenTest'
+LOCKSCREEN_OPT_IN = 'check(InstrumentationRegistry.getArguments().getString("scheduledInboxLockscreenFixture") == "true")'
+
 
 class DeviceSdkSetupTest(unittest.TestCase):
     def test_complete_instrumentation_runs_once_and_requires_positive_summary(self):
@@ -26,6 +31,7 @@ class DeviceSdkSetupTest(unittest.TestCase):
                 'org.hermesmobile.app.MediaCaptureNativeTest',
                 'org.hermesmobile.app.TodayOfflineTest',
                 'org.hermesmobile.app.PhoneCaptureRestartTest',
+                LOCKSCREEN_GATE,
             )
             self.assertEqual(('notClass', ','.join(excluded)), args[args.index('-e')+1:args.index('-e')+3])
             self.assertEqual(1,args.count('notClass'))
@@ -311,8 +317,11 @@ class ExplicitExternalModelGatesTest(unittest.TestCase):
     def test_manifest_requires_separate_acceptance_and_never_claims_execution_or_downloads(self):
         manifest=device_ci.external_model_gate_manifest()
         self.assertEqual('not_run',manifest['status']);self.assertTrue(manifest['separate_acceptance_required']);self.assertFalse(manifest['automatic_model_download'])
-        self.assertEqual(8, len(manifest['gates']))
-        self.assertEqual(19, sum(len(g['methods']) for g in manifest['gates']))
+        self.assertEqual(9, len(manifest['gates']))
+        self.assertEqual(20, sum(len(g['methods']) for g in manifest['gates']))
+        lockscreen, = [gate for gate in manifest['gates'] if gate['class_name'] == LOCKSCREEN_GATE]
+        self.assertEqual(['scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt'], lockscreen['methods'])
+        self.assertIn('explicit scheduledInboxLockscreenFixture=true fixture flag', lockscreen['requires'])
         for gate in manifest['gates']:
             self.assertEqual('not_run',gate['status']);self.assertTrue(gate['requires']);self.assertNotIn('LocalNativeBoundaryTest',gate['class_name']);self.assertTrue(gate['methods'])
         manifest['gates'][0]['methods'].clear();self.assertEqual(7,len(device_ci.external_model_gate_manifest()['gates'][0]['methods']))
@@ -321,7 +330,20 @@ class ExplicitExternalModelGatesTest(unittest.TestCase):
         for name,gate in device_ci.EXTERNAL_MODEL_GATES.items():
             text=(root/(name.rsplit('.',1)[1]+'.kt')).read_text(encoding='utf8')
             self.assertEqual(set(gate['methods']),set(re.findall(r'@Test(?:\([^)]*\))?\s+fun\s+(\w+)\(',text)),name)
-            self.assertIn('assumeTrue',text)
+            if name != LOCKSCREEN_GATE:
+                self.assertIn('assumeTrue',text)
+
+    def test_lockscreen_is_fail_fast_before_any_device_or_activity_setup(self):
+        root = Path(__file__).resolve().parents[2] / 'app/src/androidTest/java/org/hermesmobile/app'
+        text = (root / 'ScheduledInboxLockedScreenTest.kt').read_text(encoding='utf8')
+        self.assertRegex(text, r'@get:Rule\(order = 0\)\s+val disposableEmulator: ExternalResource')
+        before = text.index('override fun before()')
+        guarded = text.index(LOCKSCREEN_OPT_IN, before)
+        activity = text.index('createAndroidComposeRule<MainActivity>()', guarded)
+        self.assertIn('check(Build.HARDWARE in setOf("ranchu", "goldfish"))', text[guarded:activity])
+        self.assertIn('!keyguard.isDeviceSecure', text[guarded:activity])
+        self.assertIn('Manifest.permission.POST_NOTIFICATIONS', text[guarded:activity])
+        self.assertNotRegex(text, r'\bassume[A-Z]\w*\s*\(')
     def test_runtime_assumptions_belong_to_explicitly_prepared_classes(self):
         root = Path(__file__).resolve().parents[2] / 'app/src/androidTest/java/org/hermesmobile/app'
         assumed_classes = {
@@ -329,7 +351,9 @@ class ExplicitExternalModelGatesTest(unittest.TestCase):
             for path in root.rglob('*.kt')
             if re.search(r'\bassume[A-Z]\w*\s*\(', path.read_text(encoding='utf8'))
         }
-        self.assertEqual(set(device_ci.EXTERNAL_MODEL_GATES), assumed_classes)
+        self.assertEqual(set(device_ci.EXTERNAL_MODEL_GATES) - {LOCKSCREEN_GATE}, assumed_classes)
+        self.assertEqual(8, len(assumed_classes))
+        self.assertEqual(19, sum(len(device_ci.EXTERNAL_MODEL_GATES[name]['methods']) for name in assumed_classes))
 
     def test_assumption_leaking_into_standard_output_still_fails_for_each_listed_gate(self):
         for name in [*device_ci.EXTERNAL_MODEL_GATES,'org.hermesmobile.app.UnregisteredResourceGate']:
