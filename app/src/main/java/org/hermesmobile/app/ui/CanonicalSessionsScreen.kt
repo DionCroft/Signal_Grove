@@ -103,6 +103,11 @@ import java.util.Date
                         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text(row.title.ifBlank {row.sessionId},style=MaterialTheme.typography.titleMedium,maxLines=3,overflow=TextOverflow.Ellipsis)
                             Text(row.sessionId,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            s.inventoryUnread[row.sessionId]?.takeIf { it > 0 }?.let { unread ->
+                                Text(label(ScheduledInboxWords.Unread).replace("{count}", unread.toString()),
+                                    Modifier.testTag("canonical-inventory-unread-" + row.sessionId),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                             TextButton({controller.review(row.sessionId)},enabled=!s.busy && !pending,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-review-"+row.sessionId)) {Text(label(Words.ViewerReview))}
                         }
                     }

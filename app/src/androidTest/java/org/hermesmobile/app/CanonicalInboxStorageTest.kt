@@ -11,9 +11,12 @@ import org.hermesmobile.app.data.ALL_HERMES_MIGRATIONS
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxDao
 import org.hermesmobile.app.data.CanonicalInboxPage
+import org.hermesmobile.app.data.CanonicalSessionInventory
+import org.hermesmobile.app.data.CanonicalStoredSession
 import org.hermesmobile.app.data.HermesDatabase
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.NotificationReceipt
+import org.hermesmobile.app.network.CanonicalRuntimeBinding
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +50,39 @@ class CanonicalInboxStorageTest {
         block(this)
     } finally {
         close()
+    }
+
+    @Test fun inventoryUnreadCountsOnlyExactVerifiedRowsAndRuntime() = runBlocking {
+        database().useDatabase { db ->
+            val inbox = db.canonicalInbox()
+            val zero = owner.copy(sessionId = "known-zero")
+            val staleInstance = owner.copy(sessionId = "stale-instance", instanceId = "runtime-old")
+            val staleEpoch = owner.copy(sessionId = "stale-epoch", authorityEpoch = owner.authorityEpoch - 1)
+            val unlisted = owner.copy(sessionId = "unlisted")
+            val unknown = owner.copy(sessionId = "unknown")
+            checkNotNull(inbox.applyPage(owner, null, null, page("target", first)))
+            checkNotNull(inbox.applyPage(zero, null, null, page("zero")))
+            for (different in listOf(staleInstance, staleEpoch, unlisted, owner.copy(profileId = "/fixture/foreign"),
+                owner.copy(target = owner.target.copy(apiScope = "d".repeat(64))))) {
+                checkNotNull(inbox.applyPage(different, null, null, page("excluded", first, second)))
+            }
+            val binding = CanonicalRuntimeBinding(owner.target, owner.homeId, owner.profileId,
+                owner.instanceId, owner.authorityEpoch)
+            val inventory = CanonicalSessionInventory(binding, listOf(owner, zero, staleInstance, staleEpoch, unknown)
+                .map { row -> CanonicalStoredSession("foreign-alias", row.sessionId, unlisted.sessionId, "Fixture",
+                    null, null, 0, null, false, "fixture") })
+            val counts = inbox.observeInventoryUnread(inventory)
+            assertEquals(mapOf(owner.sessionId to 1, zero.sessionId to 0), counts.first())
+
+            val delivery = checkNotNull(inbox.find(owner, first))
+            assertTrue(checkNotNull(inbox.markSeen(owner, delivery)).changed)
+            assertEquals(mapOf(owner.sessionId to 0, zero.sessionId to 0), counts.first())
+
+            val current = inbox.checkpoint(owner)
+            val restarted = owner.copy(instanceId = "runtime-new")
+            checkNotNull(inbox.applyPage(restarted, current, null, page("restarted", first, second)))
+            assertEquals(mapOf(zero.sessionId to 0), counts.first())
+        }
     }
 
     @Test fun replayKeepsFirstArrivalAndSeenStatusAfterDatabaseReopens() = runBlocking {

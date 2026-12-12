@@ -14,6 +14,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
 
@@ -32,10 +33,12 @@ private data class InboxKeys(val profile: String, val session: String, val insta
             return inboxDigest("inbox-profile-v1", target.apiScope, target.url, target.profile, target.actor, homeId, profileId)
         }
 
+        fun session(profile: String, sessionId: String) = inboxDigest("inbox-session-v1", profile, sessionId)
+        fun instance(instanceId: String) = inboxDigest("inbox-instance-v1", instanceId)
+
         fun from(owner: CanonicalFeedOwner): InboxKeys {
             val profile = profile(owner.target, owner.homeId, owner.profileId)
-            return InboxKeys(profile, inboxDigest("inbox-session-v1", profile, owner.sessionId),
-                inboxDigest("inbox-instance-v1", owner.instanceId))
+            return InboxKeys(profile, session(profile, owner.sessionId), instance(owner.instanceId))
         }
     }
 }
@@ -88,6 +91,10 @@ internal class CanonicalInboxRevocation(
 
 internal class CanonicalInboxSeen(val changed: Boolean, val noticeId: String?) {
     override fun toString() = "CanonicalInboxSeen(redacted)"
+}
+
+internal class CanonicalInventoryUnread(val sessionKey: String, val unread: Int) {
+    override fun toString() = "CanonicalInventoryUnread(redacted)"
 }
 
 internal data class CanonicalInboxStoredStatus(
@@ -266,6 +273,19 @@ internal abstract class CanonicalInboxDao {
         return countForSession(keys.profile, keys.session)
     }
 
+    /** One local read for the exact verified rows, with no alias or unsynced-profile fallback. */
+    fun observeInventoryUnread(inventory: CanonicalSessionInventory): Flow<Map<String, Int>> {
+        require(inventory.rows.size <= CanonicalSessionProtocol.ListLimit)
+        if (inventory.rows.isEmpty()) return flowOf(emptyMap())
+        val binding = inventory.binding
+        val profile = InboxKeys.profile(binding.target, binding.homeId, binding.profileId)
+        val rows = inventory.rows.associate { InboxKeys.session(profile, it.sessionId) to it.sessionId }
+        return countForInventory(profile, InboxKeys.instance(binding.instanceId), binding.authorityEpoch,
+            rows.keys.toList()).map { counts ->
+            counts.associate { rows.getValue(it.sessionKey) to it.unread }
+        }.distinctUntilChanged()
+    }
+
     fun observeStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> {
         val keys = InboxKeys.from(owner)
         return statusForSession(keys.profile, keys.session, keys.instance, owner.authorityEpoch)
@@ -428,6 +448,18 @@ internal abstract class CanonicalInboxDao {
     """)
     protected abstract fun statusForSession(profile: String, session: String, instance: String, epoch: Long):
         Flow<CanonicalInboxStoredStatus?>
+
+    @Query("""
+        SELECT c.sessionKey, COUNT(d.arrival) AS unread
+        FROM canonical_inbox_checkpoints c
+        LEFT JOIN canonical_inbox_deliveries d ON d.profileKey = c.profileKey
+            AND d.sessionKey = c.sessionKey AND d.seen = 0
+        WHERE c.profileKey = :profile AND c.instanceKey = :instance AND c.authorityEpoch = :epoch
+            AND c.sessionKey IN (:sessions)
+        GROUP BY c.sessionKey
+    """)
+    protected abstract fun countForInventory(profile: String, instance: String, epoch: Long, sessions: List<String>):
+        Flow<List<CanonicalInventoryUnread>>
 
     @Query("SELECT COUNT(*) FROM canonical_inbox_deliveries WHERE profileKey = :profile AND sessionKey = :session AND seen = 0")
     protected abstract fun countForSession(profile: String, session: String): Flow<Int>

@@ -23,6 +23,7 @@ import androidx.lifecycle.LifecycleRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.*
@@ -146,6 +147,9 @@ class CanonicalViewerUiTest {
             contextReads++
             return HermesContextStats(8192, 12288, 1024, 1050, 3)
         }
+        override fun observeInventoryUnread(inventory: CanonicalSessionInventory) =
+            scheduledInbox?.observeInventoryUnread(inventory) ?: emptyFlow()
+
         override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner) =
             checkNotNull(scheduledInbox).observeStatus(owner)
 
@@ -328,6 +332,52 @@ class CanonicalViewerUiTest {
         assertEquals(1, repo.adoptions)
         assertEquals(listOf(CanonicalSessionScope.Stored), repo.reads)
     }
+    @Test fun verifiedInventoryShowsReactiveUnreadAndHidesItWhenGrantChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()
+        val inbox = db.canonicalInbox()
+        try {
+            val baseline = runBlocking {
+                checkNotNull(inbox.applyPage(owner, null, null, CanonicalInboxPage("baseline", 0, emptyList())))
+            }
+            scheduledInbox = inbox
+            render()
+            val badgeTag = "canonical-inventory-unread-" + owner.sessionId
+            compose.waitUntil(5000) { viewer.state.value.inventoryUnread[owner.sessionId] == 0 }
+            compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+
+            val first = "1".repeat(64)
+            val next = runBlocking {
+                checkNotNull(inbox.applyPage(owner, baseline, baseline.cursor, CanonicalInboxPage("next", 1, listOf(first))))
+            }
+            compose.waitUntil(5000) { viewer.state.value.inventoryUnread[owner.sessionId] == 1 }
+            scroll("canonical-viewer-list", badgeTag).assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "1"))
+            runBlocking { checkNotNull(inbox.markSeen(owner, checkNotNull(inbox.find(owner, first)))) }
+            compose.waitUntil(5000) { viewer.state.value.inventoryUnread[owner.sessionId] == 0 }
+            compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+
+            val latest = runBlocking {
+                checkNotNull(inbox.applyPage(owner, next, next.cursor, CanonicalInboxPage("latest", 1, listOf("2".repeat(64)))))
+            }
+            compose.waitUntil(5000) { viewer.state.value.inventoryUnread[owner.sessionId] == 1 }
+            scroll("canonical-viewer-list", badgeTag)
+            compose.runOnIdle { grantRevision.value = 2L }
+            compose.waitUntil(5000) { viewer.state.value.inventoryUnread.isEmpty() }
+
+            runBlocking {
+                checkNotNull(inbox.applyPage(owner, latest, latest.cursor,
+                    CanonicalInboxPage("after-grant", 1, listOf("3".repeat(64)))))
+            }
+            compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+            assertEquals(listOf(CanonicalSessionScope.Live), repo.reads)
+            assertEquals(0, repo.adoptions)
+            assertEquals(0, repo.scheduledInboxSyncs)
+        } finally {
+            compose.runOnIdle { viewer.close() }
+            db.close()
+        }
+    }
+
     @Test fun openConversationTracksUnreadAndCatchUpFromItsRoomInbox() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()

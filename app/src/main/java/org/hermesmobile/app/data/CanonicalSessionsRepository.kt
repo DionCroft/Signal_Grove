@@ -329,6 +329,13 @@ internal class CanonicalSessionsRepository(
         }
     }
 
+    override fun observeInventoryUnread(inventory: CanonicalSessionInventory): Flow<Map<String, Int>> {
+        val binding = inventory.binding
+        if (!binding.target.url.startsWith("https://") || "session-transcript-v1" !in binding.capabilities ||
+            CanonicalTranscriptPage.DeliveryCapability !in binding.capabilities) return emptyFlow()
+        return inbox?.observeInventoryUnread(inventory) ?: emptyFlow()
+    }
+
     override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> =
         inbox?.observeStatus(owner) ?: emptyFlow()
 

@@ -99,6 +99,7 @@ internal data class CanonicalViewerState(
     val phase:CanonicalViewerPhase=CanonicalViewerPhase.Closed,
     val scope:CanonicalSessionScope=CanonicalSessionScope.Live,
     val inventory:CanonicalSessionInventory?=null,val review:CanonicalViewerReview?=null,
+    val inventoryUnread: Map<String, Int> = emptyMap(),
     val title:String="",val sessionId:String="",val receiptKey:String="",
     val cursor:CanonicalReplayCursor?=null,val observed:Long=0,
     val lastSyncedAt: Long? = null,
@@ -139,6 +140,7 @@ internal class CanonicalViewerController(
     private var transcriptRefreshQueued = false
     private var scheduledInboxTask: Job? = null
     private var scheduledInboxStatusTask: Job? = null
+    private var inventoryUnreadTask: Job? = null
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
     @Volatile private var connection:CanonicalViewerLink?=null
@@ -204,6 +206,7 @@ internal class CanonicalViewerController(
             } else first
             if (notice != null && !notice.matches(inventory)) throw CanonicalReviewChanged()
             state.value=state.value.copy(phase=CanonicalViewerPhase.Inventory,scope=inventory.scope,inventory=inventory)
+            if (selection == null) observeInventoryUnread(id, access, inventory)
             if(selection!=null) {
                 if (inventory.rows.any { it.sessionId == selection.sessionId }) {
                     review(selection.sessionId)
@@ -218,6 +221,31 @@ internal class CanonicalViewerController(
             }
         }
     }
+    private fun observeInventoryUnread(id: Long, access: CanonicalViewerAccess, inventory: CanonicalSessionInventory) {
+        val grants = managementGrantRevision ?: flowOf(access.generation)
+        val expiry = access.tokens.expiresAt.coerceIn(0L, Long.MAX_VALUE / 1000) * 1000
+        fun isInventory(state: CanonicalViewerState) =
+            id == generation && state.inventory === inventory && state.phase == CanonicalViewerPhase.Inventory
+        inventoryUnreadTask = scope.launch {
+            try {
+                withTimeoutOrNull((expiry - now().coerceAtLeast(0L)).coerceAtLeast(0L)) {
+                    repository.observeInventoryUnread(inventory)
+                        .combine(grants) { counts, revision -> counts.takeIf { revision == access.generation } }
+                        .takeWhile { it != null && current(id, access) && isInventory(state.value) }
+                        .collect { counts ->
+                            state.update { if (isInventory(it)) it.copy(inventoryUnread = counts.orEmpty()) else it }
+                        }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // The verified inventory remains usable if its local unread counts are unavailable.
+            } finally {
+                state.update { if (isInventory(it)) it.copy(inventoryUnread = emptyMap()) else it }
+            }
+        }
+    }
+
     fun review(sessionId:String) {
         val value=state.value;val access=acceptedContext ?: return
         if(value.phase!=CanonicalViewerPhase.Inventory || !access.same(context())) return
@@ -236,8 +264,10 @@ internal class CanonicalViewerController(
         val access=checkNotNull(acceptedContext);val id=generation
         val notice = approvalNotice
         // Remove this one-use UI approval before launching any asynchronous work.
+        inventoryUnreadTask?.cancel()
+        inventoryUnreadTask = null
         state.value=state.value.copy(phase=CanonicalViewerPhase.Opening,review=null,title=review.approval.row.title,
-            sessionId=review.approval.row.sessionId,error=null)
+            sessionId=review.approval.row.sessionId,error=null,inventoryUnread=emptyMap())
         launch(id,access) {
             val previous=if(fresh || notice != null) null else repository.lastApplied(access.target,access.home,review.approval.row.sessionId)
             requireCurrent(id,access)
@@ -778,6 +808,8 @@ internal class CanonicalViewerController(
         task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
         stopTranscriptRead()
         stopScheduledInbox()
+        inventoryUnreadTask?.cancel()
+        inventoryUnreadTask = null
         clearContextRead()
         clearProjectRead()
         state.value=CanonicalViewerState()

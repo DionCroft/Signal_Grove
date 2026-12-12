@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Verified session lists show unread messages
+
+Live sessions and Stored list show unread counts for the exact
+authenticated profile and session, with a matching runtime
+checkpoint. Counts update with local inbox changes and clear if
+the grant changes or the sign-in expires. The list uses one local
+query and opens no session or network connection for the badge.
+
+The patch passed 1,388 JVM tests, both lint variants and both
+debug APK builds. The 20 focused cases passed on each offline
+emulator, Android 8 and Android 17. They covered counts updating
+when a delivery arrives or is marked read, stale grant removal,
+and isolation across API targets, profiles, aliases and runtime
+restarts.
+
 ## 12 December 2026 - Maintained ARM64 admission and receipt checks
 
 With the fresh frozen dependency environment, the isolated Pi
