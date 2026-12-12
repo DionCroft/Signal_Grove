@@ -2,6 +2,7 @@ package org.hermesmobile.app.data
 
 import java.io.Closeable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import org.hermesmobile.app.network.*
 
 internal interface CanonicalViewerLink:Closeable {
@@ -51,6 +52,7 @@ internal interface CanonicalViewerRepository {
     suspend fun readCompletionMedia(
         offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalVerifiedCompletionMedia = throw CanonicalNotSupported()
+    fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> = emptyFlow()
     suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalInboxSyncStatus = throw CanonicalNotSupported()

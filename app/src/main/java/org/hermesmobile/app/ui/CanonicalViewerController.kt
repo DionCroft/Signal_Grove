@@ -73,8 +73,10 @@ internal data class CanonicalScheduledInboxRead(
     val status: CanonicalInboxSyncStatus? = null,
     val busy: Boolean = false,
     val problem: LocalizedText? = null,
-    val markedRead: Set<String> = emptySet()
+    val markedRead: Set<String> = emptySet(),
+    val observedUnread: Int? = null
 ) {
+    val unreadCount get() = observedUnread ?: status?.unread ?: 0
     override fun toString() = "CanonicalScheduledInboxRead(redacted)"
 }
 
@@ -121,6 +123,7 @@ internal class CanonicalViewerController(
     private var transcriptTask: Job? = null
     private var transcriptRefreshQueued = false
     private var scheduledInboxTask: Job? = null
+    private var scheduledInboxUnreadTask: Job? = null
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
     @Volatile private var connection:CanonicalViewerLink?=null
@@ -241,6 +244,7 @@ internal class CanonicalViewerController(
                     readTranscript()
                     if (attached.scheduledInboxAvailable) {
                         state.update { it.copy(scheduledInbox = CanonicalScheduledInboxRead()) }
+                        observeScheduledInboxUnread(id, access, attached)
                         refreshScheduledInbox()
                     }
                 }
@@ -447,6 +451,19 @@ internal class CanonicalViewerController(
         state.update { it.copy(transcript = it.transcript.copy(reading = false)) }
     }
 
+    private fun observeScheduledInboxUnread(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
+        fun showUnread(count: Int?) {
+            requireCurrent(id, access)
+            if (connection !== link) return
+            state.update { it.copy(scheduledInbox = it.scheduledInbox?.copy(observedUnread = count)) }
+        }
+        scheduledInboxUnreadTask = scope.launch {
+            repository.observeScheduledInboxUnread(link.attachment.snapshot.owner)
+                .catch { showUnread(null) }
+                .collect { showUnread(it) }
+        }
+    }
+
     fun refreshScheduledInbox() {
         runScheduledInbox(ScheduledInboxWords.RefreshFailed) { owner, access, inbox ->
             inbox.copy(status = repository.syncScheduledInbox(owner, access.api, access.tokens))
@@ -503,7 +520,10 @@ internal class CanonicalViewerController(
                 currentCoroutineContext().ensureActive()
                 requireCurrent(id, access)
                 if (connection === link) state.update {
-                    it.copy(scheduledInbox = result.copy(busy = false).retainVisibleMarks(it.transcript.page))
+                    // A sync result can predate a newer unread count written by the background monitor.
+                    val previous = it.scheduledInbox ?: return@update it
+                    val updated = result.copy(busy = false, observedUnread = previous.observedUnread)
+                    it.copy(scheduledInbox = updated.retainVisibleMarks(it.transcript.page))
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -518,10 +538,12 @@ internal class CanonicalViewerController(
                     error is HermesHttpException && error.code == 401 -> Words.ManagementExpired
                     else -> failure
                 }
+                val unsupported = error is CanonicalNotSupported || error is GatewayRpcException && error.code == -32601
+                if (unsupported) scheduledInboxUnreadTask?.cancel()
                 state.update {
                     val previous = it.scheduledInbox ?: return@update it
                     val next = when {
-                        error is CanonicalNotSupported || error is GatewayRpcException && error.code == -32601 -> null
+                        unsupported -> null
                         problem != failure -> CanonicalScheduledInboxRead(problem = problem)
                         else -> previous.copy(busy = false, problem = problem)
                     }
@@ -539,6 +561,8 @@ internal class CanonicalViewerController(
     private fun stopScheduledInbox() {
         scheduledInboxTask?.cancel()
         scheduledInboxTask = null
+        scheduledInboxUnreadTask?.cancel()
+        scheduledInboxUnreadTask = null
         state.update { it.copy(scheduledInbox = null) }
     }
 

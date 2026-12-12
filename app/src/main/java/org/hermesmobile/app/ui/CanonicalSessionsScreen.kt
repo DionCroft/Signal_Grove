@@ -163,8 +163,8 @@ import java.util.Date
                     val inbox = s.scheduledInbox
                     if (inbox != null) item(key = "scheduled-inbox") {
                         Text(label(ScheduledInboxWords.Title), style = MaterialTheme.typography.titleMedium)
-                        inbox.status?.let { status ->
-                            Text(label(ScheduledInboxWords.Unread).replace("{count}", status.unread.toString()),
+                        if (inbox.status != null) {
+                            Text(label(ScheduledInboxWords.Unread).replace("{count}", inbox.unreadCount.toString()),
                                 Modifier.testTag("canonical-scheduled-inbox-unread"))
                         }
                         val feedback: LocalizedText? = when {

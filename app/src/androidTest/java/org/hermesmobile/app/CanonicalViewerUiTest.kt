@@ -1,6 +1,7 @@
 package org.hermesmobile.app
 
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.room.Room
 
 import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,6 +23,7 @@ import androidx.lifecycle.LifecycleRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.data.*
@@ -54,12 +56,14 @@ class CanonicalViewerUiTest {
         override val lifecycle:Lifecycle get()=registry
     }
     private var sharedMode = false
+    private var scheduledInbox: CanonicalInboxDao? = null
     private val prompt = SharedChatPending("fixture-submission", "fixture-admission", 1)
     private val sent = mutableListOf<String>()
     private val decisions = mutableListOf<Pair<String, String>>()
 
     private inner class Link:CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
+        override val scheduledInboxAvailable get() = scheduledInbox != null
         override suspend fun pendingPrompt() = prompt.takeIf { sent.isNotEmpty() }
         override suspend fun sendPrompt(text: String): SharedPromptReceipt {
             sent += text
@@ -113,6 +117,7 @@ class CanonicalViewerUiTest {
         val link=Link();val reads=mutableListOf<CanonicalSessionScope>()
         var workspaceChanges=0
         var contextReads = 0
+        var scheduledInboxSyncs = 0
         var completionBytes: ByteArray? = null
         var completionKind = CanonicalCompletionMediaKind.Audio
         var completionReads = 0
@@ -141,6 +146,16 @@ class CanonicalViewerUiTest {
             contextReads++
             return HermesContextStats(8192, 12288, 1024, 1050, 3)
         }
+        override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner) =
+            checkNotNull(scheduledInbox).unreadCount(owner)
+
+        override suspend fun syncScheduledInbox(
+            owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
+        ): CanonicalInboxSyncStatus {
+            scheduledInboxSyncs++
+            return CanonicalInboxSyncStatus(checkNotNull(scheduledInbox).unreadCount(owner).first(), caughtUp = true)
+        }
+
         override suspend fun readTranscript(
             owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
         ): CanonicalTranscriptPage {
@@ -313,6 +328,40 @@ class CanonicalViewerUiTest {
         assertEquals(1, repo.adoptions)
         assertEquals(listOf(CanonicalSessionScope.Stored), repo.reads)
     }
+    @Test fun openConversationUpdatesUnreadBadgeWhenItsRoomInboxChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()
+        val inbox = db.canonicalInbox()
+        try {
+            scheduledInbox = inbox
+            sharedMode = true
+            render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+            val badgeTag = "canonical-scheduled-inbox-unread"
+            compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+            consent()
+            compose.onNodeWithTag("canonical-open-confirm").performClick()
+            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.status != null }
+            scroll("canonical-viewer-list", badgeTag)
+                .assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "0"))
+
+            runBlocking {
+                val page = CanonicalInboxPage("first-delivery", 1, listOf("1".repeat(64)))
+                checkNotNull(inbox.applyPage(owner.copy(sessionId = "other-conversation"), null, null, page))
+                checkNotNull(inbox.applyPage(owner, null, null, page))
+            }
+            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.unreadCount == 1 }
+            scroll("canonical-viewer-list", badgeTag)
+                .assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "1"))
+            assertEquals(1, repo.scheduledInboxSyncs)
+            assertEquals(1, runBlocking { inbox.unreadCount(owner).first() })
+            compose.onNodeWithTag("canonical-close").performClick()
+            compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { viewer.close() }
+            db.close()
+        }
+    }
+
     @Test fun inboxAttachmentShowsOnlyTheSelectedApprovalWithoutAComposer() {
         sharedMode = true
         val request = SharedChatProtocol.pendingApprovals(Json.parseToJsonElement(

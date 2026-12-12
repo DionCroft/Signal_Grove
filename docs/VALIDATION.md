@@ -1,5 +1,23 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Unread badge updates in open Hermes chats
+
+The continued conversation observes the local scheduled inbox count for
+its verified owner and chat. A background delivery updates the badge
+without a manual refresh or a mark-as-read. A slower foreground refresh
+preserves any newer count. Closing the viewer or changing its verified
+access cancels observation, and the badge remains hidden without a
+verified inbox sync.
+
+The exact source passed 1,375 JVM tests, 56 device policy checks, debug and
+release lint, and both debug APK builds. Android 8 and 17 each passed 14
+device tests. The new Compose case writes to Room for two conversations
+and verifies that only the open chat changes from zero to one unread.
+It also checks that the badge is hidden before approval and after close.
+The remaining cases cover inbox storage, alert previews, and generic
+notification routing through the disposable Swipe keyguard.
+
+
 ## 12 December 2026 - Scheduled inbox rotation after an unavailable chat
 
 The monitor now checks one subscribed conversation and one transcript page

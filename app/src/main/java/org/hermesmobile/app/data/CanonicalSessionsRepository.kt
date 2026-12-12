@@ -6,6 +6,8 @@ import java.util.UUID
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.network.*
 
@@ -299,6 +301,9 @@ internal class CanonicalSessionsRepository(
             verified?.close()
         }
     }
+
+    override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> =
+        inbox?.unreadCount(owner)?.distinctUntilChanged() ?: emptyFlow()
 
     override suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens

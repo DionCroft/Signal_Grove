@@ -4,6 +4,9 @@ import java.io.IOException
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import org.hermesmobile.app.data.*
@@ -52,6 +55,8 @@ class CanonicalViewerControllerTest {
         val transcriptCursors = mutableListOf<String?>()
         var transcriptReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
         val scheduledInboxOwners = mutableListOf<CanonicalFeedOwner>()
+        val observedInboxOwners = mutableListOf<CanonicalFeedOwner>()
+        var inboxUnread: Flow<Int> = emptyFlow()
         val markedDeliveries = mutableListOf<Pair<CanonicalFeedOwner, String>>()
         var inboxReader: suspend () -> CanonicalInboxSyncStatus = { throw CanonicalNotSupported() }
         var inboxMarkUnread = 0
@@ -95,6 +100,10 @@ class CanonicalViewerControllerTest {
             assertEquals(link.attachment.snapshot.owner, owner)
             transcriptCursors += cursor
             return transcriptReader(cursor)
+        }
+        override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> {
+            observedInboxOwners += owner
+            return inboxUnread
         }
         override suspend fun syncScheduledInbox(
             owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
@@ -570,6 +579,45 @@ class CanonicalViewerControllerTest {
         runCurrent()
         assertEquals(true, deniedDuringClose)
         assertFalse(viewer.completionStorageCurrent(request))
+    } }
+
+    @Test fun backgroundUnreadSurvivesAnOlderSyncResultAndClearsOnScopeChange() = runTest { exercise {
+        val counts = MutableStateFlow(3)
+        repo.inboxUnread = counts
+        repo.inboxReader = { CanonicalInboxSyncStatus(3, caughtUp = true) }
+        repo.link.scheduledInboxAvailable = true
+        val selection = CanonicalViewerSelection(f.target, f.home, 1, f.inventory().rows.single().sessionId)
+        viewer.loadSelection(selection, continueChat = true)
+        runCurrent()
+        assertTrue(repo.observedInboxOwners.isEmpty())
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        assertEquals(listOf(repo.link.attachment.snapshot.owner), repo.observedInboxOwners)
+        assertEquals(3, viewer.state.value.scheduledInbox?.unreadCount)
+
+        val refresh = CompletableDeferred<Unit>().also(gates::add)
+        repo.inboxReader = {
+            refresh.await()
+            CanonicalInboxSyncStatus(3, caughtUp = true)
+        }
+        viewer.refreshScheduledInbox()
+        runCurrent()
+        counts.value = 5
+        runCurrent()
+        assertTrue(checkNotNull(viewer.state.value.scheduledInbox).busy)
+        assertEquals(5, viewer.state.value.scheduledInbox?.unreadCount)
+        refresh.complete(Unit)
+        runCurrent()
+        assertFalse(checkNotNull(viewer.state.value.scheduledInbox).busy)
+        assertEquals(5, viewer.state.value.scheduledInbox?.unreadCount)
+        assertTrue(repo.markedDeliveries.isEmpty())
+        assertEquals(2, repo.scheduledInboxOwners.size)
+
+        access = CanonicalViewerAccess(f.target, f.home, 2, ManagementClient(f.target.url, false), f.tokens)
+        counts.value = 6
+        runCurrent()
+        assertNull(viewer.state.value.scheduledInbox)
+        assertEquals(0, counts.subscriptionCount.value)
     } }
 
     @Test fun scheduledInboxResumesBoundedChecksAndMarksOnlyTheCurrentlyDisplayedMessage() = runTest { exercise {
