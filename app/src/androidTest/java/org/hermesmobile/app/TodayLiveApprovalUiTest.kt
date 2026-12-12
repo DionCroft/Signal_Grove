@@ -154,6 +154,18 @@ class TodayLiveApprovalUiTest {
         override fun close() = server.close()
     }
 
+    private fun connectFixture(address: String, token: String) {
+        val viewModel = vm
+        // configure ignores requests during startup recovery and other connection work.
+        compose.waitUntil(15_000) {
+            viewModel.preferences.value.demo && viewModel.connectionStatus.value == "demo" &&
+                !viewModel.connecting.value && !viewModel.busy.value && !viewModel.jobBusy.value &&
+                !viewModel.controlBusy.value
+        }
+        compose.runOnUiThread { viewModel.configure(address, token, true) }
+        compose.waitUntil(15_000) { !viewModel.connecting.value && viewModel.connectionStatus.value == "connected" }
+    }
+
     @After fun restoreDemo() {
         compose.waitUntil(15_000) { !vm.connecting.value && !vm.controlBusy.value }
         compose.runOnUiThread { vm.forgetServer() }
@@ -164,8 +176,7 @@ class TodayLiveApprovalUiTest {
         GatewayFixture().use { fixture ->
             val token = credentials.uniqueToken("today-alert")
             val address = fixture.address
-            compose.runOnUiThread { vm.configure(address, token, true) }
-            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            connectFixture(address, token)
             val scope = vm.profileScope.value
             app.credentials.saveManagement(scope, buildJsonObject {
                 put("url", fixture.dashboard)
@@ -253,8 +264,7 @@ class TodayLiveApprovalUiTest {
             val token = credentials.uniqueToken("approval-monitor-profile")
             val application = app
             val address = fixture.address
-            compose.runOnUiThread { vm.configure(address, token, true) }
-            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            connectFixture(address, token)
             application.credentials.saveManagement(vm.profileScope.value, buildJsonObject {
                 put("url", fixture.dashboard)
                 put("profile", "")
@@ -297,8 +307,7 @@ class TodayLiveApprovalUiTest {
             val scenario = compose.activityRule.scenario
             val application = app
             val address = fixture.address
-            compose.runOnUiThread { vm.configure(address, token, true) }
-            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            connectFixture(address, token)
             val scope = vm.profileScope.value
             application.credentials.saveManagement(scope, buildJsonObject {
                 put("url", fixture.dashboard)
@@ -353,8 +362,7 @@ class TodayLiveApprovalUiTest {
         GatewayFixture().use { fixture ->
             val token = credentials.uniqueToken("today-live")
             val address = fixture.address
-            compose.runOnUiThread { vm.configure(address, token, true) }
-            compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
+            connectFixture(address, token)
             val scope = vm.profileScope.value
             app.credentials.saveManagement(scope, buildJsonObject {
                 put("url", fixture.dashboard)

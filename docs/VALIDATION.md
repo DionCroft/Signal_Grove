@@ -1,5 +1,15 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Approval fixture startup
+
+The Android approval tests wait until Demo startup, recovery, and
+connection work finish before configuring the synthetic server. One
+Android 17 run previously timed out before making the connection.
+The four tests keep their original approval assertions. The revised
+fixture passed in the 19 targeted offline checks on each of Android
+8 and 17 with the same application APK.
+
+
 ## 12 December 2026 - Android 8 encrypted media
 
 On the Android 8 emulator, AndroidKeyStore returned 131,088 bytes
