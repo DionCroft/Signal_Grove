@@ -28,12 +28,13 @@ class CanonicalViewerControllerTest {
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
         var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
         var submissions = 0
+        var submit: suspend (String) -> SharedPromptReceipt? = { error("Unexpected prompt submission") }
         override suspend fun pendingPrompt() = pending
         override suspend fun recoverPrompt(pending: SharedChatPending) = recover(pending)
         override suspend fun checkPrompt(pending: SharedChatPending) = readReceipt(pending)
         override suspend fun sendPrompt(text: String): SharedPromptReceipt? {
             submissions++
-            error("Unexpected prompt submission")
+            return submit(text)
         }
         val decisions = mutableListOf<Pair<SharedApproval, String>>()
         var decisionFailure: Exception? = null
@@ -155,6 +156,48 @@ class CanonicalViewerControllerTest {
             ).jsonArray)
         repo.link.attachment = CanonicalGatewayChannel.Attachment(snapshot, f.delivery())
         repo.link.sharedChatAvailable = true
+    }
+
+    @Test fun maintenanceKeepsTheDraftWhileALostResponseKeepsTheOriginalSubmissionPending() = runTest {
+        val maintenance = Json.parseToJsonElement("""
+            {"code":4001,"message":"runtime_draining","data":{"reason":"runtime_draining"}}
+        """).jsonObject
+        val refusal = checkNotNull(SharedChatRefused.parse(SharedChatProtocol.Submit, 4001, maintenance))
+        val original = SharedChatPending("original-submission", null, null)
+        val link = Link().apply {
+            sharedChatAvailable = true
+            submit = { throw refusal }
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.edit("Fixture draft")
+            chat.send()
+            runCurrent()
+            assertEquals(Words.SharedChatMaintenance, chat.state.value.status)
+            assertEquals("Fixture draft", chat.state.value.draft)
+            assertNull(chat.state.value.pending)
+            assertFalse(chat.state.value.busy)
+            assertEquals(1, link.submissions)
+
+            link.submit = {
+                assertEquals("Fixture draft", it)
+                link.pending = original
+                throw IOException("Fixture lost response")
+            }
+            chat.send()
+            runCurrent()
+            assertEquals(Words.SharedPromptUnknown, chat.state.value.status)
+            assertSame(original, chat.state.value.pending)
+            chat.edit("Blocked while the original outcome is unknown")
+            chat.send()
+            runCurrent()
+            assertEquals(2, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
     }
 
     @Test fun reconnectRecoversAnUnknownSubmissionWithoutSendingAgain() = runTest {

@@ -14,7 +14,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CanonicalAttachmentWireTest {
-    private class Fixture(val mode:String="normal"):Closeable {
+    private class Fixture(val mode: String = "normal", private val submitError: JsonObject? = null) : Closeable {
         val server=MockWebServer()
         val http=OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false).build()
         val calls=CopyOnWriteArrayList<JsonObject>()
@@ -178,6 +178,12 @@ class CanonicalAttachmentWireTest {
                         }
                         SharedChatProtocol.Submit, SharedChatProtocol.Receipt -> {
                             val lookup = q["method"] == JsonPrimitive(SharedChatProtocol.Receipt)
+                            if (!lookup && submitError != null) {
+                                ws.send(buildJsonObject {
+                                    put("jsonrpc", "2.0"); put("id", q.getValue("id")); put("error", submitError)
+                                }.toString())
+                                return
+                            }
                             if (lookup && mode == "recover-receipt-missing") {
                                 ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"not_found","data":{"reason":"not_found"}}}""")
                                 return
@@ -462,6 +468,47 @@ class CanonicalAttachmentWireTest {
                     fixture.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) })
             }
         }
+    }
+
+    @Test fun maintenanceRefusalOnSubmitKeepsTheAttachedSocketForReceiptReads() = runBlocking {
+        val error = Json.parseToJsonElement("""
+            {"code":4001,"message":"runtime_draining","data":{"reason":"runtime_draining"}}
+        """).jsonObject
+        Fixture(submitError = error).use { fixture ->
+            withTimeout(6000) {
+                fixture.connect().use { channel ->
+                    val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                        beforeSend = {}, acknowledged = {}).snapshot
+                    val failure = runCatching { channel.submitPrompt(snapshot, "once", "Fixture draft") }.exceptionOrNull()
+                    assertTrue(failure is SharedChatRefused && failure.runtimeDraining && !failure.missingReceiptEvidence)
+                    assertEquals("admission-1", channel.promptReceipt(snapshot, "admission-1").id)
+                    assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
+                }
+            }
+        }
+    }
+
+    @Test fun onlyMatchingNativeSubmitMaintenanceErrorsAreDefiniteRefusals() {
+        val maintenance = Json.parseToJsonElement("""
+            {"code":4001,"message":"runtime_draining","data":{"reason":"runtime_draining"}}
+        """).jsonObject
+        for (method in listOf(SharedChatProtocol.Receipt, SharedChatProtocol.Respond, "session.events.since")) {
+            assertNull(SharedChatRefused.parse(method, 4001, maintenance))
+        }
+        assertNull(SharedChatRefused.parse(SharedChatProtocol.Submit, 5001, maintenance))
+        val malformed = listOf(
+            JsonObject(maintenance - "data"),
+            JsonObject(maintenance + ("message" to JsonPrimitive("unknown"))),
+            JsonObject(maintenance + ("data" to buildJsonObject { put("reason", "unrecognized") })),
+            JsonObject(maintenance + ("data" to buildJsonObject {
+                put("reason", "runtime_draining"); put("field", "profile")
+            }))
+        )
+        malformed.forEach { assertNull(SharedChatRefused.parse(SharedChatProtocol.Submit, 4001, it)) }
+        val missingReceipt = Json.parseToJsonElement("""
+            {"code":4001,"message":"not_found","data":{"reason":"not_found"}}
+        """).jsonObject
+        assertTrue(SharedChatRefused.parse(SharedChatProtocol.Receipt, 4001, missingReceipt)?.missingReceiptEvidence == true)
     }
 
     @Test fun sharedChatRejectsAnAdmissionForADifferentChat() = runBlocking {

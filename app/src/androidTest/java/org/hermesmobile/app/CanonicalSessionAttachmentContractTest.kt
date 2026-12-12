@@ -51,6 +51,8 @@ class CanonicalSessionAttachmentContractTest {
         val recoveredAdmissionId = "a".repeat(32)
         val promptReceiptReads = AtomicInteger()
         val promptSubmissions = AtomicInteger()
+        val refusedSubmission = CompletableDeferred<String>()
+        private val heartbeatAdvertised = mode in setOf("viewer", "viewer-activity", "attached-project", "viewer-maintenance-refusal")
         private val pending=AtomicReference<Pending>()
         private val tickets=ConcurrentHashMap.newKeySet<String>()
         private val code="project-code-"+UUID.randomUUID().toString().replace("-","")
@@ -90,7 +92,7 @@ class CanonicalSessionAttachmentContractTest {
         private fun listener()=object:WebSocketListener() {
             override fun onOpen(ws:WebSocket,response:Response) {
                 sockets.incrementAndGet()
-                ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"skin":{},"change_events":true,"heartbeat":${mode in setOf("viewer","viewer-activity","attached-project")},"replay_epoch":"fixture-ring","session_authority":true}}}""")
+                ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"skin":{},"change_events":true,"heartbeat":$heartbeatAdvertised,"replay_epoch":"fixture-ring","session_authority":true}}}""")
             }
             override fun onFailure(ws: WebSocket, error: Throwable, response: Response?) {
                 if (mode == "cron-hold") cronClosed.complete(Unit)
@@ -102,7 +104,7 @@ class CanonicalSessionAttachmentContractTest {
                     fun reply(result:JsonObject)=ws.send(buildJsonObject {put("jsonrpc","2.0");put("id",id);put("result",result)}.toString())
                     when(method) {
                         "gateway.ping"->{
-                            check(mode in setOf("viewer","viewer-activity","attached-project") && params.isEmpty());pings.incrementAndGet()
+                            check(heartbeatAdvertised && params.isEmpty());pings.incrementAndGet()
                             if(mode=="viewer-activity" && pings.get()==3) publish(ws,4)
                             reply(buildJsonObject {put("ok",true)})
                         }
@@ -218,7 +220,16 @@ class CanonicalSessionAttachmentContractTest {
                         }
                         "prompt.submit" -> {
                             promptSubmissions.incrementAndGet()
-                            error("The reconnect fixture cannot accept another submission.")
+                            check(mode == "viewer-maintenance-refusal")
+                            check(params["session_id"] == JsonPrimitive("shared-fixture"))
+                            check(params["text"] == JsonPrimitive("Fixture maintenance draft"))
+                            check(refusedSubmission.complete(params.getValue("submission_id").jsonPrimitive.content))
+                            ws.send(buildJsonObject {
+                                put("jsonrpc", "2.0"); put("id", id); put("error", buildJsonObject {
+                                    put("code", 4001); put("message", "runtime_draining")
+                                    put("data", buildJsonObject { put("reason", "runtime_draining") })
+                                })
+                            }.toString())
                         }
                         "prompt.receipt" -> {
                             promptReceiptReads.incrementAndGet()
@@ -761,6 +772,40 @@ class CanonicalSessionAttachmentContractTest {
                 assertEquals(0, fixture.resumes.get() + fixture.replays.get() + fixture.mutations.get() + fixture.failures.get())
             } finally {
                 read.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test fun maintenanceRefusalClosesTheRoomReceiptWithoutDroppingTheSocket() = runBlocking {
+        Fixture("viewer-maintenance-refusal").use { fixture ->
+            withTimeout(30_000) {
+                val api = ManagementClient(base(fixture), true, true)
+                val tokens = signIn(api)
+                val owner = target(api, tokens)
+                val home = home(api, tokens)
+                val session = "shared-fixture"
+                withDatabase { db ->
+                    val dao = db.dao()
+                    val repo = CanonicalSessionsRepository(dao, CompletableDeferred(Unit))
+                    val inventory = repo.prepare(owner, home, api, tokens)
+                    val checkpoint = CanonicalReplayCheckpoint(
+                        CanonicalFeedOwner(owner, home, "/fixture/homes/default", inventory.binding.instanceId,
+                            session, inventory.binding.authorityEpoch),
+                        CanonicalReplayCursor("fixture-ring", 0)
+                    )
+                    repo.adopt(inventory.review(session), api, tokens, checkpoint).use { viewer ->
+                        val failure = runCatching { viewer.sendPrompt("Fixture maintenance draft") }.exceptionOrNull()
+                        assertTrue(failure is SharedChatRefused && failure.runtimeDraining)
+                        val row = checkNotNull(dao.managementOperation(fixture.refusedSubmission.await()))
+                        assertEquals("refused", row.state)
+                        assertEquals("", row.resultSummary)
+                        assertNull(viewer.pendingPrompt())
+                        viewer.heartbeat()
+                        assertEquals(1, fixture.pings.get())
+                        assertEquals(1, fixture.promptSubmissions.get())
+                        assertEquals(0, fixture.promptReceiptReads.get() + fixture.failures.get())
+                    }
+                }
             }
         }
     }

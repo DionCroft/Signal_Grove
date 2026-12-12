@@ -842,6 +842,7 @@ enum class Words(override val en: String, override val zh: String, override val 
     SharedChatInfo("Prompts and approval decisions go to the original Hermes conversation. Hermes keeps its model, tools and permissions.","提示和批准决定会发送到原 Hermes 对话。Hermes 保留其模型、工具和权限。","Tíshì hé pīzhǔn juédìng huì fāsòng dào yuán Hermes duìhuà. Hermes bǎoliú qí móxíng, gōngjù hé quánxiàn."),
     SharedChatPrompt("Message this chat","向此对话发送消息","Xiàng cǐ duìhuà fāsòng xiāoxī"),
     SharedChatRefused("Hermes refused this action. Check the chat and profile permissions.","Hermes 拒绝了此操作。请检查对话和配置权限。","Hermes jùjué le cǐ cāozuò. Qǐng jiǎnchá duìhuà hé pèizhì quánxiàn."),
+    SharedChatMaintenance("Hermes is pausing for maintenance. Your draft is still here. Try again when Hermes is ready.","Hermes 正在暂停服务以进行维护。草稿仍在这里。Hermes 就绪后可重试。","Hermes zhèngzài zàntíng fúwù yǐ jìnxíng wéihù. Cǎogǎo réng zài zhèlǐ. Hermes jiùxù hòu kě chóngshì."),
     SharedPromptQueued("Hermes queued your message.","Hermes 已将消息排队。","Hermes yǐ jiāng xiāoxī páiduì."),
     SharedPromptStarted("Hermes is working on your message.","Hermes 正在处理你的消息。","Hermes zhèngzài chǔlǐ nǐ de xiāoxī."),
     SharedPromptUnknown("The message outcome is unknown. Check the original chat before sending again.","消息结果未知。再次发送前请检查原对话。","Xiāoxī jiéguǒ wèizhī. Zàicì fāsòng qián qǐng jiǎnchá yuán duìhuà."),

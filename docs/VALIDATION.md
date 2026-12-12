@@ -1,5 +1,25 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Keep a native chat draft when maintenance refuses a send
+
+Signal Grove treats the exact maintenance refusal on a native prompt
+submission as a rejected send. It keeps the draft available for a
+manual retry and keeps the viewer connection open. A lost response
+still holds the original submission for receipt recovery.
+
+The JVM WebSocket and controller tests checked the exact method and
+error shape, draft retention, and conservative handling of missing or
+different replies. The Android WebSocket and Room test recorded the
+maintenance send as refused, cleared the pending barrier and used the
+same socket for a later heartbeat. It observed one submit and no
+automatic receipt read or replay. The initial fixture omitted its
+heartbeat capability. The corrected test companion exercised the
+original signed app byte for byte.
+
+The candidate passed 1,388 JVM tests, both lint variants and both APK
+builds. Android 8 and 17 each passed 18 device checks. Live phone
+acceptance is pending.
+
 ## 12 December 2026 - Native chat admission during external drain
 
 An in-process Webapp test used five gate modules that matched the Pi's

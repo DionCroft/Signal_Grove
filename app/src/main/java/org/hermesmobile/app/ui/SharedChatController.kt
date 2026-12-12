@@ -173,7 +173,7 @@ internal class SharedChatController(
                         pending = pending,
                         draft = if (pending?.admissionId == null && pending != null) "" else state.value.draft,
                         status = when (e) {
-                            is SharedChatRefused -> Words.SharedChatRefused
+                            is SharedChatRefused -> if (e.runtimeDraining) Words.SharedChatMaintenance else Words.SharedChatRefused
                             is ManagementOutcomePending -> Words.ManagementOutcomePending
                             else -> uncertain
                         })

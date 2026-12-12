@@ -94,7 +94,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     private var notificationCount = 0
     private var receivedBytes = 0L
     private data class Pending(
-        val id: String, val waiter: CompletableDeferred<JsonObject>, val workspace: Boolean,
+        val id: String, val method: String, val waiter: CompletableDeferred<JsonObject>, val workspace: Boolean,
         val attachedRead: Boolean, val sharedChat: Boolean, val transcript: Boolean, val completionMedia: Boolean
     )
     private val requests = Mutex()
@@ -240,8 +240,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                     waiter.completeExceptionally(CanonicalNotSupported())
                     return
                 }
-                if (!handshake && pending?.sharedChat == true) {
-                    SharedChatRefused.parse(code, error)?.let { refusal ->
+                val current = pending
+                if (!handshake && current?.sharedChat == true) {
+                    SharedChatRefused.parse(current.method, code, error)?.let { refusal ->
                         pending = null
                         waiter.completeExceptionally(refusal)
                         return
@@ -305,7 +306,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         synchronized(this) {
             if (stopped.get()) throw firstFailure.get() ?: GatewayUnavailable()
             check(verified != null && pending == null && nextId < Long.MAX_VALUE)
-            request = Pending((++nextId).toString(), CompletableDeferred(),
+            request = Pending((++nextId).toString(), method, CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
                 method in SharedChatProtocol.methods || sharedReplay, method == "session.transcript",

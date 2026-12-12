@@ -6,12 +6,20 @@ import org.hermesmobile.app.data.CanonicalFeedEvent
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalReviewChanged
 
-internal class SharedChatRefused private constructor(code: Int, val missingReceiptEvidence: Boolean) : GatewayRpcException(code) {
+internal class SharedChatRefused private constructor(
+    code: Int, val missingReceiptEvidence: Boolean, val runtimeDraining: Boolean = false
+) : GatewayRpcException(code) {
     companion object {
-        fun parse(code: Int, error: JsonObject): SharedChatRefused? {
+        fun parse(method: String, code: Int, error: JsonObject): SharedChatRefused? {
             if (code == -32601) return SharedChatRefused(code, missingReceiptEvidence = true)
-            val reason = (error["data"] as? JsonObject)?.get("reason")
-            return if (code == 4001 && error["message"] == reason && reason in listOf(
+            val data = error["data"] as? JsonObject
+            val reason = data?.get("reason")
+            if (code != 4001 || error["message"] != reason) return null
+            // A fresh native submit gets this exact refusal before its admission is recorded.
+            if (method == SharedChatProtocol.Submit && reason == JsonPrimitive("runtime_draining") && data?.size == 1) {
+                return SharedChatRefused(code, missingReceiptEvidence = false, runtimeDraining = true)
+            }
+            return if (reason in listOf(
                     JsonPrimitive("permission_denied"), JsonPrimitive("not_found"), JsonPrimitive("invalid_params")))
                 SharedChatRefused(code, missingReceiptEvidence = reason == JsonPrimitive("not_found")) else null
         }
