@@ -220,6 +220,7 @@ internal class CanonicalRetainedMediaStore(
         path: File, secret: SecretKey, identity: ByteArray, media: CanonicalVerifiedCompletionMedia, requireGrant: () -> Unit
     ) {
         val scratch = ByteArray(minOf(blockBytes, media.sizeBytes))
+        val encrypted = ByteArray(scratch.size + tagBytes)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
             FileOutputStream(path).use { output ->
@@ -233,11 +234,11 @@ internal class CanonicalRetainedMediaStore(
                         init(Cipher.ENCRYPT_MODE, secret)
                         updateAAD(partAssociatedData(identity, offset))
                     }
-                    val encrypted = cipher.doFinal(scratch, 0, take)
-                    if (cipher.iv.size != nonceBytes || encrypted.size != take + tagBytes)
+                    val written = finishBlock(cipher, scratch, take, encrypted, 0)
+                    if (cipher.iv.size != nonceBytes || written != take + tagBytes)
                         throw CanonicalRetainedMediaUnavailable()
                     output.write(cipher.iv)
-                    output.write(encrypted)
+                    output.write(encrypted, 0, written)
                     scratch.fill(0)
                 }
                 if (digest.digest().hex() != media.offer.sha256) throw CanonicalRetainedMediaUnavailable()
@@ -263,15 +264,29 @@ internal class CanonicalRetainedMediaStore(
                     init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(tagBytes * 8, iv))
                     updateAAD(partAssociatedData(identity, offset))
                 }
-                if (cipher.doFinal(encrypted, 0, take + tagBytes, payload, offset) != take)
+                if (finishBlock(cipher, encrypted, take + tagBytes, payload, offset) != take)
                     throw CanonicalRetainedMediaUnavailable()
             }
             if (reader.read() != -1) throw CanonicalRetainedMediaUnavailable()
         }
     }
 
+    private fun finishBlock(
+        cipher: Cipher, input: ByteArray, inputSize: Int, output: ByteArray, outputOffset: Int
+    ): Int {
+        // Keep the authenticated SGCM1 block. Older AndroidKeyStore providers truncate large one-shot inputs.
+        var consumed = 0
+        var written = 0
+        while (inputSize - consumed > cipherInputBytes) {
+            written += cipher.update(input, consumed, cipherInputBytes, output, outputOffset + written)
+            consumed += cipherInputBytes
+        }
+        return written + cipher.doFinal(input, consumed, inputSize - consumed, output, outputOffset + written)
+    }
+
     companion object {
         private const val blockBytes = 256 * 1024
+        private const val cipherInputBytes = 64 * 1024
         private const val nonceBytes = 12
         private const val tagBytes = 16
         private const val cipherName = "AES/GCM/NoPadding"

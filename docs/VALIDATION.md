@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Android 8 encrypted media
+
+On the Android 8 emulator, AndroidKeyStore returned 131,088 bytes
+for a block that should have produced 262,160 bytes including its
+authentication tag. The vault feeds the cipher inputs of at most
+64 KiB while preserving each 256 KiB SGCM1 block, its nonce and tag,
+and its authenticated metadata.
+
+The fixed source passed 1,354 JVM tests, both lint variants, debug APK
+assembly, and all 19 targeted offline checks on each of Android 8 and
+17. An initial Android 17 run timed out while connecting the approval
+fixture. The unchanged APKs passed on the full rerun. The two larger
+voice-note cases passed with the original fixtures. Five fixed-input cipher cases produced byte-identical
+ciphertext, reopened legacy output, and rejected a corrupted tag.
+The full hosted suites and production phone upgrade remain open.
+
+
 ## 12 December 2026 - Scheduled notification recovery
 
 Retry checks the same scheduled-delivery receipt after a temporary
