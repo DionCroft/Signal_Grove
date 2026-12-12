@@ -43,6 +43,21 @@ The candidate is staged for review. Other producers, live marker
 transitions and the complete maintenance window still require
 verification before deployment.
 
+## 12 December 2026 - Verify the selected Spark route at admission
+
+Five isolated tests ran the captured Pi admission hook with the
+installed and candidate registry bytes. For the selected Spark model,
+the candidate sent the expected dispatcher alias, the original
+synthetic conversation and admission IDs, and one submit. The fixture
+checked existing pins, unknown overrides and unpinned sessions. The
+synthetic dispatcher stopped at a needs-input checkpoint.
+
+A separate read-only check used the running gateway's interpreter to
+confirm the Pi's saved inference policy allows the exact serving
+provider and model on the expected private Spark port. The gateway
+process stayed the same. These checks cover route selection and saved
+policy. Live Spark inference and a reply on the Xiaomi remain open.
+
 ## 12 December 2026 - Rehearsed dispatcher registry recovery
 
 The Pi and CADMUS dispatcher candidates register the currently
