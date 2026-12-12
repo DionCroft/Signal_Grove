@@ -1,5 +1,30 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Recover interrupted scheduled alert withdrawal
+
+Signal Grove reconciles scheduled notifications at application startup.
+It uses the saved conversation consent to remove known notices that
+survived an interruption between revocation and Android cancellation.
+It preserves unread deliveries and checks only exact scheduled inbox
+tags with the expected Android notification ID.
+
+The Android test committed revocation while the notice was still
+active, reopened the Room database and ran the same reconciliation
+used at startup. It preserved alerts for another chat and profile, a
+different notification family, and a separate notification ID. Unread
+counts stayed unchanged. Reopening Room simulated interruption
+between the consent commit and Android cancellation.
+
+The candidate passed 1,385 JVM tests, both lint variants and both APK
+builds. Android 8 and 17 each passed 17 inbox, alert and media tests.
+
+A read-only check found the active Pi gateway's dispatcher source
+matched the reviewed digest. The private HTTPS status route responded
+and the identity route rejected an unsigned request. Tailscale Serve
+pointed all three Hermes routes to loopback listeners with Funnel
+disabled. A completed reply in the original Xiaomi conversation and
+live delivery over Wi-Fi and mobile data remain pending.
+
 ## 12 December 2026 - Withdraw alerts when a chat disables them
 
 Turning off scheduled alerts revokes the reviewed conversation consent

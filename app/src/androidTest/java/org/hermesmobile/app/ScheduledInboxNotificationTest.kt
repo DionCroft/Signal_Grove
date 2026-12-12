@@ -20,6 +20,7 @@ import org.hermesmobile.app.background.BackgroundChecks
 import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.data.CanonicalFeedOwner
+import org.hermesmobile.app.data.CanonicalInboxDao
 import org.hermesmobile.app.data.CanonicalInboxPage
 import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.HermesDatabase
@@ -135,6 +136,107 @@ class ScheduledInboxNotificationTest {
             }
         } finally {
             db.close()
+        }
+    }
+
+    @Test fun startupWithdrawsOnlyRetiredAlertsAfterInterruptedCleanup() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as HermesApplication
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val previousChannel = manager.getNotificationChannel(BackgroundChecks.CHANNEL)
+        val previous = app.preferences.flow.first()
+        val enabled = previous.copy(notifications = true, monitorRuns = false)
+        val fixture = UUID.randomUUID().toString()
+        val databaseName = "scheduled-notice-restore-$fixture"
+        val retired = CanonicalFeedOwner(
+            ManagementTarget("a".repeat(64), "https://fixture.invalid/dashboard/", "fixture", "fixture · actor"),
+            "b".repeat(64), "fixture-profile", "fixture-runtime", "$fixture-retired", 1
+        )
+        val otherChat = retired.copy(sessionId = "$fixture-other")
+        // The other profile owns the same session ID, so a session-only match would cancel too much.
+        val otherProfile = retired.copy(profileId = "fixture-other-profile")
+        val owners = listOf(retired, otherChat, otherProfile)
+        val keys = mutableMapOf<CanonicalFeedOwner, ScheduledInboxAlertKey>()
+        val unrelatedTag = "unrelated-fixture-$fixture"
+        val unrelatedId = ScheduledInboxAlert.NotificationId
+        val differentId = unrelatedId + 1
+
+        fun hasNotice(tag: String, id: Int = ScheduledInboxAlert.NotificationId) =
+            manager.activeNotifications.any { it.tag == tag && it.id == id }
+
+        suspend fun withDatabase(block: suspend (CanonicalInboxDao) -> Unit) {
+            val db = Room.databaseBuilder(app, HermesDatabase::class.java, databaseName).build()
+            try {
+                block(db.canonicalInbox())
+            } finally {
+                db.close()
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        try {
+            app.preferences.patchUserSettings(enabled, previous)
+            app.preferences.connection(demoValue = false)
+            withDatabase { inbox ->
+                for (owner in owners) {
+                    val first = checkNotNull(inbox.applyPage(owner, null, null,
+                        CanonicalInboxPage("prior", 0, emptyList())))
+                    val baseline = checkNotNull(inbox.applyPage(owner, first, "prior",
+                        CanonicalInboxPage("prior", 0, emptyList())))
+                    val consent = checkNotNull(inbox.subscribe(owner, baseline, null))
+                    checkNotNull(inbox.applyPage(owner, baseline, "prior",
+                        CanonicalInboxPage("next", 1, listOf("c".repeat(64))), consent))
+                    val notice = inbox.pendingAlerts(owner).single()
+                    val key = checkNotNull(ScheduledInboxAlertKey.parse(notice.noticeId))
+                    keys[owner] = key
+                    assertTrue(ScheduledInboxAlert.post(app, key) { inbox.isCurrentAlert(owner, notice) })
+                    if (owner == retired) assertTrue(inbox.markAlertPosted(owner, notice))
+                }
+
+                val unrelated = Notification.Builder(app, BackgroundChecks.CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification).build()
+                manager.notify(unrelatedTag, unrelatedId, unrelated)
+                manager.notify(keys.getValue(retired).notificationTag, differentId, unrelated)
+                withTimeout(5_000) {
+                    while (keys.values.any { !hasNotice(it.notificationTag) } ||
+                        !hasNotice(unrelatedTag, unrelatedId) ||
+                        !hasNotice(keys.getValue(retired).notificationTag, differentId)
+                    ) delay(25)
+                }
+
+                // Persist withdrawal without its Android callback, as if the process died here.
+                val consent = checkNotNull(inbox.subscription(retired))
+                val withdrawn = checkNotNull(inbox.revoke(retired, consent))
+                assertFalse(withdrawn.subscription.enabled)
+                assertEquals(listOf(keys.getValue(retired).value), withdrawn.noticeIds)
+            }
+
+            val retiredTag = keys.getValue(retired).notificationTag
+            assertTrue(hasNotice(retiredTag))
+            withDatabase { reopened ->
+                assertFalse(checkNotNull(reopened.subscription(retired)).enabled)
+                ScheduledInboxAlert.reconcileWithdrawals(app) { reopened }
+                withTimeout(5_000) { while (hasNotice(retiredTag)) delay(25) }
+                assertTrue(hasNotice(keys.getValue(otherChat).notificationTag))
+                assertTrue(hasNotice(keys.getValue(otherProfile).notificationTag))
+                assertTrue(hasNotice(unrelatedTag, unrelatedId))
+                assertTrue(hasNotice(retiredTag, differentId))
+                for (owner in owners) assertEquals(1, reopened.unreadCount(owner).first())
+            }
+        } finally {
+            for (key in keys.values) ScheduledInboxAlert.cancel(app, key)
+            keys[retired]?.let { manager.cancel(it.notificationTag, differentId) }
+            manager.cancel(unrelatedTag, unrelatedId)
+            app.preferences.connection(demoValue = previous.demo)
+            app.preferences.patchUserSettings(previous, enabled)
+            app.deleteDatabase(databaseName)
+            if (previousChannel == null) manager.deleteNotificationChannel(BackgroundChecks.CHANNEL)
+            else manager.createNotificationChannel(previousChannel)
         }
     }
 }

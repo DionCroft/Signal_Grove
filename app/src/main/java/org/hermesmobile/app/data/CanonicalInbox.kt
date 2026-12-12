@@ -361,6 +361,16 @@ internal abstract class CanonicalInboxDao {
     """)
     protected abstract suspend fun readRevokedNoticeIds(profile: String, session: String, revision: Long): List<String>
 
+    @Query("""
+        SELECT a.noticeId FROM canonical_inbox_alerts a
+        WHERE a.noticeId IN (:noticeIds) AND NOT EXISTS (
+            SELECT 1 FROM canonical_inbox_subscriptions s
+            WHERE s.profileKey = a.profileKey AND s.sessionKey = a.sessionKey
+                AND s.consentRevision = a.consentRevision AND s.enabled = 1
+        )
+    """)
+    abstract suspend fun retiredNotificationIds(noticeIds: List<String>): List<String>
+
     @Query("UPDATE canonical_inbox_alerts SET posted = 1 WHERE noticeId = :noticeId AND posted = 0")
     protected abstract suspend fun updatePosted(noticeId: String): Int
 

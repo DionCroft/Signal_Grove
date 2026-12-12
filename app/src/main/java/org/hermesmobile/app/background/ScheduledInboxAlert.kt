@@ -17,18 +17,24 @@ import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
 import org.hermesmobile.app.R
 import org.hermesmobile.app.data.AppPreferences
+import org.hermesmobile.app.data.CanonicalInboxDao
 import org.hermesmobile.app.ui.LocalizedText
 import org.hermesmobile.app.ui.localized
 
 /** Opaque routing hint. A receiver must reauthenticate and resolve it against current enrollment. */
 @JvmInline
 internal value class ScheduledInboxAlertKey private constructor(val value: String) {
-    val notificationTag: String get() = "scheduled-inbox:$value"
+    val notificationTag: String get() = NotificationTagPrefix + value
 
     override fun toString() = "ScheduledInboxAlertKey(redacted)"
 
     companion object {
         internal const val Length = 64
+        private const val NotificationTagPrefix = "scheduled-inbox:"
+
+        fun parseNotificationTag(tag: String?): ScheduledInboxAlertKey? =
+            tag?.takeIf { it.startsWith(NotificationTagPrefix) }
+                ?.let { parse(it.substring(NotificationTagPrefix.length)) }
         private val pattern = Regex("[a-f0-9]{$Length}")
 
         fun parse(value: String?): ScheduledInboxAlertKey? = value
@@ -76,6 +82,26 @@ internal object ScheduledInboxAlert {
             for (noticeId in noticeIds) {
                 val key = ScheduledInboxAlertKey.parse(noticeId) ?: continue
                 manager.cancel(key.notificationTag, NotificationId)
+            }
+        }
+    }
+
+    /** Recover alerts that survived process loss between the consent commit and Android cancellation. */
+    suspend fun reconcileWithdrawals(context: Context, inbox: () -> CanonicalInboxDao) {
+        publication.withLock {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val noticeIds = manager.activeNotifications.mapNotNull { notification ->
+                if (notification.id != NotificationId) null
+                else ScheduledInboxAlertKey.parseNotificationTag(notification.tag)?.value
+            }
+            if (noticeIds.isEmpty()) return@withLock
+            val store = inbox()
+            // Bound the number of SQLite bind parameters even if the platform retains many notices.
+            for (batch in noticeIds.chunked(200)) {
+                for (noticeId in store.retiredNotificationIds(batch)) {
+                    val key = ScheduledInboxAlertKey.parse(noticeId) ?: continue
+                    manager.cancel(key.notificationTag, NotificationId)
+                }
             }
         }
     }
