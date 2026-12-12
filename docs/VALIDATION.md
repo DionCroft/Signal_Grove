@@ -19,6 +19,14 @@ existing Hermes conversation and follows Hermes session routing. For
 the live acceptance test, inspect that conversation's routing before
 sending and account for the unreachable saved default.
 
+The running Project Agentic dispatcher also uses a separate fixed model
+registry. Its installed source omitted the serving Nemotron Abliterated
+model and endpoint, even though the Pi's saved inference allowlist
+included that endpoint. The dispatcher therefore could not discover
+that model for specialist work through its registry. Brief replies
+can use the separate local helper. The read-only check preserved the
+installed source hashes for a reviewed correction.
+
 ## 12 December 2026 - Xiaomi normal installer reached owner confirmation
 
 The built-in Xiaomi File Manager opened the hash-verified trial APK from
