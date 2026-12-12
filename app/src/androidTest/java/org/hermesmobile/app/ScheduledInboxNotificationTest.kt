@@ -12,6 +12,7 @@ import android.service.notification.StatusBarNotification
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -139,6 +140,90 @@ class ScheduledInboxNotificationTest {
         }
     }
 
+    @Test fun markingExactDeliveryReadWithdrawsPostedAndRacingAlerts() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as HermesApplication
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val previousChannel = manager.getNotificationChannel(BackgroundChecks.CHANNEL)
+        val previous = app.preferences.flow.first()
+        val enabled = previous.copy(notifications = true, monitorRuns = false)
+        val owner = CanonicalFeedOwner(
+            ManagementTarget("a".repeat(64), "https://fixture.invalid/dashboard/", "fixture", "fixture · actor"),
+            "b".repeat(64), "fixture-profile", "fixture-runtime", "read-fixture-${UUID.randomUUID()}", 1
+        )
+        if (Build.VERSION.SDK_INT >= 33 &&
+            app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val db = Room.inMemoryDatabaseBuilder(app, HermesDatabase::class.java).build()
+        val keys = mutableListOf<ScheduledInboxAlertKey>()
+        try {
+            app.preferences.patchUserSettings(enabled, previous)
+            app.preferences.connection(demoValue = false)
+            val inbox = db.canonicalInbox()
+            val first = checkNotNull(inbox.applyPage(owner, null, null, CanonicalInboxPage("prior", 0, emptyList())))
+            val baseline = checkNotNull(inbox.applyPage(owner, first, "prior", CanonicalInboxPage("prior", 0, emptyList())))
+            val consent = checkNotNull(inbox.subscribe(owner, baseline, null))
+            checkNotNull(inbox.applyPage(owner, baseline, "prior",
+                CanonicalInboxPage("next", 3, listOf("c".repeat(64), "d".repeat(64), "e".repeat(64))), consent))
+            val (posted, racing, other) = inbox.pendingAlerts(owner)
+            keys += listOf(posted, racing, other).map { checkNotNull(ScheduledInboxAlertKey.parse(it.noticeId)) }
+            val (postedKey, racingKey, otherKey) = keys
+            fun visible(key: ScheduledInboxAlertKey): Boolean = manager.activeNotifications.any {
+                it.id == ScheduledInboxAlert.NotificationId && it.tag == key.notificationTag
+            }
+            val repository = CanonicalSessionsRepository(db.dao(), CompletableDeferred(Unit), inbox,
+                withdrawInboxAlerts = { ScheduledInboxAlert.withdraw(app, it) })
+            assertTrue(ScheduledInboxAlert.post(app, postedKey) { inbox.isCurrentAlert(owner, posted) })
+            assertTrue(inbox.markAlertPosted(owner, posted))
+            assertTrue(ScheduledInboxAlert.post(app, otherKey) { inbox.isCurrentAlert(owner, other) })
+            withTimeout(5_000) { while (!visible(postedKey) || !visible(otherKey)) delay(25) }
+
+            assertEquals(2, repository.markScheduledDeliverySeen(owner, posted.deliveryId))
+            withTimeout(5_000) { while (visible(postedKey)) delay(25) }
+            assertTrue(visible(otherKey))
+
+            val finalCheck = CompletableDeferred<Unit>()
+            val finishPost = CompletableDeferred<Unit>()
+            var checks = 0
+            val publisher = async {
+                ScheduledInboxAlert.post(app, racingKey) {
+                    val current = inbox.isCurrentAlert(owner, racing)
+                    if (++checks == 2) {
+                        assertTrue(current)
+                        finalCheck.complete(Unit)
+                        finishPost.await()
+                    }
+                    current
+                }
+            }
+            try {
+                withTimeout(5_000) { finalCheck.await() }
+                val markRead = async { repository.markScheduledDeliverySeen(owner, racing.deliveryId) }
+                withTimeout(5_000) { inbox.unreadCount(owner).first { it == 1 } }
+                assertFalse(markRead.isCompleted)
+                finishPost.complete(Unit)
+                assertTrue(withTimeout(5_000) { publisher.await() })
+                assertEquals(1, withTimeout(5_000) { markRead.await() })
+                withTimeout(5_000) { while (visible(racingKey)) delay(25) }
+                assertTrue(visible(otherKey))
+                assertFalse(ScheduledInboxAlert.post(app, racingKey) { inbox.isCurrentAlert(owner, racing) })
+                assertEquals(consent, inbox.subscription(owner))
+                assertEquals(1, repository.markScheduledDeliverySeen(owner, racing.deliveryId))
+            } finally {
+                finishPost.complete(Unit)
+            }
+        } finally {
+            for (key in keys) ScheduledInboxAlert.cancel(app, key)
+            db.close()
+            app.preferences.connection(demoValue = previous.demo)
+            app.preferences.patchUserSettings(previous, enabled)
+            if (previousChannel == null) manager.deleteNotificationChannel(BackgroundChecks.CHANNEL)
+            else manager.createNotificationChannel(previousChannel)
+        }
+    }
+
     @Test fun startupWithdrawsOnlyRetiredAlertsAfterInterruptedCleanup() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as HermesApplication
@@ -152,12 +237,13 @@ class ScheduledInboxNotificationTest {
             ManagementTarget("a".repeat(64), "https://fixture.invalid/dashboard/", "fixture", "fixture · actor"),
             "b".repeat(64), "fixture-profile", "fixture-runtime", "$fixture-retired", 1
         )
+        val read = retired.copy(sessionId = "$fixture-read")
         val otherChat = retired.copy(sessionId = "$fixture-other")
         // The other profile owns the same session ID, so a session-only match would cancel too much.
         val otherProfile = retired.copy(profileId = "fixture-other-profile")
-        val owners = listOf(retired, otherChat, otherProfile)
+        val owners = listOf(retired, read, otherChat, otherProfile)
         val keys = mutableMapOf<CanonicalFeedOwner, ScheduledInboxAlertKey>()
-        val unrelatedTag = "unrelated-fixture-$fixture"
+        val unrelatedTag = "approval:${"f".repeat(64)}.1"
         val unrelatedId = ScheduledInboxAlert.NotificationId
         val differentId = unrelatedId + 1
 
@@ -214,19 +300,24 @@ class ScheduledInboxNotificationTest {
                 val withdrawn = checkNotNull(inbox.revoke(retired, consent))
                 assertFalse(withdrawn.subscription.enabled)
                 assertEquals(listOf(keys.getValue(retired).value), withdrawn.noticeIds)
+                val delivered = checkNotNull(inbox.find(read, "c".repeat(64)))
+                assertEquals(keys.getValue(read).value, inbox.markSeen(read, delivered)?.noticeId)
             }
 
             val retiredTag = keys.getValue(retired).notificationTag
+            val readTag = keys.getValue(read).notificationTag
             assertTrue(hasNotice(retiredTag))
+            assertTrue(hasNotice(readTag))
             withDatabase { reopened ->
                 assertFalse(checkNotNull(reopened.subscription(retired)).enabled)
                 ScheduledInboxAlert.reconcileWithdrawals(app) { reopened }
-                withTimeout(5_000) { while (hasNotice(retiredTag)) delay(25) }
+                withTimeout(5_000) { while (hasNotice(retiredTag) || hasNotice(readTag)) delay(25) }
+                assertTrue(checkNotNull(reopened.subscription(read)).enabled)
                 assertTrue(hasNotice(keys.getValue(otherChat).notificationTag))
                 assertTrue(hasNotice(keys.getValue(otherProfile).notificationTag))
                 assertTrue(hasNotice(unrelatedTag, unrelatedId))
                 assertTrue(hasNotice(retiredTag, differentId))
-                for (owner in owners) assertEquals(1, reopened.unreadCount(owner).first())
+                for (owner in owners) assertEquals(if (owner == read) 0 else 1, reopened.unreadCount(owner).first())
             }
         } finally {
             for (key in keys.values) ScheduledInboxAlert.cancel(app, key)

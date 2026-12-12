@@ -56,8 +56,11 @@ class CanonicalInboxStorageTest {
                 val inbox = db.canonicalInbox()
                 val checkpoint = checkNotNull(inbox.applyPage(owner, null, null, page("initial", first, second)))
                 val firstRow = checkNotNull(inbox.find(owner, first))
-                assertTrue(inbox.markSeen(owner, firstRow))
-                assertFalse(inbox.markSeen(owner, firstRow))
+                val read = checkNotNull(inbox.markSeen(owner, firstRow))
+                assertTrue(read.changed)
+                assertNull(read.noticeId)
+                assertFalse(checkNotNull(inbox.markSeen(owner, firstRow)).changed)
+                assertNull(inbox.markSeen(owner, firstRow.copy(deliveryId = second)))
                 val reset = checkNotNull(inbox.applyPage(owner, checkpoint, "initial", page("reset", first, third)))
                 assertEquals(firstRow.arrival, checkNotNull(inbox.find(owner, first)).arrival)
                 val caughtUp = checkNotNull(inbox.applyPage(owner, reset, "reset", page("reset")))
@@ -144,7 +147,7 @@ class CanonicalInboxStorageTest {
                 assertNull(inbox.checkpoint(different))
                 assertNull(inbox.find(different, first))
                 assertEquals(0, inbox.unreadCount(different).first())
-                assertFalse(inbox.markSeen(different, row))
+                assertNull(inbox.markSeen(different, row))
                 assertNull(inbox.applyPage(different, original, null, page("foreign", second)))
             }
 

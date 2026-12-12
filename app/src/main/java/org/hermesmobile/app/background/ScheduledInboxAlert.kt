@@ -86,7 +86,7 @@ internal object ScheduledInboxAlert {
         }
     }
 
-    /** Recover alerts that survived process loss between the consent commit and Android cancellation. */
+    /** Recover alerts that survived a process loss after a read or consent change committed. */
     suspend fun reconcileWithdrawals(context: Context, inbox: () -> CanonicalInboxDao) {
         publication.withLock {
             val manager = context.getSystemService(NotificationManager::class.java)

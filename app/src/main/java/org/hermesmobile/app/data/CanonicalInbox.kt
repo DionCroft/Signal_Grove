@@ -86,6 +86,10 @@ internal class CanonicalInboxRevocation(
     override fun toString() = "CanonicalInboxRevocation(redacted)"
 }
 
+internal class CanonicalInboxSeen(val changed: Boolean, val noticeId: String?) {
+    override fun toString() = "CanonicalInboxSeen(redacted)"
+}
+
 internal data class CanonicalInboxStoredStatus(
     @Embedded val checkpoint: CanonicalInboxCheckpoint,
     @Embedded(prefix = "consent_") val subscription: CanonicalInboxSubscription?,
@@ -279,11 +283,15 @@ internal abstract class CanonicalInboxDao {
         return readDelivery(keys.profile, keys.session, deliveryId)
     }
 
-    /** Called after this exact row's content was authenticated and presented. */
-    suspend fun markSeen(owner: CanonicalFeedOwner, presented: CanonicalInboxDelivery): Boolean {
+    /** Mark the exact presented row and resolve only its Android notice, including on a repeat. */
+    @Transaction
+    open suspend fun markSeen(owner: CanonicalFeedOwner, presented: CanonicalInboxDelivery): CanonicalInboxSeen? {
         val keys = InboxKeys.from(owner)
-        if (keys.profile != presented.profileKey || keys.session != presented.sessionKey) return false
-        return updateSeen(keys.profile, keys.session, presented.deliveryId, presented.arrival) == 1
+        if (keys.profile != presented.profileKey || keys.session != presented.sessionKey) return null
+        val current = readDelivery(keys.profile, keys.session, presented.deliveryId)
+            ?.takeIf { it.arrival == presented.arrival } ?: return null
+        val changed = updateSeen(keys.profile, keys.session, current.deliveryId, current.arrival) == 1
+        return CanonicalInboxSeen(changed, readDeliveryNoticeId(keys.profile, keys.session, current.arrival))
     }
 
     suspend fun pendingAlerts(owner: CanonicalFeedOwner, limit: Int = 20): List<CanonicalInboxNotice> {
@@ -361,13 +369,18 @@ internal abstract class CanonicalInboxDao {
     """)
     protected abstract suspend fun readRevokedNoticeIds(profile: String, session: String, revision: Long): List<String>
 
+    @Query("SELECT noticeId FROM canonical_inbox_alerts WHERE profileKey = :profile AND sessionKey = :session AND arrival = :arrival")
+    protected abstract suspend fun readDeliveryNoticeId(profile: String, session: String, arrival: Long): String?
+
     @Query("""
         SELECT a.noticeId FROM canonical_inbox_alerts a
-        WHERE a.noticeId IN (:noticeIds) AND NOT EXISTS (
+        JOIN canonical_inbox_deliveries d ON d.arrival = a.arrival
+            AND d.profileKey = a.profileKey AND d.sessionKey = a.sessionKey
+        WHERE a.noticeId IN (:noticeIds) AND (d.seen = 1 OR NOT EXISTS (
             SELECT 1 FROM canonical_inbox_subscriptions s
             WHERE s.profileKey = a.profileKey AND s.sessionKey = a.sessionKey
                 AND s.consentRevision = a.consentRevision AND s.enabled = 1
-        )
+        ))
     """)
     abstract suspend fun retiredNotificationIds(noticeIds: List<String>): List<String>
 

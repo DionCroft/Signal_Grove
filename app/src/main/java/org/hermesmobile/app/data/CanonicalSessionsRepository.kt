@@ -477,7 +477,11 @@ internal class CanonicalSessionsRepository(
     override suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int {
         val store = inbox ?: throw CanonicalNotSupported()
         val presented = store.find(owner, deliveryId) ?: throw CanonicalReviewChanged()
-        store.markSeen(owner, presented)
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable + Dispatchers.IO) {
+            val seen = store.markSeen(owner, presented) ?: throw CanonicalReviewChanged()
+            seen.noticeId?.let { withdrawInboxAlerts(listOf(it)) }
+        }
         return store.unreadCount(owner).first()
     }
 

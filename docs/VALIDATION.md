@@ -1,5 +1,21 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Reading a scheduled message clears its alert
+
+Marking an authenticated scheduled delivery read clears its
+exact Android notification, including a publication already
+in flight. The transaction returns the notice bound to that
+delivery. Startup reconciles alerts if Android stops the
+process after the read is saved and before the alert clears.
+
+The tested patch on 0411faa passed 1,388 JVM tests, debug and
+release lint, and both debug APK builds. All 18 focused device
+cases passed on each offline emulator, Android 8 and Android 17.
+They covered the publication race, interrupted cleanup,
+idempotent reads, profile and conversation isolation, and
+retention of other unread and unrelated alerts. Live locked
+screen delivery and routing remain Xiaomi acceptance checks.
+
 ## 12 December 2026 - Isolated Pi composition preserves the deployed source
 
 The source-only clone started from the process-bound maintained
