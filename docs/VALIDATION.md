@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Withdraw alerts when a chat disables them
+
+Turning off scheduled alerts revokes the reviewed conversation consent
+and removes its Android notices, including any left by an older
+consent revision. The change preserves unread delivery records and
+alerts from other conversations. The monitor rechecks consent before
+posting and orders a racing notification post with withdrawal.
+
+The Android notification test used the real repository and Android
+NotificationManager. It withdrew a posted alert and an Android-accepted
+alert whose posting receipt was still pending. Another conversation
+kept its alert, subscription and unread count. The revoked
+conversation kept its two unread deliveries. Room tests checked stale
+consent, notification IDs from older revisions and re-enabling alerts.
+
+The candidate passed 1,385 JVM tests, both lint variants and both
+APK builds. Android 8 and 17 each passed 16 inbox,
+notification and media tests. Live Pi and Xiaomi acceptance is pending.
+
 ## 12 December 2026 - Updated private Xiaomi inbox trial
 
 The private trial at version code 126 uses 8df1909 and includes the

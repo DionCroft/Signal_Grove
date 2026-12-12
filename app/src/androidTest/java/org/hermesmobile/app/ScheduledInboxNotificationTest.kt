@@ -11,6 +11,7 @@ import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -20,8 +21,10 @@ import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxPage
+import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.HermesDatabase
 import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.ScheduledInboxConsent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,13 +52,27 @@ class ScheduledInboxNotificationTest {
         val db = Room.inMemoryDatabaseBuilder(app, HermesDatabase::class.java).build()
         try {
             val inbox = db.canonicalInbox()
-            val firstPage = checkNotNull(inbox.applyPage(owner, null, null, CanonicalInboxPage("prior", 0, emptyList())))
-            val baseline = checkNotNull(inbox.applyPage(owner, firstPage, "prior", CanonicalInboxPage("prior", 0, emptyList())))
-            val consent = checkNotNull(inbox.subscribe(owner, baseline, null))
-            checkNotNull(inbox.applyPage(owner, baseline, "prior", CanonicalInboxPage("next", 1, listOf("c".repeat(64))), consent))
-            val pending = inbox.pendingAlerts(owner).single()
+            suspend fun enroll(scope: CanonicalFeedOwner) =
+                checkNotNull(inbox.applyPage(scope, null, null, CanonicalInboxPage("prior", 0, emptyList()))).let { first ->
+                    val baseline = checkNotNull(inbox.applyPage(scope, first, "prior", CanonicalInboxPage("prior", 0, emptyList())))
+                    baseline to checkNotNull(inbox.subscribe(scope, baseline, null))
+                }
+            val (baseline, consent) = enroll(owner)
+            val other = owner.copy(sessionId = "notification-fixture-other-${UUID.randomUUID()}")
+            val (otherBaseline, otherConsent) = enroll(other)
+            val checkpoint = checkNotNull(inbox.applyPage(owner, baseline, "prior",
+                CanonicalInboxPage("next", 2, listOf("c".repeat(64), "d".repeat(64))), consent))
+            checkNotNull(inbox.applyPage(other, otherBaseline, "prior",
+                CanonicalInboxPage("other", 1, listOf("c".repeat(64))), otherConsent))
+            val (pending, inFlight) = inbox.pendingAlerts(owner)
+            val otherPending = inbox.pendingAlerts(other).single()
             val key = checkNotNull(ScheduledInboxAlertKey.parse(pending.noticeId))
-            fun notices(): List<StatusBarNotification> = manager.activeNotifications.filter { it.tag == key.notificationTag }
+            val inFlightKey = checkNotNull(ScheduledInboxAlertKey.parse(inFlight.noticeId))
+            val otherKey = checkNotNull(ScheduledInboxAlertKey.parse(otherPending.noticeId))
+            val repository = CanonicalSessionsRepository(db.dao(), CompletableDeferred(Unit), inbox,
+                withdrawInboxAlerts = { ScheduledInboxAlert.withdraw(app, it) })
+            fun notices(forKey: ScheduledInboxAlertKey = key): List<StatusBarNotification> =
+                manager.activeNotifications.filter { it.tag == forKey.notificationTag }
             suspend fun current() = inbox.isCurrentAlert(owner, pending)
             var exactIntent: PendingIntent? = null
             try {
@@ -91,13 +108,25 @@ class ScheduledInboxNotificationTest {
                 assertEquals(first.key, notices().single().key)
                 assertEquals(exactIntent, notices().single().notification.contentIntent)
 
-                checkNotNull(inbox.revoke(owner, consent))
-                ScheduledInboxAlert.cancel(app, key)
-                withTimeout(5_000) { while (notices().isNotEmpty()) delay(25) }
+                assertTrue(inbox.markAlertPosted(owner, pending))
+                assertTrue(ScheduledInboxAlert.post(app, inFlightKey) { inbox.isCurrentAlert(owner, inFlight) })
+                assertTrue(ScheduledInboxAlert.post(app, otherKey) { inbox.isCurrentAlert(other, otherPending) })
+                withTimeout(5_000) {
+                    while (notices(inFlightKey).isEmpty() || notices(otherKey).isEmpty()) delay(25)
+                }
+                val revoked = repository.setScheduledInboxAlerts(owner, ScheduledInboxConsent(checkpoint, consent), false)
+                assertFalse(revoked.enabled)
+                withTimeout(5_000) {
+                    while (notices().isNotEmpty() || notices(inFlightKey).isNotEmpty()) delay(25)
+                }
                 assertFalse(ScheduledInboxAlert.post(app, key, ::current))
                 assertTrue(notices().isEmpty())
+                assertEquals(1, notices(otherKey).size)
+                assertEquals(otherConsent, inbox.subscription(other))
+                assertEquals(2, inbox.unreadCount(owner).first())
+                assertEquals(1, inbox.unreadCount(other).first())
             } finally {
-                ScheduledInboxAlert.cancel(app, key)
+                for (fixtureKey in listOf(key, inFlightKey, otherKey)) ScheduledInboxAlert.cancel(app, fixtureKey)
                 exactIntent?.cancel()
                 app.preferences.connection(demoValue = previous.demo)
                 app.preferences.patchUserSettings(previous, enabled)

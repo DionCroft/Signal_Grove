@@ -238,8 +238,11 @@ class CanonicalInboxStorageTest {
             val oldConsent = checkNotNull(inbox.subscribe(owner, quiet, null))
             val prior = checkNotNull(inbox.applyPage(owner, quiet, "start", page("old", first), oldConsent))
             val oldNotice = inbox.pendingAlerts(owner).single()
-            val revoked = checkNotNull(inbox.revoke(owner, oldConsent))
+            val revocation = checkNotNull(inbox.revoke(owner, oldConsent))
+            val revoked = revocation.subscription
             assertFalse(revoked.enabled)
+            assertEquals(listOf(oldNotice.noticeId), revocation.noticeIds)
+            assertEquals(revocation.noticeIds, inbox.revoke(owner, revoked)?.noticeIds)
             assertTrue(inbox.pendingAlerts(owner).isEmpty())
             assertNull(inbox.findAlert(owner.target, owner.homeId, owner.profileId, oldNotice.noticeId))
             assertNull(inbox.applyPage(owner, prior, "old", page("stale", second), oldConsent))
@@ -253,8 +256,11 @@ class CanonicalInboxStorageTest {
             assertFalse(inbox.acknowledgeAlert(owner, oldNotice))
             assertNull(inbox.applyPage(owner, baseline, "manual", page("stale", third), oldConsent))
             checkNotNull(inbox.applyPage(owner, baseline, "manual", page("continued", first, second, third), renewed))
-            assertEquals(third, inbox.pendingAlerts(owner).single().deliveryId)
+            val renewedNotice = inbox.pendingAlerts(owner).single()
+            assertEquals(third, renewedNotice.deliveryId)
             assertNull(inbox.findAlert(owner.target, owner.homeId, owner.profileId, oldNotice.noticeId))
+            assertEquals(setOf(oldNotice.noticeId, renewedNotice.noticeId),
+                checkNotNull(inbox.revoke(owner, renewed)).noticeIds.toSet())
             assertEquals(3, inbox.unreadCount(owner).first())
         }
     }

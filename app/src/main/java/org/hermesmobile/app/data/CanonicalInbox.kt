@@ -79,6 +79,13 @@ internal data class CanonicalInboxSubscription(
     override fun toString() = "CanonicalInboxSubscription(redacted)"
 }
 
+internal class CanonicalInboxRevocation(
+    val subscription: CanonicalInboxSubscription,
+    val noticeIds: List<String>
+) {
+    override fun toString() = "CanonicalInboxRevocation(redacted)"
+}
+
 internal data class CanonicalInboxStoredStatus(
     @Embedded val checkpoint: CanonicalInboxCheckpoint,
     @Embedded(prefix = "consent_") val subscription: CanonicalInboxSubscription?,
@@ -185,13 +192,16 @@ internal abstract class CanonicalInboxDao {
     @Transaction
     open suspend fun revoke(
         owner: CanonicalFeedOwner, expected: CanonicalInboxSubscription
-    ): CanonicalInboxSubscription? {
+    ): CanonicalInboxRevocation? {
         val current = subscription(owner) ?: return null
         if (current != expected) return null
-        if (!current.enabled) return current
-        val revoked = current.copy(enabled = false, consentRevision = nextRevision(current.consentRevision))
-        saveSubscription(revoked)
-        return revoked
+        val revoked = if (current.enabled) {
+            current.copy(enabled = false, consentRevision = nextRevision(current.consentRevision))
+                .also { saveSubscription(it) }
+        } else current
+        // Android may already have accepted an alert whose posted receipt is still pending.
+        val notices = readRevokedNoticeIds(current.profileKey, current.sessionKey, current.consentRevision)
+        return CanonicalInboxRevocation(revoked, notices)
     }
 
     suspend fun activeSubscriptions(
@@ -344,6 +354,12 @@ internal abstract class CanonicalInboxDao {
         WHERE a.profileKey = :profile AND a.noticeId = :noticeId
     """)
     protected abstract suspend fun readAlert(profile: String, noticeId: String): CanonicalInboxNotice?
+
+    @Query("""
+        SELECT noticeId FROM canonical_inbox_alerts
+        WHERE profileKey = :profile AND sessionKey = :session AND consentRevision <= :revision
+    """)
+    protected abstract suspend fun readRevokedNoticeIds(profile: String, session: String, revision: Long): List<String>
 
     @Query("UPDATE canonical_inbox_alerts SET posted = 1 WHERE noticeId = :noticeId AND posted = 0")
     protected abstract suspend fun updatePosted(noticeId: String): Int

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.HermesApplication
+import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 
@@ -178,7 +179,8 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private val creations=McpCreationRepository(app.database.dao(),app.managementReady)
     private val operations=ManagementOperationsRepository(app.database.dao(),app.managementReady)
     private val canonicalOperations=CanonicalSessionsRepository(
-        app.database.dao(), app.managementReady, app.database.canonicalInbox()
+        app.database.dao(), app.managementReady, app.database.canonicalInbox(),
+        withdrawInboxAlerts = { ScheduledInboxAlert.withdraw(app, it) }
     )
     private val canonicalDelegate=lazy {
         CanonicalViewerController(viewModelScope,canonicalOperations,::canonicalAccess,

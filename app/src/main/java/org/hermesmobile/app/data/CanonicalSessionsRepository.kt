@@ -138,7 +138,8 @@ internal class OpenedScheduledInboxAlert(
 internal class CanonicalSessionsRepository(
     private val dao: HermesDao,
     private val ready: Deferred<Unit>,
-    private val inbox: CanonicalInboxDao? = null
+    private val inbox: CanonicalInboxDao? = null,
+    private val withdrawInboxAlerts: suspend (List<String>) -> Unit = {}
 ) : CanonicalViewerRepository {
     private fun scope(target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens) {
         GatewayCronInventory.requireProfile(target.profile)
@@ -391,8 +392,18 @@ internal class CanonicalSessionsRepository(
         owner: CanonicalFeedOwner, consent: ScheduledInboxConsent, enabled: Boolean
     ): ScheduledInboxConsent {
         val store = inbox ?: throw CanonicalNotSupported()
-        val saved = if (enabled) store.subscribe(owner, consent.checkpoint, consent.subscription)
-            else store.revoke(owner, consent.subscription ?: throw CanonicalReviewChanged())
+        val saved = if (enabled) {
+            store.subscribe(owner, consent.checkpoint, consent.subscription)
+        } else {
+            val expected = consent.subscription ?: throw CanonicalReviewChanged()
+            currentCoroutineContext().ensureActive()
+            // Closing the viewer must not interrupt withdrawal after the local consent commit.
+            withContext(NonCancellable + Dispatchers.IO) {
+                val revoked = store.revoke(owner, expected) ?: throw CanonicalReviewChanged()
+                withdrawInboxAlerts(revoked.noticeIds)
+                revoked.subscription
+            }
+        }
         return ScheduledInboxConsent(consent.checkpoint, saved ?: throw CanonicalReviewChanged())
     }
 

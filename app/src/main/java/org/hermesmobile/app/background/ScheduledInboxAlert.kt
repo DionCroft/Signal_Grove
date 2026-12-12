@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
@@ -48,6 +50,7 @@ internal object ScheduledInboxAlert {
     internal const val Action = "org.hermesmobile.app.action.OPEN_SCHEDULED_INBOX"
     internal const val NotificationId = 0
     private const val UriPrefix = "signal-grove-inbox://delivery/"
+    private val publication = Mutex()
 
     internal fun uri(key: ScheduledInboxAlertKey): String = UriPrefix + key.value
 
@@ -64,6 +67,17 @@ internal object ScheduledInboxAlert {
 
     fun cancel(context: Context, key: ScheduledInboxAlertKey) {
         context.getSystemService(NotificationManager::class.java).cancel(key.notificationTag, NotificationId)
+    }
+
+    suspend fun withdraw(context: Context, noticeIds: List<String>) {
+        if (noticeIds.isEmpty()) return
+        publication.withLock {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            for (noticeId in noticeIds) {
+                val key = ScheduledInboxAlertKey.parse(noticeId) ?: continue
+                manager.cancel(key.notificationTag, NotificationId)
+            }
+        }
     }
 
     /** True when Android accepts the generic alert. The caller owns durable posting receipts. */
@@ -96,10 +110,13 @@ internal object ScheduledInboxAlert {
             val alert = generic().setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build()
 
-            if (!allowed(app.preferences.flow.first())) return@withContext false
-            currentCoroutineContext().ensureActive()
-            manager.notify(key.notificationTag, NotificationId, alert)
-            true
+            publication.withLock {
+                // Retiring consent must also fence a notification that has reached its final check.
+                if (!allowed(app.preferences.flow.first())) return@withLock false
+                currentCoroutineContext().ensureActive()
+                manager.notify(key.notificationTag, NotificationId, alert)
+                true
+            }
         } catch (_: SecurityException) {
             // Notification access can change after the last permission check.
             false
