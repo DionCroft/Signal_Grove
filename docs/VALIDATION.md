@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Maintained ARM64 admission and receipt checks
+
+With the fresh frozen dependency environment, the isolated Pi
+fixture loaded all five verified maintenance modules from the
+maintained checkout. The authenticated legacy HTTP chat handler
+returned 503 when maintenance began while its admission waited
+behind a SQLite writer. The native handler refused new work
+during maintenance and recovered the existing receipt on a
+fresh connection.
+
+After the marker cleared, both exact retries returned their
+original receipt IDs. Fresh submissions reopened on the original
+conversation and earlier messages stayed intact. The durable
+admission count was two before and during the hold and four
+after reopening. The exercise used synthetic data and ran no
+listener, external network operation, inference or worker.
+
 ## 12 December 2026 - Maintained Pi lock and HTTP admission checks
 
 Metadata for all 111 distributions installed in the running Pi
