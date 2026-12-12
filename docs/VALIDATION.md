@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled media stays in its authenticated profile
+
+The debug app at f37572c signed in twice over HTTPS to the same
+sealed Hermes 0.23.6 runtime from an Android 8 emulator. A synthetic
+host owner selected two different authorized profiles. Both
+subscriptions were verified before one native scheduler occurrence
+delivered a message to the intended profile. Each profile still read
+its own conversation. The owning inbox showed one unread message.
+The other profile showed zero and could open neither the first
+profile's transcript nor its saved alert. Its verified access also
+invalidated the previously opened preview.
+
+The owning profile verified the PNG and Piper WAV bytes against the
+server's digests. Hermes refused both attachments in the other
+profile, including when its own conversation ID was substituted.
+The exact scheduler receipt settled once and the isolated listener
+shut down cleanly.
+
+The first fixture stopped after a harness assertion rejected the
+owner's expected scheduler producer entry. Its settled occurrence
+was retained. The successful fixture used fresh synthetic identities
+and its own occurrence. This covers two profile selections under one
+host owner. Physical Wi-Fi and mobile-data acceptance remains open.
+
 ## 12 December 2026 - Faster delivery of queued inbox notifications
 
 The monitor processes up to four pending notices per subscribed chat.
