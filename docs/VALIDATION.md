@@ -1,5 +1,33 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled video and link after Android reconnect
+
+The unchanged Android 8 debug app authenticated to isolated Hermes 0.23.6
+over HTTPS and subscribed to the exact original chat. The emulator
+confirmed a transport failure after its private loopback route was removed.
+One native timer occurrence delivered a 4-second H.264/AAC MP4 and a
+Markdown HTTPS link while Android was disconnected. After restoring the
+route, the chat showed one unread delivery. A rescan recovered the same
+unread notice with no duplicate. The native job also recorded one
+destination completion and no replay.
+
+The production alert preview kept the link and media idle until tapped.
+The link handed off the expected URL to the fixture handler without a
+network request. One authenticated read fetched the 48,835-byte MP4.
+Android played it to completion and the preview released the bytes on close.
+An independent authenticated read confirmed its digest, exact destination,
+and refusal of the same attachment through another existing conversation.
+The emulator's saved credentials were unchanged.
+
+A separate 400 ms clip initially rendered a frame but stalled before the
+Android completion callback. The emulator's hotword service was exhausting
+audio allocations. With that service disabled in the disposable emulator,
+a read-only test played the same settled clip to completion. No scheduler
+job was replayed to check the shorter clip.
+
+Live Pi and Xiaomi acceptance over Wi-Fi and mobile data remains open.
+
+
 ## 12 December 2026 - Scheduled media over the Android HTTPS connection
 
 A second Android 8 test subscribed to an isolated Hermes conversation

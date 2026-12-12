@@ -23,8 +23,9 @@ still need confirmation. The Android 8 debug app completed one
 synthetic same-chat follow-up over HTTPS against an isolated native
 Hermes listener and verified the original receipt and transcript.
 Compact review and older-chat lookup passed on Android 8 and 17.
-Generic scheduled alerts, unlock handling and tap-only media have
-separate emulator coverage.
+Generic scheduled alerts and unlock handling have separate emulator coverage.
+The Android 8 HTTPS probe also recovered a scheduled MP4 and link after
+an actual test-route outage, played the clip, and confirmed no duplicate.
 
 An isolated ARM64 Pi environment verified native authentication,
 real Piper synthesis and receipt recovery. The stock timed pipeline
