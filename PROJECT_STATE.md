@@ -37,8 +37,11 @@ remains part of the Xiaomi test.
 
 The isolated native client recovered two scheduled arrivals in order
 after a single outage. Repeating its cursor returned the same delivery
-IDs. Signed trial 127 is verified in the Xiaomi's Downloads. It is
-ready for the normal installer and owner sign-in.
+IDs. Signed trial 127 installed beside the existing debug packages
+and cold-launched on an offline Android 17 emulator. It is verified
+in the Xiaomi's Downloads for the normal installer and owner sign-in.
+The live Webapp reached its same-origin HTTPS sign-in page and
+refused an unsigned identity request.
 
 The separate Pi generation verified the sealed ARM64 runtime and
 passed the stock scheduler's MP4 and link scenario on two ticketed

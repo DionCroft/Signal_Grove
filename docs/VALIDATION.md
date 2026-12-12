@@ -70,9 +70,17 @@ APK assembly, signature verification, package inspection and ARM64
 packaging passed. The 145,631,287-byte APK was transferred to the
 Xiaomi's Downloads and verified there by full size and SHA-256
 `71e28b501cdb459683100a2878b83330785ed8331acb48f0a8d52848767c32f9`.
-At transfer time the trial package had not been installed. Owner
-installer confirmation, private sign-in and end-to-end acceptance
-remain open.
+The same APK installed beside the existing debug app and test
+companion on an offline Android 17 emulator. Android reported a cold
+launch and the trial activity reached the foreground. Both existing
+packages retained their UIDs, versions and installed APK paths.
+The emulator had no default network before or after launch.
+
+The live private Webapp returned 302 to a sign-in page on the same
+HTTPS origin. The sign-in page returned 200 and the unsigned identity
+endpoint returned 401. TLS verification passed and Funnel was
+disabled. Xiaomi installer confirmation, private sign-in and live
+end-to-end acceptance remain open.
 
 ## 12 December 2026 - Verified session lists show unread messages
 
