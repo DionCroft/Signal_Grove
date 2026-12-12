@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Recover an original chat after a lost acknowledgement
+
+The isolated Hermes 0.23.6 runtime with the reviewed dispatcher
+used native PKCE and fresh WebSocket tickets. The client resumed the
+original synthetic conversation and sent one prompt without reading
+its acknowledgement. Two reconnects found the pending and terminal
+receipts. Replay linked the exact submission and admission IDs.
+Earlier transcript rows and the new prompt and reply remained in
+the same chat. The fixture used one synthetic response with zero
+external or worker executions.
+
+The isolated combined inbox, media and workspace candidate passed
+54 native tests on Windows. The native range handler returned the
+same receipt after reconnect. Its MP4 and WAV matched their reported
+digests and decoded completely. The synthetic Run once claim kept
+the original execution ID and regular schedule. The protected worker
+operator and real Pi and Xiaomi paths still require live acceptance.
+
+
 ## 12 December 2026 - Preserve Hermes inbox handlers on rollout
 
 The staged workspace adapter accepts the reviewed Hermes 0.23.6
