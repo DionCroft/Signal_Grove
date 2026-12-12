@@ -36,7 +36,9 @@ private enum class CanonicalMediaWords(
 }
 
 @Composable
-internal fun CanonicalTranscriptAttachments(message: CanonicalTranscriptMessage) {
+internal fun CanonicalTranscriptAttachments(
+    message: CanonicalTranscriptMessage, canOpenLink: () -> Boolean = { true }
+) {
     if (message.role == TranscriptRole.Assistant) {
         message.images.forEachIndexed { index, image ->
             key(image) { CanonicalTranscriptImagePreview(image, index) }
@@ -47,7 +49,10 @@ internal fun CanonicalTranscriptAttachments(message: CanonicalTranscriptMessage)
     var linkUnavailable by remember(message) { mutableStateOf(false) }
     for ((index, link) in links.withIndex()) {
         TextButton(
-            onClick = { linkUnavailable = runCatching { browser.openUri(link.destination) }.isFailure },
+            onClick = {
+                if (canOpenLink()) linkUnavailable = runCatching { browser.openUri(link.destination) }.isFailure
+            },
+            enabled = canOpenLink(),
             modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-transcript-link-$index")
         ) {
             Text(label(CanonicalMediaWords.OpenLink) + " · " + link.host, maxLines = 2, overflow = TextOverflow.Ellipsis)

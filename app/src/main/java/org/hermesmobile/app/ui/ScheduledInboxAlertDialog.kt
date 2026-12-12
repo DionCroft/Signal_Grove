@@ -1,5 +1,6 @@
 package org.hermesmobile.app.ui
 
+import android.net.ConnectivityManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -13,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -23,8 +26,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import javax.net.ssl.SSLException
+import org.hermesmobile.app.background.ApprovalNetworkChanges
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.background.ScheduledInboxAlertOpen
+import org.hermesmobile.app.data.CanonicalCompletionMedia
 import org.hermesmobile.app.data.OpenedScheduledInboxAlert
 import org.hermesmobile.app.data.TranscriptRole
 import org.hermesmobile.app.data.CanonicalReviewChanged
@@ -41,7 +46,7 @@ internal enum class ScheduledInboxAlertWords(
     Unavailable("This notification could not be opened on the current Hermes connection.", "无法通过当前的 Hermes 连接打开此通知。", "Wúfǎ tōngguò dāngqián de Hermes liánjiē dǎkāi cǐ tōngzhī."),
     Retry("Retry", "重试", "Chóngshì"),
     ReadOnly("Saved conversation · read only", "已保存的对话 · 只读", "Yǐ bǎocún de duìhuà · zhǐdú"),
-    Earlier("The scheduled message is outside the newest saved page.", "此定时消息不在最新一页。", "Cǐ dìngshí xiāoxi bú zài zuìxīn yī yè."),
+    Earlier("The scheduled message is outside this saved page.", "此定时消息不在当前保存页。", "Cǐ dìngshí xiāoxi bú zài dāngqián bǎocún yè."),
     Highlight("Message from this notification", "此通知中的消息", "Cǐ tōngzhī zhōng de xiāoxi")
 }
 
@@ -135,7 +140,9 @@ internal fun ScheduledInboxAlertHost(
                     handled(open)
                 }
             },
-            close = { handled(open) }
+            close = { handled(open) },
+            readEarlier = { management.openScheduledInboxAlert(apiScope, open.key, it) },
+            reviewMedia = { view, offer -> management.reviewScheduledInboxMedia(view, apiScope, offer) }
         )
     }
 }
@@ -148,9 +155,12 @@ internal fun ScheduledInboxAlertPreview(
     read: suspend (ScheduledInboxAlertKey) -> ScheduledInboxAlertView,
     viewCurrent: (ScheduledInboxAlertView) -> Boolean,
     continueConversation: (ScheduledInboxAlertView) -> Unit,
-    close: () -> Unit
+    close: () -> Unit,
+    readEarlier: (suspend (ScheduledInboxAlertView) -> ScheduledInboxAlertView)? = null,
+    reviewMedia: ((ScheduledInboxAlertView, CanonicalCompletionMedia) -> CanonicalCompletionPreview?)? = null
 ) {
     var attempt by remember(open) { mutableIntStateOf(0) }
+    var previousPage by remember(open) { mutableStateOf<ScheduledInboxAlertView?>(null) }
     var status by remember(open) {
         mutableStateOf<ScheduledInboxAlertStatus>(ScheduledInboxAlertStatus.Loading)
     }
@@ -158,7 +168,8 @@ internal fun ScheduledInboxAlertPreview(
         if (connecting || !mayPresent()) return@LaunchedEffect
         status = ScheduledInboxAlertStatus.Loading
         try {
-            val view = read(open.key)
+            val previous = previousPage
+            val view = if (previous == null) read(open.key) else checkNotNull(readEarlier)(previous)
             currentCoroutineContext().ensureActive()
             if (mayPresent()) status = ScheduledInboxAlertStatus.Ready(view)
         } catch (error: CancellationException) {
@@ -180,7 +191,23 @@ internal fun ScheduledInboxAlertPreview(
     }
 
     if (!mayPresent()) return
+    val browser = LocalUriHandler.current
     val view = (status as? ScheduledInboxAlertStatus.Ready)?.view?.takeIf { !connecting && viewCurrent(it) }
+    fun currentView(expected: ScheduledInboxAlertView): Boolean =
+        mayPresent() && (status as? ScheduledInboxAlertStatus.Ready)?.view === expected && viewCurrent(expected)
+    val playbackRoutes = remember(open) { ApprovalNetworkChanges() }
+    val application = LocalContext.current.applicationContext
+    if (reviewMedia != null) {
+        DisposableEffect(application, playbackRoutes) {
+            val monitor = playbackRoutes.listen(application.getSystemService(ConnectivityManager::class.java))
+            onDispose { monitor.close() }
+        }
+    }
+    var playback by remember(open, view) { mutableStateOf<CanonicalCompletionPreview?>(null) }
+    var playbackRoute by remember(open, view) { mutableLongStateOf(0L) }
+    playback?.let { source ->
+        CanonicalCompletionMediaDialog(source, playbackRoutes, playbackRoute) { playback = null }
+    }
     val failure = status as? ScheduledInboxAlertStatus.Failed
     val canRetry = !connecting && failure?.retryable == true
     AlertDialog(
@@ -191,7 +218,31 @@ internal fun ScheduledInboxAlertPreview(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
-                    view != null -> ScheduledInboxAlertConversation(view.opened)
+                    view != null -> CompositionLocalProvider(LocalUriHandler provides browser) {
+                        ScheduledInboxAlertConversation(
+                            view.opened,
+                            canAct = { playback == null && currentView(view) },
+                            earlier = if (readEarlier != null && view.opened.page.nextCursor != null) {
+                                {
+                                    if (playback == null && currentView(view)) {
+                                        previousPage = view
+                                        status = ScheduledInboxAlertStatus.Loading
+                                        attempt++
+                                    }
+                                }
+                            } else null,
+                            openMedia = reviewMedia?.let { review ->
+                                { offer ->
+                                    if (playback == null && currentView(view)) {
+                                        review(view, offer)?.let { source ->
+                                            playbackRoute = playbackRoutes.current
+                                            playback = source
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
                     connecting || status == ScheduledInboxAlertStatus.Loading -> {
                         QuietProgress()
                         Text(label(ScheduledInboxAlertWords.Checking))
@@ -204,8 +255,8 @@ internal fun ScheduledInboxAlertPreview(
         confirmButton = {
             when {
                 view != null -> TextButton({
-                    if (mayPresent() && viewCurrent(view)) continueConversation(view)
-                }, Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-continue")) {
+                    if (playback == null && currentView(view)) continueConversation(view)
+                }, Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-continue"), enabled = playback == null) {
                     Text(label(Words.SharedChatOpen))
                 }
                 canRetry -> TextButton({
@@ -224,14 +275,23 @@ internal fun ScheduledInboxAlertPreview(
 }
 
 @Composable
-private fun ScheduledInboxAlertConversation(opened: OpenedScheduledInboxAlert) {
+private fun ScheduledInboxAlertConversation(
+    opened: OpenedScheduledInboxAlert, canAct: () -> Boolean, earlier: (() -> Unit)?,
+    openMedia: ((CanonicalCompletionMedia) -> Unit)?
+) {
     val matchingIndex = opened.page.messages.indexOfFirst { it.deliveryId == opened.notice.deliveryId }
     val list = rememberLazyListState()
     LaunchedEffect(opened, matchingIndex) {
         if (matchingIndex >= 0) list.scrollToItem(matchingIndex)
     }
     Text(label(ScheduledInboxAlertWords.ReadOnly), style = MaterialTheme.typography.labelMedium)
-    if (matchingIndex < 0) Text(label(ScheduledInboxAlertWords.Earlier))
+    if (matchingIndex < 0) {
+        Text(label(ScheduledInboxAlertWords.Earlier))
+        if (earlier != null) TextButton(
+            earlier, enabled = canAct(),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-earlier")
+        ) { Text(label(Words.ViewerTranscriptLoadEarlier)) }
+    }
     LazyColumn(state = list, modifier = Modifier.heightIn(max = 380.dp).testTag("scheduled-inbox-alert-transcript"),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(opened.page.messages) { message ->
@@ -245,6 +305,12 @@ private fun ScheduledInboxAlertConversation(opened: OpenedScheduledInboxAlert) {
                     TranscriptRole.Activity -> label(Words.HermesActivity)
                 }, style = MaterialTheme.typography.labelMedium)
                 SelectionContainer { Text(message.text) }
+                if (message.deliveryId == opened.notice.deliveryId) {
+                    CanonicalTranscriptAttachments(message, canOpenLink = canAct)
+                    if (openMedia != null) message.completionMedia.filter(opened::exposes).forEach { offer ->
+                        CanonicalCompletionMediaButton(offer, enabled = canAct()) { openMedia(offer) }
+                    }
+                }
                 if (message.truncated) Text(label(Words.ViewerPreviewLimited))
             }
         }

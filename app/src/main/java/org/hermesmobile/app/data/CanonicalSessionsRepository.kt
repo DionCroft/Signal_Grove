@@ -64,6 +64,12 @@ internal class ScheduledInboxMonitorCheck(
 internal class OpenedScheduledInboxAlert(
     val owner: CanonicalFeedOwner, val notice: CanonicalInboxNotice, val page: CanonicalTranscriptPage
 ) {
+    fun exposes(offer: CanonicalCompletionMedia): Boolean =
+        offer.owner == owner && offer.deliveryId == notice.deliveryId &&
+            page.messages.any { message ->
+                message.deliveryId == notice.deliveryId && message.completionMedia.any { it === offer }
+            }
+
     override fun toString() = "OpenedScheduledInboxAlert(redacted)"
 }
 
@@ -345,17 +351,45 @@ internal class CanonicalSessionsRepository(
 
     suspend fun openScheduledInboxAlert(
         target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
-        noticeId: String
+        noticeId: String, previous: OpenedScheduledInboxAlert? = null
     ): OpenedScheduledInboxAlert = readScheduledInbox(target, homeId, api, tokens) { store, channel ->
         val binding = channel.binding
         val notice = store.findAlert(target, homeId, binding.profileId, noticeId) ?: throw CanonicalReviewChanged()
         val owner = binding.inboxOwner(notice.sessionRef)
-        val page = channel.readTranscript(owner, null)
+        val cursor = previous?.let {
+            if (it.owner != owner || !it.notice.sameAlert(notice)) throw CanonicalReviewChanged()
+            it.page.nextCursor ?: throw CanonicalReviewChanged()
+        }
+        val page = channel.readTranscript(owner, cursor, requestPlayableMedia = true, requestPictures = true)
+        if (cursor != null && page.reset) throw CanonicalReviewChanged()
         api.identity(tokens)
         home(target, homeId, api, tokens)
         val verified = store.findAlert(target, homeId, binding.profileId, noticeId)
         if (channel.binding !== binding || verified?.sameAlert(notice) != true) throw CanonicalReviewChanged()
         OpenedScheduledInboxAlert(owner, notice, page)
+    }
+
+    suspend fun readScheduledInboxAlertMedia(
+        opened: OpenedScheduledInboxAlert, offer: CanonicalCompletionMedia,
+        api: ManagementClient, tokens: ManagementTokens
+    ): CanonicalVerifiedCompletionMedia {
+        if (!opened.exposes(offer)) throw CanonicalReviewChanged()
+        val store = inbox ?: throw CanonicalNotSupported()
+        val owner = opened.owner
+        suspend fun requireNotice() {
+            val current = store.findAlert(owner.target, owner.homeId, owner.profileId, opened.notice.noticeId)
+            if (current?.sameAlert(opened.notice) != true) throw CanonicalReviewChanged()
+        }
+        requireNotice()
+        val media = readCompletionMedia(offer, api, tokens)
+        try {
+            currentCoroutineContext().ensureActive()
+            requireNotice()
+            return media
+        } catch (error: Exception) {
+            media.close()
+            throw error
+        }
     }
 
     private fun CanonicalRuntimeBinding.inboxOwner(sessionId: String) =

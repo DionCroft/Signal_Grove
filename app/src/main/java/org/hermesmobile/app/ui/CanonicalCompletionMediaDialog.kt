@@ -99,28 +99,59 @@ internal fun CanonicalCompletionMediaButton(offer: CanonicalCompletionMedia, ena
     }
 }
 
+/** Authorization for one explicit foreground preview of a verified completion offer. */
+internal interface CanonicalCompletionPreview {
+    val offer: CanonicalCompletionMedia
+    val generation: Long
+    val expiresAt: Long
+    val allowRetention: Boolean
+    fun current(): Boolean
+    fun storageCurrent(): Boolean
+    suspend fun awaitInvalidation()
+    suspend fun load(): CanonicalVerifiedCompletionMedia
+}
+
 @Composable
 internal fun CanonicalCompletionMediaDialog(
     controller: CanonicalViewerController, request: CanonicalCompletionPlaybackRequest,
     routes: ApprovalNetworkChanges, routeRevision: Long, close: () -> Unit
+) {
+    val source = remember(controller, request) {
+        object : CanonicalCompletionPreview {
+            override val offer = request.offer
+            override val generation = request.access.generation
+            override val expiresAt = request.access.tokens.expiresAt
+            override val allowRetention = true
+            override fun current() = controller.completionPlaybackCurrent(request)
+            override fun storageCurrent() = controller.completionStorageCurrent(request)
+            override suspend fun awaitInvalidation() = controller.awaitCompletionPlaybackInvalidation(request)
+            override suspend fun load() = controller.loadCompletionPlayback(request)
+        }
+    }
+    CanonicalCompletionMediaDialog(source, routes, routeRevision, close)
+}
+
+@Composable
+internal fun CanonicalCompletionMediaDialog(
+    source: CanonicalCompletionPreview, routes: ApprovalNetworkChanges, routeRevision: Long, close: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val onClose by rememberUpdatedState(close)
     val scope = rememberCoroutineScope()
     val store = (context.applicationContext as HermesApplication).retainedCompletionMedia
-    val grant = remember(request) {
-        CanonicalRetainedMediaGrant(request.offer.owner, request.access.generation, request.access.tokens.expiresAt)
+    val grant = remember(source) {
+        CanonicalRetainedMediaGrant(source.offer.owner, source.generation, source.expiresAt)
     }
-    val allowStorage = remember(request) { AtomicBoolean(true) }
-    val activeRequest = remember(request) { AtomicReference<Job?>() }
-    var heldAsset by remember(request) { mutableStateOf<CanonicalVerifiedCompletionMedia?>(null) }
-    var picture by remember(request) { mutableStateOf<Bitmap?>(null) }
-    var savedCopy by remember(request) { mutableStateOf<SavedCopy?>(null) }
-    var storing by remember(request) { mutableStateOf(false) }
-    var storageMessage by remember(request) { mutableStateOf<RetainedMediaWords?>(null) }
-    var player by remember(context, lifecycle, request) { mutableStateOf<CanonicalAttachmentPlayback?>(null) }
-    DisposableEffect(context, lifecycle, request) {
+    val allowStorage = remember(source) { AtomicBoolean(true) }
+    val activeRequest = remember(source) { AtomicReference<Job?>() }
+    var heldAsset by remember(source) { mutableStateOf<CanonicalVerifiedCompletionMedia?>(null) }
+    var picture by remember(source) { mutableStateOf<Bitmap?>(null) }
+    var savedCopy by remember(source) { mutableStateOf<SavedCopy?>(null) }
+    var storing by remember(source) { mutableStateOf(false) }
+    var storageMessage by remember(source) { mutableStateOf<RetainedMediaWords?>(null) }
+    var player by remember(context, lifecycle, source) { mutableStateOf<CanonicalAttachmentPlayback?>(null) }
+    DisposableEffect(context, lifecycle, source) {
         val active = CanonicalAttachmentPlayback(context, lifecycle)
         player = active
         onDispose {
@@ -132,14 +163,14 @@ internal fun CanonicalCompletionMediaDialog(
     }
     val active = player ?: return
     val status by active.status.collectAsStateWithLifecycle()
-    val video = request.offer.kind == CanonicalCompletionMediaKind.Video
-    val isPicture = request.offer.kind.isPicture
-    var surface by remember(request) { mutableStateOf<Surface?>(null) }
-    var fetching by remember(request) { mutableStateOf(true) }
-    var failed by remember(request) { mutableStateOf(false) }
-    var closing by remember(request) { mutableStateOf(false) }
+    val video = source.offer.kind == CanonicalCompletionMediaKind.Video
+    val isPicture = source.offer.kind.isPicture
+    var surface by remember(source) { mutableStateOf<Surface?>(null) }
+    var fetching by remember(source) { mutableStateOf(true) }
+    var failed by remember(source) { mutableStateOf(false) }
+    var closing by remember(source) { mutableStateOf(false) }
     fun current(): Boolean = !closing && allowStorage.get() && lifecycle.currentState == Lifecycle.State.RESUMED &&
-        routes.current == routeRevision && controller.completionPlaybackCurrent(request)
+        routes.current == routeRevision && source.current()
     fun finish() {
         if (closing) return
         closing = true
@@ -153,7 +184,7 @@ internal fun CanonicalCompletionMediaDialog(
     }
     fun storageGuard(operation: CoroutineContext): (CanonicalRetainedMediaGrant) -> Boolean = {
         it === grant && operation.isActive && allowStorage.get() && routes.current == routeRevision &&
-            controller.completionStorageCurrent(request)
+            source.storageCurrent()
     }
     fun changeStorage(keep: Boolean) {
         if (!current() || fetching || storing) return
@@ -170,7 +201,7 @@ internal fun CanonicalCompletionMediaDialog(
                     if (result == CanonicalRetainedMediaKeep.Full) storageMessage = RetainedMediaWords.Full
                     else savedCopy = SavedCopy.Kept
                 } else {
-                    withContext(Dispatchers.IO) { store.remove(request.offer, grant, guard) }
+                    withContext(Dispatchers.IO) { store.remove(source.offer, grant, guard) }
                     if (current()) savedCopy = SavedCopy.Missing
                 }
             } catch (error: CancellationException) {
@@ -182,14 +213,14 @@ internal fun CanonicalCompletionMediaDialog(
             }
         }
     }
-    DisposableEffect(lifecycle, active, request) {
+    DisposableEffect(lifecycle, active, source) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_DESTROY) finish()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(controller, request, routes, routeRevision, active) {
+    LaunchedEffect(source, routes, routeRevision, active) {
         withContext(Dispatchers.Main.immediate) {
             val transferJob = currentCoroutineContext().job
             activeRequest.set(transferJob)
@@ -200,15 +231,15 @@ internal fun CanonicalCompletionMediaDialog(
                 }
                 coroutineScope {
                     launch { routes.awaitChange(routeRevision); finish() }
-                    launch { controller.awaitCompletionPlaybackInvalidation(request); finish() }
-                    launch { awaitCompletionGrantExpiry(request.access.tokens.expiresAt); finish() }
+                    launch { source.awaitInvalidation(); finish() }
+                    launch { awaitCompletionGrantExpiry(source.expiresAt); finish() }
                     try {
                         val guard = storageGuard(currentCoroutineContext())
-                        val retained = try {
-                            val presence = withContext(Dispatchers.IO) { store.status(request.offer, grant, guard) }
+                        val retained = if (!source.allowRetention) null else try {
+                            val presence = withContext(Dispatchers.IO) { store.status(source.offer, grant, guard) }
                             if (presence == CanonicalRetainedMediaPresence.Kept) {
                                 savedCopy = SavedCopy.Kept
-                                openRetained(store, request.offer, grant, guard)
+                                openRetained(store, source.offer, grant, guard)
                             } else {
                                 savedCopy = SavedCopy.Missing
                                 null
@@ -222,7 +253,7 @@ internal fun CanonicalCompletionMediaDialog(
                             finish()
                             return@coroutineScope
                         }
-                        val asset = retained ?: controller.loadCompletionPlayback(request)
+                        val asset = retained ?: source.load()
                         try {
                             if (!current()) {
                                 finish()
@@ -281,7 +312,7 @@ internal fun CanonicalCompletionMediaDialog(
     AlertDialog(
         onDismissRequest = ::finish,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(label(request.offer.title())) },
+        title = { Text(label(source.offer.title())) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (video) SecureCompletionSurface(

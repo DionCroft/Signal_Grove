@@ -1,5 +1,26 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Read-only scheduled media preview
+
+An authenticated alert can open the exact saved delivery, fetch an
+earlier page on request, and offer supported HTTPS links and inline
+picture, voice and video previews. Attachment bytes load on tap.
+Reading checks the signed-in profile, conversation, receipt and
+attachment again before presenting the media.
+
+The app passed 1355 JVM tests, both lint variants, and 20 targeted
+offline checks on each of Android 8 and 17. The media fixture opened
+an earlier delivery, rendered only its allowed link and picture
+control, and dismissed the protected preview when its scope changed.
+The same pair of APKs passed the explicit Android 17 keyguard test.
+An isolated Pi Linux test used one native scheduled admission, real
+Piper audio, and a fixture PNG. Native PKCE and two authenticated
+WebSocket reads recovered the same note and both media digests. A
+request for the media through a different conversation was refused.
+Live Pi deployment and Xiaomi delivery over Wi-Fi and mobile data
+remain open.
+
+
 ## 12 December 2026 - Scheduled alert at unlock
 
 The app checks for unlock while an exact notification is pending and

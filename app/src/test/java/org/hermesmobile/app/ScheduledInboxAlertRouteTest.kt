@@ -1,6 +1,11 @@
 package org.hermesmobile.app
 
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
+import org.hermesmobile.app.data.CanonicalCompletionMedia
+import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxNotice
 import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalTranscriptMessage
@@ -37,6 +42,49 @@ class ScheduledInboxAlertRouteTest {
         assertNull(selection.approval)
         assertNull(view.selection("c".repeat(64), verified))
     }
+
+    @Test fun savedAlertExposesOnlyTheMatchingCurrentPageOfferForItsExactOwnerAndDelivery() {
+        val current = picture(fixture.owner, notice.deliveryId)
+        val sameWireNewPage = picture(fixture.owner, notice.deliveryId)
+        val neighboringId = "d".repeat(64)
+        val neighboringOffer = picture(fixture.owner, neighboringId)
+        val wrongOwner = picture(fixture.owner.copy(sessionId = "other-session"), notice.deliveryId)
+        val newest = CanonicalTranscriptPage(
+            listOf(CanonicalTranscriptMessage(TranscriptRole.Activity, "Newer activity", false, neighboringId,
+                completionMedia = listOf(neighboringOffer))), "older-page", true
+        )
+        val exactPage = CanonicalTranscriptPage(
+            newest.messages + CanonicalTranscriptMessage(TranscriptRole.Activity, "Exact scheduled note", false,
+                notice.deliveryId, completionMedia = listOf(current, wrongOwner)), null, false
+        )
+        val openedNewest = OpenedScheduledInboxAlert(fixture.owner, notice, newest)
+        assertFalse(openedNewest.exposes(current))
+        assertFalse(openedNewest.exposes(neighboringOffer))
+
+        val opened = OpenedScheduledInboxAlert(fixture.owner, notice, exactPage)
+        assertTrue(opened.exposes(current))
+        assertFalse(opened.exposes(neighboringOffer))
+        assertFalse(opened.exposes(sameWireNewPage))
+        assertFalse(opened.exposes(wrongOwner))
+    }
+
+    private fun picture(owner: CanonicalFeedOwner, deliveryId: String): CanonicalCompletionMedia =
+        CanonicalCompletionMedia.offersForRow(owner, buildJsonObject {
+            put("row_kind", "message")
+            put("role", "user")
+            put("row_id", 1)
+            put("display_kind", "internal_notification")
+            put("delivery", buildJsonObject { put("kind", "scheduled"); put("id", deliveryId) })
+            put("scheduled_images", buildJsonArray {
+                add(buildJsonObject {
+                    put("kind", "image")
+                    put("mime_type", "image/png")
+                    put("id", "f".repeat(64))
+                    put("size_bytes", 1024)
+                    put("sha256", "3".repeat(64))
+                })
+            })
+        }, deliveryId, includePictures = true).single()
 
     @Test fun mismatchingNoticesOwnersAndChangedVerificationAreRejected() {
         val exact = OpenedScheduledInboxAlert(fixture.owner, notice, page)

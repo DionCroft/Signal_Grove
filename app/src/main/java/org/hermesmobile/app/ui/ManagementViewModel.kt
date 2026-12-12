@@ -253,7 +253,8 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     }
 
     internal suspend fun openScheduledInboxAlert(
-        apiScope: String, hint: org.hermesmobile.app.background.ScheduledInboxAlertKey
+        apiScope: String, hint: org.hermesmobile.app.background.ScheduledInboxAlertKey,
+        previous: ScheduledInboxAlertView? = null
     ): ScheduledInboxAlertView {
         if (!apiScope.matches(Regex("[a-f0-9]{64}"))) throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SignIn)
         bind(apiScope)
@@ -270,7 +271,11 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if (id != generation || tokens !== current || state.value.busy) throw CanonicalScopeChanged()
         val access = canonicalAccess()?.takeIf { it.target.apiScope == apiScope && it.target.profile == saved.profile }
             ?: throw CanonicalScopeChanged()
-        val opened = canonicalOperations.openScheduledInboxAlert(access.target, access.home, access.api, access.tokens, hint.value)
+        if (previous != null && (!previous.current(apiScope, access) ||
+                previous.opened.notice.noticeId != hint.value)) throw CanonicalReviewChanged()
+        val opened = canonicalOperations.openScheduledInboxAlert(
+            access.target, access.home, access.api, access.tokens, hint.value, previous?.opened
+        )
         currentCoroutineContext().ensureActive()
         if (state.value.busy) throw CanonicalScopeChanged()
         return ScheduledInboxAlertView.verify(hint, access, canonicalAccess(), opened)
@@ -278,6 +283,39 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
 
     internal fun scheduledInboxAlertCurrent(view: ScheduledInboxAlertView, apiScope: String): Boolean =
         !state.value.busy && view.current(apiScope, canonicalAccess())
+
+    internal fun reviewScheduledInboxMedia(
+        view: ScheduledInboxAlertView, apiScope: String, offer: CanonicalCompletionMedia
+    ): CanonicalCompletionPreview? {
+        val access = canonicalAccess()?.takeIf {
+            !state.value.busy && view.current(apiScope, it) && it.api.base.isHttps
+        } ?: return null
+        if (!view.opened.exposes(offer)) return null
+        return object : CanonicalCompletionPreview {
+            override val offer = offer
+            override val generation = access.generation
+            override val expiresAt = access.tokens.expiresAt
+            override val allowRetention = false
+
+            override fun current() = scheduledInboxAlertCurrent(view, apiScope)
+            override fun storageCurrent() = false
+            override suspend fun awaitInvalidation() {
+                combine(state, reviewGeneration) { _, _ -> current() }.first { !it }
+            }
+            override suspend fun load(): CanonicalVerifiedCompletionMedia {
+                if (!current()) throw CanonicalReviewChanged()
+                val media = canonicalOperations.readScheduledInboxAlertMedia(view.opened, offer, access.api, access.tokens)
+                try {
+                    currentCoroutineContext().ensureActive()
+                    if (!current() || media.offer !== offer) throw CanonicalReviewChanged()
+                    return media
+                } catch (error: Exception) {
+                    media.close()
+                    throw error
+                }
+            }
+        }
+    }
 
     internal fun scheduledInboxContinuation(view: ScheduledInboxAlertView, apiScope: String): CanonicalViewerSelection? =
         view.selection(apiScope, canonicalAccess()?.takeUnless { state.value.busy })
