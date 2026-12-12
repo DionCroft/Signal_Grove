@@ -1,5 +1,26 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Android catches up two scheduled deliveries in order
+
+On an Android 8 emulator, the verified debug build authenticated to the
+sealed Hermes 0.23.6 candidate over HTTPS and subscribed to one exact
+conversation. Removing the emulator's private route produced a confirmed
+transport failure. While offline, two actual Hermes scheduler occurrences
+completed exactly one delivery each. Restoring the route recovered both
+deliveries in order. Repeated sync kept the same two unread entries, and
+an older cursor could not advance the local inbox again. Reopening the
+Room database preserved the order and unread count.
+
+The Android client matched the verified PNG, locally synthesized Piper WAV
+and MP4 bytes. The isolated server refused all three media reads from
+another existing conversation and stopped cleanly after the check.
+
+The app APK stayed byte-identical to the build verified for the unread
+badge. A separate instrumentation companion drove the outage and compared
+the Android receipt with the two native scheduler receipts. This check
+covers Android storage and authenticated reads. Xiaomi playback, live
+notification delivery, and Wi-Fi/mobile-data acceptance remain open.
+
 ## 12 December 2026 - Two scheduled arrivals across one reconnect
 
 The isolated Windows test used the sealed 68-file Hermes 0.23.6 candidate.
