@@ -124,13 +124,14 @@ class HostProjectManagementFlowTest {
             val originalPreferences=api.preferences.value
             try {
                 compose.waitUntil(10000) {!api.connecting.value}
+                compose.runOnUiThread {compose.activity.setContent {val p by api.preferences.collectAsStateWithLifecycle();HermesAppTheme(p) {ManagementEntry(api,vm)}}}
+                compose.waitForIdle()
                 compose.runOnUiThread {api.configure(f.server.url("inference/").toString(),credentials.uniqueToken("project-forms-inference"),true);api.updatePreferences(api.preferences.value.copy(chinese=mode=="bilingual",pinyin=mode=="bilingual",theme="STARHAVEN"))}
                 compose.waitUntil(10000) {!api.connecting.value && api.connectionStatus.value=="connected" && api.preferences.value.chinese==(mode=="bilingual") && api.preferences.value.pinyin==(mode=="bilingual")}
                 val scope=api.profileScope.value
                 app.credentials.saveManagement(scope,buildJsonObject {put("url",f.api.base.toString());put("profile","worker");put("debugHttp",true);put("tokens",f.tokens.json())})
                 compose.restoreFixtureManagement(vm, scope);compose.waitUntil(5000) {vm.state.value.signedIn}
                 compose.runOnUiThread {vm.refresh()};compose.waitUntil(10000) {!vm.state.value.busy && vm.state.value.loaded}
-                compose.runOnUiThread {compose.activity.setContent {val p by api.preferences.collectAsStateWithLifecycle();HermesAppTheme(p) {ManagementEntry(api,vm)}}}
                 compose.onNodeWithTag("management-open").performClick();tap("management-list","host-projects-open")
                 compose.onNodeWithTag("host-projects-list").performScrollToNode(hasTestTag("project-create"));compose.onNodeWithTag("project-create").assertIsNotEnabled();assertEquals(0,f.tickets.get())
                 read();assertEquals(1,f.lists.get());assertEquals(0,f.writes.get())

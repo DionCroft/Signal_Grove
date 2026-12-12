@@ -1,7 +1,6 @@
 package org.hermesmobile.app
 
 import android.content.Intent
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -53,6 +52,9 @@ class PhoneCaptureLifecycleUiTest {
             await("capture-list")
             compose.onNodeWithTag("capture-search").performTextInput(editedText)
             compose.onNodeWithTag("capture-search").performImeAction()
+            closeDialogKeyboard()
+            // The lazy list must scroll against the restored dialog viewport.
+            compose.waitUntil(8_000) { focusedDialogViewport(requireKeyboard = false)?.keyboardVisible == false }
             assertTrue(runBlocking { captures.search(editedText).first().isEmpty() })
             val list = compose.onNodeWithTag("capture-list")
             list.performScrollToNode(hasText("No captures match your search.", substring = true))
@@ -66,15 +68,10 @@ class PhoneCaptureLifecycleUiTest {
                 (keyIndex?.invoke(note.id) ?: -1) >= 0
             }
             compose.onNodeWithTag("capture-list").performScrollToKey(note.id)
-            val archivedRow = compose.onNodeWithTag(rowTag)
-            compose.waitUntil(15_000) {
-                compose.onAllNodesWithTag(rowTag).fetchSemanticsNodes().size == 1 && archivedRow.isDisplayed()
-            }
-            // Exercise the row action after scrolling while the keyboard can still change touch bounds.
-            archivedRow.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
-                .performSemanticsAction(SemanticsActions.OnClick) { click ->
-                    assertTrue("The archived capture row refused its click action.", click())
-                }
+            await(rowTag)
+            compose.onNodeWithTag(rowTag).performScrollTo()
+                .assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+                .performTouchInput { click() }
             await("capture-content")
             compose.onNodeWithTag("capture-content").assertTextEquals(editedText)
 

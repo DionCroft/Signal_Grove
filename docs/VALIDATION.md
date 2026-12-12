@@ -1,5 +1,19 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Android 8 project and capture fixtures
+
+The older Android 8 shard on source 1d18a88 failed before either affected
+test reached its final action. The project fixture now mounts its own
+screen before management sign-in so the Home approval lookup cannot
+consume its test ticket. The capture fixture waits for the keyboard
+and dialog viewport, then scrolls the exact archived action into view
+before tapping it.
+
+The incremental full build passed, and both affected methods passed on
+the offline Android 14 emulator. The next hosted run must verify the
+changes on Android 8 and 17.
+
+
 ## 12 December 2026 - Saved media and video audio
 
 Scheduled H.264 video can carry an AAC-LC audio track. The Android preview
