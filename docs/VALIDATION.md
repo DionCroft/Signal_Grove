@@ -1,5 +1,19 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled alert at unlock
+
+The app checks for unlock while an exact notification is pending and
+the activity is resumed. On Android 17 a real notification tap reached
+the activity with Swipe keyguard active. The warning and message
+preview stayed hidden until unlock. The same tap then opened the
+account check without another tap. The accompanying isolated fixture
+recovered just the matching receipt and left unread and chat state
+untouched.
+
+The keyguard instrumentation runs separately from the standard
+hosted matrix and requires an explicitly selected disposable emulator.
+
+
 ## 12 December 2026 - Approval fixture startup
 
 The Android approval tests wait until Demo startup, recovery, and

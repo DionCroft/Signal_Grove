@@ -5,18 +5,22 @@ import android.os.Bundle
 import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import java.io.IOException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val PENDING_SCHEDULED_INBOX_ALERT = "pending_scheduled_inbox_alert"
+        private const val SCHEDULED_INBOX_VISIBILITY_CHECK_MILLIS = 250L
 
         internal const val NOTEBOOK_HANDOFF_TOKEN = "notebook_handoff_token"
     }
@@ -106,6 +111,18 @@ class MainActivity : ComponentActivity() {
                 else -> Unit
             }
         })
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { scheduledInboxAlert.value }.collectLatest { pending ->
+                    if (pending == null) return@collectLatest
+                    // Keyguard can change while this activity stays resumed and focused.
+                    while (scheduledInboxAlert.value === pending) {
+                        checkScheduledInboxVisibility()
+                        delay(SCHEDULED_INBOX_VISIBILITY_CHECK_MILLIS)
+                    }
+                }
+            }
+        }
         shareConsumed=savedInstanceState?.getBoolean("image_share_consumed") ?: false
         if(!shareConsumed && incomingScheduled == null) {
             if(savedInstanceState?.containsKey("pending_image_uris")==true) {

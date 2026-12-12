@@ -66,6 +66,11 @@ EXTERNAL_MODEL_GATES = {
         'requires': ('completed share and widget capture fixture', 'app process stopped after creation',
                      'original captureFixture UUID passed to a new instrumentation process'),
     },
+    'org.hermesmobile.app.ScheduledInboxLockedScreenTest': {
+        'methods': ('scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt',),
+        'requires': ('explicit scheduledInboxLockscreenFixture=true fixture flag', 'disposable unlocked AVD with a Swipe keyguard and no credential',
+                     'notification permission pre-granted on API 33+'),
+    },
 }
 
 
