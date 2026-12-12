@@ -1,5 +1,18 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Verified picture and Piper voice on the sealed Pi runtime
+
+The media case reused the verified source and locked Web runtime in
+the owner-private Pi generation. A fresh installer used only the
+pinned offline wheels. Piper 1.8.0 produced one 112,684-byte WAV at
+22,050 Hz and the renderer produced one 95-byte PNG.
+
+The stock delivery queue admitted the pair once into the original
+synthetic conversation. Two authenticated WebSocket connections read
+the same payloads. A foreign conversation's read was refused. The
+test used a loopback-only namespace with no external service calls.
+Live producer rollout and Xiaomi playback still need acceptance.
+
 ## 12 December 2026 - Verified stock scheduled video and link on Pi ARM64
 
 A fresh owner-private Pi generation verified all 28,448 reconstructed
