@@ -758,7 +758,7 @@ class CanonicalViewerUiTest {
             put("data".toByteArray()).putInt(dataBytes)
         }.array()
         sharedMode = true
-        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        render(large = true, selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
         consent()
         compose.onNodeWithTag("canonical-open-confirm").performClick()
         compose.waitUntil(5_000) { viewer.state.value.transcript.page != null }
@@ -773,12 +773,22 @@ class CanonicalViewerUiTest {
             var observed: String? = null
             compose.waitUntil(10_000) {
                 compose.mainClock.advanceTimeByFrame()
-                observed = settledStates.firstOrNull { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+                observed = settledStates.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
                 observed != null
             }
+            assertEquals("Observed preview state", "Playing", observed)
+            compose.onNodeWithTag("canonical-completion-keep").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(5_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithTag("canonical-completion-remove").fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("canonical-completion-remove").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(5_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithTag("canonical-completion-keep").fetchSemanticsNodes().size == 1
+            }
             compose.runOnIdle {
-                assertEquals("Preview status after one scoped read", 1, repo.completionReads)
-                assertEquals("Observed preview state", "Playing", observed)
+                assertEquals("Keep and Remove must reuse the verified bytes", 1, repo.completionReads)
                 val asset = checkNotNull(repo.verifiedCompletion)
                 assertEquals(1, asset.readAt(0L, ByteArray(1), 0, 1))
                 access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), tokens)
@@ -786,7 +796,7 @@ class CanonicalViewerUiTest {
             }
             compose.waitUntil(5_000) {
                 compose.mainClock.advanceTimeByFrame()
-                compose.onAllNodesWithText("Playing").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithText("Playing", substring = true).fetchSemanticsNodes().isEmpty()
             }
             compose.runOnIdle {
                 assertEquals(1, repo.completionReads)

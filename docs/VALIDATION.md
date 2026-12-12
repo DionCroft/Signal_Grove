@@ -1,5 +1,25 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Saved media and video audio
+
+Scheduled H.264 video can carry an AAC-LC audio track. The Android preview
+checks both tracks before allowing playback. Keep on this phone writes an
+encrypted copy to private app storage, and Remove saved copy deletes the
+exact attachment. Settings offers a confirmed local Clear saved media
+action while signed out. Per-item storage checks require a current grant
+and the same visible attachment through the end of the operation.
+
+The combined source passed 1,352 JVM tests, both lint variants, and both
+debug APK assemblies. Twelve checks passed on an offline Android 14
+emulator. They included the secure preview at large bilingual captions,
+Keep and Remove, a Keystore-backed reopen, real extractor checks for both
+track orders, and decoding the AAC fixture to non-silent PCM. The
+generated media fixtures remain in the isolated test workspace.
+
+The matching isolated Hermes parser and scheduler candidate passed 138
+tests. Live Pi and Xiaomi checks remain open.
+
+
 ## 12 December 2026 - Scheduled voice and video previews
 
 A conversation shows a play control for a scheduled attachment when its

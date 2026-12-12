@@ -97,6 +97,16 @@ internal class CanonicalVerifiedCompletionMedia private constructor(
         bytes = null
     }
 
+    companion object {
+        internal fun restoreRetained(offer: CanonicalCompletionMedia, bytes: ByteArray): CanonicalVerifiedCompletionMedia {
+            if (bytes.size != offer.sizeBytes || !validCompletedPayload(offer, bytes)) {
+                bytes.fill(0)
+                throw GatewayProtocolException()
+            }
+            return CanonicalVerifiedCompletionMedia(offer, bytes)
+        }
+    }
+
     override fun toString() = "CanonicalVerifiedCompletionMedia(redacted)"
 
     internal class Transfer private constructor(private val offer: CanonicalCompletionMedia) : AutoCloseable {

@@ -1,9 +1,10 @@
 package org.hermesmobile.app.ui
 
-import android.media.MediaDataSource
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -18,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -32,18 +34,28 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.background.ApprovalNetworkChanges
 import org.hermesmobile.app.data.CanonicalCompletionMedia
 import org.hermesmobile.app.data.CanonicalCompletionMediaKind
+import org.hermesmobile.app.data.CanonicalRetainedMediaGrant
+import org.hermesmobile.app.data.CanonicalRetainedMediaKeep
+import org.hermesmobile.app.data.CanonicalRetainedMediaPresence
+import org.hermesmobile.app.data.CanonicalRetainedMediaStore
+import org.hermesmobile.app.data.CanonicalRetainedMediaUnavailable
 import org.hermesmobile.app.data.CanonicalVerifiedCompletionMedia
 
 private enum class CompletionPlaybackWords(
@@ -79,11 +91,25 @@ internal fun CanonicalCompletionMediaDialog(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val onClose by rememberUpdatedState(close)
+    val scope = rememberCoroutineScope()
+    val store = (context.applicationContext as HermesApplication).retainedCompletionMedia
+    val grant = remember(request) {
+        CanonicalRetainedMediaGrant(request.offer.owner, request.access.generation, request.access.tokens.expiresAt)
+    }
+    val allowStorage = remember(request) { AtomicBoolean(true) }
+    var heldAsset by remember(request) { mutableStateOf<CanonicalVerifiedCompletionMedia?>(null) }
+    var savedCopy by remember(request) { mutableStateOf<SavedCopy?>(null) }
+    var storing by remember(request) { mutableStateOf(false) }
+    var storageMessage by remember(request) { mutableStateOf<RetainedMediaWords?>(null) }
     var player by remember(context, lifecycle, request) { mutableStateOf<CanonicalAttachmentPlayback?>(null) }
     DisposableEffect(context, lifecycle, request) {
         val active = CanonicalAttachmentPlayback(context, lifecycle)
         player = active
-        onDispose { active.close() }
+        onDispose {
+            allowStorage.set(false)
+            active.close()
+            heldAsset?.close()
+        }
     }
     val active = player ?: return
     val status by active.status.collectAsStateWithLifecycle()
@@ -92,13 +118,47 @@ internal fun CanonicalCompletionMediaDialog(
     var fetching by remember(request) { mutableStateOf(true) }
     var failed by remember(request) { mutableStateOf(false) }
     var closing by remember(request) { mutableStateOf(false) }
-    fun current(): Boolean = !closing && lifecycle.currentState == Lifecycle.State.RESUMED &&
+    fun current(): Boolean = !closing && allowStorage.get() && lifecycle.currentState == Lifecycle.State.RESUMED &&
         routes.current == routeRevision && controller.completionPlaybackCurrent(request)
     fun finish() {
         if (closing) return
         closing = true
+        allowStorage.set(false)
         active.stop()
+        heldAsset?.close()
+        heldAsset = null
         onClose()
+    }
+    fun storageGuard(operation: CoroutineContext): (CanonicalRetainedMediaGrant) -> Boolean = {
+        it === grant && operation.isActive && allowStorage.get() && routes.current == routeRevision &&
+            controller.completionStorageCurrent(request)
+    }
+    fun changeStorage(keep: Boolean) {
+        if (!current() || fetching || storing) return
+        val asset = heldAsset
+        if (keep && asset == null) return
+        storing = true
+        storageMessage = null
+        scope.launch(Dispatchers.Main.immediate) {
+            val guard = storageGuard(currentCoroutineContext())
+            try {
+                if (keep) {
+                    val result = withContext(Dispatchers.IO) { store.retain(checkNotNull(asset), grant, guard) }
+                    if (!current()) return@launch
+                    if (result == CanonicalRetainedMediaKeep.Full) storageMessage = RetainedMediaWords.Full
+                    else savedCopy = SavedCopy.Kept
+                } else {
+                    withContext(Dispatchers.IO) { store.remove(request.offer, grant, guard) }
+                    if (current()) savedCopy = SavedCopy.Missing
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (current()) storageMessage = RetainedMediaWords.ChangeFailed
+            } finally {
+                storing = false
+            }
+        }
     }
     DisposableEffect(lifecycle, active, request) {
         val observer = LifecycleEventObserver { _, event ->
@@ -118,9 +178,31 @@ internal fun CanonicalCompletionMediaDialog(
                 launch { controller.awaitCompletionPlaybackInvalidation(request); finish() }
                 launch { awaitCompletionGrantExpiry(request.access.tokens.expiresAt); finish() }
                 try {
-                    val asset = controller.loadCompletionPlayback(request)
-                    var handedOff = false
+                    val guard = storageGuard(currentCoroutineContext())
+                    val retained = try {
+                        val presence = withContext(Dispatchers.IO) { store.status(request.offer, grant, guard) }
+                        if (presence == CanonicalRetainedMediaPresence.Kept) {
+                            savedCopy = SavedCopy.Kept
+                            openRetained(store, request.offer, grant, guard)
+                        } else {
+                            savedCopy = SavedCopy.Missing
+                            null
+                        }
+                    } catch (_: CanonicalRetainedMediaUnavailable) {
+                        savedCopy = SavedCopy.Unavailable
+                        null
+                    }
+                    if (retained == null && savedCopy == SavedCopy.Kept) savedCopy = SavedCopy.Missing
+                    if (retained == null && !current()) {
+                        finish()
+                        return@coroutineScope
+                    }
+                    val asset = retained ?: controller.loadCompletionPlayback(request)
                     try {
+                        if (!current()) {
+                            finish()
+                            return@coroutineScope
+                        }
                         val eligible = completionDecoderSupports(asset)
                         val target = if (eligible && video) withTimeoutOrNull(5_000) {
                             snapshotFlow { surface }.first { it?.isValid == true }
@@ -129,15 +211,15 @@ internal fun CanonicalCompletionMediaDialog(
                         else if (!eligible || (video && target == null)) failed = true
                         else {
                             fetching = false
-                            active.play(VerifiedCompletionSource(asset), video, target, ::current)
-                            handedOff = true
+                            heldAsset = asset
+                            active.play(BorrowedCompletionSource(asset, allowStorage::get), video, target, ::current)
                             if (!completionPreparationFinished(active.status)) {
                                 active.stop()
                                 if (current()) failed = true else finish()
                             }
                         }
                     } finally {
-                        if (!handedOff) asset.close()
+                        if (heldAsset !== asset) asset.close()
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -155,7 +237,7 @@ internal fun CanonicalCompletionMediaDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(label(request.offer.title())) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (video) SecureCompletionSurface(
                     created = { surface = it },
                     destroyed = {
@@ -173,6 +255,19 @@ internal fun CanonicalCompletionMediaDialog(
                     status == CanonicalPlaybackStatus.Preparing -> CompletionPlaybackWords.Preparing
                     else -> CompletionPlaybackWords.Stopped
                 }))
+                if (savedCopy == SavedCopy.Kept) Text(label(RetainedMediaWords.Kept))
+                if (savedCopy == SavedCopy.Unavailable) Text(label(RetainedMediaWords.Unavailable))
+                storageMessage?.let { Text(label(it)) }
+                if (storing) QuietProgress()
+                if (savedCopy != null) {
+                    val keep = savedCopy == SavedCopy.Missing
+                    TextButton(
+                        { changeStorage(keep) }, enabled = !fetching && !storing && (!keep || heldAsset != null),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag(
+                            if (keep) "canonical-completion-keep" else "canonical-completion-remove"
+                        )
+                    ) { Text(label(if (keep) RetainedMediaWords.Keep else RetainedMediaWords.Remove)) }
+                }
             }
         },
         confirmButton = { TextButton(::finish, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Close)) } }
@@ -214,9 +309,19 @@ internal suspend fun awaitCompletionGrantExpiry(expiresAtSeconds: Long, now: () 
 internal suspend fun completionPreparationFinished(status: StateFlow<CanonicalPlaybackStatus>): Boolean =
     withTimeoutOrNull(10_000) { status.first { it != CanonicalPlaybackStatus.Preparing } } != null
 
-private class VerifiedCompletionSource(private val asset: CanonicalVerifiedCompletionMedia) : MediaDataSource() {
-    override fun getSize(): Long = asset.sizeBytes.toLong()
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
-        asset.readAt(position, buffer, offset, size)
-    override fun close() = asset.close()
+private enum class SavedCopy { Missing, Kept, Unavailable }
+
+/** Close bytes on the I/O-to-main cancellation boundary before the preview owns them. */
+private suspend fun openRetained(
+    store: CanonicalRetainedMediaStore, offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
+    guard: (CanonicalRetainedMediaGrant) -> Boolean
+): CanonicalVerifiedCompletionMedia? {
+    var owned: CanonicalVerifiedCompletionMedia? = null
+    try {
+        val result = withContext(Dispatchers.IO) { store.open(offer, grant, guard).also { owned = it } }
+        owned = null
+        return result
+    } finally {
+        owned?.close()
+    }
 }

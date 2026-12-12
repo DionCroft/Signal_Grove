@@ -41,7 +41,8 @@ class CanonicalViewerControllerTest {
         }
         override fun observations()=events.receiveAsFlow()
         override suspend fun heartbeat() {beats++;beat()}
-        override fun close() {if(closes==0) {closes++;events.close()}}
+        var onClose: () -> Unit = {}
+        override fun close() {if(closes==0) {closes++;onClose();events.close()}}
     }
     private class Repo:CanonicalViewerRepository {
         var link=Link();var prepares=0;var adoptions=0;var cursorReads=0
@@ -500,6 +501,53 @@ class CanonicalViewerControllerTest {
         runCurrent()
         assertEquals("Another desktop reply", viewer.state.value.transcript.page?.messages?.single()?.text)
         assertEquals(1, repo.adoptions)
+    } }
+
+    private fun Harness.openRetainedMediaFixture(): CanonicalCompletionPlaybackRequest {
+        val owner = repo.link.attachment.snapshot.owner
+        val delivery = "a".repeat(64)
+        val row = Json.parseToJsonElement(
+            """{"row_kind":"message","role":"user","display_kind":"internal_notification","row_id":1,"delivery":{"kind":"scheduled","id":"$delivery"},"playable_media":[{"kind":"audio","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","mime_type":"audio/wav","size_bytes":44,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}"""
+        ).jsonObject
+        val offer = CanonicalCompletionMedia.offersForRow(owner, row, delivery).single()
+        repo.transcriptReader = { CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
+            TranscriptRole.Activity, "Scheduled audio fixture", false, delivery, playableMedia = listOf(offer)
+        )), null, false) }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        tests.runCurrent()
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        tests.runCurrent()
+        assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+        return checkNotNull(viewer.reviewCompletionPlayback(offer))
+    }
+
+    @Test fun retainedMediaStorageLosesTheClosedViewerBeforeDisposalOrGrantChange() = runTest { exercise {
+        val request = openRetainedMediaFixture()
+        assertTrue(viewer.completionStorageCurrent(request))
+        var deniedDuringClose: Boolean? = null
+        repo.link.onClose = {
+            assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+            assertTrue(viewer.completionGrantRevisionCurrent(request.access.generation))
+            deniedDuringClose = !viewer.completionStorageCurrent(request)
+        }
+        viewer.close()
+        assertEquals(true, deniedDuringClose)
+        assertFalse(viewer.completionStorageCurrent(request))
+    } }
+
+    @Test fun retainedMediaStorageLosesADisconnectedLinkBeforeSocketCleanupReturns() = runTest { exercise {
+        val request = openRetainedMediaFixture()
+        assertTrue(viewer.completionStorageCurrent(request))
+        var deniedDuringClose: Boolean? = null
+        repo.link.onClose = {
+            assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+            assertTrue(viewer.completionGrantRevisionCurrent(request.access.generation))
+            deniedDuringClose = !viewer.completionStorageCurrent(request)
+        }
+        repo.link.events.close()
+        runCurrent()
+        assertEquals(true, deniedDuringClose)
+        assertFalse(viewer.completionStorageCurrent(request))
     } }
 
     @Test fun scheduledInboxResumesBoundedChecksAndMarksOnlyTheCurrentlyDisplayedMessage() = runTest { exercise {

@@ -47,6 +47,7 @@ class HermesApplication : Application() {
     fun discardImageDraft(scope:String,namespace:String) {appScope.launch {runCatching {imageDraftReady.await();imageDrafts.deleteConversation(scope,namespace)}}}
     val images by lazy {ImageMedia(ImageBlobStore(java.io.File(filesDir,"images")))}
     val requests by lazy {TurnRequestStore(java.io.File(filesDir,"turn-requests"))}
+    internal val retainedCompletionMedia by lazy { CanonicalRetainedMediaStore.forApp(this) }
     val preferences by lazy { PreferenceStore(this) }
     val credentials by lazy { SecureCredentialStore(this) }
 }

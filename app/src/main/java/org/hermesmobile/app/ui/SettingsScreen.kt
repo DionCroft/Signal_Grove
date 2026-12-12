@@ -79,6 +79,7 @@ import org.hermesmobile.app.BuildConfig
             Toggle(Words.Pinyin,p.pinyin,p.chinese) {vm.updatePreferences(p.copy(pinyin=it),p)}
         }
         HermesCard {Word(Words.Accessibility);Toggle(Words.ReducedMotion,p.reducedMotion) {vm.updatePreferences(p.copy(reducedMotion=it),p)}}
+        RetainedCompletionMediaSettings()
         HermesCard {
             Word(Words.About)
             Text(label(Words.AboutDeveloper), style = MaterialTheme.typography.titleSmall)

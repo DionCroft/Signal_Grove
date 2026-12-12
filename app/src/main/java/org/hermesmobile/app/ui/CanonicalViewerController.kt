@@ -114,7 +114,7 @@ internal class CanonicalViewerController(
     val sharedChat = SharedChatController(scope, guard)
     private var continuing = false
     private var approvalNotice: CanonicalApprovalNotice? = null
-    private var generation=0L
+    @Volatile private var generation=0L
     private var task:Job?=null
     private var workspaceTask:Job?=null
     private var contextTask: Job? = null
@@ -123,7 +123,7 @@ internal class CanonicalViewerController(
     private var scheduledInboxTask: Job? = null
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
-    private var connection:CanonicalViewerLink?=null
+    @Volatile private var connection:CanonicalViewerLink?=null
     private var acceptedContext:CanonicalViewerAccess?=null
     private fun current(id:Long,access:CanonicalViewerAccess) = id==generation && access.same(context())
     private fun requireCurrent(id:Long,access:CanonicalViewerAccess) {
@@ -251,14 +251,18 @@ internal class CanonicalViewerController(
                     throw GatewayUnavailable()
                 }
             } finally {
-                link?.close()
-                if (connection === link) {
-                    connection = null
-                    sharedChat.hold()
-                    stopTranscriptRead()
-                    stopScheduledInbox()
-                    clearContextRead()
-                    clearProjectRead()
+                val attachedHere = connection === link
+                if (attachedHere) connection = null
+                try {
+                    link?.close()
+                } finally {
+                    if (attachedHere && id == generation && connection == null) {
+                        sharedChat.hold()
+                        stopTranscriptRead()
+                        stopScheduledInbox()
+                        clearContextRead()
+                        clearProjectRead()
+                    }
                 }
             }
         }
@@ -386,12 +390,16 @@ internal class CanonicalViewerController(
         return CanonicalCompletionPlaybackRequest(offer, access, link, generation).takeIf(::completionPlaybackCurrent)
     }
 
-    fun completionPlaybackCurrent(request: CanonicalCompletionPlaybackRequest): Boolean {
+    fun completionPlaybackCurrent(request: CanonicalCompletionPlaybackRequest): Boolean =
+        continuing && approvalNotice == null && completionStorageCurrent(request) && current(request.viewerGeneration, request.access)
+
+    /** Reads the published viewer state and identity fences without consulting the main-thread access callback. */
+    fun completionStorageCurrent(request: CanonicalCompletionPlaybackRequest): Boolean {
         val view = state.value
         val offer = request.offer
-        return continuing && approvalNotice == null && view.phase == CanonicalViewerPhase.Following &&
-            current(request.viewerGeneration, request.access) && connection === request.link &&
-            (managementGrantRevision?.value ?: request.access.generation) == request.access.generation &&
+        return view.phase == CanonicalViewerPhase.Following &&
+            request.viewerGeneration == generation && connection === request.link &&
+            completionGrantRevisionCurrent(request.access.generation) &&
             request.link.attachment.snapshot.owner == offer.owner &&
             view.transcript.page?.messages.orEmpty().any { message ->
                 message.playableMedia.any {
@@ -400,6 +408,9 @@ internal class CanonicalViewerController(
                 }
             }
     }
+
+    fun completionGrantRevisionCurrent(revision: Long): Boolean =
+        (managementGrantRevision?.value ?: revision) == revision
 
     suspend fun awaitCompletionPlaybackInvalidation(request: CanonicalCompletionPlaybackRequest) {
         val grants = managementGrantRevision ?: flowOf(request.access.generation)
@@ -705,10 +716,11 @@ internal class CanonicalViewerController(
         }
     }
     fun close() {
+        generation++
         continuing = false
         approvalNotice = null
         sharedChat.close()
-        generation++;task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
+        task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
         stopTranscriptRead()
         stopScheduledInbox()
         clearContextRead()

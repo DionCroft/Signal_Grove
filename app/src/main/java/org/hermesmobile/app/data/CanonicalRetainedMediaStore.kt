@@ -1,0 +1,332 @@
+package org.hermesmobile.app.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.hermesmobile.app.network.GatewayProtocolException
+
+internal class CanonicalRetainedMediaGrant(
+    val owner: CanonicalFeedOwner, val revision: Long, val expiresAtSeconds: Long
+) {
+    override fun toString() = "CanonicalRetainedMediaGrant(redacted)"
+}
+
+internal enum class CanonicalRetainedMediaPresence { Missing, Kept }
+internal enum class CanonicalRetainedMediaKeep { Kept, AlreadyKept, Full }
+internal data class CanonicalRetainedMediaClear(val removedItems: Int, val removedIncomplete: Int, val failedEntries: Int)
+internal class CanonicalRetainedMediaUnavailable : IOException("The retained attachment is unavailable.")
+
+/** Call on an I/O dispatcher. Grant guards must be thread-safe and recheck the current foreground authorization. */
+internal class CanonicalRetainedMediaStore(
+    private val directory: File,
+    private val key: (createIfAbsent: Boolean) -> SecretKey?,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val maxStoredBytes: Long = 64L * 1024 * 1024,
+    private val maxItems: Int = 32
+) {
+    private val lock = locks.getOrPut(directory.absolutePath) { Any() }
+
+    init {
+        require(maxStoredBytes in 1L..64L * 1024 * 1024 && maxItems in 1..32)
+    }
+
+    fun status(
+        offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
+        isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
+    ): CanonicalRetainedMediaPresence = access {
+        requireGrant(offer, grant, isCurrent)
+        val existing = existing(identity(offer), offer)
+        requireGrant(offer, grant, isCurrent)
+        if (existing == null) CanonicalRetainedMediaPresence.Missing else CanonicalRetainedMediaPresence.Kept
+    }
+
+    /** Explicit Keep. The caller still owns the verified source whether saving succeeds or fails. */
+    fun retain(
+        media: CanonicalVerifiedCompletionMedia, grant: CanonicalRetainedMediaGrant,
+        isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
+    ): CanonicalRetainedMediaKeep = access {
+        val offer = media.offer
+        requireGrant(offer, grant, isCurrent)
+        val identity = identity(offer)
+        if (existing(identity, offer) != null) {
+            checkNotNull(open(offer, grant, isCurrent)).close()
+            return@access CanonicalRetainedMediaKeep.AlreadyKept
+        }
+        val entries = entries()
+        val used = entries.sumOf { it.length().coerceAtMost(maxStoredBytes) }
+        if (entries.count { itemPattern.matches(it.name) } >= maxItems ||
+            fileBytes(offer.sizeBytes) > maxStoredBytes - used
+        ) {
+            requireGrant(offer, grant, isCurrent)
+            return@access CanonicalRetainedMediaKeep.Full
+        }
+        if (!directory.isDirectory && !directory.mkdirs()) throw CanonicalRetainedMediaUnavailable()
+        val target = file(identity)
+        val staging = File(directory, "pending-${UUID.randomUUID()}.part")
+        requireGrant(offer, grant, isCurrent)
+        val secret = key(true) ?: throw CanonicalRetainedMediaUnavailable()
+        Files.createFile(staging.toPath())
+        var published = false
+        try {
+            write(staging, secret, identity, media) { requireGrant(offer, grant, isCurrent) }
+            requireGrant(offer, grant, isCurrent)
+            Files.move(staging.toPath(), target.toPath(), ATOMIC_MOVE)
+            published = true
+            requireGrant(offer, grant, isCurrent)
+            CanonicalRetainedMediaKeep.Kept
+        } catch (error: Exception) {
+            if (published) Files.deleteIfExists(target.toPath())
+            throw error
+        } finally {
+            Files.deleteIfExists(staging.toPath())
+        }
+    }
+
+    /** Reopens an explicitly kept file for the exact verified offer. The caller owns and must close the returned bytes. */
+    fun open(
+        offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
+        isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
+    ): CanonicalVerifiedCompletionMedia? = access {
+        requireGrant(offer, grant, isCurrent)
+        val identity = identity(offer)
+        val source = existing(identity, offer)
+        if (source == null) {
+            requireGrant(offer, grant, isCurrent)
+            return@access null
+        }
+        val secret = key(false) ?: throw CanonicalRetainedMediaUnavailable()
+        val payload = ByteArray(offer.sizeBytes)
+        var released = false
+        try {
+            read(source, secret, identity, payload) { requireGrant(offer, grant, isCurrent) }
+            requireGrant(offer, grant, isCurrent)
+            val media = CanonicalVerifiedCompletionMedia.restoreRetained(offer, payload)
+            requireGrant(offer, grant, isCurrent)
+            released = true
+            media
+        } finally {
+            if (!released) payload.fill(0)
+        }
+    }
+
+    /** Exact-item deletion is available for an unusable or corrupt file under the same current scope. */
+    fun remove(
+        offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
+        isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
+    ): Boolean = access {
+        requireGrant(offer, grant, isCurrent)
+        requireSafeDirectory()
+        val target = file(identity(offer))
+        if (!Files.exists(target.toPath(), NOFOLLOW_LINKS)) return@access false
+        if (!regular(target)) throw CanonicalRetainedMediaUnavailable()
+        requireGrant(offer, grant, isCurrent)
+        Files.deleteIfExists(target.toPath())
+    }
+
+    /** Explicit device-local action. No grant, scope inventory, or deletion outside this vault. */
+    fun clearAll(): CanonicalRetainedMediaClear = access {
+        requireSafeDirectory()
+        if (!directory.exists()) return@access CanonicalRetainedMediaClear(0, 0, 0)
+        val entries = directory.listFiles() ?: throw CanonicalRetainedMediaUnavailable()
+        var kept = 0
+        var incomplete = 0
+        var failed = 0
+        for (entry in entries) {
+            val isItem = itemPattern.matches(entry.name)
+            if (!isItem && !pendingPattern.matches(entry.name)) continue
+            if (!regular(entry)) {
+                failed++
+                continue
+            }
+            try {
+                if (Files.deleteIfExists(entry.toPath())) {
+                    if (isItem) kept++ else incomplete++
+                }
+            } catch (_: IOException) {
+                failed++
+            }
+        }
+        CanonicalRetainedMediaClear(kept, incomplete, failed)
+    }
+
+    private fun requireGrant(
+        offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
+        isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
+    ) {
+        if (grant.owner != offer.owner || grant.revision < 0 || grant.expiresAtSeconds <= now() / 1000 ||
+            !isCurrent(grant)
+        ) throw CanonicalReviewChanged()
+    }
+
+    private fun requireSafeDirectory() {
+        val path = directory.toPath()
+        if (Files.isSymbolicLink(path) || Files.exists(path, NOFOLLOW_LINKS) && !Files.isDirectory(path, NOFOLLOW_LINKS)) {
+            throw CanonicalRetainedMediaUnavailable()
+        }
+    }
+
+    private fun existing(identity: ByteArray, offer: CanonicalCompletionMedia): File? {
+        requireSafeDirectory()
+        val file = file(identity)
+        if (!Files.exists(file.toPath(), NOFOLLOW_LINKS)) return null
+        if (!regular(file) || file.length() != fileBytes(offer.sizeBytes)) throw CanonicalRetainedMediaUnavailable()
+        return file
+    }
+
+    private fun entries(): List<File> {
+        requireSafeDirectory()
+        if (!directory.exists()) return emptyList()
+        val known = (directory.listFiles() ?: throw CanonicalRetainedMediaUnavailable())
+            .filter { itemPattern.matches(it.name) || pendingPattern.matches(it.name) }
+        if (known.any { !regular(it) }) throw CanonicalRetainedMediaUnavailable()
+        return known
+    }
+
+    private fun file(identity: ByteArray): File = File(directory, identity.hex() + ".vault")
+
+    private fun <T> access(block: () -> T): T = synchronized(lock) {
+        try {
+            block()
+        } catch (_: IOException) {
+            throw CanonicalRetainedMediaUnavailable()
+        } catch (_: GeneralSecurityException) {
+            throw CanonicalRetainedMediaUnavailable()
+        } catch (_: GatewayProtocolException) {
+            throw CanonicalRetainedMediaUnavailable()
+        } catch (_: SecurityException) {
+            throw CanonicalRetainedMediaUnavailable()
+        }
+    }
+
+    private fun write(
+        path: File, secret: SecretKey, identity: ByteArray, media: CanonicalVerifiedCompletionMedia, requireGrant: () -> Unit
+    ) {
+        val scratch = ByteArray(minOf(blockBytes, media.sizeBytes))
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            FileOutputStream(path).use { output ->
+                output.write(magic)
+                for (offset in 0 until media.sizeBytes step blockBytes) {
+                    requireGrant()
+                    val take = minOf(blockBytes, media.sizeBytes - offset)
+                    if (media.readAt(offset.toLong(), scratch, 0, take) != take) throw CanonicalRetainedMediaUnavailable()
+                    digest.update(scratch, 0, take)
+                    val cipher = Cipher.getInstance(cipherName).apply {
+                        init(Cipher.ENCRYPT_MODE, secret)
+                        updateAAD(partAssociatedData(identity, offset))
+                    }
+                    val encrypted = cipher.doFinal(scratch, 0, take)
+                    if (cipher.iv.size != nonceBytes || encrypted.size != take + tagBytes)
+                        throw CanonicalRetainedMediaUnavailable()
+                    output.write(cipher.iv)
+                    output.write(encrypted)
+                    scratch.fill(0)
+                }
+                if (digest.digest().hex() != media.offer.sha256) throw CanonicalRetainedMediaUnavailable()
+                output.fd.sync()
+            }
+        } finally {
+            scratch.fill(0)
+        }
+    }
+
+    private fun read(path: File, secret: SecretKey, identity: ByteArray, payload: ByteArray, requireGrant: () -> Unit) {
+        DataInputStream(BufferedInputStream(path.inputStream())).use { reader ->
+            val header = ByteArray(magic.size).also(reader::readFully)
+            if (!header.contentEquals(magic)) throw CanonicalRetainedMediaUnavailable()
+            val iv = ByteArray(nonceBytes)
+            val encrypted = ByteArray(minOf(blockBytes, payload.size) + tagBytes)
+            for (offset in payload.indices step blockBytes) {
+                requireGrant()
+                val take = minOf(blockBytes, payload.size - offset)
+                reader.readFully(iv)
+                reader.readFully(encrypted, 0, take + tagBytes)
+                val cipher = Cipher.getInstance(cipherName).apply {
+                    init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(tagBytes * 8, iv))
+                    updateAAD(partAssociatedData(identity, offset))
+                }
+                if (cipher.doFinal(encrypted, 0, take + tagBytes, payload, offset) != take)
+                    throw CanonicalRetainedMediaUnavailable()
+            }
+            if (reader.read() != -1) throw CanonicalRetainedMediaUnavailable()
+        }
+    }
+
+    companion object {
+        private const val blockBytes = 256 * 1024
+        private const val nonceBytes = 12
+        private const val tagBytes = 16
+        private const val cipherName = "AES/GCM/NoPadding"
+        private const val keyAlias = "hermes_retained_completion_media_v1"
+        private val magic = "SGCM1".toByteArray(Charsets.US_ASCII)
+        private val itemPattern = Regex("[a-f0-9]{64}\\.vault")
+        private val pendingPattern = Regex("pending-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.part")
+        private val locks = ConcurrentHashMap<String, Any>()
+        private val keyLock = Any()
+
+        fun forApp(context: Context): CanonicalRetainedMediaStore =
+            forAndroidKeyStore(File(context.noBackupFilesDir, "canonical-retained-media-v1"), keyAlias)
+
+        internal fun forAndroidKeyStore(directory: File, alias: String): CanonicalRetainedMediaStore =
+            CanonicalRetainedMediaStore(directory, { create -> androidKey(alias, create) })
+
+        private fun androidKey(alias: String, createIfAbsent: Boolean): SecretKey? = synchronized(keyLock) {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias(alias)) return@synchronized store.getKey(alias, null) as? SecretKey
+            if (!createIfAbsent) return@synchronized null
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build())
+            }.generateKey()
+        }
+
+        private fun identity(offer: CanonicalCompletionMedia): ByteArray {
+            val owner = offer.owner
+            val target = owner.target
+            val digest = MessageDigest.getInstance("SHA-256")
+            for (field in listOf(
+                "signal-grove-retained-completion-media-v1", target.apiScope, target.url, target.profile, target.actor,
+                owner.homeId, owner.profileId, owner.instanceId, owner.authorityEpoch.toString(), owner.sessionId,
+                offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256
+            )) {
+                digest.update(ByteBuffer.allocate(4).putInt(field.length).array())
+                for (character in field) {
+                    digest.update((character.code ushr 8).toByte())
+                    digest.update(character.code.toByte())
+                }
+            }
+            return digest.digest()
+        }
+
+        private fun partAssociatedData(identity: ByteArray, offset: Int): ByteArray =
+            ByteBuffer.allocate(identity.size + 4).put(identity).putInt(offset).array()
+
+        private fun fileBytes(size: Int): Long = magic.size + size.toLong() +
+            ((size + blockBytes - 1) / blockBytes).toLong() * (nonceBytes + tagBytes)
+
+        private fun regular(file: File): Boolean = Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)
+
+        private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+    }
+}
