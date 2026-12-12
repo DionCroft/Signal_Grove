@@ -1,5 +1,14 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Xiaomi normal installer reached owner confirmation
+
+The built-in Xiaomi File Manager opened the hash-verified trial APK from
+Downloads. The standard installer identified Signal Grove (P0 trial),
+version 1.1.0-beta.19.p0.3, and File Manager as its source. The per-app
+installation flow reached Xiaomi's fingerprint verification prompt.
+At that read-back the trial still required the owner's confirmation.
+Hermes sign-in and live phone acceptance follow the completed install.
+
 ## 12 December 2026 - Recover interrupted scheduled alert withdrawal
 
 Signal Grove reconciles scheduled notifications at application startup.
