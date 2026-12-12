@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Approval alert delivery
+
+An approval whose notification channel was blocked or whose post was rejected
+remains eligible for another delivery attempt. Background and foreground posts
+share the same notification tag and record delivery only after Android accepts
+the alert and the connection is still current. An exact approval that remains
+pending can recover from an older recorded attempt. Opening the alert still
+requires a fresh review of that request.
+
+The Android source passed 1,329 JVM tests, debug and release lint, and both
+debug APK assemblies. Four Android 14 emulator tests with a synthetic Hermes
+gateway passed while Airplane mode was on and Wi-Fi was off. They checked
+generic alert delivery, exact tap routing, refusal after request replacement,
+and the authenticated approval inbox. Live locked-screen Allow once and Deny
+checks on the Xiaomi over Wi-Fi and mobile data are still pending.
+
+
 ## 12 December 2026 - Private conversation images and links
 
 The authenticated foreground viewer can display validated PNG, JPEG and WebP

@@ -190,6 +190,7 @@ object RunStates {
     @Query("UPDATE job_operations SET state='unknown' WHERE state='sending'") suspend fun recoverJobOperations()
     @Query("UPDATE job_operations SET state=:state WHERE `key`=:key") suspend fun jobOperationState(key: String,state: String)
     @Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun claimNotification(receipt: NotificationReceipt): Long
+    @Query("SELECT EXISTS(SELECT 1 FROM notification_receipts WHERE `key` = :key)") suspend fun notificationPosted(key: String): Boolean
     @Query("SELECT * FROM sessions WHERE scope=:scope AND runId!='' AND status NOT IN ('idle','completed','failed','cancelled','interrupted','response_finished','response_failed','response_cancelled','response_incomplete','incomplete') ORDER BY updatedAt DESC LIMIT 20") suspend fun trackedRuns(scope: String): List<Conversation>
 
     @Query("SELECT * FROM sessions WHERE scope = :scope ORDER BY pinned DESC, updatedAt DESC") fun conversations(scope: String): Flow<List<Conversation>>

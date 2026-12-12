@@ -62,6 +62,7 @@ internal data class ApprovalAlertKey(val digest: String, val generation: Long) {
 }
 
 internal object ApprovalAlert {
+    private val delivery = ApprovalAlertDelivery()
     private const val action = "org.hermesmobile.app.action.REVIEW_APPROVAL"
     private const val scheme = "signal-grove-approval"
     private const val host = "review"
@@ -79,35 +80,51 @@ internal object ApprovalAlert {
         app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval,
         monitorCurrent: (() -> Boolean)? = null
     ): Unit = withContext(Dispatchers.IO) {
-            fun allowed(prefs: AppPreferences) =
-                prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
-                    BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope
+        fun allowed(prefs: AppPreferences) =
+            prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
+                BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope
 
-            val preferences = app.preferences.flow.first()
-            if (!allowed(preferences)) return@withContext
-            BackgroundChecks.channel(app, preferences)
-            val key = ApprovalAlertKey.from(owner, request)
-            val tag = "approval:${key.value}"
-            if (app.database.dao().claimNotification(NotificationReceipt(tag, System.currentTimeMillis())) == -1L) {
-                return@withContext
-            }
-            val intent = Intent(app, MainActivity::class.java).setAction(action).setData(uri(key))
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-            val title = app.getString(R.string.app_name)
-            val text = Words.ApprovalAlertText.localized(preferences)
-            val public = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text).build()
-            val alert = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
-                .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(public).build()
-            if (allowed(app.preferences.flow.first())) {
+        val preferences = app.preferences.flow.first()
+        if (!allowed(preferences)) return@withContext
+        BackgroundChecks.channel(app, preferences)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val key = ApprovalAlertKey.from(owner, request)
+        val tag = "approval:${key.value}"
+        // Earlier builds recorded these before Android could accept them.
+        val receiptKey = "approval-posted-v2:${key.value}"
+        val dao = app.database.dao()
+        val intent = Intent(app, MainActivity::class.java).setAction(action).setData(uri(key))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        val title = app.getString(R.string.app_name)
+        val text = Words.ApprovalAlertText.localized(preferences)
+        val public = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text).build()
+        val alert = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build()
+
+        delivery.post(
+            allowed = {
+                allowed(app.preferences.flow.first()) &&
+                    manager.getNotificationChannel(BackgroundChecks.CHANNEL)?.let {
+                        it.importance != NotificationManager.IMPORTANCE_NONE
+                    } == true
+            },
+            alreadyPosted = { dao.notificationPosted(receiptKey) },
+            notify = {
                 try {
-                    app.getSystemService(NotificationManager::class.java).notify(tag, 0, alert)
+                    manager.notify(tag, 0, alert)
+                    true
                 } catch (_: SecurityException) {
-                    // Android may revoke permission independently of the display preferences.
+                    false
                 }
-            }
-        }
+            },
+            recordPosted = {
+                dao.claimNotification(NotificationReceipt(receiptKey, System.currentTimeMillis()))
+            },
+            withdraw = { manager.cancel(tag, 0) }
+        )
+    }
 }

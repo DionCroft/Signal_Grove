@@ -157,7 +157,7 @@ internal class ApprovalMonitorService : Service() {
                 if (!freshTokens()) return Words.ManagementExpired
                 for (observation in observed) {
                     ApprovalAlert.post(app, observation.owner, observation.request, monitorCurrent = {
-                        coroutine.isActive && sameSignIn() && freshTokens()
+                        coroutine.isActive && routes.current == revision && sameSignIn() && freshTokens()
                     })
                 }
                 retry = 0
