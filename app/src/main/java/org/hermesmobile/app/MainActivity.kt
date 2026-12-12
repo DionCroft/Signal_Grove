@@ -25,6 +25,7 @@ import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.background.ApprovalAlertOpen
 import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
+import org.hermesmobile.app.background.ScheduledInboxAlertOpen
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.ui.*
 
@@ -32,7 +33,7 @@ class MainActivity : ComponentActivity() {
     private val destination=mutableStateOf<String?>(null)
     private val notebookToken = mutableStateOf<String?>(null)
     private val approvalAlert = mutableStateOf<ApprovalAlertOpen?>(null)
-    private val scheduledInboxAlert = mutableStateOf<String?>(null)
+    private val scheduledInboxAlert = mutableStateOf<ScheduledInboxAlertOpen?>(null)
     private val scheduledInboxVisible = mutableStateOf(false)
 
     companion object {
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity() {
         if (intent.isLauncherEntry()) return
         ScheduledInboxAlert.read(intent)?.let { hint ->
             approvalAlert.value = null
-            scheduledInboxAlert.value = hint.value
+            scheduledInboxAlert.value = hint
             destination.value = null
             launcherRouting?.cancel()
             checkScheduledInboxVisibility()
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("image_share_consumed",shareConsumed)
         outState.putString("requested_destination",destination.value)
         outState.putString("pending_approval_alert", approvalAlert.value?.key?.value)
-        outState.putString(PENDING_SCHEDULED_INBOX_ALERT, scheduledInboxAlert.value)
+        outState.putString(PENDING_SCHEDULED_INBOX_ALERT, scheduledInboxAlert.value?.key?.value)
         sharedImages.value?.let {pending ->
             outState.putParcelableArrayList("pending_image_uris",ArrayList(pending.uris))
             outState.putString("pending_image_caption",pending.caption)
@@ -89,8 +90,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incomingScheduled = if (savedInstanceState == null) ScheduledInboxAlert.read(intent) else null
-        scheduledInboxAlert.value = incomingScheduled?.value
-            ?: ScheduledInboxAlertKey.parse(savedInstanceState?.getString(PENDING_SCHEDULED_INBOX_ALERT))?.value
+        scheduledInboxAlert.value = incomingScheduled
+            ?: ScheduledInboxAlertKey.parse(savedInstanceState?.getString(PENDING_SCHEDULED_INBOX_ALERT))
+                ?.let(::ScheduledInboxAlertOpen)
         if (savedInstanceState == null && incomingScheduled == null) {
             notebookToken.value = intent.getStringExtra(NOTEBOOK_HANDOFF_TOKEN)
             approvalAlert.value = ApprovalAlert.read(intent)
@@ -198,7 +200,7 @@ class MainActivity : ComponentActivity() {
                         scheduledAlert = scheduledInboxAlert.value, scheduledAlertVisible = scheduledInboxVisible.value,
                         scheduledAlertMayPresent = ::scheduledInboxMayPresent,
                         scheduledAlertHandled = { hint ->
-                            if (scheduledInboxAlert.value == hint) scheduledInboxAlert.value = null
+                            if (scheduledInboxAlert.value === hint) scheduledInboxAlert.value = null
                         })
                     transfer?.let { NotebookHandoffDialog(vm, it) { destination.value = "Chat" } }
                 }

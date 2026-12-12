@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import org.hermesmobile.app.background.ApprovalAlertOpen
+import org.hermesmobile.app.background.ScheduledInboxAlertOpen
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -37,8 +38,8 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     vm: HermesViewModel, requestedRoute: String? = null, handled: () -> Unit = {},
     sharedImages: org.hermesmobile.app.data.SharedImages? = null, shareHandled: () -> Unit = {},
     approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {},
-    scheduledAlert: String? = null, scheduledAlertVisible: Boolean = false,
-    scheduledAlertMayPresent: () -> Boolean = { false }, scheduledAlertHandled: (String) -> Unit = {}
+    scheduledAlert: ScheduledInboxAlertOpen? = null, scheduledAlertVisible: Boolean = false,
+    scheduledAlertMayPresent: () -> Boolean = { false }, scheduledAlertHandled: (ScheduledInboxAlertOpen) -> Unit = {}
 ) {
     val brand=stringResource(R.string.app_name)
     val nav=rememberNavController()

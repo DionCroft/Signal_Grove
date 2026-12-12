@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled notification recovery
+
+Retry checks the same scheduled-delivery receipt after a temporary
+connection failure. Reopening the same notification does a fresh
+lookup. The preview rechecks the signed-in profile and verified
+HTTPS connection. Looking up the notice leaves its unread flag and
+session state intact.
+
+The app passed 1,354 JVM tests, both lint variants, and both debug APK
+builds. All 19 targeted offline checks passed on Android 17. The retry
+and generic notification checks also passed on Android 8. Seventeen
+of that OS's 19 targeted checks passed overall. The two remaining
+failures occur when keeping voice media and directly exercising the
+encrypted media store. The physical locked-screen and full hosted
+release gates remain pending.
+
+An isolated Hermes runtime used Piper 1.8.0 on Windows to synthesize
+one real CPU voice note, then recovered the exact bytes in the
+original conversation after restart. The scheduled image startup
+candidate passed 184 tests with ten Linux-only tests skipped on
+Windows. Its private Spark adapter tests used simulated responses.
+Live Pi producer configuration and physical delivery remain pending.
+
+
 ## 12 December 2026 - Approval notification rechecks
 
 Every approval notification tap starts a fresh authenticated lookup.

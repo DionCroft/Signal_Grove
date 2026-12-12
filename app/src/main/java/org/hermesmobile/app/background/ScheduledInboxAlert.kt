@@ -35,6 +35,9 @@ internal value class ScheduledInboxAlertKey private constructor(val value: Strin
     }
 }
 
+/** A new open rechecks the same receipt without changing its durable notification identity. */
+internal class ScheduledInboxAlertOpen(val key: ScheduledInboxAlertKey)
+
 private object ScheduledInboxAlertText : LocalizedText {
     override val en = "New scheduled message"
     override val zh = "有新的定时消息"
@@ -48,7 +51,8 @@ internal object ScheduledInboxAlert {
 
     internal fun uri(key: ScheduledInboxAlertKey): String = UriPrefix + key.value
 
-    fun read(intent: Intent): ScheduledInboxAlertKey? = read(intent.action, intent.dataString)
+    fun read(intent: Intent): ScheduledInboxAlertOpen? =
+        read(intent.action, intent.dataString)?.let(::ScheduledInboxAlertOpen)
 
     internal fun read(action: String?, encodedUri: String?): ScheduledInboxAlertKey? {
         // Match the complete encoded URI, without normalizing escapes, separators or authority.

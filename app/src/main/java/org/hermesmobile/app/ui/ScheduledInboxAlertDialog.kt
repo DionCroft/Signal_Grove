@@ -21,10 +21,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
+import javax.net.ssl.SSLException
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
+import org.hermesmobile.app.background.ScheduledInboxAlertOpen
 import org.hermesmobile.app.data.OpenedScheduledInboxAlert
 import org.hermesmobile.app.data.TranscriptRole
 import org.hermesmobile.app.data.CanonicalReviewChanged
+import org.hermesmobile.app.network.GatewayUnavailable
 import org.hermesmobile.app.network.HermesHttpException
 
 internal enum class ScheduledInboxAlertWords(
@@ -35,6 +39,7 @@ internal enum class ScheduledInboxAlertWords(
     SignIn("Connect to Hermes and sign in to Hermes management to open this notification.", "请连接 Hermes 并登录 Hermes 管理以打开此通知。", "Qǐng liánjiē Hermes bìng dēnglù Hermes guǎnlǐ yǐ dǎkāi cǐ tōngzhī."),
     SecureConnection("A verified HTTPS Hermes connection is required to open this notification.", "打开此通知需要经过验证的 HTTPS Hermes 连接。", "Dǎkāi cǐ tōngzhī xūyào jīngguò yànzhèng de HTTPS Hermes liánjiē."),
     Unavailable("This notification could not be opened on the current Hermes connection.", "无法通过当前的 Hermes 连接打开此通知。", "Wúfǎ tōngguò dāngqián de Hermes liánjiē dǎkāi cǐ tōngzhī."),
+    Retry("Retry", "重试", "Chóngshì"),
     ReadOnly("Saved conversation · read only", "已保存的对话 · 只读", "Yǐ bǎocún de duìhuà · zhǐdú"),
     Earlier("The scheduled message is outside the newest saved page.", "此定时消息不在最新一页。", "Cǐ dìngshí xiāoxi bú zài zuìxīn yī yè."),
     Highlight("Message from this notification", "此通知中的消息", "Cǐ tōngzhī zhōng de xiāoxi")
@@ -76,36 +81,35 @@ internal class ScheduledInboxAlertView private constructor(
 private sealed interface ScheduledInboxAlertStatus {
     data object Loading : ScheduledInboxAlertStatus
     class Ready(val view: ScheduledInboxAlertView) : ScheduledInboxAlertStatus
-    class Failed(val problem: LocalizedText) : ScheduledInboxAlertStatus
+    class Failed(val problem: LocalizedText, val retryable: Boolean = false) : ScheduledInboxAlertStatus
 }
 
 @Composable
 internal fun ScheduledInboxAlertHost(
-    vm: HermesViewModel, management: ManagementViewModel, hint: String?,
-    mayPresent: () -> Boolean, handled: (String) -> Unit
+    vm: HermesViewModel, management: ManagementViewModel, open: ScheduledInboxAlertOpen?,
+    mayPresent: () -> Boolean, handled: (ScheduledInboxAlertOpen) -> Unit
 ) {
     val apiScope by vm.profileScope.collectAsStateWithLifecycle()
     val connectionGeneration by vm.todayConnectionGeneration.collectAsStateWithLifecycle()
     val connecting by vm.connecting.collectAsStateWithLifecycle()
-    val managementState by management.state.collectAsStateWithLifecycle()
-    val managementGeneration by management.reviewGeneration.collectAsStateWithLifecycle()
+    val managementState = management.state.collectAsStateWithLifecycle()
+    val managementGeneration = management.reviewGeneration.collectAsStateWithLifecycle()
     val allowed by rememberUpdatedState(mayPresent)
-    val currentHint by rememberUpdatedState(hint)
-    val key = remember(hint) { ScheduledInboxAlertKey.parse(hint) }
+    val currentOpen by rememberUpdatedState(open)
     val generation = connectionGeneration
     fun sameConnection() = vm.profileScope.value == apiScope && vm.todayConnectionGeneration.value == generation
 
-    var continuation by remember(apiScope, connectionGeneration, managementGeneration) {
+    var continuation by remember(apiScope, connectionGeneration, managementGeneration.value) {
         mutableStateOf<CanonicalViewerSelection?>(null)
     }
-    var readyToPresent by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key, managementState.busy) {
-        if (key != null && !readyToPresent && allowed() && sameConnection()) {
+    var readyToPresent by remember(open) { mutableStateOf(false) }
+    LaunchedEffect(open, managementState.value.busy) {
+        if (open != null && !readyToPresent && allowed() && sameConnection()) {
             continuation = null
             readyToPresent = management.prepareScheduledInboxAlertPresentation()
         }
     }
-    if (key == null) {
+    if (open == null) {
         continuation?.takeIf { allowed() && sameConnection() }?.let { selection ->
             CanonicalSessionsDialog(management.canonicalViewer, available = true, pending = false,
                 selection = selection, continuing = true) { continuation = null }
@@ -114,37 +118,71 @@ internal fun ScheduledInboxAlertHost(
     }
 
     if (!readyToPresent) return
-    var status by remember(key, apiScope, generation) {
+    key(apiScope, generation) {
+        ScheduledInboxAlertPreview(
+            open,
+            connecting = connecting,
+            mayPresent = { allowed() && currentOpen === open && sameConnection() },
+            read = { management.openScheduledInboxAlert(apiScope, it) },
+            viewCurrent = { view ->
+                managementState.value.apiScope == apiScope &&
+                    managementGeneration.value == view.generation &&
+                    management.scheduledInboxAlertCurrent(view, apiScope)
+            },
+            continueConversation = { view ->
+                management.scheduledInboxContinuation(view, apiScope)?.let {
+                    continuation = it
+                    handled(open)
+                }
+            },
+            close = { handled(open) }
+        )
+    }
+}
+
+@Composable
+internal fun ScheduledInboxAlertPreview(
+    open: ScheduledInboxAlertOpen,
+    connecting: Boolean,
+    mayPresent: () -> Boolean,
+    read: suspend (ScheduledInboxAlertKey) -> ScheduledInboxAlertView,
+    viewCurrent: (ScheduledInboxAlertView) -> Boolean,
+    continueConversation: (ScheduledInboxAlertView) -> Unit,
+    close: () -> Unit
+) {
+    var attempt by remember(open) { mutableIntStateOf(0) }
+    var status by remember(open) {
         mutableStateOf<ScheduledInboxAlertStatus>(ScheduledInboxAlertStatus.Loading)
     }
-    LaunchedEffect(key, apiScope, generation, connecting) {
-        if (connecting || !allowed()) return@LaunchedEffect
-        fun presentCurrent() = allowed() && currentHint == key.value && sameConnection()
+    LaunchedEffect(open, connecting, attempt) {
+        if (connecting || !mayPresent()) return@LaunchedEffect
         status = ScheduledInboxAlertStatus.Loading
         try {
-            val view = management.openScheduledInboxAlert(apiScope, key)
+            val view = read(open.key)
             currentCoroutineContext().ensureActive()
-            if (presentCurrent()) status = if (management.scheduledInboxAlertCurrent(view, apiScope))
-                ScheduledInboxAlertStatus.Ready(view)
-            else ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable)
+            if (mayPresent()) status = ScheduledInboxAlertStatus.Ready(view)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            if (presentCurrent()) status = ScheduledInboxAlertStatus.Failed(when {
-                error is ScheduledInboxAlertReadError -> error.problem
-                error is HermesHttpException && error.code == 401 -> Words.ManagementExpired
-                else -> ScheduledInboxAlertWords.Unavailable
-            })
+            if (mayPresent()) status = when (error) {
+                is ScheduledInboxAlertReadError -> ScheduledInboxAlertStatus.Failed(error.problem)
+                is HermesHttpException -> when (error.code) {
+                    401 -> ScheduledInboxAlertStatus.Failed(Words.ManagementExpired)
+                    408, 429, in 500..599 -> ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable, retryable = true)
+                    else -> ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable)
+                }
+                is GatewayUnavailable -> ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable, retryable = true)
+                is IOException -> ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable, retryable = error !is SSLException)
+                else -> ScheduledInboxAlertStatus.Failed(ScheduledInboxAlertWords.Unavailable)
+            }
         }
     }
 
-    if (!allowed() || !sameConnection()) return
-    val view = (status as? ScheduledInboxAlertStatus.Ready)?.view?.takeIf {
-        !connecting && managementState.apiScope == apiScope && managementGeneration == it.generation &&
-            management.scheduledInboxAlertCurrent(it, apiScope)
-    }
-    val close = { handled(key.value) }
+    if (!mayPresent()) return
+    val view = (status as? ScheduledInboxAlertStatus.Ready)?.view?.takeIf { !connecting && viewCurrent(it) }
+    val failure = status as? ScheduledInboxAlertStatus.Failed
+    val canRetry = !connecting && failure?.retryable == true
     AlertDialog(
         onDismissRequest = close,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
@@ -154,27 +192,34 @@ internal fun ScheduledInboxAlertHost(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     view != null -> ScheduledInboxAlertConversation(view.opened)
-                    status == ScheduledInboxAlertStatus.Loading -> {
+                    connecting || status == ScheduledInboxAlertStatus.Loading -> {
                         QuietProgress()
                         Text(label(ScheduledInboxAlertWords.Checking))
                     }
-                    else -> Text(label((status as? ScheduledInboxAlertStatus.Failed)?.problem
-                        ?: ScheduledInboxAlertWords.Unavailable), Modifier.testTag("scheduled-inbox-alert-unavailable"))
+                    else -> Text(label(failure?.problem ?: ScheduledInboxAlertWords.Unavailable),
+                        Modifier.testTag("scheduled-inbox-alert-unavailable"))
                 }
             }
         },
         confirmButton = {
-            if (view == null) TextButton(close) { Text(label(Words.Close)) }
-            else TextButton({
-                if (allowed() && currentHint == key.value && sameConnection()) management.scheduledInboxContinuation(view, apiScope)?.let {
-                    continuation = it
-                    close()
+            when {
+                view != null -> TextButton({
+                    if (mayPresent() && viewCurrent(view)) continueConversation(view)
+                }, Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-continue")) {
+                    Text(label(Words.SharedChatOpen))
                 }
-            }, Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-continue")) {
-                Text(label(Words.SharedChatOpen))
+                canRetry -> TextButton({
+                    if (mayPresent() && status === failure) {
+                        status = ScheduledInboxAlertStatus.Loading
+                        attempt++
+                    }
+                }, Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-alert-retry")) {
+                    Text(label(ScheduledInboxAlertWords.Retry))
+                }
+                else -> TextButton(close) { Text(label(Words.Close)) }
             }
         },
-        dismissButton = { if (view != null) TextButton(close) { Text(label(Words.Close)) } }
+        dismissButton = { if (view != null || canRetry) TextButton(close) { Text(label(Words.Close)) } }
     )
 }
 
