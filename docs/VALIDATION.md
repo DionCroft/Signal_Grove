@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Recover a reviewed Android send after losing the acknowledgement
+
+The Android 8 emulator used the production continuation dialog from
+0b50ba1 with an exact selected session read from the native Hermes
+0.23.6 inventory. Native PKCE ran over the private HTTPS fixture.
+The test tapped the review and composer controls, then sent one
+synthetic prompt. After recording that admission, the fixture
+withheld its response and closed only the submitting WebSocket.
+
+Signal Grove held the original chat and saved one uncertain receipt.
+After the test tapped Reconnect and approved the same conversation
+again, a fresh authenticated socket read the pending admission and
+then its terminal reply. The real dialog displayed that reply. The
+same local receipt became confirmed, with the same submission and
+admission identity as Hermes. The original two transcript rows
+remained alongside the single new prompt and reply. Hermes recorded
+one submit and one completed admission. The isolated listener shut
+down cleanly with no external operations or inference fallback.
+
+A separate Android 17 emulator upgraded the private trial from
+version code 124 to 125. It retained the trial UID and a trial-local
+file while the existing app's UID, installed bytes and version
+stayed the same. The new trial launched. Its verified APK was
+copied to the Xiaomi's Downloads with installed packages preserved.
+Installation, management sign-in and live Pi acceptance remain open.
+
 ## 12 December 2026 - Scheduled inbox alert recovery after process loss
 
 Android can recreate an explicitly started monitor. Signal Grove
