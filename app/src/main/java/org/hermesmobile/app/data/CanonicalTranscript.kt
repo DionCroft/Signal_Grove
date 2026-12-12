@@ -16,6 +16,11 @@ internal fun JsonElement?.transcriptRowId(): Long? =
 
 internal enum class TranscriptRole { User, Assistant, Activity }
 
+internal enum class TranscriptOrder(val wire: String) {
+    Latest("latest"),
+    Oldest("oldest")
+}
+
 internal class CanonicalTranscriptMessage(
     val role: TranscriptRole,
     val text: String,
@@ -28,7 +33,8 @@ internal class CanonicalTranscriptMessage(
 internal class CanonicalTranscriptPage(
     val messages: List<CanonicalTranscriptMessage>,
     val nextCursor: String?,
-    val reset: Boolean
+    val reset: Boolean,
+    val projectedRowCount: Int = messages.size
 ) {
     override fun toString() = "CanonicalTranscriptPage(redacted)"
 
@@ -41,7 +47,8 @@ internal class CanonicalTranscriptPage(
             result: JsonObject,
             sessionId: String,
             requestedCursor: String?,
-            withDeliveryIdentity: Boolean = false
+            withDeliveryIdentity: Boolean = false,
+            order: TranscriptOrder = TranscriptOrder.Latest
         ): CanonicalTranscriptPage {
             if (result["session_id"] != JsonPrimitive(sessionId)) throw GatewayProtocolException()
             val reset = flag(result["reset"])
@@ -53,9 +60,16 @@ internal class CanonicalTranscriptPage(
                 }?.content ?: throw GatewayProtocolException()
                 else -> throw GatewayProtocolException()
             }
-            if (!reset && cursor != null && cursor == requestedCursor) throw GatewayProtocolException()
             val rows = result["rows"] as? JsonArray ?: throw GatewayProtocolException()
             if (rows.size > Limit + 64) throw GatewayProtocolException()
+            when (order) {
+                TranscriptOrder.Latest -> if (!reset && cursor != null && cursor == requestedCursor) {
+                    throw GatewayProtocolException()
+                }
+                TranscriptOrder.Oldest -> if (cursor == null || (cursor == requestedCursor && rows.isNotEmpty())) {
+                    throw GatewayProtocolException()
+                }
+            }
             val deliveryIds = mutableSetOf<String>()
             val messages = rows.mapNotNull { value ->
                 val row = value as? JsonObject ?: throw GatewayProtocolException()
@@ -91,7 +105,7 @@ internal class CanonicalTranscriptPage(
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
                 CanonicalTranscriptMessage(role, clip, trimmedByHermes || clip.length < text.length, deliveryId)
             }
-            return CanonicalTranscriptPage(messages, cursor, reset)
+            return CanonicalTranscriptPage(messages, cursor, reset, rows.size)
         }
 
         private fun flag(value: kotlinx.serialization.json.JsonElement?): Boolean = when (value) {

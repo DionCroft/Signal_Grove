@@ -4,7 +4,13 @@ import androidx.compose.runtime.*
 import org.hermesmobile.app.data.AppPreferences
 
 /** Independent English, Simplified Chinese and accented Hanyu Pinyin entries. */
-enum class Words(val en: String, val zh: String, val pin: String) {
+interface LocalizedText {
+    val en: String
+    val zh: String
+    val pin: String
+}
+
+enum class Words(override val en: String, override val zh: String, override val pin: String) : LocalizedText {
 
     PhoneBackupExport("Back up chats", "备份对话", "Bèifèn duìhuà"),
     PhoneBackupImport("Restore a backup", "恢复备份", "Huīfù bèifèn"),
@@ -2622,9 +2628,24 @@ enum class Words(val en: String, val zh: String, val pin: String) {
     EndpointAliasUnset("Not set","未设置","Wèi shèzhì"),
     Dismiss("Dismiss","关闭提示","Guānbì tíshì"), Loading("Loading…","正在加载…","Zhèngzài jiāzài…")
 }
+internal enum class ScheduledInboxWords(
+    override val en: String, override val zh: String, override val pin: String
+) : LocalizedText {
+    Title("Scheduled inbox", "定时消息收件箱", "Dìngshí xiāoxi shōujiànxiāng"),
+    Unread("Unread scheduled messages · {count}", "未读定时消息 · {count}", "Wèidú dìngshí xiāoxi · {count}"),
+    Updating("Updating the scheduled inbox…", "正在更新定时消息收件箱…", "Zhèngzài gēngxīn dìngshí xiāoxi shōujiànxiāng…"),
+    CaughtUp("Scheduled messages are up to date.", "定时消息已同步。", "Dìngshí xiāoxi yǐ tóngbù."),
+    More("More scheduled messages are available. Refresh to continue.", "还有定时消息。请刷新以继续同步。", "Hái yǒu dìngshí xiāoxi. Qǐng shuāxīn yǐ jìxù tóngbù."),
+    Refresh("Refresh scheduled inbox", "刷新定时消息收件箱", "Shuāxīn dìngshí xiāoxi shōujiànxiāng"),
+    RefreshFailed("Could not refresh scheduled messages. Try again when Hermes is reachable.", "无法刷新定时消息。请在 Hermes 可连接时重试。", "Wúfǎ shuāxīn dìngshí xiāoxi. Qǐng zài Hermes kě liánjiē shí chóngshì."),
+    MarkFailed("Could not mark the message read. Refresh the scheduled inbox and try again.", "无法将此消息标为已读。请刷新定时消息收件箱后重试。", "Wúfǎ jiāng cǐ xiāoxi biāo wéi yǐ dú. Qǐng shuāxīn dìngshí xiāoxi shōujiànxiāng hòu chóngshì."),
+    MarkRead("Mark read", "标为已读", "Biāo wéi yǐ dú"),
+    Read("Marked read", "已标为已读", "Yǐ biāo wéi yǐ dú")
+}
+
 val LocalPreferences=staticCompositionLocalOf { AppPreferences() }
-fun Words.localized(p: AppPreferences): String = buildList { add(en); if(p.chinese) { add(zh); if(p.pinyin) add(pin) } }.joinToString("\n")
-@Composable fun label(w: Words) = w.localized(LocalPreferences.current)
+fun LocalizedText.localized(p: AppPreferences): String = buildList { add(en); if(p.chinese) { add(zh); if(p.pinyin) add(pin) } }.joinToString("\n")
+@Composable fun label(w: LocalizedText) = w.localized(LocalPreferences.current)
 fun statusWord(status: String) = when(status) {
     "response_failed" -> Words.ResponseFailed; "response_cancelled" -> Words.ResponseCancelled; "response_incomplete" -> Words.ResponseIncomplete
     "completed" -> Words.Completed; "failed" -> Words.Failed; "cancelled" -> Words.Cancelled; "interrupted" -> Words.Interrupted

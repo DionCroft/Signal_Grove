@@ -4,6 +4,7 @@ import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.network.*
 
 internal class CanonicalAdoptionAcknowledged(val receipt: ManagementOperation, cause: Exception) :
@@ -16,7 +17,8 @@ internal class CanonicalSessionConnection(
     override val attachment: CanonicalGatewayChannel.Attachment,
     override val receipt: ManagementOperation,
     private val verifyScope:suspend ()->Unit,
-    private val dao: HermesDao
+    private val dao: HermesDao,
+    override val scheduledInboxAvailable: Boolean
 ) : CanonicalViewerLink {
     override fun observations(): Flow<CanonicalFeedDelivery> = channel.observations()
     override suspend fun heartbeat() {channel.heartbeat();verifyScope()}
@@ -50,7 +52,11 @@ internal class CanonicalSessionConnection(
 }
 
 /** Explicit reviewed viewer adoption. Receipts never contain transcript/prompt content or credentials. */
-internal class CanonicalSessionsRepository(private val dao: HermesDao, private val ready: Deferred<Unit>) : CanonicalViewerRepository {
+internal class CanonicalSessionsRepository(
+    private val dao: HermesDao,
+    private val ready: Deferred<Unit>,
+    private val inbox: CanonicalInboxDao? = null
+) : CanonicalViewerRepository {
     private fun scope(target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens) {
         GatewayCronInventory.requireProfile(target.profile)
         require(target.url == api.base.toString() && target.actor == tokens.provider + " · " + tokens.userId)
@@ -117,8 +123,13 @@ internal class CanonicalSessionsRepository(private val dao: HermesDao, private v
                 })
             home(target,homeId,api,tokens)
             withContext(NonCancellable) { dao.confirmManagementOperation(record.key,attachment.snapshot.receiptSummary()) }
-            return CanonicalSessionConnection(channel,attachment,checkNotNull(dao.managementOperation(record.key)),
-                {api.identity(tokens);home(target,homeId,api,tokens)}, dao)
+            val features = channel.binding.capabilities
+            return CanonicalSessionConnection(
+                channel, attachment, checkNotNull(dao.managementOperation(record.key)),
+                { api.identity(tokens); home(target, homeId, api, tokens) }, dao,
+                scheduledInboxAvailable = inbox != null && api.base.isHttps &&
+                    "session-transcript-v1" in features && CanonicalTranscriptPage.DeliveryCapability in features
+            )
         } catch (error: Exception) {
             channel?.close()
             val receipt = withContext(NonCancellable) {
@@ -180,6 +191,46 @@ internal class CanonicalSessionsRepository(private val dao: HermesDao, private v
             api.canonicalGateway(tokens, owner.target, owner.homeId).use { it.readTranscript(owner, cursor) }
                 .also { api.identity(tokens); home(owner.target, owner.homeId, api, tokens) }
         } ?: throw GatewayUnavailable()
+    }
+
+    override suspend fun syncScheduledInbox(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
+    ): CanonicalInboxSyncStatus = withContext(Dispatchers.IO) {
+        val store = inbox ?: throw CanonicalNotSupported()
+        if (!api.base.isHttps) throw CanonicalNotSupported()
+        ready.await()
+        scope(owner.target, owner.homeId, api, tokens)
+        withTimeoutOrNull(25_000) {
+            api.canonicalGateway(tokens, owner.target, owner.homeId).use { channel ->
+                val binding = channel.binding
+                var checkpoint = store.checkpoint(owner)
+                // Bound the work of one refresh. Resume at the committed page on the next refresh.
+                repeat(4) {
+                    val requested = CanonicalInboxDao.cursorFor(owner, checkpoint)
+                    val response = channel.readScheduledDeliveries(owner, requested)
+                    api.identity(tokens)
+                    home(owner.target, owner.homeId, api, tokens)
+                    if (channel.binding !== binding) throw CanonicalScopeChanged()
+                    val page = CanonicalInboxPage(
+                        checkNotNull(response.nextCursor),
+                        response.projectedRowCount,
+                        response.messages.mapNotNull { it.deliveryId }
+                    )
+                    checkpoint = store.applyPage(owner, checkpoint, requested, page) ?: throw CanonicalScopeChanged()
+                    if (!response.reset && page.rowCount == 0 && page.nextCursor == requested) {
+                        return@withTimeoutOrNull CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp = true)
+                    }
+                }
+                CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp = false)
+            }
+        } ?: throw GatewayUnavailable()
+    }
+
+    override suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int {
+        val store = inbox ?: throw CanonicalNotSupported()
+        val presented = store.find(owner, deliveryId) ?: throw CanonicalReviewChanged()
+        store.markSeen(owner, presented)
+        return store.unreadCount(owner).first()
     }
 
     override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {

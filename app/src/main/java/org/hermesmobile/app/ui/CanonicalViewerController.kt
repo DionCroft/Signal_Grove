@@ -60,6 +60,15 @@ internal data class CanonicalTranscriptRead(
     val returnedToLatest: Boolean = false
 )
 
+internal data class CanonicalScheduledInboxRead(
+    val status: CanonicalInboxSyncStatus? = null,
+    val busy: Boolean = false,
+    val problem: LocalizedText? = null,
+    val markedRead: Set<String> = emptySet()
+) {
+    override fun toString() = "CanonicalScheduledInboxRead(redacted)"
+}
+
 internal data class CanonicalViewerState(
     val phase:CanonicalViewerPhase=CanonicalViewerPhase.Closed,
     val scope:CanonicalSessionScope=CanonicalSessionScope.Live,
@@ -72,6 +81,7 @@ internal data class CanonicalViewerState(
     val workspaceSnapshot:CanonicalSessionSnapshot?=null,val workspaceChanging:Boolean=false,val workspaceNotice:Words?=null,
     val hermesContext: HermesContextRead? = null,
     val transcript: CanonicalTranscriptRead = CanonicalTranscriptRead(),
+    val scheduledInbox: CanonicalScheduledInboxRead? = null,
     val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false,
     val verifiedWorkspace: VerifiedWorkerWorkspace? = null
 ) {
@@ -100,6 +110,7 @@ internal class CanonicalViewerController(
     private var contextTask: Job? = null
     private var transcriptTask: Job? = null
     private var transcriptRefreshQueued = false
+    private var scheduledInboxTask: Job? = null
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
     private var connection:CanonicalViewerLink?=null
@@ -206,7 +217,13 @@ internal class CanonicalViewerController(
                 apply(id,access,attached,attached.attachment.initial)
                 state.value=state.value.copy(phase=CanonicalViewerPhase.Following,heartbeatAt=now())
                 if (continuing) sharedChat.start()
-                if (continuing && notice == null) readTranscript()
+                if (continuing && notice == null) {
+                    readTranscript()
+                    if (attached.scheduledInboxAvailable) {
+                        state.update { it.copy(scheduledInbox = CanonicalScheduledInboxRead()) }
+                        refreshScheduledInbox()
+                    }
+                }
                 coroutineScope {
                     launch {
                         while(isActive) {
@@ -229,6 +246,7 @@ internal class CanonicalViewerController(
                     connection = null
                     sharedChat.hold()
                     stopTranscriptRead()
+                    stopScheduledInbox()
                     clearContextRead()
                     clearProjectRead()
                 }
@@ -318,10 +336,15 @@ internal class CanonicalViewerController(
                     if (connection !== link) return@launch
                     val isOlder = cursor != null && !page.reset
                     val repeatLatest = transcriptRefreshQueued && !isOlder
-                    state.update { it.copy(transcript = CanonicalTranscriptRead(
-                        page = page, older = isOlder, reading = repeatLatest,
-                        returnedToLatest = cursor != null && page.reset
-                    )) }
+                    state.update {
+                        it.copy(
+                            transcript = CanonicalTranscriptRead(
+                                page = page, older = isOlder, reading = repeatLatest,
+                                returnedToLatest = cursor != null && page.reset
+                            ),
+                            scheduledInbox = it.scheduledInbox?.retainVisibleMarks(page)
+                        )
+                    }
                     cursor = null
                 } while (repeatLatest)
             } catch (error: CancellationException) {
@@ -352,6 +375,92 @@ internal class CanonicalViewerController(
         transcriptTask = null
         transcriptRefreshQueued = false
         state.update { it.copy(transcript = it.transcript.copy(reading = false)) }
+    }
+
+    fun refreshScheduledInbox() {
+        runScheduledInbox(ScheduledInboxWords.RefreshFailed) { owner, access, inbox ->
+            inbox.copy(status = repository.syncScheduledInbox(owner, access.api, access.tokens))
+        }
+    }
+
+    fun markScheduledMessageRead(message: CanonicalTranscriptMessage) {
+        val deliveryId = message.deliveryId ?: return
+        val view = state.value
+        val page = view.transcript.page ?: return
+        val inbox = view.scheduledInbox ?: return
+        if (message.role != TranscriptRole.Activity || view.transcript.reading ||
+            inbox.status?.caughtUp != true || page.messages.none { it === message } ||
+            deliveryId in inbox.markedRead
+        ) return
+        runScheduledInbox(ScheduledInboxWords.MarkFailed) { owner, _, inbox ->
+            // A queued tap must still identify the card that is displayed when the write begins.
+            if (state.value.transcript.page !== page || state.value.transcript.reading) return@runScheduledInbox inbox
+            val unread = repository.markScheduledDeliverySeen(owner, deliveryId)
+            inbox.copy(status = checkNotNull(inbox.status).copy(unread = unread),
+                markedRead = inbox.markedRead + deliveryId)
+        }
+    }
+
+    private fun runScheduledInbox(
+        failure: ScheduledInboxWords,
+        operation: suspend (CanonicalFeedOwner, CanonicalViewerAccess, CanonicalScheduledInboxRead) -> CanonicalScheduledInboxRead
+    ) {
+        val access = acceptedContext ?: return
+        val link = connection ?: return
+        val id = generation
+        val view = state.value
+        val inbox = view.scheduledInbox ?: return
+        if (!continuing || approvalNotice != null || view.phase != CanonicalViewerPhase.Following ||
+            !link.scheduledInboxAvailable || !current(id, access) || inbox.busy
+        ) return
+        val owner = link.attachment.snapshot.owner
+        val working = inbox.copy(busy = true, problem = null)
+        state.update { it.copy(scheduledInbox = working) }
+        scheduledInboxTask = scope.launch {
+            try {
+                requireCurrent(id, access)
+                if (connection !== link) return@launch
+                val result = operation(owner, access, working)
+                currentCoroutineContext().ensureActive()
+                requireCurrent(id, access)
+                if (connection === link) state.update {
+                    it.copy(scheduledInbox = result.copy(busy = false).retainVisibleMarks(it.transcript.page))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                requireCurrent(id, access)
+                if (connection !== link) return@launch
+                val problem: LocalizedText = when {
+                    error is CanonicalScopeChanged -> Words.ManagementReviewChanged
+                    error is CanonicalReviewChanged && failure != ScheduledInboxWords.MarkFailed ->
+                        Words.ManagementReviewChanged
+                    error is HermesHttpException && error.code == 401 -> Words.ManagementExpired
+                    else -> failure
+                }
+                state.update {
+                    val previous = it.scheduledInbox ?: return@update it
+                    val next = when {
+                        error is CanonicalNotSupported || error is GatewayRpcException && error.code == -32601 -> null
+                        problem != failure -> CanonicalScheduledInboxRead(problem = problem)
+                        else -> previous.copy(busy = false, problem = problem)
+                    }
+                    it.copy(scheduledInbox = next)
+                }
+            }
+        }
+    }
+
+    private fun CanonicalScheduledInboxRead.retainVisibleMarks(page: CanonicalTranscriptPage?): CanonicalScheduledInboxRead {
+        if (markedRead.isEmpty()) return this
+        return copy(markedRead = markedRead.intersect(page?.messages.orEmpty().mapNotNull { it.deliveryId }.toSet()))
+    }
+
+    private fun stopScheduledInbox() {
+        scheduledInboxTask?.cancel()
+        scheduledInboxTask = null
+        state.update { it.copy(scheduledInbox = null) }
     }
 
     fun readContext() {
@@ -518,6 +627,7 @@ internal class CanonicalViewerController(
                 requireCurrent(id,access)
                 // The old attachment is now stale. A fresh one needs a new explicit review.
                 generation++;task?.cancel();task=null;connection?.close();connection=null;acceptedContext=null
+                stopScheduledInbox()
                 state.value=CanonicalViewerState(workspaceNotice=Words.WorkspaceAcknowledged)
             } catch(e:CancellationException) {throw e}
             catch(e:Exception) {
@@ -542,6 +652,7 @@ internal class CanonicalViewerController(
         sharedChat.close()
         generation++;task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
         stopTranscriptRead()
+        stopScheduledInbox()
         clearContextRead()
         clearProjectRead()
         state.value=CanonicalViewerState()

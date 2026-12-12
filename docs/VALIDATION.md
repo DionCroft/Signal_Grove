@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Foreground scheduled inbox
+
+The supported, authenticated conversation viewer reads the forward cursor from
+[Hermes canonical transcript pagination](https://hermesagent.com/docs/developer-guide/gateway-local-sessions).
+Each successful page commits its scheduled delivery IDs and cursor together.
+Replays and runtime changes preserve the first arrival order and read state.
+A quiet page may advance past hidden rows. The UI shows unread and catch-up
+status and can mark an exact displayed scheduled note read.
+
+On the exact candidate source, 1,314 JVM tests, debug and release lint, and
+both debug APK assembly tasks passed. The generated Room v16 schema retains
+all 18 existing entity definitions and adds two inbox tables. All five inbox
+storage tests passed on an isolated Android 14 emulator, including v15
+migration, database reopen, rollback, competing checkpoints and owner isolation.
+
+The isolated Hermes v0.23.6 delivery extension passed 109 tests. It preserves
+delivery IDs through SQLite compaction, distinguishes identical-text cron
+runs, and leaves the original transcript contract unchanged by default.
+All three running Pi Python file hashes match the tested patch base. The
+extension is still a private source candidate and has not been deployed.
+
+Automatic background delivery, lock-screen alerts, media and full physical
+Wi-Fi and mobile-data checks remain open. The existing-chat phone reply test
+is still at the live-view review. No new prompt has been sent.
+
+
 ## 12 December 2026 - Private scheduled delivery identity
 
 The Android canonical transcript reader negotiates session-delivery-identity-v1

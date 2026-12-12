@@ -9,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -138,6 +141,28 @@ import java.util.Date
                 }
                 if (continuing && approval == null) {
                     val transcript = s.transcript
+                    val inbox = s.scheduledInbox
+                    if (inbox != null) item(key = "scheduled-inbox") {
+                        Text(label(ScheduledInboxWords.Title), style = MaterialTheme.typography.titleMedium)
+                        inbox.status?.let { status ->
+                            Text(label(ScheduledInboxWords.Unread).replace("{count}", status.unread.toString()),
+                                Modifier.testTag("canonical-scheduled-inbox-unread"))
+                        }
+                        val feedback: LocalizedText? = when {
+                            inbox.busy -> ScheduledInboxWords.Updating
+                            inbox.problem != null -> inbox.problem
+                            inbox.status?.caughtUp == true -> ScheduledInboxWords.CaughtUp
+                            inbox.status != null -> ScheduledInboxWords.More
+                            else -> null
+                        }
+                        if (feedback != null) Text(label(feedback),
+                            Modifier.testTag("canonical-scheduled-inbox-status")
+                                .semantics { liveRegion = LiveRegionMode.Polite })
+                        TextButton(controller::refreshScheduledInbox, enabled = !inbox.busy,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-scheduled-inbox-refresh")) {
+                            Text(label(ScheduledInboxWords.Refresh))
+                        }
+                    }
                     val canRead = s.phase == CanonicalViewerPhase.Following && !transcript.reading &&
                         transcript.problem != Words.ViewerTranscriptUnsupported
                     item(key = "saved-transcript") {
@@ -171,6 +196,17 @@ import java.util.Date
                             Text(author, style = MaterialTheme.typography.labelMedium)
                             SelectionContainer { Text(message.text) }
                             if (message.truncated) Text(label(Words.ViewerPreviewLimited))
+                            if (inbox != null && message.role == TranscriptRole.Activity && message.deliveryId != null) {
+                                if (message.deliveryId in inbox.markedRead) {
+                                    Text(label(ScheduledInboxWords.Read), style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    TextButton({ controller.markScheduledMessageRead(message) },
+                                        enabled = inbox.status?.caughtUp == true && !inbox.busy && !transcript.reading,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-scheduled-mark-read")) {
+                                        Text(label(ScheduledInboxWords.MarkRead))
+                                    }
+                                }
+                            }
                         }
                     }
                 }

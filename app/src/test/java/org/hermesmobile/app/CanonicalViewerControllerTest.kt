@@ -20,6 +20,7 @@ class CanonicalViewerControllerTest {
         val events=Channel<CanonicalFeedDelivery>(Channel.UNLIMITED)
         var beats=0;var closes=0;var beat:suspend ()->Unit={}
         override var sharedChatAvailable = false
+        override var scheduledInboxAvailable = false
         var pending: SharedChatPending? = null
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
         var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
@@ -48,6 +49,10 @@ class CanonicalViewerControllerTest {
         val contextOwners = mutableListOf<CanonicalFeedOwner>()
         val transcriptCursors = mutableListOf<String?>()
         var transcriptReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
+        val scheduledInboxOwners = mutableListOf<CanonicalFeedOwner>()
+        val markedDeliveries = mutableListOf<Pair<CanonicalFeedOwner, String>>()
+        var inboxReader: suspend () -> CanonicalInboxSyncStatus = { throw CanonicalNotSupported() }
+        var inboxMarkUnread = 0
         var contextReader: suspend () -> HermesContextStats = { HermesContextStats(8192, null, 1024, 1050, 3) }
         var requireHeartbeat=false;var previous:CanonicalReplayCheckpoint?=null
         var savedPrevious:CanonicalReplayCheckpoint?=null
@@ -82,6 +87,16 @@ class CanonicalViewerControllerTest {
             assertEquals(link.attachment.snapshot.owner, owner)
             transcriptCursors += cursor
             return transcriptReader(cursor)
+        }
+        override suspend fun syncScheduledInbox(
+            owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
+        ): CanonicalInboxSyncStatus {
+            scheduledInboxOwners += owner
+            return inboxReader()
+        }
+        override suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int {
+            markedDeliveries += owner to deliveryId
+            return inboxMarkUnread
         }
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {cursorReads++;return savedPrevious}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {save();savedKeys+=key;saves+=CanonicalReplayCheckpoint(owner,cursor)}
@@ -212,6 +227,7 @@ class CanonicalViewerControllerTest {
     @Test fun approvalSelectionFollowsOnlyTheExactReviewedRequestAndMakesOneDecision() = runTest {
         for (choice in listOf("once", "deny")) exercise {
             serveApprovals()
+            repo.link.scheduledInboxAvailable = true
             viewer.loadSelection(approvalSelection(), continueChat = true)
             runCurrent()
             assertEquals(CanonicalSessionScope.Live, viewer.state.value.scope)
@@ -222,6 +238,8 @@ class CanonicalViewerControllerTest {
             runCurrent()
             assertEquals(1, repo.adoptions)
             assertEquals(0, repo.cursorReads)
+            assertNull(viewer.state.value.scheduledInbox)
+            assertTrue(repo.scheduledInboxOwners.isEmpty())
             val approval = viewer.sharedChat.state.value.approvals.single()
             assertEquals("exact-approval", approval.id)
             assertEquals(3L, approval.generation)
@@ -461,6 +479,8 @@ class CanonicalViewerControllerTest {
         viewer.approve(checkNotNull(viewer.state.value.review), false)
         runCurrent()
         assertEquals("Saved reply", viewer.state.value.transcript.page?.messages?.single()?.text)
+        assertNull(viewer.state.value.scheduledInbox)
+        assertTrue(repo.scheduledInboxOwners.isEmpty())
 
         reply = "Desktop reply persisted"
         repo.link.events.send(f.delivery(5, listOf(f.event(5, "message.complete"))))
@@ -480,6 +500,73 @@ class CanonicalViewerControllerTest {
         runCurrent()
         assertEquals("Another desktop reply", viewer.state.value.transcript.page?.messages?.single()?.text)
         assertEquals(1, repo.adoptions)
+    } }
+
+    @Test fun scheduledInboxResumesBoundedChecksAndMarksOnlyTheCurrentlyDisplayedMessage() = runTest { exercise {
+        val latest = CanonicalTranscriptMessage(TranscriptRole.Activity, "Newest scheduled result", false, "a".repeat(64))
+        val earlier = CanonicalTranscriptMessage(TranscriptRole.Activity, "Earlier scheduled result", false, "b".repeat(64))
+        repo.link.scheduledInboxAvailable = true
+        repo.transcriptReader = { cursor -> CanonicalTranscriptPage(
+            listOf(if (cursor == null) latest else earlier), if (cursor == null) "older" else null, false
+        ) }
+        repo.inboxReader = { CanonicalInboxSyncStatus(3, caughtUp = false) }
+
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+        runCurrent()
+        assertTrue(repo.scheduledInboxOwners.isEmpty())
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        val owner = repo.link.attachment.snapshot.owner
+        assertEquals(listOf(owner), repo.scheduledInboxOwners)
+        assertEquals(CanonicalInboxSyncStatus(3, false), viewer.state.value.scheduledInbox?.status)
+        viewer.markScheduledMessageRead(latest)
+        assertTrue(repo.markedDeliveries.isEmpty())
+
+        repo.inboxReader = { CanonicalInboxSyncStatus(3, caughtUp = true) }
+        viewer.refreshScheduledInbox()
+        viewer.refreshScheduledInbox()
+        runCurrent()
+        assertEquals(listOf(owner, owner), repo.scheduledInboxOwners)
+        assertEquals(CanonicalInboxSyncStatus(3, true), viewer.state.value.scheduledInbox?.status)
+        viewer.readTranscript(older = true)
+        runCurrent()
+        assertTrue(viewer.state.value.transcript.older)
+        viewer.markScheduledMessageRead(latest)
+        val lookalike = CanonicalTranscriptMessage(earlier.role, earlier.text, earlier.truncated, earlier.deliveryId)
+        viewer.markScheduledMessageRead(lookalike)
+        assertTrue(repo.markedDeliveries.isEmpty())
+
+        repo.inboxMarkUnread = 2
+        viewer.markScheduledMessageRead(earlier)
+        viewer.markScheduledMessageRead(earlier)
+        runCurrent()
+        assertEquals(listOf(owner to earlier.deliveryId), repo.markedDeliveries)
+        assertEquals(CanonicalInboxSyncStatus(2, true), viewer.state.value.scheduledInbox?.status)
+        assertEquals(setOf(earlier.deliveryId), viewer.state.value.scheduledInbox?.markedRead)
+        viewer.markScheduledMessageRead(earlier)
+        assertEquals(1, repo.markedDeliveries.size)
+
+        repo.inboxReader = { throw IOException("fixture unavailable") }
+        viewer.refreshScheduledInbox()
+        runCurrent()
+        assertEquals(ScheduledInboxWords.RefreshFailed, viewer.state.value.scheduledInbox?.problem)
+        assertEquals(CanonicalInboxSyncStatus(2, true), viewer.state.value.scheduledInbox?.status)
+
+        val gate = CompletableDeferred<Unit>().also { gates += it }
+        repo.inboxReader = {
+            withContext(NonCancellable) { gate.await() }
+            CanonicalInboxSyncStatus(99, caughtUp = true)
+        }
+        viewer.refreshScheduledInbox()
+        runCurrent()
+        assertTrue(checkNotNull(viewer.state.value.scheduledInbox).busy)
+        access = CanonicalViewerAccess(f.target, f.home, 2, checkNotNull(access).api, f.tokens)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CanonicalViewerPhase.Closed, viewer.state.value.phase)
+        assertNull(viewer.state.value.scheduledInbox)
+        assertEquals(List(4) { owner }, repo.scheduledInboxOwners)
+        assertEquals(1, repo.markedDeliveries.size)
     } }
 
     @Test fun aTranscriptReplyFromThePreviousProfileIsDiscarded() = runTest { exercise {

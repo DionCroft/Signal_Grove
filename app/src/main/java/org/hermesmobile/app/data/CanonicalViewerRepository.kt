@@ -10,6 +10,7 @@ internal interface CanonicalViewerLink:Closeable {
     fun observations():Flow<CanonicalFeedDelivery>
     suspend fun heartbeat()
     val sharedChatAvailable: Boolean get() = false
+    val scheduledInboxAvailable: Boolean get() = false
     suspend fun pendingPrompt(): SharedChatPending? = null
     suspend fun sendPrompt(text: String): SharedPromptReceipt? = throw CanonicalNotSupported()
     suspend fun checkPrompt(pending: SharedChatPending): SharedPromptReceipt = throw CanonicalNotSupported()
@@ -23,6 +24,8 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun previewWorker(binding: AttachedWorkerBinding, entry: AttachedWorkerEntry): AttachedWorkerPreview =
         throw CanonicalNotSupported()
 }
+internal data class CanonicalInboxSyncStatus(val unread: Int, val caughtUp: Boolean)
+
 internal interface CanonicalViewerRepository {
     suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,
                         scope:CanonicalSessionScope=CanonicalSessionScope.Stored):CanonicalSessionInventory
@@ -33,6 +36,11 @@ internal interface CanonicalViewerRepository {
     suspend fun readContext(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens): HermesContextStats
     suspend fun readTranscript(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
                                cursor: String?): CanonicalTranscriptPage = throw CanonicalNotSupported()
+    suspend fun syncScheduledInbox(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
+    ): CanonicalInboxSyncStatus = throw CanonicalNotSupported()
+    suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int =
+        throw CanonicalNotSupported()
     suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint?
     suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor)
 }

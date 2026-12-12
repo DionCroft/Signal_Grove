@@ -17,6 +17,7 @@ import org.hermesmobile.app.data.CanonicalTranscriptPage
 import org.hermesmobile.app.data.HermesContextStats
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
+import org.hermesmobile.app.data.TranscriptOrder
 import org.hermesmobile.app.data.TranscriptRole
 import org.hermesmobile.app.network.*
 import org.junit.Assert.*
@@ -115,10 +116,16 @@ class CanonicalGatewayChannelTest {
                         val session = if (mode == "transcript-wrong-session") "different" else "desktop"
                         val params = request.getValue("params").jsonObject
                         val older = "cursor" in params
-                        val cursor = if (!older || mode == "transcript-repeating") "\"fixture-page\"" else "null"
+                        val forward = params["order"] == JsonPrimitive("oldest")
+                        val cursor = when {
+                            !older || mode == "transcript-repeating" -> "\"fixture-page\""
+                            forward -> "\"fixture-hidden\""
+                            else -> "null"
+                        }
                         val fullSizeText = if (mode == "transcript-frame-limit") "x".repeat(2_097_092) else ""
                         val rows = if (fullSizeText.isNotEmpty())
                             """[{"row_kind":"message","role":"assistant","text":"$fullSizeText"}]"""
+                        else if (older && forward) "[]"
                         else if (older) """[{"row_kind":"message","role":"user","text":"Earlier question"}]""" else
                             """[{"row_kind":"message","role":"user","text":"Recent question","row_id":40,"display_metadata":{"completion_admission":"marker-alone"}},
                                 {"row_kind":"message","role":"assistant","text":"Private display source","display_content":"Recent reply","reasoning":"Never visible"},
@@ -129,7 +136,7 @@ class CanonicalGatewayChannelTest {
                                 {"row_kind":"message","role":"assistant","text":"Withheld","display_content":""},
                                 {"row_kind":"message","role":"tool","text":"Private tool output"},
                                 {"row_kind":"compaction","role":"system","text":"Private handoff"}]"""
-                        val projected = if (mode == "transcript-delivery" && !older) {
+                        val projected = if (mode in setOf("transcript-delivery", "transcript-forward") && !older) {
                             val rowsWithDelivery = Json.parseToJsonElement(rows) as JsonArray
                             JsonArray(rowsWithDelivery.map { row ->
                                 if (row.jsonObject["row_id"] == JsonPrimitive(42)) JsonObject(row.jsonObject + (
@@ -163,7 +170,7 @@ class CanonicalGatewayChannelTest {
                                 identity.replace("\"event-replay-v1\"", "\"event-replay-v1\",\"session-transcript-v1\"")
                             else identity
                             result = when (mode) {
-                                "transcript-delivery" -> result.replace(
+                                "transcript-delivery", "transcript-forward" -> result.replace(
                                     "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-delivery-identity-v1\""
                                 )
                                 "epoch-string" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":\"7\"")
@@ -433,6 +440,58 @@ class CanonicalGatewayChannelTest {
         assertTrue(runCatching {
             decode(note, JsonObject(note + ("row_id" to JsonPrimitive(47))))
         }.exceptionOrNull() is GatewayProtocolException)
+    }
+
+    @Test fun scheduledInboxAcceptsTheForwardCursorFromQuietAndHiddenPages() = runBlocking {
+        Fixture("transcript-forward").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val initial = channel.readScheduledDeliveries(owner, null)
+                    assertEquals("a".repeat(64), initial.messages.single { it.deliveryId != null }.deliveryId)
+                    assertTrue(initial.projectedRowCount > 0)
+                    val hidden = channel.readScheduledDeliveries(owner, initial.nextCursor)
+                    assertEquals(0, hidden.projectedRowCount)
+                    assertNotEquals(initial.nextCursor, hidden.nextCursor)
+                    val quiet = channel.readScheduledDeliveries(owner, hidden.nextCursor)
+                    assertEquals(0, quiet.projectedRowCount)
+                    assertEquals(hidden.nextCursor, quiet.nextCursor)
+                }
+            }
+            for (call in fixture.calls.drop(1)) {
+                val params = call.getValue("params").jsonObject
+                assertEquals(JsonPrimitive("desktop"), params["session_id"])
+                assertEquals(JsonPrimitive("oldest"), params["order"])
+                assertEquals(JsonPrimitive(true), params["include_delivery_identity"])
+            }
+        }
+        Fixture("transcript-present").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    assertTrue(runCatching { channel.readScheduledDeliveries(owner, null) }
+                        .exceptionOrNull() is CanonicalNotSupported)
+                }
+            }
+            assertEquals(1, fixture.calls.size)
+        }
+    }
+
+    @Test fun scheduledInboxRejectsMissingAndNonProgressingForwardCursors() {
+        val hiddenRow = buildJsonObject {
+            put("row_kind", "message"); put("role", "tool"); put("text", "Hidden from the inbox")
+        }
+        fun parse(next: JsonElement, rows: JsonArray) = CanonicalTranscriptPage.parse(
+            buildJsonObject {
+                put("session_id", "desktop"); put("next_cursor", next); put("reset", false); put("rows", rows)
+            }, "desktop", "prior", withDeliveryIdentity = true, order = TranscriptOrder.Oldest
+        )
+        assertTrue(runCatching { parse(JsonNull, JsonArray(emptyList())) }.exceptionOrNull() is GatewayProtocolException)
+        assertTrue(runCatching { parse(JsonPrimitive("prior"), JsonArray(listOf(hiddenRow))) }
+            .exceptionOrNull() is GatewayProtocolException)
+        val next = parse(JsonPrimitive("later"), JsonArray(listOf(hiddenRow)))
+        assertEquals(1, next.projectedRowCount)
+        assertTrue(next.messages.isEmpty())
     }
 
     @Test fun transcriptAcceptsADocumentedMaximumPageAndClipsItsDisplayText() = runBlocking {

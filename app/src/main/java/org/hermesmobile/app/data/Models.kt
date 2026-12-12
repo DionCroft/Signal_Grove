@@ -337,11 +337,12 @@ object RunStates {
     @Query("DELETE FROM pending_controls") suspend fun clearControls()
     @Transaction suspend fun clearChats() { clearMessages(); clearControls(); clearEvents(); clearServerOperations(); clearReports(); clearSessions() }
 }
-@Database(entities = [Conversation::class, ChatMessage::class, LocalTask::class, CachedJob::class,ToolEvent::class,PendingControl::class,JobOperation::class,NotificationReceipt::class,ServerOperation::class,RunReport::class,ManagementOperation::class, PhoneCapture::class, PhoneCaptureTaskLink::class, PhoneCaptureTaskReceipt::class, PhoneNotebook::class, NotebookItem::class, NotebookSource::class, NotebookHandoffReceipt::class], version = 15, exportSchema = true)
+@Database(entities = [Conversation::class, ChatMessage::class, LocalTask::class, CachedJob::class,ToolEvent::class,PendingControl::class,JobOperation::class,NotificationReceipt::class,ServerOperation::class,RunReport::class,ManagementOperation::class, PhoneCapture::class, PhoneCaptureTaskLink::class, PhoneCaptureTaskReceipt::class, PhoneNotebook::class, NotebookItem::class, NotebookSource::class, NotebookHandoffReceipt::class, CanonicalInboxDelivery::class, CanonicalInboxCheckpoint::class], version = 16, exportSchema = true)
 abstract class HermesDatabase : RoomDatabase() {
     abstract fun dao(): HermesDao
     abstract fun phoneCaptures(): PhoneCaptureDao
     internal abstract fun phoneNotebooks(): PhoneNotebookDao
     internal abstract fun workspaceBackup(): PhoneWorkspaceBackupDao
     internal abstract fun today(): TodayDao
+    internal abstract fun canonicalInbox(): CanonicalInboxDao
 }

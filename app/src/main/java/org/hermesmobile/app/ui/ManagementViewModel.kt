@@ -177,7 +177,9 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private val catalogOperations=McpCatalogRepository(app.database.dao(),app.managementReady)
     private val creations=McpCreationRepository(app.database.dao(),app.managementReady)
     private val operations=ManagementOperationsRepository(app.database.dao(),app.managementReady)
-    private val canonicalOperations=CanonicalSessionsRepository(app.database.dao(),app.managementReady)
+    private val canonicalOperations=CanonicalSessionsRepository(
+        app.database.dao(), app.managementReady, app.database.canonicalInbox()
+    )
     private val canonicalDelegate=lazy {
         CanonicalViewerController(viewModelScope,canonicalOperations,::canonicalAccess,
             {owner,busy->app.updateWorkGuard.set(owner,busy)}, alertApproval = { owner, request ->
