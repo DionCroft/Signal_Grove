@@ -1,5 +1,28 @@
 # Signal Grove goal
 
+## P0 — Private two-way Hermes messaging
+
+Make Signal Grove the private inbox for the owner's AI models. Complete
+this before the stable release work below.
+
+1. Fix the Pi dispatcher and verify that a phone prompt gets a reply in
+   the original Hermes conversation.
+2. Let Hermes initiate messages from approved jobs or events. Route them
+   to the correct chat, show unread and sync status, and recover missed
+   messages in order without duplicates.
+3. Deliver pictures, videos, links and playable voice notes in chat.
+   Scope media access to the authenticated profile and conversation.
+   Give users control over local retention.
+4. Use self-hosted message delivery, encrypted transport and local or
+   self-hosted inference. Keep chat and media on owner-controlled
+   infrastructure. Show generic lock-screen alerts that open the
+   exact conversation after unlock.
+5. Prove replies, Hermes-initiated delivery, each media type,
+   lock-screen alerts, reconnect recovery and profile isolation on
+   the Xiaomi over Wi-Fi and mobile data.
+
+[Current evidence and next gate](../PROJECT_STATE.md#p0-private-messaging--12-december-2026).
+
 ## Active scope · 27 November 2026
 
 Execute the Signal Grove follow-up from the 27 November product and release audit. Work in the order below, commit and push tested chunks, and record evidence against each acceptance check.

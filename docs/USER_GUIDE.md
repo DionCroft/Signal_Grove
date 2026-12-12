@@ -68,6 +68,7 @@ approved job before expecting alerts.
 2. In **Settings**, turn on **Notifications** and allow them in Android when
    prompted. Then choose **Start scheduled inbox monitor**. The monitor
    checks your selected Hermes profile while it is running.
+   If management sign-in expires, renew it and restart the monitor.
 3. A lock-screen alert shows **New scheduled message**. Tap it and unlock
    to open its read-only preview. Use **Load earlier messages** if the item
    is older. If Hermes is temporarily unreachable, reconnect to your

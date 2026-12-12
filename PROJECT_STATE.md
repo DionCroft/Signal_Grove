@@ -12,8 +12,30 @@ in-app voice acceptance and the remaining live audit checks are open.
 [Beta.17 release](docs/releases/1.1.0-beta.17.md) ·
 [Phone voice evidence](docs/VALIDATION.md#offline-kokoro-and-lfm3-audio-on-xiaomi).
 
-[Current goal](docs/GOAL.md#active-scope--27-november-2026) ·
+[Current goal](docs/GOAL.md#p0--private-two-way-hermes-messaging) ·
 [Execution ledger](docs/AUDIT_EXECUTION_PLAN.md).
+
+## P0 private messaging · 12 December 2026
+
+The Pi dispatcher repair is live. The original chat opens on the
+Xiaomi. A successful phone prompt and reply in that conversation
+still need confirmation. Compact review and older-chat lookup passed
+on Android 8 and 17. Generic scheduled alerts, unlock handling and
+tap-only media have separate emulator coverage.
+
+An isolated ARM64 Pi environment verified native authentication,
+real Piper synthesis and receipt recovery. The stock timed pipeline
+and optional owner-approved clip passed separate isolated Windows
+checks. The running Pi still needs the reviewed media and scheduled
+job configuration. In the current Android build the monitor has
+to be restarted after renewing an expired management sign-in.
+
+Next verify that the maintained Hermes rollout combines the native
+inbox, media producers and reviewed **Run once** handling. Finish
+the private Xiaomi cases over both networks before the stable
+release gates.
+
+[Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
 ## 27 November product and release audit
 
