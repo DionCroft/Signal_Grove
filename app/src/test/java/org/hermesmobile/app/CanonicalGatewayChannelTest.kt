@@ -13,6 +13,7 @@ import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalReplayCursor
 import org.hermesmobile.app.data.CanonicalSessionSnapshot
+import org.hermesmobile.app.data.CanonicalTranscriptPage
 import org.hermesmobile.app.data.HermesContextStats
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
@@ -128,7 +129,18 @@ class CanonicalGatewayChannelTest {
                                 {"row_kind":"message","role":"assistant","text":"Withheld","display_content":""},
                                 {"row_kind":"message","role":"tool","text":"Private tool output"},
                                 {"row_kind":"compaction","role":"system","text":"Private handoff"}]"""
-                        ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$rows,"next_cursor":$cursor,"reset":false}}""")
+                        val projected = if (mode == "transcript-delivery" && !older) {
+                            val rowsWithDelivery = Json.parseToJsonElement(rows) as JsonArray
+                            JsonArray(rowsWithDelivery.map { row ->
+                                if (row.jsonObject["row_id"] == JsonPrimitive(42)) JsonObject(row.jsonObject + (
+                                    "delivery" to buildJsonObject {
+                                        put("kind", "scheduled")
+                                        put("id", "a".repeat(64))
+                                    }
+                                )) else row
+                            }).toString()
+                        } else rows
+                        ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$projected,"next_cursor":$cursor,"reset":false}}""")
                         return
                     }
                     if (request["method"] == JsonPrimitive("session.stats")) {
@@ -151,6 +163,9 @@ class CanonicalGatewayChannelTest {
                                 identity.replace("\"event-replay-v1\"", "\"event-replay-v1\",\"session-transcript-v1\"")
                             else identity
                             result = when (mode) {
+                                "transcript-delivery" -> result.replace(
+                                    "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-delivery-identity-v1\""
+                                )
                                 "epoch-string" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":\"7\"")
                                 "epoch-bool" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":true")
                                 "epoch-fraction" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":7.5")
@@ -348,8 +363,8 @@ class CanonicalGatewayChannelTest {
                         "Shortened result", "Older server entry"), latest.messages.map { it.text })
                     assertEquals(listOf(TranscriptRole.User, TranscriptRole.Assistant, TranscriptRole.Activity,
                         TranscriptRole.Activity, TranscriptRole.User), latest.messages.map { it.role })
-                    assertEquals(listOf(40L, null, 42L, 43L, null), latest.messages.map { it.rowId })
-                    assertTrue(latest.messages.single { it.rowId == 43L }.truncated)
+                    assertTrue(latest.messages.all { it.deliveryId == null })
+                    assertTrue(latest.messages.single { it.text == "Shortened result" }.truncated)
                     val older = channel.readTranscript(owner, latest.nextCursor)
                     assertEquals("Earlier question", older.messages.single().text)
                     assertNull(older.nextCursor)
@@ -365,6 +380,59 @@ class CanonicalGatewayChannelTest {
             assertEquals(latest, fixture.calls[1]["params"])
             assertEquals(JsonObject(latest + ("cursor" to JsonPrimitive("fixture-page"))), fixture.calls[2]["params"])
         }
+    }
+
+    @Test fun transcriptNegotiatesStableDeliveryIdentityForTheExactSession() = runBlocking {
+        Fixture("transcript-delivery").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val page = channel.readTranscript(owner, null)
+                    assertEquals("a".repeat(64), page.messages.single { it.deliveryId != null }.deliveryId)
+                    channel.readTranscript(owner, page.nextCursor)
+                }
+            }
+            for (call in fixture.calls.drop(1)) {
+                val params = call.getValue("params").jsonObject
+                assertEquals(JsonPrimitive("desktop"), params["session_id"])
+                assertEquals(JsonPrimitive(true), params["include_delivery_identity"])
+                assertEquals(JsonPrimitive(false), params["inline_images"])
+            }
+        }
+    }
+
+    @Test fun transcriptDeliveryRejectsUnreviewedIdsAndIgnoresUnnegotiatedFields() {
+        val id = "b".repeat(64)
+        val delivery = buildJsonObject { put("kind", "scheduled"); put("id", id) }
+        val note = buildJsonObject {
+            put("row_kind", "message"); put("role", "user"); put("text", "Scheduled note")
+            put("display_kind", "internal_notification"); put("row_id", 42)
+            put("delivery", delivery)
+        }
+        fun decode(vararg rows: JsonObject, negotiated: Boolean = true) = CanonicalTranscriptPage.parse(
+            buildJsonObject {
+                put("session_id", "desktop"); put("next_cursor", JsonNull); put("reset", false)
+                put("rows", JsonArray(rows.toList()))
+            }, "desktop", null, negotiated
+        )
+        assertEquals(id, decode(note).messages.single().deliveryId)
+        assertNull(decode(note, negotiated = false).messages.single().deliveryId)
+        assertNull(decode(JsonObject(note.filterKeys { it != "delivery" })).messages.single().deliveryId)
+        val foreignRows = listOf(
+            JsonObject(note + ("role" to JsonPrimitive("assistant"))),
+            JsonObject(note.filterKeys { it != "display_kind" }),
+            JsonObject(note + ("text" to JsonPrimitive(""))),
+            JsonObject(note + ("delivery" to JsonObject(delivery + ("id" to JsonPrimitive(12))))),
+            JsonObject(note + ("delivery" to JsonObject(delivery + ("id" to JsonPrimitive("c".repeat(63)))))),
+            JsonObject(note + ("delivery" to JsonObject(delivery + ("id" to JsonPrimitive("B".repeat(64)))))),
+            JsonObject(note + ("delivery" to JsonObject(delivery + ("producer" to JsonPrimitive("private")))))
+        )
+        for (row in foreignRows) {
+            assertTrue(runCatching { decode(row) }.exceptionOrNull() is GatewayProtocolException)
+        }
+        assertTrue(runCatching {
+            decode(note, JsonObject(note + ("row_id" to JsonPrimitive(47))))
+        }.exceptionOrNull() is GatewayProtocolException)
     }
 
     @Test fun transcriptAcceptsADocumentedMaximumPageAndClipsItsDisplayText() = runBlocking {

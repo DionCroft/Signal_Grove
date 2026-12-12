@@ -667,15 +667,17 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     internal suspend fun readTranscript(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage {
         val current = requireUnattachedOwner(expected)
         if ("session-transcript-v1" !in current.capabilities) throw CanonicalNotSupported()
+        val withDeliveryIdentity = CanonicalTranscriptPage.DeliveryCapability in current.capabilities
         val result = call("session.transcript", buildJsonObject {
             put("session_id", expected.sessionId)
             put("order", "latest")
             put("limit", CanonicalTranscriptPage.Limit)
             put("inline_images", false)
+            if (withDeliveryIdentity) put("include_delivery_identity", true)
             if (cursor != null) put("cursor", cursor)
         })
         if (binding !== current) throw CanonicalScopeChanged()
-        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor)
+        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor, withDeliveryIdentity)
     }
 
     private suspend fun attachedWorkerCall(

@@ -1,5 +1,26 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Private scheduled delivery identity
+
+The Android canonical transcript reader negotiates session-delivery-identity-v1
+after verifying the exact management connection, profile, runtime and conversation.
+It requests include_delivery_identity only from an advertising gateway. A
+trusted scheduled note can carry an opaque 64-character identity as a stable
+display key. The reader rejects malformed, duplicated and misplaced negotiated
+identities. Older gateways still receive their original request.
+
+A focused Kotlin check passed 30 parser and 28 request, URI and owner-binding
+assertions. It compiled the production parser and captured calls from the
+production transcript request method. Full WebSocket and Android checks use the
+hosted build and device matrix.
+
+This change prepares reconnect deduplication. The durable inbox and cursor
+transaction, background alerts, and authenticated media delivery still need
+integration and device verification. The physical debug app opened the original
+test history and verified the renewed profile. The phone reply test is still
+at the live-view review and no new test prompt has been sent.
+
+
 ## 10 December 2026 - Xiaomi live conversation follow and send receipt
 
 On the Xiaomi beta.18 debug build, a fresh browser authorization completed

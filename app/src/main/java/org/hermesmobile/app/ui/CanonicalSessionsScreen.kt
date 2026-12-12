@@ -3,6 +3,7 @@ package org.hermesmobile.app.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -158,7 +159,9 @@ import java.util.Date
                         if (transcript.page?.messages?.isEmpty() == true)
                             Text(label(Words.ViewerTranscriptEmpty))
                     }
-                    items(transcript.page?.messages.orEmpty()) { message ->
+                    itemsIndexed(transcript.page?.messages.orEmpty(), key = { index, message ->
+                        message.deliveryId?.let { "scheduled:$it" } ?: "transcript:$index"
+                    }) { _, message ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val author = when (message.role) {
                                 TranscriptRole.User -> label(Words.ViewerTranscriptYou)
