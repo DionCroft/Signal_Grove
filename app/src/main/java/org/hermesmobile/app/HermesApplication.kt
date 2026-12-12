@@ -50,6 +50,9 @@ class HermesApplication : Application() {
     internal val retainedCompletionMedia by lazy { CanonicalRetainedMediaStore.forApp(this) }
     val preferences by lazy { PreferenceStore(this) }
     val credentials by lazy { SecureCredentialStore(this) }
+    internal val scheduledInboxMonitorGrants by lazy {
+        org.hermesmobile.app.background.ScheduledInboxMonitorGrants.forApp(this)
+    }
     internal val managementRenewal by lazy {
         ManagementRenewal(
             { scope -> withContext(Dispatchers.IO) { credentials.activeManagement(scope) } },

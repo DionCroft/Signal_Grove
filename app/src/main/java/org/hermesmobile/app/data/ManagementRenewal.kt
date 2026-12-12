@@ -35,6 +35,14 @@ internal data class StoredManagementLogin(val scope: String, val connectionRevis
             debugHttp == other.debugHttp && profile == other.profile && signInId == other.signInId &&
             tokens.provider == other.tokens.provider && tokens.userId == other.tokens.userId
 
+    /** Unlike the in-process selection revision, this authority is stable across process death and token renewal. */
+    fun scheduledInboxMonitorAuthority(): String {
+        val selection = listOf(scope, url, debugHttp.toString(), profile, signInId, tokens.provider, tokens.userId)
+            .joinToString("") { "${it.length}:$it" }
+        return MessageDigest.getInstance("SHA-256").digest(selection.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
     fun reserveRenewal() = JsonObject(row + mapOf(
         "native_login_id" to JsonPrimitive(signInId),
         "renewal_pending" to JsonPrimitive(UUID.randomUUID().toString())

@@ -1,5 +1,44 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled inbox alert recovery after process loss
+
+Android can recreate an explicitly started monitor. Signal Grove
+requires its original signed-in profile and previously verified Hermes
+home before reading its inbox again. The app stores an opaque restart
+grant and clears it on Stop. Recovery uses Android's service lifecycle
+and adds no boot or app-launch trigger.
+[Android service restart behavior](https://developer.android.com/reference/android/app/Service#START_STICKY)
+
+On Android 8, the previous service stayed stopped after an exact
+same-UID process signal. The candidate was installed in place with
+the same signer, package UID and verified inbox subscription. After
+the same signal Android restarted the foreground monitor in a new
+process. An isolated Hermes 0.23.6 timer delivered one message to
+the original conversation while the private emulator route was
+disconnected. On reconnect, the restored monitor posted one active
+generic notice with private and public versions. After unlocking
+the emulator, tapping that real System UI alert opened the scheduled
+message in Signal Grove's authenticated preview.
+
+The real Settings Stop action cleared the restart grant. Room kept
+one unread delivery, its posted notice and the original consent.
+A second process signal left the monitor stopped for the observation
+window. The native receipt recorded one occurrence and one terminal
+admission, with a quiet second scheduler scan and clean shutdown.
+The test used signal-driven process loss. Android low-memory victim
+selection and Xiaomi power management remain open.
+
+The seed fixture's final assertion compared different parsed token
+objects after saving valid state. A query-only Room check and the
+baseline monitor's authenticated scan verified the retained exact
+subscription before the signal. Instrumentation was inactive during
+both process-loss checks.
+
+The exact candidate passed 1,382 JVM tests, including four grant
+checks, both lint variants and both debug APK builds. Android 8
+and 17 each passed 14 inbox, notification and Swipe keyguard
+regressions in the independent device cohort.
+
 ## 12 December 2026 - Scheduled media stays in its authenticated profile
 
 The debug app at f37572c signed in twice over HTTPS to the same

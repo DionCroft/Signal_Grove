@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -55,59 +56,89 @@ import org.hermesmobile.app.ui.localized
 internal class ScheduledInboxMonitorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watch: Job? = null
+    private var activeGrantId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val app = application as HermesApplication
+        val grants = app.scheduledInboxMonitorGrants
+        val requestId = intent?.getStringExtra(GrantId)
         if (intent?.action == Stop) {
-            stopSelf()
-            return START_NOT_STICKY
+            if (requestId != null && (grants.retire(requestId) || activeGrantId == requestId)) {
+                statusValue.value = ScheduledInboxWords.MonitorInactive
+                return stopMonitor()
+            }
+            return keepCurrentOrStop()
         }
-        if (watch?.isActive == true) return START_NOT_STICKY
-        if (intent?.action != Start || !BackgroundChecks.permitted(this)) {
+        val grant = when {
+            intent == null -> grants.forReclaim()
+            intent.action == Start -> grants.forStart(requestId)
+            else -> null
+        } ?: return keepCurrentOrStop()
+        if (!BackgroundChecks.permitted(this)) {
+            grants.retire(grant.id)
             statusValue.value = Words.PermissionNeeded
-            stopSelf()
-            return START_NOT_STICKY
+            return stopMonitor()
         }
-        val language = AppPreferences(chinese = intent.getBooleanExtra("chinese", false),
-            pinyin = intent.getBooleanExtra("pinyin", false))
+        if (activeGrantId == grant.id && watch?.isActive == true) return START_STICKY
+        activeGrantId = grant.id
+        watch?.cancel()
         try {
-            ServiceCompat.startForeground(this, ServiceId, notice(language),
+            ServiceCompat.startForeground(this, ServiceId, notice(grant),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
         } catch (_: RuntimeException) {
+            grants.retire(grant.id)
             statusValue.value = ScheduledInboxWords.MonitorUnavailable
-            stopSelf()
-            return START_NOT_STICKY
+            return stopMonitor()
         }
         statusValue.value = ScheduledInboxWords.MonitorChecking
         watch = scope.launch {
+            fun publish(status: LocalizedText) {
+                if (activeGrantId == grant.id && grants.forStart(grant.id) != null) statusValue.value = status
+            }
             try {
-                statusValue.value = withContext(Dispatchers.IO) {
-                    val app = application as HermesApplication
+                val result = withContext(Dispatchers.IO) {
                     val routes = ApprovalNetworkChanges()
                     routes.listen(app.getSystemService(ConnectivityManager::class.java)).use {
-                        monitor(app, routes)
+                        monitor(app, routes, grant)
                     }
                 }
+                publish(result)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                statusValue.value = ScheduledInboxWords.MonitorUnavailable
+                publish(ScheduledInboxWords.MonitorUnavailable)
             } finally {
-                stopSelf()
+                if (activeGrantId == grant.id) {
+                    activeGrantId = null
+                    grants.retire(grant.id)
+                    stopSelf()
+                }
             }
         }
+        return START_STICKY
+    }
+
+    private fun keepCurrentOrStop(): Int = if (watch?.isActive == true) START_STICKY else stopMonitor()
+
+    private fun stopMonitor(): Int {
+        activeGrantId = null
+        watch?.cancel()
+        stopSelf()
         return START_NOT_STICKY
     }
 
-    private fun notice(language: AppPreferences): Notification {
+    private fun notice(grant: ScheduledInboxMonitorGrant): Notification {
+        val language = AppPreferences(chinese = grant.chinese, pinyin = grant.pinyin)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(Channel, ScheduledInboxWords.MonitorTitle.localized(language),
             NotificationManager.IMPORTANCE_LOW).apply { lockscreenVisibility = Notification.VISIBILITY_PRIVATE })
         val open = PendingIntent.getActivity(this, ServiceId, Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, ServiceId,
-            Intent(this, ScheduledInboxMonitorService::class.java).setAction(Stop), PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = Intent(this, ScheduledInboxMonitorService::class.java).setAction(Stop)
+            .setData(Uri.parse("signal-grove-monitor://stop/${grant.id}")).putExtra(GrantId, grant.id)
+        val stop = PendingIntent.getService(this, ServiceId, stopIntent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, Channel).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(ScheduledInboxWords.MonitorTitle.localized(language)).setOngoing(true)
@@ -115,9 +146,13 @@ internal class ScheduledInboxMonitorService : Service() {
             .addAction(0, ScheduledInboxWords.MonitorStop.localized(language), stop).build()
     }
 
-    private suspend fun monitor(app: HermesApplication, routes: ApprovalNetworkChanges): LocalizedText {
+    private suspend fun monitor(
+        app: HermesApplication, routes: ApprovalNetworkChanges, grant: ScheduledInboxMonitorGrant
+    ): LocalizedText {
+        val grants = app.scheduledInboxMonitorGrants
         val selected = app.credentials.readConfig() ?: return ScheduledInboxWords.MonitorSignIn
         val login = app.credentials.activeManagement(selected.scope) ?: return ScheduledInboxWords.MonitorSignIn
+        if (login.scheduledInboxMonitorAuthority() != grant.authority) return ScheduledInboxWords.MonitorSignIn
         val profile = login.profile.takeIf(String::isNotBlank) ?: return ScheduledInboxWords.MonitorSignIn
         val api = ManagementClient(login.url, login.debugHttp, BuildConfig.DEBUG) { LocalNetworkAccess.granted(app) }
         if (!api.base.isHttps) return ScheduledInboxWords.MonitorUnavailable
@@ -130,9 +165,12 @@ internal class ScheduledInboxMonitorService : Service() {
         var afterSessionKey: String? = null
         var revision = routes.current
         var failures = 0
-        var verifiedHome: String? = null
+        var verifiedHome = grant.home
         suspend fun permitted(): Boolean = app.preferences.flow.first().let {
-            it.notifications && !it.demo && BackgroundChecks.permitted(app)
+            it.notifications && !it.demo && BackgroundChecks.permitted(app) && grants.forStart(grant.id) != null
+        }
+        suspend fun publish(status: LocalizedText) = withContext(Dispatchers.Main.immediate) {
+            if (activeGrantId == grant.id && grants.forStart(grant.id) != null) statusValue.value = status
         }
         while (job.isActive) {
             if (!permitted()) return ScheduledInboxWords.MonitorInactive
@@ -162,23 +200,25 @@ internal class ScheduledInboxMonitorService : Service() {
                             ?: throw CanonicalScopeChanged()
                     } ?: throw GatewayUnavailable()
                     if (verifiedHome != null && home != verifiedHome) throw CanonicalScopeChanged()
+                    if (!permitted() || !matchesLogin()) throw CanonicalScopeChanged()
                     home to repository.observeScheduledInbox(target, home, api, tokens, end)
                 }
                 if (observed == null) {
-                    statusValue.value = ScheduledInboxWords.MonitorRetry
+                    publish(ScheduledInboxWords.MonitorRetry)
                     continue
                 }
                 if (!matchesLogin() || !unexpired()) continue
                 val (home, cycle) = observed
-                verifiedHome = home
                 if (!cycle.subscribed && end == null) return ScheduledInboxWords.MonitorNoChats
+                if (verifiedHome == null && !grants.verifyHome(grant.id, home)) return ScheduledInboxWords.MonitorInactive
+                verifiedHome = home
                 afterSessionKey = cycle.nextSessionKey
                 var postedNotice = false
                 for ((owner, pending) in cycle.notices) {
                     val key = ScheduledInboxAlertKey.parse(pending.noticeId) ?: continue
                     val current: suspend () -> Boolean = {
                         job.isActive && routes.current == route && matchesLogin() && unexpired() &&
-                            store.isCurrentAlert(owner, pending)
+                            grants.forStart(grant.id) != null && store.isCurrentAlert(owner, pending)
                     }
                     if (!ScheduledInboxAlert.post(app, key, current)) continue
                     if (current() && store.markAlertPosted(owner, pending)) {
@@ -189,7 +229,7 @@ internal class ScheduledInboxMonitorService : Service() {
                 }
                 pollSoon = polling.after(cycle, postedNotice)
                 failures = if (cycle.retry) (failures + 1).coerceAtMost(3) else 0
-                statusValue.value = if (cycle.retry) ScheduledInboxWords.MonitorRetry else ScheduledInboxWords.MonitorActive
+                publish(if (cycle.retry) ScheduledInboxWords.MonitorRetry else ScheduledInboxWords.MonitorActive)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -210,7 +250,7 @@ internal class ScheduledInboxMonitorService : Service() {
                         polling.reset()
                         pollSoon = false
                         failures = (failures + 1).coerceAtMost(3)
-                        statusValue.value = ScheduledInboxWords.MonitorRetry
+                        publish(ScheduledInboxWords.MonitorRetry)
                     }
                 }
             }
@@ -227,6 +267,7 @@ internal class ScheduledInboxMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        activeGrantId = null
         scope.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (running(status.value)) statusValue.value = ScheduledInboxWords.MonitorInactive
@@ -238,6 +279,7 @@ internal class ScheduledInboxMonitorService : Service() {
         private const val ServiceId = 0x534749
         private const val Start = "org.hermesmobile.app.action.START_SCHEDULED_INBOX"
         private const val Stop = "org.hermesmobile.app.action.STOP_SCHEDULED_INBOX"
+        private const val GrantId = "scheduled_inbox_monitor_grant"
         private val statusValue = MutableStateFlow<LocalizedText>(ScheduledInboxWords.MonitorInactive)
         val status = statusValue.asStateFlow()
 
@@ -245,17 +287,33 @@ internal class ScheduledInboxMonitorService : Service() {
             label == ScheduledInboxWords.MonitorActive || label == ScheduledInboxWords.MonitorRetry
 
         fun start(context: Context, preferences: AppPreferences) {
-            if (running(status.value)) return
+            if (running(status.value) || preferences.demo || !preferences.notifications || !BackgroundChecks.permitted(context)) return
+            val app = context.applicationContext as HermesApplication
+            val grants = app.scheduledInboxMonitorGrants
+            val login = runCatching {
+                app.credentials.readConfig()?.let { app.credentials.activeManagement(it.scope) }
+            }.getOrNull()
+            if (login == null || login.profile.isBlank()) {
+                statusValue.value = ScheduledInboxWords.MonitorSignIn
+                return
+            }
+            val grant = grants.begin(login.scheduledInboxMonitorAuthority(), preferences.chinese, preferences.pinyin)
+            if (grant == null) {
+                statusValue.value = ScheduledInboxWords.MonitorUnavailable
+                return
+            }
             statusValue.value = ScheduledInboxWords.MonitorChecking
             try {
                 ContextCompat.startForegroundService(context, Intent(context, ScheduledInboxMonitorService::class.java)
-                    .setAction(Start).putExtra("chinese", preferences.chinese).putExtra("pinyin", preferences.pinyin))
+                    .setAction(Start).putExtra(GrantId, grant.id))
             } catch (_: RuntimeException) {
+                grants.retire(grant.id)
                 statusValue.value = ScheduledInboxWords.MonitorUnavailable
             }
         }
 
         fun stop(context: Context) {
+            (context.applicationContext as HermesApplication).scheduledInboxMonitorGrants.stop()
             context.stopService(Intent(context, ScheduledInboxMonitorService::class.java))
             statusValue.value = ScheduledInboxWords.MonitorInactive
         }
