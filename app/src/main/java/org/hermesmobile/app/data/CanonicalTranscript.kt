@@ -1,14 +1,28 @@
 package org.hermesmobile.app.data
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.hermesmobile.app.network.GatewayProtocolException
 
-internal enum class TranscriptRole { User, Assistant }
+internal const val HermesActivityChatRole = "hermes_activity"
+internal const val HermesInternalNotificationKind = "internal_notification"
 
-internal class CanonicalTranscriptMessage(val role: TranscriptRole, val text: String, val truncated: Boolean) {
+internal fun JsonElement?.transcriptRowId(): Long? =
+    (this as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it > 0L }
+
+internal enum class TranscriptRole { User, Assistant, Activity }
+
+internal class CanonicalTranscriptMessage(
+    val role: TranscriptRole,
+    val text: String,
+    val truncated: Boolean,
+    // A projected row ID can change after Hermes compacts the transcript.
+    val rowId: Long? = null
+) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
 
@@ -40,8 +54,11 @@ internal class CanonicalTranscriptPage(
                 val row = value as? JsonObject ?: throw GatewayProtocolException()
                 if (row["row_kind"] != JsonPrimitive("message") ||
                     row["display_kind"] == JsonPrimitive("hidden")) return@mapNotNull null
+                val rowId = row["row_id"].transcriptRowId()
                 val role = when (row["role"]) {
-                    JsonPrimitive("user") -> TranscriptRole.User
+                    JsonPrimitive("user") -> if (rowId != null &&
+                        row["display_kind"] == JsonPrimitive(HermesInternalNotificationKind)
+                    ) TranscriptRole.Activity else TranscriptRole.User
                     JsonPrimitive("assistant") -> TranscriptRole.Assistant
                     else -> return@mapNotNull null
                 }
@@ -53,7 +70,7 @@ internal class CanonicalTranscriptPage(
                 if (text.isBlank()) return@mapNotNull null
                 val clip = text.take(32_768).trimEnd(Char::isHighSurrogate)
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
-                CanonicalTranscriptMessage(role, clip, trimmedByHermes || clip.length < text.length)
+                CanonicalTranscriptMessage(role, clip, trimmedByHermes || clip.length < text.length, rowId)
             }
             return CanonicalTranscriptPage(messages, cursor, reset)
         }

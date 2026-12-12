@@ -33,9 +33,13 @@ internal object HistoryReadProjection {
             is JsonPrimitive->value.takeIf {it.isString}?.content?.takeIf {it.length<=128 && it.none(Char::isISOControl)} ?: invalid()
             else->invalid()
         }
-        if(kind=="hidden" || row.text("role") !in setOf("user","assistant")) return null
+        val storedRole = row.text("role")
+        if (kind == "hidden" || storedRole !in setOf("user", "assistant")) return null
+        val role = if (storedRole == "user" && kind == HermesInternalNotificationKind &&
+            row["id"].transcriptRowId() != null
+        ) HermesActivityChatRole else storedRole
         val timestamp=(row["timestamp"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
         val content=ImageContent.parse(row["content"])
-        return RemoteMessage(row.text("role"),content.text,(timestamp*1000).toLong(),row.text("id").ifBlank {fallbackId},content.sources)
+        return RemoteMessage(role,content.text,(timestamp*1000).toLong(),row.text("id").ifBlank {fallbackId},content.sources)
     }
 }

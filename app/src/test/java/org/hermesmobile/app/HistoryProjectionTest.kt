@@ -24,6 +24,26 @@ class HistoryProjectionTest {
             assertEquals(1,s.requestCount)
         }
     }
+    @Test fun onlyIdentifiedGatewayActivityUsesTheActivityRole() = runBlocking {
+        MockWebServer().use { server ->
+            val typedNote = JsonObject(row(11) + mapOf(
+                "role" to JsonPrimitive("user"),
+                "content" to JsonPrimitive("Scheduled result ready"),
+                "display_kind" to JsonPrimitive("internal_notification")
+            ))
+            val plainUser = JsonObject(row(12) + mapOf(
+                "role" to JsonPrimitive("user"),
+                "content" to JsonPrimitive("internal_notification is just text here")
+            ))
+            val legacyNote = JsonObject(typedNote - "id")
+            server.enqueueJson(page("saved", listOf(typedNote, plainUser, legacyNote)))
+            val rows = client(server).history("saved").rows
+            assertEquals(listOf("11", "12", "legacy_2"), rows.map { it.id })
+            assertEquals(listOf(HermesActivityChatRole, "user", "user"), rows.map { it.role })
+            assertEquals("Scheduled result ready", rows.first().content)
+        }
+    }
+
     @Test fun hiddenRowsCountTowardWireOffsetsAndDoNotEndTheReadEarly()=runBlocking {
         MockWebServer().use {s->
             s.enqueueJson(page("saved",(1..500).map {row(it,true)}));s.enqueueJson(page("saved",listOf(row(501)),500))

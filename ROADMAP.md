@@ -13,6 +13,41 @@ Versions are completed in order with one active version goal at a time. A goal r
 
 See [the release record](docs/releases/0.2.0.md). Session controls distinguish local pin/hide from remote rename/delete. Jobs were read-only in 0.2.0; confirmed mutation controls arrived in 0.4.0.
 
+## P0 private two-way AI messaging
+
+Make Signal Grove the private inbox for your AI models. Use the stable
+release work on existing conversations, delivery receipts and approvals as
+the foundation. Test the first deployment with a self-hosted Hermes gateway
+and local inference over an authenticated private network.
+
+1. **Two-way chat.** Send prompts from the phone and receive replies,
+   proactive messages from approved Hermes jobs or events, and delivery status
+   in the exact conversation. Show the serving model. Recover missed messages
+   in order after reconnect and verify each message appears once.
+2. **Pictures, videos, links and voice notes.** Render and play content in
+   the chat. Retrieve media through the authenticated connection with access
+   checks for the receiving profile and conversation. Use bounded downloads
+   and private storage. Open external links on tap. A model or tool with the
+   relevant capability can generate the media delivered by Hermes.
+3. **Private delivery and controls.** Use self-hosted message and media
+   delivery in private mode. Keep chat content and inference on user-controlled
+   devices or infrastructure. Use scoped credentials, encrypted transport and
+   generic lock-screen alerts. Allow
+   users to choose which conversations can notify them and control local
+   media retention. Document the trusted server and model boundaries.
+
+**Acceptance.** On the Xiaomi, prove a private phone prompt and a
+Hermes-initiated message reach the same conversation. Open an image, video,
+link and voice note from Hermes. Verify background and locked-screen
+notification behavior over Wi-Fi and mobile data, recovery after disconnect,
+and isolation across profiles. Document observed Android delivery limits.
+
+### P0 verification record
+
+- The private Hermes v0.23.6 dispatcher now reads the active transcript with its supported persistence API. An isolated SQLite regression reproduced the old failure and verified that a single simulated follow-up persists once in the original conversation. The patched gateway restarted, and the private API, dashboard and Webapp passed their authentication checks. Actual phone submission and local inference still need an end-to-end pass.
+- A stored scheduled-completion note from Hermes was confirmed on both transcript endpoints. Signal Grove recognizes the server-marked row as **Hermes Activity** in the live transcript viewer and saved chat history. Focused Kotlin parser checks passed. Hosted Android checks and a physical delivery test are still pending.
+- The inbox still needs stable delivery identity across transcript rewrites, unread state, reconnect reconciliation, authorized media playback and retention, and private alerts that open the matching conversation after unlock.
+
 ## Current release and audit work
 
 | Delivery | Scope | Status |

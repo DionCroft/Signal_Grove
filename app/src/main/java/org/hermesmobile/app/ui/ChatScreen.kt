@@ -27,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.noties.markwon.Markwon
 import org.hermesmobile.app.data.ChatMessage
+import org.hermesmobile.app.data.HermesActivityChatRole
 import org.hermesmobile.app.data.SessionOrigin
 import org.hermesmobile.app.data.activityTimeline
 import org.hermesmobile.app.data.activityWaits
@@ -197,7 +198,12 @@ import java.time.format.DateTimeFormatter
     val density=androidx.compose.ui.platform.LocalDensity.current
     HermesCard(Modifier.padding(start=if(message.role=="user") 24.dp else 0.dp,end=if(message.role=="assistant") 8.dp else 0.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text(if(message.role=="user") label(Words.You) else "Hermes",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            val author = when (message.role) {
+                "user" -> label(Words.You)
+                HermesActivityChatRole -> label(Words.HermesActivity)
+                else -> "Hermes"
+            }
+            Text(author, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             Text(DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(message.timestamp)),style=MaterialTheme.typography.labelSmall)
             if(message.role=="assistant" && message.telemetryJson.isNotBlank()) IconButton(openRuntime,Modifier.testTag("runtime-usage-${message.id}")) {Icon(Icons.Outlined.Assessment,label(Words.RuntimeUsage),Modifier.size(18.dp))}
             if(message.content.isNotBlank()) IconButton({clipboard.setText(AnnotatedString(message.content));copied=true}) { Icon(Icons.Outlined.ContentCopy,label(if(copied) Words.Copied else Words.Copy),Modifier.size(18.dp)) }

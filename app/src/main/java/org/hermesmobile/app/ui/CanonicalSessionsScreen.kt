@@ -160,8 +160,12 @@ import java.util.Date
                     }
                     items(transcript.page?.messages.orEmpty()) { message ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(if (message.role == TranscriptRole.User) label(Words.ViewerTranscriptYou) else "Hermes",
-                                style = MaterialTheme.typography.labelMedium)
+                            val author = when (message.role) {
+                                TranscriptRole.User -> label(Words.ViewerTranscriptYou)
+                                TranscriptRole.Assistant -> "Hermes"
+                                TranscriptRole.Activity -> label(Words.HermesActivity)
+                            }
+                            Text(author, style = MaterialTheme.typography.labelMedium)
                             SelectionContainer { Text(message.text) }
                             if (message.truncated) Text(label(Words.ViewerPreviewLimited))
                         }

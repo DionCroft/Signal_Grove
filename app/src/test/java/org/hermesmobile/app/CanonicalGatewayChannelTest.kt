@@ -119,8 +119,11 @@ class CanonicalGatewayChannelTest {
                         val rows = if (fullSizeText.isNotEmpty())
                             """[{"row_kind":"message","role":"assistant","text":"$fullSizeText"}]"""
                         else if (older) """[{"row_kind":"message","role":"user","text":"Earlier question"}]""" else
-                            """[{"row_kind":"message","role":"user","text":"Recent question"},
+                            """[{"row_kind":"message","role":"user","text":"Recent question","row_id":40,"display_metadata":{"completion_admission":"marker-alone"}},
                                 {"row_kind":"message","role":"assistant","text":"Private display source","display_content":"Recent reply","reasoning":"Never visible"},
+                                {"row_kind":"message","role":"user","text":"Scheduled result ready","row_id":42,"display_kind":"internal_notification","display_metadata":{"completion_admission":"adm-fixture"}},
+                                {"row_kind":"message","role":"user","text":"Shortened result","row_id":43,"display_kind":"internal_notification","truncated":true},
+                                {"row_kind":"message","role":"user","text":"Older server entry","display_kind":"internal_notification"},
                                 {"row_kind":"message","role":"assistant","text":"Private alias","display_kind":"hidden"},
                                 {"row_kind":"message","role":"assistant","text":"Withheld","display_content":""},
                                 {"row_kind":"message","role":"tool","text":"Private tool output"},
@@ -341,8 +344,12 @@ class CanonicalGatewayChannelTest {
                 CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
                     val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
                     val latest = channel.readTranscript(owner, null)
-                    assertEquals(listOf("Recent question", "Recent reply"), latest.messages.map { it.text })
-                    assertEquals(listOf(TranscriptRole.User, TranscriptRole.Assistant), latest.messages.map { it.role })
+                    assertEquals(listOf("Recent question", "Recent reply", "Scheduled result ready",
+                        "Shortened result", "Older server entry"), latest.messages.map { it.text })
+                    assertEquals(listOf(TranscriptRole.User, TranscriptRole.Assistant, TranscriptRole.Activity,
+                        TranscriptRole.Activity, TranscriptRole.User), latest.messages.map { it.role })
+                    assertEquals(listOf(40L, null, 42L, 43L, null), latest.messages.map { it.rowId })
+                    assertTrue(latest.messages.single { it.rowId == 43L }.truncated)
                     val older = channel.readTranscript(owner, latest.nextCursor)
                     assertEquals("Earlier question", older.messages.single().text)
                     assertNull(older.nextCursor)
