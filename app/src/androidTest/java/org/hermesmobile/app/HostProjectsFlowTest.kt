@@ -104,13 +104,14 @@ class HostProjectsFlowTest {
             val original=api.preferences.value
             try {
                 compose.waitUntil(10000) {!api.connecting.value}
+                compose.runOnUiThread {compose.activity.setContent {val prefs by api.preferences.collectAsStateWithLifecycle();HermesAppTheme(prefs) {ManagementEntry(api,management)}}}
+                compose.waitForIdle()
                 compose.runOnUiThread {api.configure(server.url("inference/").toString(),credentials.uniqueToken("projects-inference-fixture"),true);api.updatePreferences(api.preferences.value.copy(theme="STARHAVEN",chinese=mode=="normal",pinyin=mode=="normal"))}
                 compose.waitUntil(10000) {!api.connecting.value && api.connectionStatus.value=="connected" && api.preferences.value.chinese==(mode=="normal")}
                 val scope=api.profileScope.value
                 app.credentials.saveManagement(scope,buildJsonObject {put("url",server.url("dashboard/").toString());put("profile","worker");put("debugHttp",true);put("tokens",ManagementTokens("projects-ui-fixture","refresh-fixture","password","fixture-user",4102444800).json())})
                 compose.restoreFixtureManagement(management, scope);compose.waitUntil(5000) {management.state.value.signedIn}
                 compose.runOnUiThread {management.refresh()};compose.waitUntil(10000) {!management.state.value.busy && management.state.value.loaded}
-                compose.runOnUiThread {compose.activity.setContent {val prefs by api.preferences.collectAsStateWithLifecycle();HermesAppTheme(prefs) {ManagementEntry(api,management)}}}
                 compose.onNodeWithTag("management-open").performClick()
                 compose.onNodeWithTag("management-list").performScrollToNode(hasTestTag("host-projects-open"));compose.onNodeWithTag("host-projects-open").assertIsEnabled().performClick()
                 assertEquals(0,tickets.get());assertEquals(0,lists.get())

@@ -26,6 +26,9 @@ Physical unlock, live background delivery and Wi-Fi/mobile data recovery are
 still open. The device test used a synthetic notice and local persisted consent.
 The Pi media source candidate remains isolated. The earlier Android 8 shard
 has a separate HostProjectsFlowTest fixture failure before the project read.
+The fixture now mounts its isolated project screen before signing in, so Home
+approval discovery cannot increment its counter. All nine project fixture
+cases passed on Android 14. Verification on Android 8 is queued.
 
 
 ## 12 December 2026 - Foreground scheduled inbox
