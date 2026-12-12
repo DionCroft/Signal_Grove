@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Android keyboard and Portal fixture reconciliation
+
+The temporary-chat check now measures the End button and visible native
+keyboard viewport in the same coordinate system and waits for stable
+geometry before its single touch. It still checks the saved draft and
+the empty temporary chat on reopen. Kanban requests the real IME from
+the focused editor when needed and still checks the action captions,
+native touches, and zero status writes.
+
+A controlled Android 8 run kept Home mounted during the Relay fixture's
+sign-in refresh. Home's approval discovery issued exactly one session
+ticket request and the original zero non-GET assertion failed. The
+updated fixture mounts Relay first and retains zero non-GET assertions
+for its successful, cancelled and refused flows. Failed counts report
+only a sanitized request method and route.
+
+The app APK stayed byte-identical. The corrected companion passed 30
+checks on Android 8 and 24 on Android 17, including the earlier hosted
+cases and the P0 inbox and lock-screen checks. The Android 17 result
+includes the End-button touch at a 360 dp width and 125% font scale.
+The prescribed JVM, lint and APK tasks passed. The full hosted
+matrix remains a separate release gate.
+
+
 ## 12 December 2026 - Unread badge updates in open Hermes chats
 
 The continued conversation observes the local scheduled inbox count for

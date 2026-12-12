@@ -90,6 +90,8 @@ class HostKanbanStatusFlowTest {
                 if(mode=="keyboard") {
                     compose.onNodeWithTag("status-form").performScrollToNode(hasTestTag("task-field-status-statement"))
                     compose.onNodeWithTag("task-field-status-statement").performClick().assertIsFocused()
+                    // The earlier input helper hides the IME while leaving the editor focused.
+                    if (!focusedDialogKeyboardVisible()) showFocusedDialogKeyboard()
                     compose.waitUntil(5000) {focusedDialogKeyboardVisible()}
                     for(tag in listOf("status-read-impact","status-form-cancel")) compose.assertDialogActionCaptionVisible(tag)
                     shot("bilingual-keyboard-form")
@@ -100,6 +102,7 @@ class HostKanbanStatusFlowTest {
                     compose.onNodeWithTag("status-review").performScrollToNode(hasTestTag("task-field-status-confirm-id"))
                     compose.onNodeWithTag("task-field-status-confirm-id").performClick().performTextReplacement("t_root")
                     compose.onNodeWithTag("task-field-status-confirm-id").assertIsFocused()
+                    if (!focusedDialogKeyboardVisible()) showFocusedDialogKeyboard()
                     compose.waitUntil(5000) {focusedDialogKeyboardVisible()}
                     compose.onNodeWithTag("status-confirm").assertIsNotEnabled()
                     for(tag in listOf("status-confirm","status-review-cancel")) compose.assertDialogActionCaptionVisible(tag)

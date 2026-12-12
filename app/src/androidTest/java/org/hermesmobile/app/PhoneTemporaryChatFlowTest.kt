@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -23,20 +22,29 @@ class PhoneTemporaryChatFlowTest {
         draft.assertTextContains("Unsent private draft")
         val review = compose.onNodeWithTag("phone-temporary-end-review")
         val close = compose.onNodeWithTag("phone-temporary-close")
-        var keyboardViewport: FocusedDialogViewport? = null
-        compose.waitUntil(5_000) {
-            keyboardViewport = focusedDialogViewport(requireKeyboard = false)?.takeIf { it.keyboardVisible }
-            keyboardViewport != null
+        var observation = "No focused dialog with the native keyboard visible"
+        try {
+            compose.waitUntil(5_000) {
+                val viewport = focusedDialogViewport(requireKeyboard = false)
+                    ?.takeIf { it.keyboardVisible } ?: return@waitUntil false
+                val node = close.fetchSemanticsNode()
+                val bounds = node.boundsInWindow
+                observation = "End in window=$bounds, in root=" + node.boundsInRoot +
+                    ", screen viewport=" + viewport.visible + ", window offset=(" +
+                    viewport.screenOffsetX + ", " + viewport.screenOffsetY + ")"
+                if (bounds.isEmpty || bounds.left + viewport.screenOffsetX < viewport.visible.left ||
+                    bounds.right + viewport.screenOffsetX > viewport.visible.right ||
+                    bounds.top + viewport.screenOffsetY < viewport.visible.top ||
+                    bounds.bottom + viewport.screenOffsetY > viewport.visible.bottom
+                ) return@waitUntil false
+                // Insets and Compose geometry are sequential reads. Reject a changing viewport.
+                viewport == focusedDialogViewport(requireKeyboard = false) &&
+                    bounds == close.fetchSemanticsNode().boundsInWindow
+            }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Temporary chat must keep its End action above the keyboard. $observation", error)
         }
-        val viewport = checkNotNull(keyboardViewport)
-        val bounds = close.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "Temporary chat must keep its End action above the keyboard",
-            viewport.keyboardVisible && bounds.height > 0f &&
-                bounds.top + viewport.screenOffsetY >= viewport.visible.top &&
-                bounds.bottom + viewport.screenOffsetY <= viewport.visible.bottom
-        )
-        close.performTouchInput { click() }
+        close.assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
         compose.waitUntil(5_000) { review.isDisplayed() }
         compose.onNodeWithTag("phone-temporary-keep").assertIsDisplayed().performTouchInput { click() }
         draft.assertTextContains("Unsent private draft")

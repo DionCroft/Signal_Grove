@@ -20,6 +20,7 @@ import org.junit.Test
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class HostRelayFlowTest {
     @get:Rule(order=0) val credentials=CredentialFixtureRule()
@@ -29,13 +30,45 @@ class HostRelayFlowTest {
     private val app get()=compose.activity.application as HermesApplication
     private fun tap(list:String,tag:String) {compose.onNodeWithTag(list).performScrollToNode(hasTestTag(tag));compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()}
     private fun shot(name:String) {val file=File(compose.activity.getExternalFilesDir(null),"qa/$name.png");file.parentFile!!.mkdirs();file.outputStream().use {requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,it)}}
+    private fun dashboardRequestSummary(method: String?, path: String): String {
+        val safeMethod = when (method) {
+            "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" -> method
+            else -> "OTHER"
+        }
+        // Keep credentials and dynamic resource identifiers out of hosted failure logs.
+        val safePath = when (path) {
+            "/dashboard/auth/native/refresh",
+            "/dashboard/auth/native/token",
+            "/dashboard/api/auth/me",
+            "/dashboard/api/auth/ws-ticket",
+            "/dashboard/api/profiles",
+            "/dashboard/api/mcp/servers",
+            "/dashboard/api/messaging/platforms",
+            "/dashboard/api/messaging/relay" -> path
+            else -> when {
+                path.startsWith("/dashboard/api/messaging/platforms/") -> "messaging platform subroute"
+                path.startsWith("/dashboard/api/messaging/relay/") -> "messaging relay subroute"
+                else -> "other dashboard route"
+            }
+        }
+        return "$safeMethod $safePath"
+    }
+
     private fun exercise(mode:String) {
         val relay=AtomicInteger();val channels=AtomicInteger();val writes=AtomicInteger();val changed=AtomicBoolean(false);val opened=mutableListOf<String>()
+        val firstWrite = AtomicReference<String>()
         credentials.managementServer().use {server->
             fun json(raw:JsonObject)=MockResponse().setHeader("Content-Type","application/json").setBody(raw.toString())
             server.dispatcher=object:Dispatcher() {override fun dispatch(q:RecordedRequest):MockResponse {
                 val url=q.requestUrl!!
-                if(url.encodedPath.startsWith("/dashboard/")) {assertEquals("Bearer relay-ui-fixture",q.getHeader("Authorization"));assertNull(q.getHeader("Cookie"));assertNull(q.getHeader("Origin"));if(q.method!="GET") writes.incrementAndGet()}
+                if (url.encodedPath.startsWith("/dashboard/")) {
+                    if (q.method != "GET") {
+                        firstWrite.compareAndSet(null, dashboardRequestSummary(q.method, url.encodedPath))
+                        writes.incrementAndGet()
+                    }
+                    assertTrue("Dashboard requests require the exact fixture bearer", q.getHeader("Authorization") == "Bearer relay-ui-fixture")
+                    assertTrue("Dashboard requests must omit Cookie and Origin", q.getHeader("Cookie") == null && q.getHeader("Origin") == null)
+                }
                 return when {
                     q.path=="/inference/v1/capabilities"->json(buildJsonObject {put("features",JsonObject(emptyMap()));put("endpoints",JsonObject(emptyMap()))})
                     q.path.orEmpty().contains("/inference/api/jobs?")->json(buildJsonObject {put("jobs",JsonArray(emptyList()))})
@@ -49,13 +82,26 @@ class HostRelayFlowTest {
             }}
             val bilingual=mode=="bilingual"
             compose.waitUntil(10000) {!api.connecting.value}
+            // Mount the Relay-only fixture before refreshing sign-in. Home would otherwise
+            // discover live approvals and request a gateway ticket in the same mock.
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    val preferences by api.preferences.collectAsStateWithLifecycle()
+                    val state by management.state.collectAsStateWithLifecycle()
+                    HermesAppTheme(preferences) {
+                        HostRelayDialog(management, state, openPortal = { opened.add(it) }) {
+                            management.closeHostRelay()
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
             compose.runOnUiThread {api.configure(server.url("inference/").toString(),credentials.uniqueToken("relay-ui-inference"),true);api.updatePreferences(api.preferences.value.copy(chinese=bilingual,pinyin=bilingual))}
             compose.waitUntil(10000) {!api.connecting.value && api.connectionStatus.value=="connected" && api.preferences.value.chinese==bilingual && api.preferences.value.pinyin==bilingual}
             val scope=api.profileScope.value
             app.credentials.saveManagement(scope,buildJsonObject {put("url",server.url("dashboard/").toString());put("profile","worker");put("debugHttp",true);put("tokens",ManagementTokens("relay-ui-fixture","refresh-fixture","password","fixture-user",4102444800).json())})
             compose.restoreFixtureManagement(management, scope);compose.waitUntil(5000) {management.state.value.signedIn}
             compose.runOnUiThread {management.refresh()};compose.waitUntil(10000) {!management.state.value.busy && management.state.value.loaded}
-            compose.runOnUiThread {compose.activity.setContent {val p by api.preferences.collectAsStateWithLifecycle();val s by management.state.collectAsStateWithLifecycle();HermesAppTheme(p) {HostRelayDialog(management,s,openPortal={opened.add(it)}) {management.closeHostRelay()}}}}
             assertEquals(0,relay.get());assertEquals(0,channels.get());tap("relay-list","relay-read")
             if(mode=="cancel") {compose.onNodeWithTag("relay-read-cancel").performClick();assertEquals(0,relay.get());assertEquals(0,channels.get());tap("relay-list","relay-read")}
             compose.onNodeWithTag("relay-read-confirm").performClick()
@@ -73,8 +119,8 @@ class HostRelayFlowTest {
             if(mode=="destination") changed.set(true)
             compose.onNodeWithTag("relay-portal-confirm").performClick();compose.waitUntil(10000) {!management.state.value.busy && relay.get()==2}
             if(mode=="destination") {assertEquals(Words.ManagementReviewChanged,management.state.value.error);assertTrue(opened.isEmpty());assertNull(management.state.value.relay)} else {assertEquals(listOf(HostRelayFixture.portal),opened);compose.onNodeWithTag("relay-close").performClick();assertNull(management.state.value.relay)}
-            assertEquals(0,writes.get())
         }
+        assertEquals("Unexpected non-GET dashboard request. First observed: ${firstWrite.get()}", 0, writes.get())
     }
     @Test fun localOpenPrivateRevealAndFreshPortalApprovalAfterCancel()=exercise("normal")
     @Test fun bilingualPinyinPortalReviewIsScrollableAtLargeFont()=exercise("bilingual")
