@@ -205,7 +205,10 @@ internal class CanonicalSessionsRepository(
         scope(owner.target, owner.homeId, api, tokens)
         withTimeoutOrNull(25_000) {
             api.canonicalGateway(tokens, owner.target, owner.homeId).use {
-                it.readTranscript(owner, cursor, requestMedia = true, requestPlayableMedia = api.base.isHttps)
+                it.readTranscript(
+                    owner, cursor, requestMedia = true, requestPlayableMedia = api.base.isHttps,
+                    requestPictures = api.base.isHttps
+                )
             }
                 .also { api.identity(tokens); home(owner.target, owner.homeId, api, tokens) }
         } ?: throw GatewayUnavailable()

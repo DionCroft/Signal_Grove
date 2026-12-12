@@ -34,6 +34,19 @@ class CanonicalGatewayChannelTest {
         val sourceScope = "a".repeat(64)
         val completionId = "e".repeat(64)
         val completionModes = setOf("transcript-completion", "transcript-completion-no-delivery", "transcript-completion-legacy")
+        val pictureModes = setOf("transcript-picture", "transcript-picture-no-delivery", "transcript-picture-legacy")
+        val pictureBytes: ByteArray = java.util.Base64.getDecoder().decode(CanonicalFixturePng)
+        val pictureId = "f".repeat(64)
+        fun pictureRow() = JsonObject(completionRow() - "playable_media" + (
+            "scheduled_images" to buildJsonArray {
+                add(buildJsonObject {
+                    put("kind", "image"); put("id", pictureId); put("mime_type", "image/png")
+                    put("size_bytes", pictureBytes.size)
+                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pictureBytes)
+                    put("sha256", digest.joinToString("") { "%02x".format(it) })
+                })
+            }
+        ))
         fun completionRow() = buildJsonObject {
             put("row_kind", "message")
             put("role", "user")
@@ -175,6 +188,8 @@ class CanonicalGatewayChannelTest {
                             }).toString()
                         } else if (mode in completionModes && !older) {
                             JsonArray(listOf(completionRow())).toString()
+                        } else if (mode in pictureModes) {
+                            JsonArray(listOf(pictureRow())).toString()
                         } else if (mode in setOf("transcript-media", "transcript-media-hidden-capability") && !older) {
                             JsonArray(Json.parseToJsonElement(rows).jsonArray.map { element ->
                                 val row = element.jsonObject
@@ -195,16 +210,18 @@ class CanonicalGatewayChannelTest {
                         ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$projected,"next_cursor":$cursor,"reset":false}}""")
                         return
                     }
-                    if (request["method"] == JsonPrimitive(CanonicalCompletionMedia.ReadMethod)) {
+                    if (request["method"]?.jsonPrimitive?.content in CanonicalCompletionMedia.RangeMethods) {
+                        val bytes = if (request["method"] == JsonPrimitive(CanonicalCompletionMedia.ReadPicture))
+                            pictureBytes else completionWave
                         val params = request.getValue("params").jsonObject
                         val result = buildJsonObject {
                             put("session_id", params.getValue("session_id"))
                             put("delivery_id", params.getValue("delivery_id"))
                             put("attachment_id", params.getValue("attachment_id"))
                             put("offset", params.getValue("offset"))
-                            put("next_offset", completionWave.size)
-                            put("total_bytes", completionWave.size)
-                            put("content_base64", java.util.Base64.getEncoder().encodeToString(completionWave))
+                            put("next_offset", bytes.size)
+                            put("total_bytes", bytes.size)
+                            put("content_base64", java.util.Base64.getEncoder().encodeToString(bytes))
                             put("done", true)
                         }
                         ws.send(buildJsonObject {
@@ -243,6 +260,13 @@ class CanonicalGatewayChannelTest {
                                 )
                                 "transcript-completion-no-delivery" -> result.replace(
                                     "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-completion-media-v1\""
+                                )
+                                "transcript-picture" -> result.replace(
+                                    "\"session-transcript-v1\"",
+                                    "\"session-transcript-v1\",\"session-delivery-identity-v1\",\"session-scheduled-images-v1\""
+                                )
+                                "transcript-picture-no-delivery" -> result.replace(
+                                    "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-scheduled-images-v1\""
                                 )
                                 "transcript-media" -> result.replace(
                                     "\"session-transcript-v1\"",
@@ -490,13 +514,13 @@ class CanonicalGatewayChannelTest {
                 CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
                     val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
                     val foreground = channel.readTranscript(owner, null, requestPlayableMedia = true)
-                    assertEquals(if (enabled) 1 else 0, foreground.messages.sumOf { it.playableMedia.size })
-                    assertTrue(channel.readTranscript(owner, null).messages.all { it.playableMedia.isEmpty() })
+                    assertEquals(if (enabled) 1 else 0, foreground.messages.sumOf { it.completionMedia.size })
+                    assertTrue(channel.readTranscript(owner, null).messages.all { it.completionMedia.isEmpty() })
                     if (enabled) {
-                        assertTrue(channel.readScheduledDeliveries(owner, null).messages.all { it.playableMedia.isEmpty() })
+                        assertTrue(channel.readScheduledDeliveries(owner, null).messages.all { it.completionMedia.isEmpty() })
                     }
                     val row = completionRow()
-                    val offer = if (enabled) foreground.messages.single().playableMedia.single()
+                    val offer = if (enabled) foreground.messages.single().completionMedia.single()
                         else CanonicalCompletionMedia.offersForRow(owner, row, sourceScope).single()
                     val foreign = owner.copy(target = owner.target.copy(actor = "different"))
                     val foreignOffer = CanonicalCompletionMedia.offersForRow(foreign, row, sourceScope).single()
@@ -535,6 +559,63 @@ class CanonicalGatewayChannelTest {
                 put("offset", 0)
                 put("limit", completionWave.size)
             }, chunks.single().getValue("params"))
+        }
+    }
+
+    @Test fun scheduledPicturesNegotiateIndependentlyAndWaitForOneExactOwnerRead() = runBlocking {
+        for (mode in pictureModes) Fixture(mode).use { fixture ->
+            val enabled = mode == "transcript-picture"
+            withTimeout(4_000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val page = channel.readTranscript(owner, null, requestPictures = true)
+                    assertEquals(if (enabled) 1 else 0, page.messages.single().completionMedia.size)
+                    assertTrue(channel.readTranscript(owner, null, requestPlayableMedia = true)
+                        .messages.single().completionMedia.isEmpty())
+                    assertTrue(channel.readTranscript(owner, null).messages.single().completionMedia.isEmpty())
+                    if (enabled) {
+                        assertTrue(channel.readScheduledDeliveries(owner, null).messages.single().completionMedia.isEmpty())
+                        val next = channel.readTranscript(owner, checkNotNull(page.nextCursor), requestPictures = true)
+                        assertEquals(sourceScope, next.messages.single().deliveryId)
+                        assertEquals(pictureId, next.messages.single().completionMedia.single().id)
+                    }
+                    assertTrue(fixture.calls.none { it["method"]?.jsonPrimitive?.content in CanonicalCompletionMedia.RangeMethods })
+                    val foreign = owner.copy(sessionId = "another session")
+                    val foreignOffer = CanonicalCompletionMedia.offersForRow(
+                        foreign, pictureRow(), sourceScope, includePictures = true
+                    ).single()
+                    foreignOffer.startTransfer(foreign).use { otherTransfer ->
+                        assertTrue(runCatching {
+                            channel.readCompletionMedia(owner, checkNotNull(otherTransfer.nextRequest(foreign)))
+                        }.exceptionOrNull() is CanonicalReviewChanged)
+                    }
+                    val offer = CanonicalCompletionMedia.offersForRow(owner, pictureRow(), sourceScope, includePictures = true).single()
+                    offer.startTransfer(owner).use { transfer ->
+                        val next = checkNotNull(transfer.nextRequest(owner))
+                        if (enabled) {
+                            transfer.accept(owner, next, channel.readCompletionMedia(owner, next))
+                            checkNotNull(transfer.takeVerified(owner)).use { asset ->
+                                val actual = ByteArray(asset.sizeBytes)
+                                assertEquals(actual.size, asset.readAt(0, actual, 0, actual.size))
+                                assertArrayEquals(pictureBytes, actual)
+                            }
+                        } else {
+                            assertTrue(runCatching { channel.readCompletionMedia(owner, next) }
+                                .exceptionOrNull() is CanonicalNotSupported)
+                        }
+                    }
+                }
+            }
+            val pages = fixture.calls.filter { it["method"] == JsonPrimitive("session.transcript") }
+                .map { it.getValue("params").jsonObject }
+            assertEquals(if (enabled) 2 else 0, pages.count { it["include_scheduled_images"] == JsonPrimitive(true) })
+            assertTrue(pages.none { "include_playable_media" in it || "include_media" in it })
+            val reads = fixture.calls.filter { it["method"] == JsonPrimitive("session.image.read") }
+            assertEquals(if (enabled) 1 else 0, reads.size)
+            if (enabled) assertEquals(buildJsonObject {
+                put("session_id", "desktop"); put("delivery_id", sourceScope); put("attachment_id", pictureId)
+                put("offset", 0); put("limit", pictureBytes.size)
+            }, reads.single().getValue("params"))
         }
     }
 

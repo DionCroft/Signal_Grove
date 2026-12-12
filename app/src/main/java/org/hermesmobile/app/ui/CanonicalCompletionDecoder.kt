@@ -70,6 +70,7 @@ internal fun completionDecoderTrackEligible(
             // Older extractors may omit this key. Hermes has already verified the PCM16 WAV.
             (pcmEncoding == null || pcmEncoding == AudioFormat.ENCODING_PCM_16BIT)
     CanonicalCompletionMediaKind.Video -> mime == MediaFormat.MIMETYPE_VIDEO_AVC
+    else -> false
 }
 
 internal data class CompletionDecoderTrack(
@@ -91,6 +92,7 @@ internal fun completionDecoderTracksEligible(
     CanonicalCompletionMediaKind.Video -> tracks.size in 1..2 &&
         tracks.count { it.mime == MediaFormat.MIMETYPE_VIDEO_AVC } == 1 &&
         tracks.all { it.mime == MediaFormat.MIMETYPE_VIDEO_AVC || it.isApprovedAacLc() }
+    else -> false
 }
 
 private val aacSampleRates = listOf(48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000)

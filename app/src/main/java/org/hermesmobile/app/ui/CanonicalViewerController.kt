@@ -402,7 +402,7 @@ internal class CanonicalViewerController(
             completionGrantRevisionCurrent(request.access.generation) &&
             request.link.attachment.snapshot.owner == offer.owner &&
             view.transcript.page?.messages.orEmpty().any { message ->
-                message.playableMedia.any {
+                message.completionMedia.any {
                     it.owner == offer.owner && it.deliveryId == offer.deliveryId && it.id == offer.id &&
                         it.kind == offer.kind && it.sizeBytes == offer.sizeBytes && it.sha256 == offer.sha256
                 }

@@ -511,7 +511,7 @@ class CanonicalViewerControllerTest {
         ).jsonObject
         val offer = CanonicalCompletionMedia.offersForRow(owner, row, delivery).single()
         repo.transcriptReader = { CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
-            TranscriptRole.Activity, "Scheduled audio fixture", false, delivery, playableMedia = listOf(offer)
+            TranscriptRole.Activity, "Scheduled audio fixture", false, delivery, completionMedia = listOf(offer)
         )), null, false) }
         viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
         tests.runCurrent()

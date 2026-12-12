@@ -12,10 +12,15 @@ import org.hermesmobile.app.network.GatewayProtocolException
 
 internal enum class CanonicalCompletionMediaKind(val wire: String, val mimeType: String, val minBytes: Int, val maxBytes: Int) {
     Audio("audio", "audio/wav", 44, 2 * 1024 * 1024),
-    Video("video", "video/mp4", 16, 16 * 1024 * 1024)
+    Video("video", "video/mp4", 16, 16 * 1024 * 1024),
+    Png("image", "image/png", 1, CanonicalTranscriptImage.MaxImageBytes),
+    Jpeg("image", "image/jpeg", 1, CanonicalTranscriptImage.MaxImageBytes),
+    Webp("image", "image/webp", 1, CanonicalTranscriptImage.MaxImageBytes);
+
+    val isPicture: Boolean get() = wire == "image"
 }
 
-/** A playable attachment on one authenticated, projected scheduled completion. No bytes are requested by parsing. */
+/** An attachment on one authenticated, projected scheduled completion. No bytes are requested by parsing. */
 internal class CanonicalCompletionMedia private constructor(
     val owner: CanonicalFeedOwner,
     val deliveryId: String,
@@ -35,6 +40,10 @@ internal class CanonicalCompletionMedia private constructor(
         const val Capability = "session-completion-media-v1"
         const val IncludeParameter = "include_playable_media"
         const val ReadMethod = "session.media.read"
+        const val PictureCapability = "session-scheduled-images-v1"
+        const val IncludePictures = "include_scheduled_images"
+        const val ReadPicture = "session.image.read"
+        val RangeMethods = setOf(ReadMethod, ReadPicture)
         const val MaxChunkBytes = 128 * 1024
         private const val MaxPerDelivery = 2
         private val digestPattern = Regex("[a-f0-9]{64}")
@@ -42,7 +51,8 @@ internal class CanonicalCompletionMedia private constructor(
 
         /** Call only on the foreground transcript negotiated for this owner, with its already-validated delivery ID. */
         fun offersForRow(
-            owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?
+            owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?,
+            includePlayableMedia: Boolean = true, includePictures: Boolean = false
         ): List<CanonicalCompletionMedia> {
             if (deliveryId == null || !digestPattern.matches(deliveryId) ||
                 row["row_kind"] != JsonPrimitive("message") || row["role"] != JsonPrimitive("user") ||
@@ -53,19 +63,34 @@ internal class CanonicalCompletionMedia private constructor(
             if (delivery.keys != setOf("kind", "id") || delivery["kind"] != JsonPrimitive("scheduled") ||
                 delivery["id"] != JsonPrimitive(deliveryId)
             ) return emptyList()
-            val descriptors = row["playable_media"] as? JsonArray ?: return emptyList()
-            if (descriptors.size !in 1..MaxPerDelivery) return emptyList()
-            val ids = mutableSetOf<String>()
+            val playable = if (includePlayableMedia) {
+                parseOffers(owner, deliveryId, row, "playable_media", picture = false) ?: return emptyList()
+            } else emptyList()
+            val pictures = if (includePictures) {
+                parseOffers(owner, deliveryId, row, "scheduled_images", picture = true) ?: return emptyList()
+            } else emptyList()
+            val offers = playable + pictures
+            return offers.takeIf {
+                it.size <= MaxPerDelivery && it.map { offer -> offer.id }.distinct().size == it.size
+            }.orEmpty()
+        }
+
+        private fun parseOffers(
+            owner: CanonicalFeedOwner, deliveryId: String, row: JsonObject, field: String, picture: Boolean
+        ): List<CanonicalCompletionMedia>? {
+            val raw = row[field] ?: return emptyList()
+            val descriptors = raw as? JsonArray ?: return null
+            if (descriptors.size > MaxPerDelivery) return null
             return descriptors.map { element ->
-                val descriptor = element as? JsonObject ?: return emptyList()
-                if (descriptor.keys != descriptorFields) return emptyList()
+                val descriptor = element as? JsonObject ?: return null
+                if (descriptor.keys != descriptorFields) return null
                 val kind = CanonicalCompletionMediaKind.entries.singleOrNull {
-                    descriptor["kind"] == JsonPrimitive(it.wire) && descriptor["mime_type"] == JsonPrimitive(it.mimeType)
-                } ?: return emptyList()
-                val id = descriptor.string("id")?.takeIf(digestPattern::matches) ?: return emptyList()
-                val digest = descriptor.string("sha256")?.takeIf(digestPattern::matches) ?: return emptyList()
-                val size = descriptor.int("size_bytes")?.takeIf { it in kind.minBytes..kind.maxBytes } ?: return emptyList()
-                if (!ids.add(id)) return emptyList()
+                    it.isPicture == picture && descriptor["kind"] == JsonPrimitive(it.wire) &&
+                        descriptor["mime_type"] == JsonPrimitive(it.mimeType)
+                } ?: return null
+                val id = descriptor.string("id")?.takeIf(digestPattern::matches) ?: return null
+                val digest = descriptor.string("sha256")?.takeIf(digestPattern::matches) ?: return null
+                val size = descriptor.int("size_bytes")?.takeIf { it in kind.minBytes..kind.maxBytes } ?: return null
                 CanonicalCompletionMedia(owner, deliveryId, id, kind, size, digest)
             }
         }
@@ -175,7 +200,11 @@ internal class CanonicalVerifiedCompletionMedia private constructor(
             val offset: Int,
             val limit: Int
         ) {
-            val method: String get() = CanonicalCompletionMedia.ReadMethod
+            val method: String get() = if (offer.kind.isPicture) CanonicalCompletionMedia.ReadPicture
+                else CanonicalCompletionMedia.ReadMethod
+
+            val capability: String get() = if (offer.kind.isPicture) CanonicalCompletionMedia.PictureCapability
+                else CanonicalCompletionMedia.Capability
 
             fun belongsTo(owner: CanonicalFeedOwner): Boolean = offer.owner == owner
 
@@ -247,6 +276,8 @@ private fun validCompletedPayload(offer: CanonicalCompletionMedia, bytes: ByteAr
             bytes.uint32(4, littleEndian = true) == bytes.size.toLong() - 8
         CanonicalCompletionMediaKind.Video -> bytes.hasAscii(4, "ftyp") &&
             bytes.uint32(0, littleEndian = false) in 16L..bytes.size.toLong()
+        CanonicalCompletionMediaKind.Png, CanonicalCompletionMediaKind.Jpeg,
+        CanonicalCompletionMediaKind.Webp -> CanonicalTranscriptImage.hasMimeSignature(offer.mimeType, bytes)
     }
 }
 

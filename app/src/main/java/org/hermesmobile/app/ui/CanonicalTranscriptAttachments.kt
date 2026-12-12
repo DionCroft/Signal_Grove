@@ -71,14 +71,17 @@ private fun CanonicalTranscriptImagePreview(image: CanonicalTranscriptImage, ind
     }
 }
 
-internal fun decodeCanonicalTranscriptImage(image: CanonicalTranscriptImage): Bitmap? = image.decode { bytes ->
+internal fun decodeCanonicalTranscriptImage(image: CanonicalTranscriptImage): Bitmap? =
+    image.decode { bytes -> decodeCanonicalRaster(bytes, image.mimeType) }
+
+internal fun decodeCanonicalRaster(bytes: ByteArray, mimeType: String): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outMimeType != image.mimeType ||
+    if (bounds.outMimeType != mimeType ||
         bounds.outWidth !in 1..CanonicalTranscriptImage.MaxImageSide ||
-        bounds.outHeight !in 1..CanonicalTranscriptImage.MaxImageSide) return@decode null
+        bounds.outHeight !in 1..CanonicalTranscriptImage.MaxImageSide) return null
     val options = BitmapFactory.Options().apply {
         inSampleSize = if (maxOf(bounds.outWidth, bounds.outHeight) > 1024) 2 else 1
     }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
 }

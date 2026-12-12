@@ -136,6 +136,36 @@ class CanonicalCompletionMediaTest {
         assertTrue(CanonicalCompletionMedia.offersForRow(owner, row(audio, video, audio), delivery).isEmpty())
     }
 
+    @Test fun picturesRequireTheScheduledFieldAndShareTheTwoAttachmentLimit() {
+        val png = Base64.getDecoder().decode(CanonicalFixturePng)
+        val picture = descriptor(png, CanonicalCompletionMediaKind.Png, "f".repeat(64))
+        val sound = descriptor(validWave())
+        val audioPage = row(sound)
+        val both = JsonObject(audioPage + ("scheduled_images" to JsonArray(listOf(picture))))
+        assertEquals(listOf("audio/wav"),
+            CanonicalCompletionMedia.offersForRow(owner, both, delivery).map { it.mimeType })
+        assertEquals(listOf("audio/wav", "image/png"),
+            CanonicalCompletionMedia.offersForRow(owner, both, delivery, includePictures = true).map { it.mimeType })
+        assertEquals(listOf("image/png"),
+            CanonicalCompletionMedia.offersForRow(owner, both, delivery, includePlayableMedia = false, includePictures = true)
+                .map { it.mimeType })
+        assertTrue(CanonicalCompletionMedia.offersForRow(owner, row(picture), delivery, includePictures = true).isEmpty())
+        for (invalid in listOf(
+            JsonObject(both + ("role" to JsonPrimitive("assistant"))),
+            JsonObject(both + ("scheduled_images" to JsonArray(listOf(picture, picture)))),
+            JsonObject(both + ("scheduled_images" to JsonArray(listOf(picture, sound)))),
+            JsonObject(both + ("scheduled_images" to JsonArray(listOf(
+                JsonObject(picture + ("id" to sound.getValue("id")))
+            )))),
+            JsonObject(both + ("scheduled_images" to JsonArray(listOf(
+                JsonObject(picture + ("size_bytes" to JsonPrimitive(131_073)))
+            )))),
+            JsonObject(both + ("scheduled_images" to JsonArray(listOf(
+                JsonObject(picture + ("url" to JsonPrimitive("https://fixture.invalid/picture.png")))
+            ))))
+        )) assertTrue(CanonicalCompletionMedia.offersForRow(owner, invalid, delivery, includePictures = true).isEmpty())
+    }
+
     @Test fun chunksRequestExactlyTheReviewedScopeAndBecomeSeekableOnlyAfterWholeDigest() {
         val wave = validWave(CanonicalCompletionMedia.MaxChunkBytes)
         val offered = offer(wave)

@@ -27,7 +27,7 @@ internal class CanonicalTranscriptMessage(
     val truncated: Boolean,
     val deliveryId: String? = null,
     val images: List<CanonicalTranscriptImage> = emptyList(),
-    val playableMedia: List<CanonicalCompletionMedia> = emptyList()
+    val completionMedia: List<CanonicalCompletionMedia> = emptyList()
 ) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
@@ -52,11 +52,14 @@ internal class CanonicalTranscriptPage(
             withDeliveryIdentity: Boolean = false,
             order: TranscriptOrder = TranscriptOrder.Latest,
             withMedia: Boolean = false,
-            playableMediaOwner: CanonicalFeedOwner? = null
+            playableMediaOwner: CanonicalFeedOwner? = null,
+            pictureOwner: CanonicalFeedOwner? = null
         ): CanonicalTranscriptPage {
+            val mediaOwner = playableMediaOwner ?: pictureOwner
             if (result["session_id"] != JsonPrimitive(sessionId) ||
-                (playableMediaOwner != null && (playableMediaOwner.sessionId != sessionId ||
-                    !withDeliveryIdentity || order != TranscriptOrder.Latest))
+                (mediaOwner != null && (mediaOwner.sessionId != sessionId ||
+                    !withDeliveryIdentity || order != TranscriptOrder.Latest)) ||
+                (playableMediaOwner != null && pictureOwner != null && playableMediaOwner != pictureOwner)
             ) throw GatewayProtocolException()
             val reset = flag(result["reset"])
             val cursor = when (val raw = result["next_cursor"]) {
@@ -114,7 +117,12 @@ internal class CanonicalTranscriptPage(
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
                 CanonicalTranscriptMessage(
                     role, clip, trimmedByHermes || clip.length < text.length, deliveryId, images[index].orEmpty(),
-                    playableMediaOwner?.let { CanonicalCompletionMedia.offersForRow(it, row, deliveryId) }.orEmpty()
+                    mediaOwner?.let {
+                        CanonicalCompletionMedia.offersForRow(
+                            it, row, deliveryId, includePlayableMedia = playableMediaOwner != null,
+                            includePictures = pictureOwner != null
+                        )
+                    }.orEmpty()
                 )
             }
             return CanonicalTranscriptPage(messages, cursor, reset, rows.size)

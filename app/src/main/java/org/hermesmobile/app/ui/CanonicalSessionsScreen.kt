@@ -224,8 +224,8 @@ import java.util.Date
                             Text(author, style = MaterialTheme.typography.labelMedium)
                             SelectionContainer { Text(message.text) }
                             CanonicalTranscriptAttachments(message)
-                            message.playableMedia.forEach { offer ->
-                                CanonicalCompletionMediaPlayButton(offer, enabled = playback == null && canRead) {
+                            message.completionMedia.forEach { offer ->
+                                CanonicalCompletionMediaButton(offer, enabled = playback == null && canRead) {
                                     controller.reviewCompletionPlayback(offer)?.let {
                                         playbackRoute = playbackRoutes.current
                                         playback = it

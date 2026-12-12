@@ -34,8 +34,8 @@ internal enum class RetainedMediaWords(
     Storage("Saved media", "已保存媒体", "Yǐ bǎocún méitǐ"),
     Access("Open a saved copy from its verified Hermes chat.", "从已经过验证的 Hermes 对话打开已保存的副本。", "Cóng yǐ jīngguò yànzhèng de Hermes duìhuà dǎkāi yǐ bǎocún de fùběn."),
     Clear("Clear saved media", "清除已保存的媒体", "Qīngchú yǐ bǎocún de méitǐ"),
-    ClearPrompt("Delete every saved scheduled audio and video copy from this phone?",
-        "从此手机删除所有已保存的定时音频和视频副本？", "Cóng cǐ shǒujī shānchú suǒyǒu yǐ bǎocún de dìngshí yīnpín hé shìpín fùběn?"),
+    ClearPrompt("Delete all saved scheduled pictures, audio and video from this phone?",
+        "从此手机删除所有已保存的定时图片、音频和视频？", "Cóng cǐ shǒujī shānchú suǒyǒu yǐ bǎocún de dìngshí túpiàn, yīnpín hé shìpín?"),
     Cleared("Deleted saved media ({count}).", "已删除的媒体文件：{count}", "Yǐ shānchú de méitǐ wénjiàn: {count}"),
     ClearPartial("Some saved media files could not be deleted.", "部分已保存的媒体文件无法删除。", "Bùfèn yǐ bǎocún de méitǐ wénjiàn wúfǎ shānchú.")
 }

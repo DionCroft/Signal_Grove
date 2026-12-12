@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Base64
+import java.io.ByteArrayOutputStream
 import java.io.File
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.SemanticsActions
@@ -113,7 +114,10 @@ class CanonicalViewerUiTest {
         var workspaceChanges=0
         var contextReads = 0
         var completionBytes: ByteArray? = null
+        var completionKind = CanonicalCompletionMediaKind.Audio
         var completionReads = 0
+        var holdCompletionRead = false
+        val completionCancelled = CompletableDeferred<Unit>()
         var verifiedCompletion: CanonicalVerifiedCompletionMedia? = null
         var transcriptFixture = false
         var workspaceError:Exception?=null
@@ -153,19 +157,19 @@ class CanonicalViewerUiTest {
                         put("kind", "scheduled")
                         put("id", delivery)
                     })
-                    put("playable_media", buildJsonArray { add(buildJsonObject {
-                        put("kind", "audio")
+                    put(if (completionKind.isPicture) "scheduled_images" else "playable_media", buildJsonArray { add(buildJsonObject {
+                        put("kind", completionKind.wire)
                         put("id", "d".repeat(64))
-                        put("mime_type", "audio/wav")
+                        put("mime_type", completionKind.mimeType)
                         put("size_bytes", bytes.size)
                         put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes)
                             .joinToString("") { "%02x".format(it) })
                     }) })
                 }
-                val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery)
+                val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery, includePictures = completionKind.isPicture)
                 assertEquals(1, offers.size)
                 return CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
-                    TranscriptRole.Activity, "Scheduled fixture arrived", false, delivery, playableMedia = offers
+                    TranscriptRole.Activity, "Scheduled fixture arrived", false, delivery, completionMedia = offers
                 )), null, false)
             }
             if (!transcriptFixture) throw CanonicalNotSupported()
@@ -179,6 +183,13 @@ class CanonicalViewerUiTest {
             assertEquals(owner, offer.owner)
             assertSame(this@CanonicalViewerUiTest.tokens, tokens)
             completionReads++
+            if (holdCompletionRead) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    completionCancelled.complete(Unit)
+                }
+            }
             val bytes = checkNotNull(completionBytes)
             return offer.startTransfer(owner).use { transfer ->
                 while (true) {
@@ -805,6 +816,84 @@ class CanonicalViewerUiTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    private fun scheduledPicture(): ByteArray {
+        val png = Bitmap.createBitmap(24, 12, Bitmap.Config.ARGB_8888)
+        return try {
+            ByteArrayOutputStream().use { output ->
+                png.eraseColor(android.graphics.Color.DKGRAY)
+                check(png.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            }
+        } finally {
+            png.recycle()
+        }
+    }
+
+    @Test fun scheduledPictureIsFetchedOnTapAndCanBeKeptOrRemovedFromThePreview() {
+        repo.completionBytes = scheduledPicture()
+        repo.completionKind = CanonicalCompletionMediaKind.Png
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5_000) { viewer.state.value.transcript.page != null }
+        val open = scroll("canonical-viewer-list", "canonical-completion-picture-open")
+        compose.onNodeWithTag("canonical-completion-picture").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, repo.completionReads) }
+        open.performClick()
+        awaitCompletionControl("canonical-completion-picture")
+        compose.onNodeWithTag("canonical-completion-picture").assertIsDisplayed()
+        awaitCompletionControl("canonical-completion-keep")
+        compose.onNodeWithTag("canonical-completion-keep").performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl("canonical-completion-remove")
+        compose.onNodeWithTag("canonical-completion-close").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("canonical-completion-picture").fetchSemanticsNodes().isEmpty()
+        }
+        compose.runOnIdle { assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0, ByteArray(1), 0, 1)) }
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        awaitCompletionControl("canonical-completion-picture")
+        compose.onNodeWithTag("canonical-completion-picture").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("Saved picture opens without a second range request", 1, repo.completionReads) }
+        compose.onNodeWithTag("canonical-completion-remove").performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl("canonical-completion-keep")
+        compose.runOnIdle { assertEquals(1, repo.completionReads) }
+        compose.runOnIdle {
+            access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), tokens)
+            grantRevision.value = 2L
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("canonical-completion-picture").fetchSemanticsNodes().isEmpty()
+        }
+        compose.runOnIdle { assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0, ByteArray(1), 0, 1)) }
+    }
+
+    @Test fun pausingScheduledPictureCancelsItsPendingReadBeforeAnotherFrame() {
+        repo.completionBytes = scheduledPicture()
+        repo.completionKind = CanonicalCompletionMediaKind.Png
+        repo.holdCompletionRead = true
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5_000) { viewer.state.value.transcript.page != null }
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        compose.waitUntil(5_000) { repo.completionReads == 1 }
+
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.STARTED }
+            compose.waitUntil(5_000) { repo.completionCancelled.isCompleted }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithTag("canonical-completion-picture").assertDoesNotExist()
+    }
+
+    private fun awaitCompletionControl(tag: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size == 1 }
     }
 
     @Test fun continuedProjectChatShowsVerifiedWorkspaceOnlyAfterOpeningTheReviewedRoot() {

@@ -1,8 +1,10 @@
 package org.hermesmobile.app.ui
 
+import android.graphics.Bitmap
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -35,11 +39,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -51,6 +58,7 @@ import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.background.ApprovalNetworkChanges
 import org.hermesmobile.app.data.CanonicalCompletionMedia
 import org.hermesmobile.app.data.CanonicalCompletionMediaKind
+import org.hermesmobile.app.data.CanonicalTranscriptImage
 import org.hermesmobile.app.data.CanonicalRetainedMediaGrant
 import org.hermesmobile.app.data.CanonicalRetainedMediaKeep
 import org.hermesmobile.app.data.CanonicalRetainedMediaPresence
@@ -63,6 +71,8 @@ private enum class CompletionPlaybackWords(
 ) : LocalizedText {
     Audio("Play scheduled audio", "播放定时音频", "Bōfàng dìngshí yīnpín"),
     Video("Play scheduled video", "播放定时视频", "Bōfàng dìngshí shìpín"),
+    Picture("View scheduled picture", "查看定时图片", "Chákàn dìngshí túpiàn"),
+    PictureUnavailable("This picture could not be opened.", "无法打开此图片。", "Wúfǎ dǎkāi cǐ túpiàn."),
     Checking("Reading and verifying from Hermes…", "正在从 Hermes 读取并验证…", "Zhèngzài cóng Hermes dúqǔ bìng yànzhèng…"),
     Preparing("Preparing playback…", "正在准备播放…", "Zhèngzài zhǔnbèi bōfàng…"),
     Playing("Playing", "正在播放", "Zhèngzài bōfàng"),
@@ -74,11 +84,17 @@ private enum class CompletionPlaybackWords(
 private fun CanonicalCompletionMedia.title(): CompletionPlaybackWords = when (kind) {
     CanonicalCompletionMediaKind.Audio -> CompletionPlaybackWords.Audio
     CanonicalCompletionMediaKind.Video -> CompletionPlaybackWords.Video
+    CanonicalCompletionMediaKind.Png, CanonicalCompletionMediaKind.Jpeg,
+    CanonicalCompletionMediaKind.Webp -> CompletionPlaybackWords.Picture
 }
 
 @Composable
-internal fun CanonicalCompletionMediaPlayButton(offer: CanonicalCompletionMedia, enabled: Boolean, play: () -> Unit) {
-    TextButton(play, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-completion-play")) {
+internal fun CanonicalCompletionMediaButton(offer: CanonicalCompletionMedia, enabled: Boolean, open: () -> Unit) {
+    TextButton(
+        open, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(
+            if (offer.kind.isPicture) "canonical-completion-picture-open" else "canonical-completion-play"
+        )
+    ) {
         Text(label(offer.title()))
     }
 }
@@ -97,7 +113,9 @@ internal fun CanonicalCompletionMediaDialog(
         CanonicalRetainedMediaGrant(request.offer.owner, request.access.generation, request.access.tokens.expiresAt)
     }
     val allowStorage = remember(request) { AtomicBoolean(true) }
+    val activeRequest = remember(request) { AtomicReference<Job?>() }
     var heldAsset by remember(request) { mutableStateOf<CanonicalVerifiedCompletionMedia?>(null) }
+    var picture by remember(request) { mutableStateOf<Bitmap?>(null) }
     var savedCopy by remember(request) { mutableStateOf<SavedCopy?>(null) }
     var storing by remember(request) { mutableStateOf(false) }
     var storageMessage by remember(request) { mutableStateOf<RetainedMediaWords?>(null) }
@@ -107,6 +125,7 @@ internal fun CanonicalCompletionMediaDialog(
         player = active
         onDispose {
             allowStorage.set(false)
+            activeRequest.getAndSet(null)?.cancel()
             active.close()
             heldAsset?.close()
         }
@@ -114,6 +133,7 @@ internal fun CanonicalCompletionMediaDialog(
     val active = player ?: return
     val status by active.status.collectAsStateWithLifecycle()
     val video = request.offer.kind == CanonicalCompletionMediaKind.Video
+    val isPicture = request.offer.kind.isPicture
     var surface by remember(request) { mutableStateOf<Surface?>(null) }
     var fetching by remember(request) { mutableStateOf(true) }
     var failed by remember(request) { mutableStateOf(false) }
@@ -124,9 +144,11 @@ internal fun CanonicalCompletionMediaDialog(
         if (closing) return
         closing = true
         allowStorage.set(false)
+        activeRequest.getAndSet(null)?.cancel()
         active.stop()
         heldAsset?.close()
         heldAsset = null
+        picture = null
         onClose()
     }
     fun storageGuard(operation: CoroutineContext): (CanonicalRetainedMediaGrant) -> Boolean = {
@@ -169,65 +191,89 @@ internal fun CanonicalCompletionMediaDialog(
     }
     LaunchedEffect(controller, request, routes, routeRevision, active) {
         withContext(Dispatchers.Main.immediate) {
-            if (!current()) {
-                finish()
-                return@withContext
-            }
-            coroutineScope {
-                launch { routes.awaitChange(routeRevision); finish() }
-                launch { controller.awaitCompletionPlaybackInvalidation(request); finish() }
-                launch { awaitCompletionGrantExpiry(request.access.tokens.expiresAt); finish() }
-                try {
-                    val guard = storageGuard(currentCoroutineContext())
-                    val retained = try {
-                        val presence = withContext(Dispatchers.IO) { store.status(request.offer, grant, guard) }
-                        if (presence == CanonicalRetainedMediaPresence.Kept) {
-                            savedCopy = SavedCopy.Kept
-                            openRetained(store, request.offer, grant, guard)
-                        } else {
-                            savedCopy = SavedCopy.Missing
+            val transferJob = currentCoroutineContext().job
+            activeRequest.set(transferJob)
+            try {
+                if (!current()) {
+                    finish()
+                    return@withContext
+                }
+                coroutineScope {
+                    launch { routes.awaitChange(routeRevision); finish() }
+                    launch { controller.awaitCompletionPlaybackInvalidation(request); finish() }
+                    launch { awaitCompletionGrantExpiry(request.access.tokens.expiresAt); finish() }
+                    try {
+                        val guard = storageGuard(currentCoroutineContext())
+                        val retained = try {
+                            val presence = withContext(Dispatchers.IO) { store.status(request.offer, grant, guard) }
+                            if (presence == CanonicalRetainedMediaPresence.Kept) {
+                                savedCopy = SavedCopy.Kept
+                                openRetained(store, request.offer, grant, guard)
+                            } else {
+                                savedCopy = SavedCopy.Missing
+                                null
+                            }
+                        } catch (_: CanonicalRetainedMediaUnavailable) {
+                            savedCopy = SavedCopy.Unavailable
                             null
                         }
-                    } catch (_: CanonicalRetainedMediaUnavailable) {
-                        savedCopy = SavedCopy.Unavailable
-                        null
-                    }
-                    if (retained == null && savedCopy == SavedCopy.Kept) savedCopy = SavedCopy.Missing
-                    if (retained == null && !current()) {
-                        finish()
-                        return@coroutineScope
-                    }
-                    val asset = retained ?: controller.loadCompletionPlayback(request)
-                    try {
-                        if (!current()) {
+                        if (retained == null && savedCopy == SavedCopy.Kept) savedCopy = SavedCopy.Missing
+                        if (retained == null && !current()) {
                             finish()
                             return@coroutineScope
                         }
-                        val eligible = completionDecoderSupports(asset)
-                        val target = if (eligible && video) withTimeoutOrNull(5_000) {
-                            snapshotFlow { surface }.first { it?.isValid == true }
-                        } else null
-                        if (!current()) finish()
-                        else if (!eligible || (video && target == null)) failed = true
-                        else {
-                            fetching = false
-                            heldAsset = asset
-                            active.play(BorrowedCompletionSource(asset, allowStorage::get), video, target, ::current)
-                            if (!completionPreparationFinished(active.status)) {
-                                active.stop()
-                                if (current()) failed = true else finish()
+                        val asset = retained ?: controller.loadCompletionPlayback(request)
+                        try {
+                            if (!current()) {
+                                finish()
+                                return@coroutineScope
                             }
+                            if (isPicture) {
+                                var decoded: Bitmap? = null
+                                try {
+                                    withContext(Dispatchers.Default) { decoded = decodeCompletionPicture(asset) }
+                                    val preview = decoded
+                                    if (!current()) finish()
+                                    else if (preview == null) failed = true
+                                    else {
+                                        picture = preview
+                                        heldAsset = asset
+                                        decoded = null
+                                    }
+                                } finally {
+                                    // A bitmap that never reached Compose can be released immediately.
+                                    decoded?.recycle()
+                                }
+                                return@coroutineScope
+                            }
+                            val eligible = completionDecoderSupports(asset)
+                            val target = if (eligible && video) withTimeoutOrNull(5_000) {
+                                snapshotFlow { surface }.first { it?.isValid == true }
+                            } else null
+                            if (!current()) finish()
+                            else if (!eligible || (video && target == null)) failed = true
+                            else {
+                                fetching = false
+                                heldAsset = asset
+                                active.play(BorrowedCompletionSource(asset, allowStorage::get), video, target, ::current)
+                                if (!completionPreparationFinished(active.status)) {
+                                    active.stop()
+                                    if (current()) failed = true else finish()
+                                }
+                            }
+                        } finally {
+                            if (heldAsset !== asset) asset.close()
                         }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        if (current()) failed = true else finish()
                     } finally {
-                        if (heldAsset !== asset) asset.close()
+                        fetching = false
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    if (current()) failed = true else finish()
-                } finally {
-                    fetching = false
                 }
+            } finally {
+                activeRequest.compareAndSet(transferJob, null)
             }
         }
     }
@@ -247,14 +293,30 @@ internal fun CanonicalCompletionMediaDialog(
                     }
                 )
                 if (fetching) QuietProgress()
-                Text(label(when {
-                    failed || status == CanonicalPlaybackStatus.Failed -> CompletionPlaybackWords.Failed
-                    fetching -> CompletionPlaybackWords.Checking
-                    status == CanonicalPlaybackStatus.Playing -> CompletionPlaybackWords.Playing
-                    status == CanonicalPlaybackStatus.Completed -> CompletionPlaybackWords.Completed
-                    status == CanonicalPlaybackStatus.Preparing -> CompletionPlaybackWords.Preparing
-                    else -> CompletionPlaybackWords.Stopped
-                }))
+                if (isPicture) {
+                    when {
+                        failed -> Text(label(CompletionPlaybackWords.PictureUnavailable))
+                        fetching -> Text(label(CompletionPlaybackWords.Checking))
+                        else -> picture?.let { preview ->
+                            Image(
+                                bitmap = preview.asImageBitmap(),
+                                contentDescription = label(Words.ImagePreview),
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                                    .testTag("canonical-completion-picture"),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
+                } else {
+                    Text(label(when {
+                        failed || status == CanonicalPlaybackStatus.Failed -> CompletionPlaybackWords.Failed
+                        fetching -> CompletionPlaybackWords.Checking
+                        status == CanonicalPlaybackStatus.Playing -> CompletionPlaybackWords.Playing
+                        status == CanonicalPlaybackStatus.Completed -> CompletionPlaybackWords.Completed
+                        status == CanonicalPlaybackStatus.Preparing -> CompletionPlaybackWords.Preparing
+                        else -> CompletionPlaybackWords.Stopped
+                    }))
+                }
                 if (savedCopy == SavedCopy.Kept) Text(label(RetainedMediaWords.Kept))
                 if (savedCopy == SavedCopy.Unavailable) Text(label(RetainedMediaWords.Unavailable))
                 storageMessage?.let { Text(label(it)) }
@@ -270,8 +332,23 @@ internal fun CanonicalCompletionMediaDialog(
                 }
             }
         },
-        confirmButton = { TextButton(::finish, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Close)) } }
+        confirmButton = {
+            TextButton(::finish, Modifier.heightIn(min = 48.dp).testTag("canonical-completion-close")) {
+                Text(label(Words.Close))
+            }
+        }
     )
+}
+
+private fun decodeCompletionPicture(asset: CanonicalVerifiedCompletionMedia): Bitmap? {
+    if (!asset.offer.kind.isPicture || asset.sizeBytes !in 1..CanonicalTranscriptImage.MaxImageBytes) return null
+    val snapshot = ByteArray(asset.sizeBytes)
+    return try {
+        if (asset.readAt(0, snapshot, 0, snapshot.size) != snapshot.size) null
+        else decodeCanonicalRaster(snapshot, asset.offer.mimeType)
+    } finally {
+        snapshot.fill(0)
+    }
 }
 
 @Composable

@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled pictures
+
+An exact signed-in conversation can show a picture control when the
+Hermes runtime advertises scheduled pictures and delivery identity.
+The app downloads verified PNG, JPEG or WebP bytes when the user
+opens the picture, draws it in a secure preview, and cancels the
+transfer when that preview closes. Keep is an explicit encrypted
+local copy. Saved copies reopen inside the same authorized chat and
+can be removed there or through Settings. Background polling and
+lock-screen alerts use delivery metadata.
+
+The combined source passed 1,354 JVM tests, both lint variants, and both
+debug APK assembly tasks. Fifteen offline Android 14 checks passed,
+including exact picture download and reopen, cancellation on pause,
+and a picture reconstructed from the actual synthetic Hermes range reply.
+The generated fixtures remain in the isolated test workspace.
+
+The separate Hermes picture candidate passed 60 focused tests. A combined
+scheduled image, video and optional voice candidate passed 169 tests,
+with one Linux-only test skipped on Windows. Real producer provisioning,
+live Pi and Xiaomi payload delivery, and
+the final Android 8 and 17 checks remain open.
+
+
 ## 12 December 2026 - Android 8 project and capture fixtures
 
 The older Android 8 shard on source 1d18a88 failed before either affected

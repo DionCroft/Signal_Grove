@@ -74,7 +74,7 @@ internal class CanonicalTranscriptImage private constructor(
         private fun JsonObject.string(key: String): String? =
             (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-        private fun hasMimeSignature(mime: String, bytes: ByteArray): Boolean = when (mime) {
+        internal fun hasMimeSignature(mime: String, bytes: ByteArray): Boolean = when (mime) {
             "image/png" -> bytes.matchesAt(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
             "image/jpeg" -> bytes.matchesAt(0, 0xff, 0xd8, 0xff)
             "image/webp" -> bytes.matchesAt(0, 0x52, 0x49, 0x46, 0x46) &&
