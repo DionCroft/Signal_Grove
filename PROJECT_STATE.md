@@ -37,8 +37,8 @@ remains part of the Xiaomi test.
 
 The isolated native client recovered two scheduled arrivals in order
 after a single outage. Repeating its cursor returned the same delivery
-IDs. The separate Xiaomi trial is staged in Downloads for the normal
-installer and owner sign-in.
+IDs. Signed trial 127 is verified in the Xiaomi's Downloads. It is
+ready for the normal installer and owner sign-in.
 
 The separate Pi generation verified the sealed ARM64 runtime and
 passed the stock scheduler's MP4 and link scenario on two ticketed
@@ -67,7 +67,11 @@ The strict isolated rerun passed its sandbox audit, confirmed HTTP
 503 on the first authenticated request and completed both planned
 stops. Hermes PM built a fresh frozen environment directly from the
 patched source and verified that its source inventory was preserved.
-Live activation remains pending. The Xiaomi trial awaits installer
+The exact normal CLI passed the isolated restart rehearsal. The
+candidate stop launcher passed its marker test, and native systemd
+accepted the staged unit syntax. The live gateway still uses the
+current generation. Restore backup working space and verify a current
+backup before the live switch. The Xiaomi trial awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.
 

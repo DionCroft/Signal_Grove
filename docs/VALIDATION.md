@@ -44,6 +44,24 @@ own absolute source path. The build verified all 19,782 original
 source inventory entries and added seven packaging metadata entries.
 The live gateway still uses its current generation.
 
+The candidate's normal Python site resolution verified all 111 pinned
+distributions, its editable checkout, five module origins and both
+version entry points. The exact foreground command used by the live
+unit ran in an isolated ARM64 fixture. The initial attempt timed out
+while checking the maintenance hold. The revised check verified native
+readiness of the exact PID and profile before writing the first marker.
+It then verified authenticated access, HTTP 503 as the first
+authenticated post-restart response, explicit release, stale-marker
+handling and two clean planned stops. The run admitted zero model work.
+
+Hermes's SDK generated the candidate's stop launcher. An isolated
+comparison verified version dispatch and planned-stop markers for an
+owned synthetic process. A native systemd syntax check passed for a
+private copy of the current unit and its two drop-ins plus the proposed
+runtime reference. Readback confirmed the live files and service
+invocation stayed in place. Live cutover and a current backup remain
+pending. The backup volume is below the configured working-space floor.
+
 ## 12 December 2026 - Xiaomi private messaging trial 127
 
 The isolated trial was built from 657f54c with 774 app and build
