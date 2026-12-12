@@ -1,0 +1,259 @@
+{
+  "provenance": "Isolated synthetic Hermes authority, stock owner dispatcher and real disposable SQLite",
+  "owner": {
+    "subject": "test-owner",
+    "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+    "profile_id": "default",
+    "instance_id": "lc7",
+    "authority_epoch": 1
+  },
+  "runtime_describe": {
+    "instance_id": "lc7",
+    "profile_id": "default",
+    "authority_epoch": 1,
+    "capabilities": [
+      "durable-admission-v1",
+      "event-replay-v1",
+      "local-cli-create-v1",
+      "acp-editor-policy-v1",
+      "acp-session-mcp-v1",
+      "clarify-batch-v1",
+      "plugin-rpc-v1",
+      "session-client-v1",
+      "session-transcript-v1",
+      "session-list-picker-v1",
+      "session-list-cursor-v1",
+      "client-identity-v1",
+      "client-activity-v1",
+      "session-delivery-identity-v1",
+      "session-inline-media-v1",
+      "session-completion-media-v1",
+      "session-scheduled-images-v1"
+    ],
+    "session_create": {
+      "sources": [
+        "acp",
+        "cli",
+        "gui",
+        "oneshot",
+        "tool",
+        "tui"
+      ],
+      "parameters": [
+        "accept_hooks",
+        "api_key",
+        "base_url",
+        "checkpoints",
+        "client",
+        "client_env",
+        "cwd",
+        "cwd_explicit",
+        "editor",
+        "follow_profile_config",
+        "ignore_rules",
+        "ignore_user_config",
+        "max_turns",
+        "model",
+        "pass_session_id",
+        "provider",
+        "reasoning",
+        "request_id",
+        "row_cwd",
+        "run_budget",
+        "safe_mode",
+        "service_tier",
+        "skills",
+        "source",
+        "title",
+        "toolsets",
+        "verbose",
+        "yolo"
+      ]
+    },
+    "skin": {
+      "name": "default",
+      "colors": {
+        "banner_border": "#CD7F32",
+        "banner_title": "#FFD700",
+        "banner_accent": "#FFBF00",
+        "banner_dim": "#B8860B",
+        "banner_text": "#FFF8DC",
+        "ui_accent": "#FFBF00",
+        "ui_label": "#DAA520",
+        "ui_ok": "#4caf50",
+        "ui_error": "#ef5350",
+        "ui_warn": "#ffa726",
+        "prompt": "#FFF8DC",
+        "input_rule": "#CD7F32",
+        "response_border": "#FFD700",
+        "status_bar_bg": "#1a1a2e",
+        "status_bar_text": "#C0C0C0",
+        "status_bar_strong": "#FFD700",
+        "status_bar_dim": "#8A7A4A",
+        "status_bar_good": "#8FBC8F",
+        "status_bar_warn": "#FFD700",
+        "status_bar_bad": "#FF8C00",
+        "status_bar_critical": "#FF6B6B",
+        "session_label": "#DAA520",
+        "session_border": "#8B8682",
+        "completion_menu_bg": "#1a1a2e",
+        "completion_menu_current_bg": "#333355",
+        "selection_bg": "#3a3a55",
+        "shell_dollar": "#4dabf7",
+        "voice_status_bg": "#1a1a2e"
+      },
+      "light_colors": {
+        "banner_title": "#C8961E",
+        "banner_accent": "#D89B04",
+        "banner_dim": "#B8860B",
+        "banner_text": "#5C4718",
+        "ui_accent": "#D89B04",
+        "ui_label": "#A97E10",
+        "ui_ok": "#2E7D32",
+        "ui_error": "#C62828",
+        "ui_warn": "#D97706",
+        "prompt": "#5C4718",
+        "response_border": "#C8961E",
+        "session_label": "#A97E10",
+        "status_bar_text": "#6F6F6F",
+        "status_bar_strong": "#C8961E",
+        "status_bar_dim": "#9A8A5A",
+        "status_bar_good": "#2E7D32",
+        "status_bar_warn": "#C8961E",
+        "status_bar_bad": "#C2410C",
+        "status_bar_critical": "#B91C1C",
+        "shell_dollar": "#1E6FC0",
+        "completion_menu_bg": "#F5F5F5",
+        "completion_menu_current_bg": "#E0D1BF",
+        "selection_bg": "#D4E4F7",
+        "status_bar_bg": "#F5F5F5",
+        "voice_status_bg": "#F5F5F5"
+      },
+      "dark_colors": {},
+      "branding": {
+        "agent_name": "Hermes Agent",
+        "welcome": "Welcome to Hermes Agent! Type your message or /help for commands.",
+        "goodbye": "Goodbye! \u2624",
+        "response_label": " \u2624 Hermes ",
+        "prompt_symbol": "\u276f",
+        "help_header": "(^_^)? Available Commands"
+      },
+      "banner_logo": "",
+      "banner_hero": "",
+      "tool_prefix": "\u250a",
+      "help_header": "(^_^)? Available Commands",
+      "customCSS": ""
+    }
+  },
+  "transcript_params": {
+    "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+    "order": "latest",
+    "limit": 1,
+    "include_delivery_identity": true,
+    "include_scheduled_images": true
+  },
+  "page": {
+    "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+    "rows": [
+      {
+        "role": "user",
+        "text": "Here is a generated grove picture.",
+        "timestamp": 1797049766.0059304,
+        "row_id": 3,
+        "display_kind": "internal_notification",
+        "row_kind": "message",
+        "delivery": {
+          "kind": "scheduled",
+          "id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b"
+        },
+        "scheduled_images": [
+          {
+            "kind": "image",
+            "id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+            "mime_type": "image/png",
+            "size_bytes": 92,
+            "sha256": "c241241b678ad1313d9df3ef48838017d090219aeb7fe4f7ad363781dbdada1e"
+          }
+        ]
+      }
+    ],
+    "next_cursor": "WyJ0NCIsICJsb2NhbC1lYTczMzk2NThmNDU3NmU4YWU1NzRjZDY5YTg5MzBjYTUwMGIwYTBiNTFiOGIzYTFjY2Q2YWE4NmJkYmMxNjA2IiwgbnVsbCwgImxhdGVzdCIsIFszLCAzXSwgImxvY2FsLWVhNzMzOTY1OGY0NTc2ZThhZTU3NGNkNjlhODkzMGNhNTAwYjBhMGI1MWI4YjNhMWNjZDZhYTg2YmRiYzE2MDYiLCBudWxsLCBudWxsLCBmYWxzZV0",
+    "reset": true
+  },
+  "ranges": [
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 0,
+      "next_offset": 92,
+      "total_bytes": 92,
+      "content_base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAI0lEQVR4nGOUqDFhIAUwkaSaYVQDcYCJSHVwMKqBGEByKAEAlwIA6AcTYZYAAAAASUVORK5CYII=",
+      "done": true
+    }
+  ],
+  "range_params": [
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 0,
+      "limit": 92
+    }
+  ],
+  "segmented_ranges": [
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 0,
+      "next_offset": 39,
+      "total_bytes": 92,
+      "content_base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAI0lE",
+      "done": false
+    },
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 39,
+      "next_offset": 78,
+      "total_bytes": 92,
+      "content_base64": "QVR4nGOUqDFhIAUwkaSaYVQDcYCJSHVwMKqBGEByKAEAlwIA6AcT",
+      "done": false
+    },
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 78,
+      "next_offset": 92,
+      "total_bytes": 92,
+      "content_base64": "YZYAAAAASUVORK5CYII=",
+      "done": true
+    }
+  ],
+  "segmented_range_params": [
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 0,
+      "limit": 39
+    },
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 39,
+      "limit": 39
+    },
+    {
+      "session_id": "local-ea7339658f4576e8ae574cd69a8930ca500b0a0b51b8b3a1ccd6aa86bdbc1606",
+      "delivery_id": "ccf66f917d589d4346c51b279d92e5a2b7a61a3a36c53dc998a3302a4b69f65b",
+      "attachment_id": "22ca28486843c68ab0e3507a28462af2a96c3f3636e9b86f7047d2025460c227",
+      "offset": 78,
+      "limit": 39
+    }
+  ]
+}
