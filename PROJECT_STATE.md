@@ -72,8 +72,10 @@ stops. Hermes PM built a fresh frozen environment directly from the
 patched source and verified that its source inventory was preserved.
 The exact normal CLI passed the isolated restart rehearsal. The
 candidate stop launcher passed its marker test, and native systemd
-accepted the staged unit syntax. The live gateway still uses the
-current generation. Restore backup working space and verify a current
+accepted the staged unit syntax. The exact candidate also delivered
+one scheduled MP4 and link to the original fixture chat. A fresh
+authenticated connection recovered the same media and receipt after
+storage reopen. Restore backup working space and verify a current
 backup before the live switch. The Xiaomi trial awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.

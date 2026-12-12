@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled media replay on the ARM64 candidate
+
+The exact staged ARM64 environment loaded its locked editable source
+through normal Python site resolution. An isolated stock scheduler
+completed one due occurrence and admitted one delivery to its original
+test conversation. The seed message remained intact.
+
+Two native WebSockets signed in with PKCE and retrieved the same
+6,133-byte MP4 across seven ranges and the original HTTPS link.
+Reopening the conversation store preserved the same terminal admission.
+A scheduler rescan produced no duplicate, and another conversation
+could not read the attachment. The loopback-only fixture recorded
+zero external calls, worker executions, worker receipts or unexpected
+audit denials. Live delivery and physical phone playback remain open.
+
 ## 12 December 2026 - Retained maintenance blocks startup admission
 
 The isolated ARM64 gateway completed two starts and two native
