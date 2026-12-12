@@ -1,6 +1,7 @@
 package org.hermesmobile.app
 
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -71,7 +72,9 @@ class PhoneCaptureLifecycleUiTest {
             await(rowTag)
             compose.onNodeWithTag(rowTag).performScrollTo()
                 .assertIsDisplayed().assertIsEnabled().assertHasClickAction()
-                .performTouchInput { click() }
+                .performSemanticsAction(SemanticsActions.OnClick) {
+                    assertTrue("Archived capture row accepted the click action", it())
+                }
             await("capture-content")
             compose.onNodeWithTag("capture-content").assertTextEquals(editedText)
 

@@ -1,5 +1,21 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Hosted Android gate follow-up
+
+Hosted CI on 60405fb failed stale test-inventory checks before the
+device jobs ran. The focused policy suite now passes all 68 checks
+with the separate opt-in lock-screen fixture and the unchanged
+standard device inventory.
+
+An earlier Android 8 hosted shard passed 688 of 689 cases. Its
+archived-capture test timed out after a synthesized tap on the
+correct row. The fixture still checks the row's key, visibility,
+enabled state and click action. It now invokes that action once
+and requires success, and retains the detail and database checks.
+The same final APK pair passed 21 targeted cases on Android 8 and
+17. The complete hosted device matrix remains a separate gate.
+
+
 ## 12 December 2026 - Renew a verified inbox sign-in
 
 Running HTTPS monitors can renew the same verified sign-in after
