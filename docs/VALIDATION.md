@@ -1,5 +1,39 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Composed maintenance gates keep media behavior
+
+A five-file patch on the sealed media candidate passed seven
+maintenance cases and 43 media regressions. The cases cover the
+canonical WebSocket, native scheduler, direct cron provider,
+legacy API admission and native connector admission. Existing
+admissions remain readable. When the marker engages while an
+admission waits for SQLite, the final writer gate refuses the new
+row. Direct provider work that passed the checkpoint stays counted
+until it finishes. Patch apply and reversal verified the exact five
+tested modules and their original bytes.
+
+The separate restart-wait fixture counted two profile-scoped runs
+with the same bare job ID. One was awaitable. The legacy aggregate
+displayed one ID. The wait reached zero while the restart-safe
+scope remained registered. A zero restart-wait count alone cannot
+authorize a cutover. Verify complete activity accounting and the
+remaining internal automation producers on the maintained build.
+
+Four of the 68 live overlay paths already matched the candidate.
+The other 64 matched their stock preimages. Six examined files
+outside the overlay differed from stock and must survive the merge.
+A Windows synthetic rehearsal preserved seven live-only modules
+and refused ten mismatched or unsafe source inventories. Its
+checks apply to the rehearsal, with a same-host Pi composition
+still pending. The isolated rollback interpreter executable
+matched the deployed executable by hash. The dependency
+environments and live service transition remain separate checks.
+
+An initial media harness attempted a cwd-relative pytest cache
+on C:. The file write was refused and the empty directory was
+removed. The successful checks used an E: working directory,
+new scratch directories and the E: write guard.
+
 ## 12 December 2026 - Process-bound Pi rollback and maintenance checks
 
 The running gateway's interpreter identified the actual source

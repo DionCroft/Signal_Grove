@@ -50,11 +50,13 @@ recovery after a lost acknowledgement using a synthetic reply.
 The synthetic rollback used the process-bound older source and
 preserved ordinary receipts and attachment data. The installed
 generation lacks the native workspace adapter and private **Run once**
-operator at the candidate's expected paths. The remaining cutover
-gate is the integrated maintenance hold across all producers, then
-the reviewed live inbox and media rollout. The Xiaomi trial still
-awaits installer confirmation and private acceptance over Wi-Fi
-and mobile data before the stable release gates.
+operator at the candidate's expected paths. The sealed media
+candidate passed focused maintenance and media checks. Compose
+the next candidate from the deployed source to preserve its custom
+files, then verify the complete maintenance hold and approved live
+rollout. The Xiaomi trial still awaits installer confirmation and
+private acceptance over Wi-Fi and mobile data before the stable
+release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
