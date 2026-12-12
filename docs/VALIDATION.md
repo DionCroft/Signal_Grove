@@ -1,5 +1,35 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Maintained Pi lock and HTTP admission checks
+
+Metadata for all 111 distributions installed in the running Pi
+gateway's environment matched versions pinned by the reviewed lock.
+The installed ContextGraph distribution pointed to the declared
+0.8.1 local input. The installed Discord distribution matched its
+pin. The metadata comparison did not import the installed packages.
+
+Hermes PM validated the staged lock offline with its already pinned
+Python and uv tools. The staged source and declared ContextGraph
+input were mounted read-only in a private mount and network namespace.
+This validated the lock without creating a new environment.
+
+The sealed source passed an isolated HTTP Bot Chat admission test
+with real SQLite. Fresh authenticated chat, streaming and run
+requests returned 503 before preparation while maintenance was
+active. Invalid authentication returned 401. A request reserved
+before maintenance remained counted until its owned mailbox work
+settled after client disconnect. The scheduled completion and its
+exact replay shared one receipt. The test started no listener and
+used no model.
+
+A fresh frozen build used disposable copies of the source, vendor
+input, tool store and uv cache. It reached dependency sync and
+stopped because the isolated cache lacked the locked
+google-api-python-client 2.201.0 wheel. The source and dependency
+locks were preserved. The exact public wheel was downloaded and
+checked by size and SHA-256 on Windows scratch. A complete frozen
+environment and process startup still need verification.
+
 ## 12 December 2026 - Reading a scheduled message clears its alert
 
 Marking an authenticated scheduled delivery read clears its
