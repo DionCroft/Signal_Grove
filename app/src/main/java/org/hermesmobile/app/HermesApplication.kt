@@ -50,4 +50,10 @@ class HermesApplication : Application() {
     internal val retainedCompletionMedia by lazy { CanonicalRetainedMediaStore.forApp(this) }
     val preferences by lazy { PreferenceStore(this) }
     val credentials by lazy { SecureCredentialStore(this) }
+    internal val managementRenewal by lazy {
+        ManagementRenewal(
+            { scope -> withContext(Dispatchers.IO) { credentials.activeManagement(scope) } },
+            { expected, row -> withContext(Dispatchers.IO) { credentials.replaceActiveManagement(expected, row) } }
+        )
+    }
 }

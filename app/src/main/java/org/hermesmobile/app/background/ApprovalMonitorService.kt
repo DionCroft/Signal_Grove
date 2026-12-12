@@ -28,9 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import org.hermesmobile.app.data.ManagementRenewalRequiresSignIn
 import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
@@ -46,8 +44,8 @@ import org.hermesmobile.app.network.GatewayUnavailable
 import org.hermesmobile.app.network.HermesHttpException
 import org.hermesmobile.app.network.LocalNetworkAccess
 import org.hermesmobile.app.network.ManagementClient
-import org.hermesmobile.app.network.ManagementTokens
-import org.hermesmobile.app.data.text
+
+
 import org.hermesmobile.app.ui.Words
 import org.hermesmobile.app.ui.localized
 
@@ -117,35 +115,42 @@ internal class ApprovalMonitorService : Service() {
 
     private suspend fun monitor(app: HermesApplication, routes: ApprovalNetworkChanges): Words {
         val selected = app.credentials.readConfig() ?: return Words.ApprovalMonitorSignIn
-        val login = app.credentials.management(selected.scope) ?: return Words.ApprovalMonitorSignIn
-        val profile = login.text("profile").takeIf(String::isNotBlank) ?: return Words.ApprovalMonitorSignIn
-        val tokens = ManagementTokens.parse(login.getValue("tokens").jsonObject)
-        val api = ManagementClient(login.text("url"), login["debugHttp"]?.jsonPrimitive?.booleanOrNull == true,
-            BuildConfig.DEBUG) { LocalNetworkAccess.granted(app) }
-        val target = ManagementTarget(selected.scope, api.base.toString(), profile, tokens.provider + " · " + tokens.userId)
+        val login = app.credentials.activeManagement(selected.scope) ?: return Words.ApprovalMonitorSignIn
+        val profile = login.profile.takeIf(String::isNotBlank) ?: return Words.ApprovalMonitorSignIn
+        val api = ManagementClient(login.url, login.debugHttp, BuildConfig.DEBUG) { LocalNetworkAccess.granted(app) }
+        val target = ManagementTarget(selected.scope, api.base.toString(), profile,
+            login.tokens.provider + " · " + login.tokens.userId)
         val repository = CanonicalSessionsRepository(app.database.dao(), app.managementReady)
         var profileHome: String? = null
         var retry = 0
         var clientRevision = routes.current
         val coroutine = currentCoroutineContext()
-        fun sameSignIn() = app.credentials.readConfig() == selected && app.credentials.management(selected.scope) == login
-        fun freshTokens() = tokens.expiresAt > System.currentTimeMillis() / 1000
+        suspend fun permitted(): Boolean = app.preferences.flow.first().let {
+            it.notifications && !it.demo && BackgroundChecks.permitted(app)
+        }
         while (coroutine.isActive) {
-            val prefs = app.preferences.flow.first()
-            if (!prefs.notifications || prefs.demo || !BackgroundChecks.permitted(app)) return Words.ApprovalMonitorInactive
-            if (!sameSignIn()) return Words.ApprovalMonitorSignIn
-            if (!freshTokens()) return Words.ManagementExpired
+            if (!permitted()) return Words.ApprovalMonitorInactive
+            val current = app.managementRenewal.current(login) ?: return Words.ApprovalMonitorSignIn
+            if (current.awaitingSignIn) return Words.ManagementSignInAgain
+            val tokens = current.tokens
+            fun sameSignIn() = app.credentials.activeManagement(selected.scope) == current
+            fun freshTokens() = tokens.expiresAt > System.currentTimeMillis() / 1_000
             val revision = routes.current
             if (clientRevision != revision) {
                 api.discardIdleConnections()
                 clientRevision = revision
             }
             try {
+                if (!freshTokens()) {
+                    if (profileHome == null || !api.base.isHttps) return Words.ManagementExpired
+                    renewMonitorSignIn(app, api, current) { coroutine.isActive && routes.current == revision && permitted() }
+                    continue
+                }
                 val observed = routes.observe(revision) {
                     withTimeoutOrNull(35_000) {
                         val home = profileHome ?: api.profiles(tokens).singleOrNull { it.name == profile }
-                            ?.pluginHome?.identity()?.also { profileHome = it } ?: throw CanonicalScopeChanged()
-                        repository.observeApprovals(target, home, api, tokens)
+                            ?.pluginHome?.identity() ?: throw CanonicalScopeChanged()
+                        home to repository.observeApprovals(target, home, api, tokens)
                     } ?: throw GatewayUnavailable()
                 }
                 if (observed == null) {
@@ -153,9 +158,10 @@ internal class ApprovalMonitorService : Service() {
                     mutableStatus.value = Words.ApprovalMonitorRetry
                     continue
                 }
-                if (!sameSignIn()) return Words.ApprovalMonitorSignIn
-                if (!freshTokens()) return Words.ManagementExpired
-                for (observation in observed) {
+                if (!sameSignIn() || !freshTokens()) continue
+                val (home, approvals) = observed
+                profileHome = home
+                for (observation in approvals) {
                     ApprovalAlert.post(app, observation.owner, observation.request, monitorCurrent = {
                         coroutine.isActive && routes.current == revision && sameSignIn() && freshTokens()
                     })
@@ -166,8 +172,15 @@ internal class ApprovalMonitorService : Service() {
                 throw error
             } catch (error: Exception) {
                 when {
-                    error is HermesHttpException && error.code == 401 -> return Words.ManagementExpired
-                    error is CanonicalScopeChanged -> return Words.ApprovalMonitorSignIn
+                    error is ManagementRenewalRequiresSignIn -> return Words.ManagementSignInAgain
+                    error is HermesHttpException && error.code == 401 -> {
+                        if (!sameSignIn() || !freshTokens()) continue
+                        return Words.ManagementExpired
+                    }
+                    error is CanonicalScopeChanged -> {
+                        if (routes.current != revision) continue
+                        return Words.ApprovalMonitorSignIn
+                    }
                     error is CanonicalNotSupported || error is CanonicalProfileTransportUnavailable ||
                         (error is GatewayRpcException && error.code == -32601) -> return Words.ViewerUnsupported
                     else -> {

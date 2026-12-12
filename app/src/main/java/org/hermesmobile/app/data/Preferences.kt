@@ -116,7 +116,7 @@ class PreferenceStore(context: Context) {
 }
 class SecureCredentialStore(context: Context) {
     private val prefs = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
-    private val monitor=locks.getOrPut(context.applicationInfo.dataDir) {Any()}
+    private val monitor = locks.getOrPut(context.applicationInfo.dataDir) { CredentialLock() }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("hermes_token_v1", null) as? SecretKey)?.let { return it }
@@ -154,11 +154,13 @@ class SecureCredentialStore(context: Context) {
     private fun encryptedRows(rows:Map<String,JsonObject>)=encrypt(JsonObject(rows).toString())
     fun profiles():List<SavedConnection> = synchronized(monitor) {rows().map {(id,row)->SavedConnection(id,row.text("name").ifBlank {"Hermes"},row.text("url"),row["debugHttp"]?.jsonPrimitive?.booleanOrNull==true,row.containsKey("token"))}.sortedBy {it.name.lowercase()}}
     fun profile(id:String):ServerConfig?=synchronized(monitor) {rows()[id]?.takeIf {it.containsKey("token")}?.let(::parseConfig)}
-    fun writeConfig(config:ServerConfig)=synchronized(monitor) {
+    fun writeConfig(config:ServerConfig): Unit = synchronized(monitor) {
+        val changesSelection = active()?.scope != config.scope
         val old=rows();require(old.count {it.value.containsKey("token")}<32 || old[config.scope]?.containsKey("token")==true) {"At most 32 saved credentials are supported. Remove an unused credential first."}
         val name=old[config.scope]?.text("name").orEmpty().ifBlank {defaultName(config)}
         val updated=old+mapOf(config.scope to JsonObject(configRow(config)+mapOf("name" to JsonPrimitive(name))))
         check(prefs.edit().putString("connection_v2",encrypt(configRow(config).toString())).putString("profiles_v1",encryptedRows(updated)).remove("token").commit()) {"Credential storage unavailable"}
+        if (changesSelection) monitor.revision++
     }
     fun activate(id:String):ServerConfig=synchronized(monitor) {val config=profile(id) ?: error("Enter the original credential again to use this connection.");writeConfig(config);config}
     fun rename(id:String,name:String)=synchronized(monitor) {
@@ -166,7 +168,7 @@ class SecureCredentialStore(context: Context) {
         val old=rows();val entry=old[id] ?: error("Saved connection no longer exists.")
         check(prefs.edit().putString("profiles_v1",encryptedRows(old+mapOf(id to JsonObject(entry+mapOf("name" to JsonPrimitive(name.trim())))))).commit()) {"Credential storage unavailable"}
     }
-    fun forget(id:String)=synchronized(monitor) {
+    fun forget(id:String): Unit = synchronized(monitor) {
         val old=rows();val entry=old[id] ?: return@synchronized
         val editor=prefs.edit().putString("profiles_v1",encryptedRows(old+mapOf(id to JsonObject(entry.filterKeys {it!="token"}))))
         clearProviderCodes(id)
@@ -174,8 +176,10 @@ class SecureCredentialStore(context: Context) {
         clearRelayCodes(id)
         val management=managementRows().filterKeys {it!=id}
         editor.putString("management_v1",encrypt(JsonObject(management).toString()))
-        if(active()?.scope==id) editor.remove("connection_v2").remove("token")
+        val changesSelection = active()?.scope == id
+        if (changesSelection) editor.remove("connection_v2").remove("token")
         check(editor.commit()) {"Credential storage unavailable"}
+        if (changesSelection) monitor.revision++
     }
     fun forgetCurrent()=synchronized(monitor) {
         val current=active()
@@ -192,6 +196,17 @@ class SecureCredentialStore(context: Context) {
     }
     private fun managementRows()=prefs.getString("management_v1",null)?.let {Json.parseToJsonElement(decrypt(it)).jsonObject} ?: JsonObject(emptyMap())
     fun management(scope:String):JsonObject?=synchronized(monitor) {managementRows()[scope] as? JsonObject}
+    internal fun activeManagement(scope: String): StoredManagementLogin? = synchronized(monitor) {
+        if (active()?.scope != scope) return@synchronized null
+        (managementRows()[scope] as? JsonObject)?.let { StoredManagementLogin(scope, monitor.revision, it) }
+    }
+    internal fun replaceActiveManagement(expected: StoredManagementLogin, replacement: JsonObject): Boolean =
+        synchronized(monitor) {
+            if (activeManagement(expected.scope) != expected) return@synchronized false
+            saveManagement(expected.scope, replacement)
+            true
+        }
+
     fun saveManagement(scope:String,value:JsonObject?)=synchronized(monitor) {
         require(scope.matches(Regex("[a-f0-9]{64}")))
         if(value!=null) require(rows()[scope]?.containsKey("token")==true) {"The API connection credential was removed."}
@@ -296,6 +311,10 @@ class SecureCredentialStore(context: Context) {
         override fun clear(target:ManagementTarget)=synchronized(monitor) {val next=relayCodeRows().filterValues {val o=relayOwner(it);!(o.text("api_scope")==target.apiScope && o.text("url")==target.url && o.text("profile")==target.profile && o.text("actor")==target.actor)};check(prefs.edit().putString("relay_codes_v1",encrypt(JsonObject(next).toString())).commit())}
     }
     private fun clearRelayCodes(scope:String) {val next=runCatching {relayCodeRows().filterValues {relayOwner(it).text("api_scope")!=scope}}.getOrNull();val edit=prefs.edit();if(next==null) edit.remove("relay_codes_v1") else edit.putString("relay_codes_v1",encrypt(JsonObject(next).toString()));check(edit.commit())}
-    fun clear()=synchronized(monitor) {check(prefs.edit().clear().commit())}
-    companion object {private val locks=java.util.concurrent.ConcurrentHashMap<String,Any>()}
+    fun clear()=synchronized(monitor) {
+        check(prefs.edit().clear().commit())
+        monitor.revision++
+    }
+    private class CredentialLock(var revision: Long = 0)
+    companion object {private val locks=java.util.concurrent.ConcurrentHashMap<String,CredentialLock>()}
 }

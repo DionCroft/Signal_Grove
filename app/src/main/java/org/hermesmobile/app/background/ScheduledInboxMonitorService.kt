@@ -27,9 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import org.hermesmobile.app.data.ManagementRenewalRequiresSignIn
 import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
@@ -37,7 +35,7 @@ import org.hermesmobile.app.R
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.ManagementTarget
-import org.hermesmobile.app.data.text
+
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
@@ -45,7 +43,7 @@ import org.hermesmobile.app.network.GatewayUnavailable
 import org.hermesmobile.app.network.HermesHttpException
 import org.hermesmobile.app.network.LocalNetworkAccess
 import org.hermesmobile.app.network.ManagementClient
-import org.hermesmobile.app.network.ManagementTokens
+
 import org.hermesmobile.app.ui.LocalizedText
 import org.hermesmobile.app.ui.ScheduledInboxWords
 import org.hermesmobile.app.ui.Words
@@ -117,26 +115,29 @@ internal class ScheduledInboxMonitorService : Service() {
 
     private suspend fun monitor(app: HermesApplication, routes: ApprovalNetworkChanges): LocalizedText {
         val selected = app.credentials.readConfig() ?: return ScheduledInboxWords.MonitorSignIn
-        val login = app.credentials.management(selected.scope) ?: return ScheduledInboxWords.MonitorSignIn
-        val profile = login.text("profile").takeIf(String::isNotBlank) ?: return ScheduledInboxWords.MonitorSignIn
-        val tokens = ManagementTokens.parse(login.getValue("tokens").jsonObject)
-        val api = ManagementClient(login.text("url"), login["debugHttp"]?.jsonPrimitive?.booleanOrNull == true,
-            BuildConfig.DEBUG) { LocalNetworkAccess.granted(app) }
+        val login = app.credentials.activeManagement(selected.scope) ?: return ScheduledInboxWords.MonitorSignIn
+        val profile = login.profile.takeIf(String::isNotBlank) ?: return ScheduledInboxWords.MonitorSignIn
+        val api = ManagementClient(login.url, login.debugHttp, BuildConfig.DEBUG) { LocalNetworkAccess.granted(app) }
         if (!api.base.isHttps) return ScheduledInboxWords.MonitorUnavailable
-        val target = ManagementTarget(selected.scope, api.base.toString(), profile, tokens.provider + " · " + tokens.userId)
+        val target = ManagementTarget(selected.scope, api.base.toString(), profile,
+            login.tokens.provider + " · " + login.tokens.userId)
         val store = app.database.canonicalInbox()
         val repository = CanonicalSessionsRepository(app.database.dao(), app.managementReady, store)
         val job = currentCoroutineContext()
         var afterSessionKey: String? = null
         var revision = routes.current
         var failures = 0
-        fun matchesLogin() = app.credentials.readConfig() == selected && app.credentials.management(selected.scope) == login
-        fun unexpired() = tokens.expiresAt > System.currentTimeMillis() / 1_000
+        var verifiedHome: String? = null
+        suspend fun permitted(): Boolean = app.preferences.flow.first().let {
+            it.notifications && !it.demo && BackgroundChecks.permitted(app)
+        }
         while (job.isActive) {
-            val prefs = app.preferences.flow.first()
-            if (!prefs.notifications || prefs.demo || !BackgroundChecks.permitted(app)) return ScheduledInboxWords.MonitorInactive
-            if (!matchesLogin()) return ScheduledInboxWords.MonitorSignIn
-            if (!unexpired()) return Words.ManagementExpired
+            if (!permitted()) return ScheduledInboxWords.MonitorInactive
+            val current = app.managementRenewal.current(login) ?: return ScheduledInboxWords.MonitorSignIn
+            if (current.awaitingSignIn) return Words.ManagementSignInAgain
+            val tokens = current.tokens
+            fun matchesLogin() = app.credentials.activeManagement(selected.scope) == current
+            fun unexpired() = tokens.expiresAt > System.currentTimeMillis() / 1_000
             val route = routes.current
             if (route != revision) {
                 api.discardIdleConnections()
@@ -144,18 +145,27 @@ internal class ScheduledInboxMonitorService : Service() {
                 afterSessionKey = null
             }
             try {
+                if (!unexpired()) {
+                    if (verifiedHome == null) return Words.ManagementExpired
+                    renewMonitorSignIn(app, api, current) { job.isActive && routes.current == route && permitted() }
+                    continue
+                }
                 val end = afterSessionKey
-                val cycle = routes.observe(route) {
+                val observed = routes.observe(route) {
                     withTimeoutOrNull(35_000) {
                         val home = api.profiles(tokens).singleOrNull { it.name == profile }?.pluginHome?.identity()
                             ?: throw CanonicalScopeChanged()
-                        repository.observeScheduledInbox(target, home, api, tokens, end)
+                        if (verifiedHome != null && home != verifiedHome) throw CanonicalScopeChanged()
+                        home to repository.observeScheduledInbox(target, home, api, tokens, end)
                     } ?: throw GatewayUnavailable()
                 }
-                if (cycle == null) {
+                if (observed == null) {
                     statusValue.value = ScheduledInboxWords.MonitorRetry
                     continue
                 }
+                if (!matchesLogin() || !unexpired()) continue
+                val (home, cycle) = observed
+                verifiedHome = home
                 if (!cycle.subscribed && end == null) return ScheduledInboxWords.MonitorNoChats
                 afterSessionKey = cycle.nextSessionKey
                 for ((owner, pending) in cycle.notices) {
@@ -175,8 +185,15 @@ internal class ScheduledInboxMonitorService : Service() {
                 throw error
             } catch (error: Exception) {
                 when {
-                    error is HermesHttpException && error.code == 401 -> return Words.ManagementExpired
-                    error is CanonicalScopeChanged -> return ScheduledInboxWords.MonitorSignIn
+                    error is ManagementRenewalRequiresSignIn -> return Words.ManagementSignInAgain
+                    error is HermesHttpException && error.code == 401 -> {
+                        if (!matchesLogin() || !unexpired()) continue
+                        return Words.ManagementExpired
+                    }
+                    error is CanonicalScopeChanged -> {
+                        if (routes.current != route) continue
+                        return ScheduledInboxWords.MonitorSignIn
+                    }
                     error is CanonicalNotSupported || error is CanonicalProfileTransportUnavailable ->
                         return ScheduledInboxWords.MonitorUnsupported
                     else -> {

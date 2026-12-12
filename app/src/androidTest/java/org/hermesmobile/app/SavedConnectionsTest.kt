@@ -62,6 +62,39 @@ class SavedConnectionsTest {
             assertTrue(runCatching {first.activate("unavailable")}.isFailure)
         } finally {first.clear()}
     }
+    @Test fun renewalUsesExactEncryptedActiveRowAcrossTwoStores() {
+        val sandbox = isolated()
+        val first = SecureCredentialStore(sandbox)
+        val second = SecureCredentialStore(sandbox)
+        val connection = ServerConfig("https://renew.example/", "inference-fixture")
+        val other = ServerConfig("https://switch.example/", "other-fixture")
+        val tokens = org.hermesmobile.app.network.ManagementTokens(
+            "access-fixture", "refresh-fixture", "password", "owner", 1_000
+        )
+        try {
+            first.writeConfig(connection)
+            first.saveManagement(connection.scope, buildJsonObject {
+                put("url", "https://renew.example/dashboard/")
+                put("profile", "worker")
+                put("tokens", tokens.json())
+            })
+            val initial = checkNotNull(first.activeManagement(connection.scope))
+            second.writeConfig(other)
+            assertNull(first.activeManagement(connection.scope))
+            second.activate(connection.scope)
+            assertFalse(first.replaceActiveManagement(initial, initial.reserveRenewal()))
+            val current = checkNotNull(second.activeManagement(connection.scope))
+            assertTrue(second.replaceActiveManagement(current, current.reserveRenewal()))
+            val pending = checkNotNull(first.activeManagement(connection.scope))
+            assertTrue(pending.awaitingSignIn)
+            second.saveManagement(connection.scope, null)
+            assertFalse(first.replaceActiveManagement(pending, pending.refreshed(tokens)))
+            assertNull(first.activeManagement(connection.scope))
+        } finally {
+            first.clear()
+        }
+    }
+
     @Test fun managementSecretsStayBoundToTheirApiCredentialAndRemovalCannotBeUndone() {
         val sandbox=isolated();val store=SecureCredentialStore(sandbox)
         val a=ServerConfig("https://api.example/first/","api-first-fixture")

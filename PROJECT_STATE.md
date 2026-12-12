@@ -27,8 +27,9 @@ An isolated ARM64 Pi environment verified native authentication,
 real Piper synthesis and receipt recovery. The stock timed pipeline
 and optional owner-approved clip passed separate isolated Windows
 checks. The running Pi still needs the reviewed media and scheduled
-job configuration. In the current Android build the monitor has
-to be restarted after renewing an expired management sign-in.
+job configuration. Development builds can renew the same verified
+HTTPS sign-in while a monitor is running. Live monitor renewal
+remains part of the Xiaomi test.
 
 Next verify that the maintained Hermes rollout combines the native
 inbox, media producers and reviewed **Run once** handling. Finish

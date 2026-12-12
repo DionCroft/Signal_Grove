@@ -257,6 +257,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         previous: ScheduledInboxAlertView? = null
     ): ScheduledInboxAlertView {
         if (!apiScope.matches(Regex("[a-f0-9]{64}"))) throw ScheduledInboxAlertReadError(ScheduledInboxAlertWords.SignIn)
+        useRenewedLogin()
         bind(apiScope)
         val id = generation
         credentialRestore?.join()
@@ -384,10 +385,62 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private var work:Job?=null
     private var login:NativeLogin?=null
     private var tokens:ManagementTokens?=null
+    private var storedLogin: StoredManagementLogin? = null
+
+    init {
+        viewModelScope.launch {
+            val liveChat = canonicalViewer.state.map { it.phase == CanonicalViewerPhase.Following }.distinctUntilChanged()
+            combine(app.managementRenewal.revision, state.map { it.busy }.distinctUntilChanged(),
+                app.updateWorkGuard.active, liveChat) { _, managementBusy, workActive, chatOpen ->
+                !managementBusy && !workActive && !chatOpen
+            }.collect { mayRebind ->
+                if (mayRebind) {
+                    try {
+                        useRenewedLogin()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // The existing sign-in controls can report an unreadable vault.
+                    }
+                }
+            }
+        }
+    }
+
+    private fun useLogin(login: StoredManagementLogin?) {
+        storedLogin = login
+        tokens = login?.tokens
+    }
+
+    private fun mayRebindManagementLogin(): Boolean =
+        !state.value.busy && !app.updateWorkGuard.active.value &&
+            canonicalViewer.state.value.phase != CanonicalViewerPhase.Following
+
+    private suspend fun useRenewedLogin() {
+        if (!mayRebindManagementLogin()) return
+        val expected = storedLogin ?: return
+        val id = generation
+        val current = withContext(Dispatchers.IO) { app.credentials.activeManagement(expected.scope) } ?: return
+        if (id != generation || !mayRebindManagementLogin() || storedLogin !== expected || current.awaitingSignIn ||
+            !expected.sameSelection(current) || current == expected) return
+        closeForegroundReaders()
+        generation++
+        useLogin(current)
+        state.value = ManagementState(apiScope = current.scope, url = current.url, debugHttp = current.debugHttp,
+            signedIn = true, profile = current.profile)
+    }
+
+    private suspend fun currentStoredLogin(): StoredManagementLogin {
+        val expected = storedLogin ?: throw CanonicalScopeChanged()
+        return app.managementRenewal.current(expected)?.also {
+            if (it.awaitingSignIn) throw ManagementRenewalRequiresSignIn()
+        } ?: throw CanonicalScopeChanged()
+    }
     private fun managementError(e:Throwable)=when(e) {
         is CanonicalReviewChanged,is CanonicalScopeChanged,is CanonicalApprovalUsed->Words.ManagementReviewChanged
         is CanonicalProfileTransportUnavailable->Words.ViewerProfileTransportUnavailable
         is CanonicalNotSupported->Words.ViewerUnsupported
+        is ManagementRenewalRequiresSignIn->Words.ManagementSignInAgain
         is CanonicalAdoptionAcknowledged->Words.ViewerAdoptionKnown
         is HostKanbanStatusInvalid->Words.KanbanStatusInvalid
         is HostKanbanStatusImpactIncomplete->Words.KanbanStatusIncomplete
@@ -538,23 +591,22 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     fun bind(scope:String) {
         if(state.value.apiScope==scope) return
         closeForegroundReaders()
-        generation++;login?.close();login=null;work?.cancel();tokens=null
+        generation++;login?.close();login=null;work?.cancel();useLogin(null)
         credentialRestore?.cancel()
         state.value = ManagementState(apiScope = scope)
         if (!scope.matches(Regex("[a-f0-9]{64}"))) return
         credentialRestore = viewModelScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { app.credentials.management(scope) } ?: return@launch
+                val saved = withContext(Dispatchers.IO) { app.credentials.activeManagement(scope) } ?: return@launch
                 ensureActive()
-                val restored = ManagementTokens.parse(saved["tokens"]!!.jsonObject)
                 val next = state.value.copy(
-                    url = saved.text("url"),
-                    debugHttp = saved["debugHttp"]?.jsonPrimitive?.booleanOrNull == true,
+                    url = saved.url,
+                    debugHttp = saved.debugHttp,
                     signedIn = true,
-                    profile = saved.text("profile")
+                    profile = saved.profile
                 )
                 baseUrl(next)
-                tokens = restored
+                useLogin(saved)
                 state.value = next
             } catch (e: CancellationException) {
                 throw e
@@ -564,11 +616,18 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
             }
         }
     }
-    private suspend fun save(s:ManagementState,t:ManagementTokens) {withContext(Dispatchers.IO) {
-        // Never restore management access for a removed inference credential.
-        require(app.credentials.profile(s.apiScope)!=null) {"The API connection credential was removed."}
-        app.credentials.saveManagement(s.apiScope,buildJsonObject {put("url",s.url);put("debugHttp",s.debugHttp);put("profile",s.profile);put("tokens",t.json())})
-    }}
+    private suspend fun saveSignIn(s: ManagementState, t: ManagementTokens): StoredManagementLogin =
+        withContext(Dispatchers.IO) {
+            val row = buildJsonObject {
+                put("url", s.url)
+                put("debugHttp", s.debugHttp)
+                put("profile", s.profile)
+                put("tokens", t.json())
+                put("native_login_id", java.util.UUID.randomUUID().toString())
+            }
+            app.credentials.saveManagement(s.apiScope, row)
+            app.credentials.activeManagement(s.apiScope)?.takeIf { it.row == row } ?: throw CanonicalScopeChanged()
+        }
     private fun operation(keepSchedulerReview: Boolean = false, block:suspend (Long)->Unit) {
         if(state.value.busy || !state.value.apiScope.matches(Regex("[a-f0-9]{64}"))) return
         credentialRestore?.cancel()
@@ -588,9 +647,10 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
             val result=api.exchange(code,pending.verifier);val identity=api.identity(result)
             if(id!=generation) return@operation
             val accepted=current.copy(signedIn=true,identity=identity)
-            save(accepted,result)
+            val recorded = saveSignIn(accepted, result)
             if(id!=generation) return@operation
-            tokens=result;state.value=accepted
+            useLogin(recorded)
+            state.value=accepted
             val profiles=api.profiles(result)
             if(id==generation) state.value=state.value.copy(profiles=profiles)
         } finally {pending.close();if(login===pending) login=null}
@@ -600,9 +660,15 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         generation++;login?.close();login=null;work?.cancel();state.value=state.value.copy(busy=false,cron=state.value.cron.copy(output=null,timingEditor=null,projectInbox=null),projects=HostProjectsState(),kanban=HostKanbanState(),moa=null,hostModels=null,hostMainModel=HostMainModelState(),hostAuxModel=HostAuxModelState(),environment=null,channels=null,channelPosture=null,relay=null,relayTarget=null,relayLink=null,oauth=emptyMap(),providerAccounts=null,customEndpoints=null,customEndpointProbe=null,fallback=null,credentialPool=null,poolCleanup=null,providerFlows=emptyMap(),providerFlowKey=null,plugins=state.value.plugins.copy(lookup=null,inspection=null,installReport=null,toggleReport=null,updateDecision=null,updateReport=null,updateResult=null,settings=null),hub=state.value.hub.copy(preview=null,scan=null))
     }
     fun refresh(renew:Boolean=false)=operation {id ->
-        val saved=state.value;val original=tokens ?: error("Sign in to management first.")
-        val api=client(saved)
-        val current=if(renew) api.refresh(original).also {save(saved,it);if(id==generation) tokens=it} else original
+        val saved = state.value
+        val expected = storedLogin ?: error("Sign in to management first.")
+        val api = client(saved)
+        val latest = if (renew) app.managementRenewal.renew(expected, permit = { id == generation }, refresh = api::refresh)
+            else currentStoredLogin()
+        if (id != generation) return@operation
+        val current = latest.tokens
+        useLogin(latest)
+        if (latest != expected) state.value = saved.copy(identity = null, profiles = emptyList())
         require(current.expiresAt>System.currentTimeMillis()/1000) {"Management sign-in expired. Renew it or sign in again."}
         val identity=api.identity(current);val profiles=api.profiles(current)
         if(id!=generation) return@operation
@@ -612,11 +678,15 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     }
     fun chooseProfile(profile:String)=operation {id ->
         val saved=state.value;require(saved.identity!=null && saved.profiles.any {it.name==profile}) {"Refresh verified management profiles first."}
-        val current=tokens ?: error("Sign in to management first.")
+        val latest = currentStoredLogin()
+        val current = latest.tokens
         require(current.expiresAt>System.currentTimeMillis()/1000) {"Management sign-in expired. Renew it or sign in again."}
         val selected=saved.copy(profile=profile,moa=null,hostModels=null,hostMainModel=HostMainModelState(),hostAuxModel=HostAuxModelState(),environment=null,channels=null,channelPosture=null,relay=null,relayTarget=null,relayLink=null,plugins=PluginInventoryState(),hub=SkillHubState(),gateway=GatewayAutomationState(),projects=HostProjectsState(),kanban=HostKanbanState(),skills=HostSkillState(),cron=HostCronState(),oauth=emptyMap(),providerAccounts=null,customEndpoints=null,customEndpointProbe=null,fallback=null,credentialPool=null,poolCleanup=null,providerFlows=emptyMap(),providerFlowKey=null,catalog=emptyList(),catalogLoaded=false,servers=emptyList(),loaded=false)
-        save(selected,current)
+        val replacement = JsonObject(latest.row + ("profile" to JsonPrimitive(profile)))
+        val changed = withContext(Dispatchers.IO) { app.credentials.replaceActiveManagement(latest, replacement) }
+        if (!changed) throw CanonicalScopeChanged()
         if(id!=generation) return@operation
+        useLogin(latest.copy(row = replacement))
         state.value=selected;loadServers(id,client(selected),current,profile)
     }
     private suspend fun loadServers(id:Long,api:ManagementClient,current:ManagementTokens,profile:String) {
@@ -1989,7 +2059,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     fun disconnect()=operation {id ->
         val scope=state.value.apiScope
         withContext(Dispatchers.IO) {app.credentials.saveManagement(scope,null)}
-        if(id==generation) {tokens=null;state.value=ManagementState(apiScope=scope)}
+        if(id==generation) {useLogin(null);state.value=ManagementState(apiScope=scope)}
     }
     override fun onCleared() {closeForegroundReaders();login?.close();super.onCleared()}
 }

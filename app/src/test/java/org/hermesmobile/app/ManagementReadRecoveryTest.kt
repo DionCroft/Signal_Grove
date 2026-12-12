@@ -63,6 +63,17 @@ class ManagementReadRecoveryTest {
             assertEquals(2,server.requestCount);assertNull(server.takeRequest(200,TimeUnit.MILLISECONDS))
         }
     }
+    @Test fun nativeRefreshDoesNotFollowRetryAfterEvenOnAnAvailableConnection() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(json("{}").setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(json(tokens.json().toString()))
+            val failure = runCatching { api(server).refresh(tokens) }.exceptionOrNull()
+            assertTrue(failure is HermesHttpException && failure.code == 503)
+            assertEquals(1, server.requestCount)
+            paths(server, 1, "/dashboard/auth/native/refresh", authorized = false)
+        }
+    }
+
     @Test fun otherManagementReadsDoNotGainAnUnreviewedRetryPolicy()=runBlocking {
         MockWebServer().use {server->
             server.enqueue(profiles("warm"));server.enqueue(broken());server.enqueue(json("{}"))

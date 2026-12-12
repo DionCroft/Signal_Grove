@@ -1,5 +1,26 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Renew a verified inbox sign-in
+
+Running HTTPS monitors can renew the same verified sign-in after
+expiry. The phone coordinates one request across the scheduled
+inbox, approvals and manual renewal. An encrypted reservation
+prevents replay after an ambiguous response. The app rechecks the
+active connection, login, identity and profile before using the
+renewed grant. Foreground renewal adoption waits for active
+conversation work to finish. An uncertain response requires sign-in.
+
+The integrated build passed 1,369 JVM tests and both lint variants.
+Android 8 and 17 each passed 14 targeted credential, notification
+and chat checks plus six native media decoder checks on the same
+APK pair. The original Android 8 local run hit a Compose test
+threading exception. The exact case passed in isolation and the
+final suite passed on both versions. The decoder fixtures use
+generated media and synthetic Hermes transcript and range data.
+Live HTTPS monitor renewal on the Xiaomi is still open.
+[OAuth 2.0 refresh token protection](https://www.rfc-editor.org/rfc/rfc9700.html#name-refresh-token-protection).
+
+
 ## 12 December 2026 - Recover an original chat after a lost acknowledgement
 
 The isolated Hermes 0.23.6 runtime with the reviewed dispatcher

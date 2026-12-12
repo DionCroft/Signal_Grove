@@ -41,12 +41,19 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
         http.connectionPool.evictAll()
     }
 
-    private suspend fun element(path:String,token:String?=null,body:JsonObject?=null,profile:String?=null,method:String=if(body==null) "GET" else "POST",tail:List<String> = emptyList(),query:Map<String,String> = emptyMap(),slow:Boolean=false,relayMint:Boolean=false):JsonElement=suspendCancellableCoroutine {continuation ->
+    private suspend fun element(path:String,token:String?=null,body:JsonObject?=null,profile:String?=null,method:String=if(body==null) "GET" else "POST",tail:List<String> = emptyList(),query:Map<String,String> = emptyMap(),slow:Boolean=false,relayMint:Boolean=false,oneShot:Boolean=false):JsonElement=suspendCancellableCoroutine {continuation ->
         dns.checkHost(base.host)
         val endpoint=base.newBuilder().addPathSegments(path).apply {tail.forEach {addPathSegment(it)};query.forEach {(key,value)->addQueryParameter(key,value)};profile?.let {require(it.isNotBlank() && it.length<=128);addQueryParameter("profile",it)}}.build()
         val request=Request.Builder().url(endpoint).header("Accept","application/json").apply {
             token?.let {header("Authorization","Bearer $it")}
-            method(method,body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            val content = body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val requestBody = if (oneShot && content != null) object : RequestBody() {
+                override fun contentType() = content.contentType()
+                override fun contentLength() = content.contentLength()
+                override fun writeTo(sink: okio.BufferedSink) = content.writeTo(sink)
+                override fun isOneShot() = true
+            } else content
+            method(method, requestBody)
         }.build()
         val metadataRead=method=="GET" && body==null && profile==null && tail.isEmpty() && query.isEmpty() &&
             path in setOf("api/auth/me","api/profiles")
@@ -240,7 +247,10 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
     }
 
     suspend fun exchange(code:String,verifier:String)=ManagementTokens.parse(json("auth/native/token",body=buildJsonObject {put("code",code);put("code_verifier",verifier)}))
-    suspend fun refresh(tokens:ManagementTokens)=ManagementTokens.parse(json("auth/native/refresh",body=buildJsonObject {put("refresh_token",tokens.refresh);put("provider",tokens.provider)})).also {
+    suspend fun refresh(tokens: ManagementTokens) = ManagementTokens.parse(element("auth/native/refresh",
+        body = buildJsonObject { put("refresh_token", tokens.refresh); put("provider", tokens.provider) },
+        oneShot = true
+    ).jsonObject).also {
         require(it.userId==tokens.userId && it.provider==tokens.provider) {"Management identity changed. Sign in again."}
     }
     suspend fun identity(tokens:ManagementTokens):ManagementIdentity {

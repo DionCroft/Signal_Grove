@@ -46,7 +46,8 @@ import org.hermesmobile.app.background.*
         Word(Words.ApprovalMonitorTitle)
         Text(label(Words.ApprovalMonitorInfo))
         Text(label(monitor))
-        if (monitor == Words.ApprovalMonitorSignIn || monitor == Words.ManagementExpired) {
+        if (monitor == Words.ApprovalMonitorSignIn || monitor == Words.ManagementExpired ||
+            monitor == Words.ManagementSignInAgain) {
             TextButton(openManagement, Modifier.heightIn(min = 48.dp).testTag("approval-monitor-management")) {
                 Text(label(Words.Management))
             }
@@ -64,7 +65,8 @@ import org.hermesmobile.app.background.*
         Text(label(ScheduledInboxWords.MonitorTitle), style = MaterialTheme.typography.titleMedium)
         Text(label(ScheduledInboxWords.MonitorInfo))
         Text(label(monitor))
-        if (monitor == ScheduledInboxWords.MonitorSignIn || monitor == Words.ManagementExpired) {
+        if (monitor == ScheduledInboxWords.MonitorSignIn || monitor == Words.ManagementExpired ||
+            monitor == Words.ManagementSignInAgain) {
             TextButton(openManagement, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Management)) }
         }
         TextButton(onClick = {
