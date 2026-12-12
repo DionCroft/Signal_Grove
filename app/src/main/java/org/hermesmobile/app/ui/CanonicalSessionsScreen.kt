@@ -207,6 +207,7 @@ import java.util.Date
                             }
                             Text(author, style = MaterialTheme.typography.labelMedium)
                             SelectionContainer { Text(message.text) }
+                            CanonicalTranscriptAttachments(message)
                             if (message.truncated) Text(label(Words.ViewerPreviewLimited))
                             if (inbox != null && message.role == TranscriptRole.Activity && message.deliveryId != null) {
                                 if (message.deliveryId in inbox.markedRead) {

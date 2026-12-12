@@ -146,6 +146,22 @@ class CanonicalGatewayChannelTest {
                                     }
                                 )) else row
                             }).toString()
+                        } else if (mode in setOf("transcript-media", "transcript-media-hidden-capability") && !older) {
+                            JsonArray(Json.parseToJsonElement(rows).jsonArray.map { element ->
+                                val row = element.jsonObject
+                                if (row["display_content"] != JsonPrimitive("Recent reply")) row else JsonObject(row + mapOf(
+                                    "row_id" to JsonPrimitive(41),
+                                    "media" to buildJsonArray {
+                                        add(buildJsonObject {
+                                            put("kind", "image")
+                                            put("id", "c".repeat(64))
+                                            put("mime_type", "image/png")
+                                            put("size_bytes", java.util.Base64.getDecoder().decode(CanonicalFixturePng).size)
+                                            put("content_base64", CanonicalFixturePng)
+                                        })
+                                    }
+                                ))
+                            }).toString()
                         } else rows
                         ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$projected,"next_cursor":$cursor,"reset":false}}""")
                         return
@@ -172,6 +188,10 @@ class CanonicalGatewayChannelTest {
                             result = when (mode) {
                                 "transcript-delivery", "transcript-forward" -> result.replace(
                                     "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-delivery-identity-v1\""
+                                )
+                                "transcript-media" -> result.replace(
+                                    "\"session-transcript-v1\"",
+                                    "\"session-transcript-v1\",\"session-delivery-identity-v1\",\"session-inline-media-v1\""
                                 )
                                 "epoch-string" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":\"7\"")
                                 "epoch-bool" -> result.replace("\"authority_epoch\":7", "\"authority_epoch\":true")
@@ -404,6 +424,38 @@ class CanonicalGatewayChannelTest {
                 assertEquals(JsonPrimitive("desktop"), params["session_id"])
                 assertEquals(JsonPrimitive(true), params["include_delivery_identity"])
                 assertEquals(JsonPrimitive(false), params["inline_images"])
+            }
+        }
+    }
+
+    @Test fun onlyForegroundLatestRequestsImagesWithTheExactAdvertisedCapability() = runBlocking {
+        for (mode in listOf("transcript-media", "transcript-media-hidden-capability")) {
+            Fixture(mode).use { fixture ->
+                withTimeout(4000) {
+                    CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                        val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                        val foreground = channel.readTranscript(owner, null, requestMedia = true)
+                        val negotiated = mode == "transcript-media"
+                        assertEquals(if (negotiated) 1 else 0, foreground.messages.sumOf { it.images.size })
+                        val metadataPreview = channel.readTranscript(owner, null)
+                        assertTrue(metadataPreview.messages.all { it.images.isEmpty() })
+                        if (negotiated) {
+                            val caughtUp = channel.readScheduledDeliveries(owner, null)
+                            assertTrue(caughtUp.messages.all { it.images.isEmpty() })
+                        }
+                    }
+                }
+                val actual = fixture.calls.filter { it["method"] == JsonPrimitive("session.transcript") }
+                    .map { it.getValue("params").jsonObject }
+                if (mode == "transcript-media") {
+                    assertEquals(JsonPrimitive(true), actual.first()["include_media"])
+                    assertEquals(JsonPrimitive("oldest"), actual.last()["order"])
+                } else {
+                    assertNull(actual.first()["include_media"])
+                }
+                assertTrue(actual.drop(1).none { "include_media" in it })
+                assertTrue(actual.all { it["session_id"] == JsonPrimitive("desktop") &&
+                    it["inline_images"] == JsonPrimitive(false) })
             }
         }
     }

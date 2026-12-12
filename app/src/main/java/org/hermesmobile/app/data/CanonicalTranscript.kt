@@ -25,7 +25,8 @@ internal class CanonicalTranscriptMessage(
     val role: TranscriptRole,
     val text: String,
     val truncated: Boolean,
-    val deliveryId: String? = null
+    val deliveryId: String? = null,
+    val images: List<CanonicalTranscriptImage> = emptyList()
 ) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
@@ -48,7 +49,8 @@ internal class CanonicalTranscriptPage(
             sessionId: String,
             requestedCursor: String?,
             withDeliveryIdentity: Boolean = false,
-            order: TranscriptOrder = TranscriptOrder.Latest
+            order: TranscriptOrder = TranscriptOrder.Latest,
+            withMedia: Boolean = false
         ): CanonicalTranscriptPage {
             if (result["session_id"] != JsonPrimitive(sessionId)) throw GatewayProtocolException()
             val reset = flag(result["reset"])
@@ -70,18 +72,20 @@ internal class CanonicalTranscriptPage(
                     throw GatewayProtocolException()
                 }
             }
+            val images = if (withMedia && order == TranscriptOrder.Latest)
+                CanonicalTranscriptImage.pageImages(rows) else emptyMap()
             val deliveryIds = mutableSetOf<String>()
-            val messages = rows.mapNotNull { value ->
+            val messages = rows.mapIndexedNotNull { index, value ->
                 val row = value as? JsonObject ?: throw GatewayProtocolException()
                 if (row["row_kind"] != JsonPrimitive("message") ||
-                    row["display_kind"] == JsonPrimitive("hidden")) return@mapNotNull null
+                    row["display_kind"] == JsonPrimitive("hidden")) return@mapIndexedNotNull null
                 val rowId = row["row_id"].transcriptRowId()
                 val role = when (row["role"]) {
                     JsonPrimitive("user") -> if (rowId != null &&
                         row["display_kind"] == JsonPrimitive(HermesInternalNotificationKind)
                     ) TranscriptRole.Activity else TranscriptRole.User
                     JsonPrimitive("assistant") -> TranscriptRole.Assistant
-                    else -> return@mapNotNull null
+                    else -> return@mapIndexedNotNull null
                 }
                 val deliveryId = if (withDeliveryIdentity && "delivery" in row) {
                     val delivery = row["delivery"] as? JsonObject ?: throw GatewayProtocolException()
@@ -99,11 +103,13 @@ internal class CanonicalTranscriptPage(
                     .filter { it == '\n' || it == '\t' || !it.isISOControl() }
                 if (text.isBlank()) {
                     if (deliveryId != null) throw GatewayProtocolException()
-                    return@mapNotNull null
+                    return@mapIndexedNotNull null
                 }
                 val clip = text.take(32_768).trimEnd(Char::isHighSurrogate)
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
-                CanonicalTranscriptMessage(role, clip, trimmedByHermes || clip.length < text.length, deliveryId)
+                CanonicalTranscriptMessage(
+                    role, clip, trimmedByHermes || clip.length < text.length, deliveryId, images[index].orEmpty()
+                )
             }
             return CanonicalTranscriptPage(messages, cursor, reset, rows.size)
         }

@@ -664,18 +664,21 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return HermesContextStats.parse(result)
     }
 
-    internal suspend fun readTranscript(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage =
-        readTranscriptPage(expected, cursor, TranscriptOrder.Latest)
+    internal suspend fun readTranscript(
+        expected: CanonicalFeedOwner, cursor: String?, requestMedia: Boolean = false
+    ): CanonicalTranscriptPage = readTranscriptPage(expected, cursor, TranscriptOrder.Latest, requestMedia)
 
     internal suspend fun readScheduledDeliveries(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage =
         readTranscriptPage(expected, cursor, TranscriptOrder.Oldest)
 
     private suspend fun readTranscriptPage(
-        expected: CanonicalFeedOwner, cursor: String?, order: TranscriptOrder
+        expected: CanonicalFeedOwner, cursor: String?, order: TranscriptOrder, requestMedia: Boolean = false
     ): CanonicalTranscriptPage {
         val current = requireUnattachedOwner(expected)
         if ("session-transcript-v1" !in current.capabilities) throw CanonicalNotSupported()
         val withDeliveryIdentity = CanonicalTranscriptPage.DeliveryCapability in current.capabilities
+        val withMedia = requestMedia && order == TranscriptOrder.Latest &&
+            CanonicalTranscriptImage.Capability in current.capabilities
         if (order == TranscriptOrder.Oldest && !withDeliveryIdentity) throw CanonicalNotSupported()
         val result = call("session.transcript", buildJsonObject {
             put("session_id", expected.sessionId)
@@ -683,10 +686,11 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             put("limit", CanonicalTranscriptPage.Limit)
             put("inline_images", false)
             if (withDeliveryIdentity) put("include_delivery_identity", true)
+            if (withMedia) put("include_media", true)
             if (cursor != null) put("cursor", cursor)
         })
         if (binding !== current) throw CanonicalScopeChanged()
-        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor, withDeliveryIdentity, order)
+        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor, withDeliveryIdentity, order, withMedia)
     }
 
     private suspend fun attachedWorkerCall(

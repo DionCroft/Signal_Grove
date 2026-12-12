@@ -1,5 +1,33 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Private conversation images and links
+
+The authenticated foreground viewer can display validated PNG, JPEG and WebP
+bytes embedded in a stored Hermes assistant message. The viewer holds the
+images in memory for the displayed conversation page. There is no media file
+cache or background attachment download. HTTPS links open through Android
+only after an explicit tap. Host paths and external image URLs do not trigger
+attachment requests. Older servers and notification previews retain their
+existing text request.
+
+In this version of the matching Hermes extension, a media-enabled page returns
+up to four stored rows. Older rows remain accessible through Load earlier.
+The extension limits each accepted image to 128 KiB and each assistant row
+to two images.
+
+The exact merged Android source passed 1,324 JVM tests, both lint variants,
+and both debug APK assembly tasks. Fifteen offline Android 14 emulator
+checks passed after a signed in-place upgrade, covering image decoding,
+tap-only links, history pagination, approvals, lifecycle and inbox privacy.
+
+The isolated native Hermes patch passed 113 tests, and the pinned image
+module passed 16 synthetic checks in a separate Pi Linux process. The
+gateway has not been updated with the media extension. An independent
+fixture also bound a WAV and MP4 to an exact native completion and verified
+rollback safety and cross-profile refusal. Playable voice and video still
+need real trusted producers, retrieval and device checks.
+
+
 ## 12 December 2026 - Private scheduled message alerts
 
 In a verified live conversation, refresh the scheduled inbox through its
