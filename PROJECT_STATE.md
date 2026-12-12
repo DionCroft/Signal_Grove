@@ -19,9 +19,12 @@ in-app voice acceptance and the remaining live audit checks are open.
 
 The Pi dispatcher repair is live. The original chat opens on the
 Xiaomi. A successful phone prompt and reply in that conversation
-still need confirmation. Compact review and older-chat lookup passed
-on Android 8 and 17. Generic scheduled alerts, unlock handling and
-tap-only media have separate emulator coverage.
+still need confirmation. The Android 8 debug app completed one
+synthetic same-chat follow-up over HTTPS against an isolated native
+Hermes listener and verified the original receipt and transcript.
+Compact review and older-chat lookup passed on Android 8 and 17.
+Generic scheduled alerts, unlock handling and tap-only media have
+separate emulator coverage.
 
 An isolated ARM64 Pi environment verified native authentication,
 real Piper synthesis and receipt recovery. The stock timed pipeline

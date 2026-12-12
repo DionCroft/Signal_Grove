@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Android follow-up over native Hermes HTTPS
+
+The unchanged Android 8 debug app from e4cd2fc used its native
+management client against an isolated Hermes 0.23.6 listener.
+The disposable emulator trusted a test CA and forwarded HTTPS
+through loopback. Unsigned identity and ticket calls returned 401.
+Native PKCE authenticated the synthetic owner. Signal Grove opened
+the exact existing conversation, sent one prompt, and recovered
+its completed receipt in the Android database. A fresh read
+returned the original two rows plus the exact follow-up and reply.
+The server recorded one admission and one synthetic callback.
+The app's saved credentials stayed unchanged.
+
+The first two probes checked the native list and transcript and
+stopped before submission. They established that an open canonical
+conversation is in Live and that the initial transcript resets.
+The passing probe followed the app's existing interpretation.
+
+A separate same-source Hermes preparation combined the reviewed
+dispatcher, inbox and video modules with the workspace adapter.
+It passed 18 native checks and the original-chat receipt test.
+The candidate still needs Pi staging and live acceptance.
+
+
 ## 12 December 2026 - Hosted Android gate follow-up
 
 Hosted CI on 60405fb failed stale test-inventory checks before the
