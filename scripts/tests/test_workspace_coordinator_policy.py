@@ -233,6 +233,24 @@ class InstallerPolicyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch_source(changed)
 
+    def test_unreviewed_inbox_handler_tail_refuses_in_both_modes(self):
+        from server_extensions.coordinator_workspaces.install_adapter import patch_source
+
+        source = (
+            'from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, PersistenceError\n\n'
+            'class C:\n'
+            '    def handlers(self):\n'
+            '        handlers = {}\n'
+            '        handlers.update(stored_read_handlers(self))\n'
+            '        from gateway.session_inbox import handlers as inbox_handlers\n'
+            '        handlers.update(inbox_handlers(self))\n'
+            '        return handlers\n'
+        )
+        for workspace_reads_only in (False, True):
+            with self.subTest(workspace_reads_only=workspace_reads_only):
+                with self.assertRaisesRegex(ValueError, 'differs from reviewed anchors'):
+                    patch_source(source, workspace_reads_only=workspace_reads_only)
+
     def test_workspace_only_stages_no_scheduler_modules_or_hooks(self):
         from server_extensions.coordinator_workspaces import install_adapter
 

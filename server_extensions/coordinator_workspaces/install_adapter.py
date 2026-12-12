@@ -30,12 +30,21 @@ def patch_source(source, *, workspace_reads_only=False):
         raise ValueError('Native runtime differs from reviewed anchors; no change.')
     imported = anchors[0]
     adapter = 'native_workspace_adapter' if workspace_reads_only else 'native_adapter'
+    return_handlers = '        return handlers\n'
+    legacy_tail = '        handlers.update(stored_read_handlers(self))\n' + return_handlers
+    tail = legacy_tail
+    if source.count(legacy_tail) != 1:
+        reviewed_inbox_pin = '5b6b70400c1255cca25b6cea05b8a3977d52c0270c6c877efff10094efc8e7f7'
+        if hashlib.sha256(source.encode('utf-8')).hexdigest() != reviewed_inbox_pin:
+            raise ValueError('Native runtime differs from reviewed anchors; no change.')
+        tail = ('        handlers.update(stored_read_handlers(self))\n'
+                '        from gateway.session_inbox import handlers as inbox_handlers\n'
+                '        handlers.update(inbox_handlers(self))\n' + return_handlers)
     edits = (
         (imported, imported +
          f'from gateway.signal_grove_workspaces.{adapter} import handlers as worker_workspace_handlers\n'),
-        ('        handlers.update(stored_read_handlers(self))\n        return handlers\n',
-         '        handlers.update(stored_read_handlers(self))\n'
-         '        handlers.update(worker_workspace_handlers(self))\n        return handlers\n'))
+        (tail, tail.removesuffix(return_handlers)
+         + '        handlers.update(worker_workspace_handlers(self))\n' + return_handlers))
     for before, after in edits:
         if source.count(before) != 1: raise ValueError('Native runtime differs from reviewed anchors; no change.')
         source = source.replace(before, after)

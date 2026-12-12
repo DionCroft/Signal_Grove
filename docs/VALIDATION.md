@@ -1,5 +1,18 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Preserve Hermes inbox handlers on rollout
+
+The staged workspace adapter accepts the reviewed Hermes 0.23.6
+handler source that includes the native inbox. It keeps inbox,
+transcript and media routes beside the existing workspace and
+reviewed **Run once** handlers. A similar source with an unknown hash
+is refused in both installer modes.
+
+The native method table matched with and without the adapter.
+Forty-four portable policy tests passed. The actual **Run once**
+operator still requires the private grant and live worker proof.
+
+
 ## 12 December 2026 - Open older Hermes conversations
 
 An exact saved-chat selection on gateways that support stored-list
