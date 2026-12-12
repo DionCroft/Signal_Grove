@@ -35,10 +35,16 @@ job configuration. Development builds can renew the same verified
 HTTPS sign-in while a monitor is running. Live monitor renewal
 remains part of the Xiaomi test.
 
-Next verify that the maintained Hermes rollout combines the native
-inbox, media producers and reviewed **Run once** handling. Finish
-the private Xiaomi cases over both networks before the stable
-release gates.
+The isolated native client recovered two scheduled arrivals in order
+after a single outage. Repeating its cursor returned the same delivery
+IDs. The separate Xiaomi trial is staged in Downloads for the normal
+installer and owner sign-in.
+
+Next stage the reviewed Hermes candidate in a separate, approved Pi
+generation and run its isolated ARM64 smoke. The live rollout still
+needs the native inbox, media producers and reviewed **Run once**
+handling. Finish private Xiaomi acceptance over both networks before
+the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 

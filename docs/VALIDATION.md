@@ -1,5 +1,40 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Two scheduled arrivals across one reconnect
+
+The isolated Windows test used the sealed 68-file Hermes 0.23.6 candidate.
+The native API listener was unreachable before, between and after two
+approved synthetic scheduler occurrences. The isolated listener then
+reopened and authenticated through native PKCE and WebSocket. From the
+saved oldest-first cursor, the client recovered both messages in order.
+Repeating the cursor returned the same delivery IDs. Each job settled
+with exactly one terminal admission in the intended conversation.
+
+The client verified the PNG, Piper WAV and MP4 digests and the exact
+link. The server refused all three attachment reads from another
+existing conversation. Android playback, physical notifications and
+isolation between two authenticated profiles remain open for live
+acceptance.
+
+## 12 December 2026 - Separate Xiaomi trial and Pi prerequisites
+
+A private Android 17 trial built the tested source with its own
+application ID and launcher label. The retained beta.18 debug APK and
+trial installed with separate UIDs on an offline emulator. The trial
+launched, and the emulator verified the existing APK digest and UID.
+
+Xiaomi's USB installer required the normal phone installation flow.
+Both installed Signal Grove packages retained their APK digests,
+versions and UIDs. The trial APK in Downloads matched the checked
+build digest. Installation and a fresh owner sign-in are pending.
+
+The exact ARM64 smoke packet passed local syntax, pinned dependency
+input and sealed-source verification. The running Pi allowed a
+transient isolated network namespace whose only interface was
+loopback. The candidate-local PM environment and synthetic smoke run
+still need staging in an approved Pi generation.
+
+
 ## 12 December 2026 - Android keyboard and Portal fixture reconciliation
 
 The temporary-chat check now measures the End button and visible native
