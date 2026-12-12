@@ -20,6 +20,7 @@ class CanonicalAttachmentWireTest {
         val calls=CopyOnWriteArrayList<JsonObject>()
         @Volatile var peer:WebSocket?=null
         private var catalogs=0
+        private var pagingAttempts = 0
         private val worker = "11111111-2222-4333-8444-555555555555"
         val target get()=ManagementTarget("b".repeat(64),server.url("/prefix/").toString(),"default","fixture · owner")
         val home=checkNotNull(PluginHome.project(JsonPrimitive("/fixture/home"))).identity()
@@ -52,6 +53,53 @@ class CanonicalAttachmentWireTest {
             })
         }
         fun send(seq:Long)=checkNotNull(peer).send(event(seq).toString())
+
+        private fun pagedInventory(params: JsonObject): JsonObject {
+            assertEquals(JsonPrimitive("stored"), params["scope"])
+            assertEquals(JsonPrimitive(200), params["limit"])
+            val cursor = params["cursor"]?.jsonPrimitive?.content
+            if (cursor == null) pagingAttempts++
+            val (exact, next) = when (mode) {
+                "paged-move", "paged-changed" -> {
+                    if (pagingAttempts == 1) when (cursor) {
+                        null -> false to JsonPrimitive("first-review-page")
+                        "first-review-page" -> true to JsonNull
+                        else -> error("Unexpected initial review cursor")
+                    } else when (cursor) {
+                        null -> false to JsonPrimitive("fresh-review-page")
+                        "fresh-review-page" -> false to JsonPrimitive("fresh-review-deeper")
+                        "fresh-review-deeper" -> true to JsonNull
+                        else -> error("Used an old review cursor in the fresh attempt")
+                    }
+                }
+                "paged-cycle" -> false to JsonPrimitive(if (cursor == "cycle-a") "cycle-b" else "cycle-a")
+                "paged-malformed" -> false to JsonPrimitive(123)
+                "paged-stale" -> false to JsonPrimitive("older-page")
+                "paged-bounded" -> {
+                    val count = cursor?.removePrefix("offset-")?.toInt() ?: 0
+                    (count == 4) to JsonPrimitive("offset-" + (count + 1))
+                }
+                "legacy-cursor" -> false to JsonPrimitive("not-negotiated")
+                else -> error("Unexpected cursor fixture")
+            }
+            val session = if (exact) "history" else "neighbor-$catalogs"
+            return buildJsonObject {
+                put("scope", "stored")
+                put("next_cursor", next)
+                put("sessions", buildJsonArray { add(buildJsonObject {
+                    put("id", session)
+                    put("session_id", session)
+                    put("resolved_id", "history") // A neighbor's alias is not the selected session.
+                    put("title", "Fixture history")
+                    put("source", "cli")
+                    put("started_at", 1.0)
+                    put("message_count", 2)
+                    put("running", false)
+                    put("model", if (mode == "paged-changed" && pagingAttempts > 1) "changed" else "fixture-model")
+                }) })
+            }
+        }
+
         init {
             server.enqueue(MockResponse().withWebSocketUpgrade(object:WebSocketListener() {
                 override fun onOpen(ws:WebSocket,response:Response) {
@@ -62,9 +110,22 @@ class CanonicalAttachmentWireTest {
                     val q=Json.parseToJsonElement(text).jsonObject;calls+=q
                     fun reply(result:JsonElement)=ws.send(buildJsonObject {put("jsonrpc","2.0");put("id",q["id"]!!);put("result",result)}.toString())
                     when(q["method"]!!.jsonPrimitive.content) {
-                        "runtime.describe"->reply(Json.parseToJsonElement("""{"instance_id":"instance","profile_id":"/fixture/home","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}"""))
+                        "runtime.describe" -> {
+                            val description = Json.parseToJsonElement("""{"instance_id":"instance","profile_id":"/fixture/home","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject
+                            val features = description.getValue("capabilities").jsonArray
+                            reply(if (mode.startsWith("paged-")) JsonObject(description + (
+                                "capabilities" to JsonArray(features + JsonPrimitive("session-list-cursor-v1"))
+                            )) else description)
+                        }
                         "session.list"->{
                             catalogs++
+                            if (mode.startsWith("paged-") || mode == "legacy-cursor") {
+                                val params = q.getValue("params").jsonObject
+                                if (mode == "paged-stale" && "cursor" in params) {
+                                    ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"invalid_params","data":{"field":"cursor"}}}""")
+                                } else reply(pagedInventory(params))
+                                return
+                            }
                             val changed=mode=="stale-row" && catalogs>1
                             reply(buildJsonObject {put("scope",q["params"]!!.jsonObject["scope"]!!);put("sessions",buildJsonArray {add(buildJsonObject {
                                 put("id","history");put("session_id","history");put("resolved_id","history");put("title","Fixture history")
@@ -182,6 +243,94 @@ class CanonicalAttachmentWireTest {
         }
         suspend fun connect()=CanonicalGatewayChannel.connect(http,server.url("/prefix/"),"t".repeat(43),target,home)
         override fun close() {server.close();http.dispatcher.executorService.shutdown();http.connectionPool.evictAll()}
+    }
+
+    private fun Fixture.listCursors(): List<String?> =
+        calls.filter { it["method"] == JsonPrimitive("session.list") }
+            .map { it.getValue("params").jsonObject["cursor"]?.jsonPrimitive?.content }
+
+    @Test fun olderExactConversationIsReviewedAndRecheckedFromTheFreshFirstPage() = runBlocking {
+        Fixture("paged-move").use { fixture -> withTimeout(6_000) {
+            fixture.connect().use { channel ->
+                val review = channel.sessionInventory(exactSessionId = "history").review("history")
+                assertEquals(listOf(null, "first-review-page"), fixture.listCursors())
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("session.resume") })
+                var claims = 0
+                val opened = channel.resumeReviewed(review, beforeSend = { claims++ }, acknowledged = {})
+                assertEquals(listOf(null, "first-review-page", null, "fresh-review-page", "fresh-review-deeper"),
+                    fixture.listCursors())
+                assertEquals("history", opened.snapshot.owner.sessionId)
+                val resume = fixture.calls.single { it["method"] == JsonPrimitive("session.resume") }
+                assertEquals(JsonPrimitive("history"), resume.getValue("params").jsonObject["session_id"])
+                assertEquals(1, claims)
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("prompt.submit") })
+            }
+        } }
+    }
+
+    @Test fun changedOlderConversationFingerprintRefusesBeforeClaimOrResume() = runBlocking {
+        Fixture("paged-changed").use { fixture -> withTimeout(6_000) {
+            fixture.connect().use { channel ->
+                val review = channel.sessionInventory(exactSessionId = "history").review("history")
+                var claims = 0
+                val failure = runCatching {
+                    channel.resumeReviewed(review, beforeSend = { claims++ }, acknowledged = {})
+                }.exceptionOrNull()
+                assertTrue(failure is CanonicalReviewChanged)
+                assertEquals(listOf(null, "first-review-page", null, "fresh-review-page", "fresh-review-deeper"),
+                    fixture.listCursors())
+                assertEquals(0, claims)
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("session.resume") })
+            }
+        } }
+    }
+
+    @Test fun cyclicOrMalformedNegotiatedStoredCursorFailsClosed() = runBlocking {
+        for ((mode, cursors) in listOf("paged-cycle" to listOf(null, "cycle-a", "cycle-b"),
+            "paged-malformed" to listOf(null))) {
+            Fixture(mode).use { fixture -> withTimeout(6_000) {
+                fixture.connect().use { channel ->
+                    val failure = runCatching { channel.sessionInventory(exactSessionId = "history") }.exceptionOrNull()
+                    assertTrue(failure is GatewayProtocolException)
+                    assertEquals(cursors, fixture.listCursors())
+                    assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("session.resume") })
+                }
+            } }
+        }
+    }
+
+    @Test fun rejectedStoredCursorLeavesTheConversationUnopened() = runBlocking {
+        Fixture("paged-stale").use { fixture -> withTimeout(6_000) {
+            fixture.connect().use { channel ->
+                val failure = runCatching { channel.sessionInventory(exactSessionId = "history") }.exceptionOrNull()
+                assertTrue(failure is GatewayRpcException && failure.code == 4001)
+                assertEquals(listOf(null, "older-page"), fixture.listCursors())
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive("session.resume") })
+            }
+        } }
+    }
+
+    @Test fun lookupStopsAfterFourPagesAndReportsUnsearchedRows() = runBlocking {
+        Fixture("paged-bounded").use { fixture -> withTimeout(6_000) {
+            fixture.connect().use { channel ->
+                val inventory = channel.sessionInventory(exactSessionId = "history")
+                assertEquals(listOf(null, "offset-1", "offset-2", "offset-3"), fixture.listCursors())
+                assertEquals("offset-4", inventory.nextCursor)
+                assertTrue(inventory.mayHaveUnsearchedRows)
+                assertTrue(runCatching { inventory.review("history") }.exceptionOrNull() is CanonicalReviewChanged)
+            }
+        } }
+    }
+
+    @Test fun olderHostsIgnoreUnnegotiatedCursorsAndRemainSinglePage() = runBlocking {
+        Fixture("legacy-cursor").use { fixture -> withTimeout(6_000) {
+            fixture.connect().use { channel ->
+                val inventory = channel.sessionInventory(exactSessionId = "history")
+                assertEquals(listOf<String?>(null), fixture.listCursors())
+                assertNull(inventory.nextCursor)
+                assertTrue(runCatching { inventory.review("history") }.exceptionOrNull() is CanonicalReviewChanged)
+            }
+        } }
     }
 
     private fun success(mode:String,scope:CanonicalSessionScope=CanonicalSessionScope.Stored)=runBlocking {

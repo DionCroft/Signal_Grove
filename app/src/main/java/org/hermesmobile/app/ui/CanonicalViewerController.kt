@@ -172,7 +172,9 @@ internal class CanonicalViewerController(
         approvalNotice = notice
         state.value=CanonicalViewerState(phase=CanonicalViewerPhase.Loading,scope=selected)
         launch(id,access) {
-            val first = repository.prepare(access.target, access.home, access.api, access.tokens, selected)
+            val first = if (selection != null && selected == CanonicalSessionScope.Stored) {
+                repository.prepareStoredSelection(access.target, access.home, access.api, access.tokens, selection.sessionId)
+            } else repository.prepare(access.target, access.home, access.api, access.tokens, selected)
             requireCurrent(id, access)
             val inventory = if (continueChat && selection != null && selected == CanonicalSessionScope.Stored &&
                 first.rows.none { it.sessionId == selection.sessionId }) {
@@ -185,8 +187,16 @@ internal class CanonicalViewerController(
             if (notice != null && !notice.matches(inventory)) throw CanonicalReviewChanged()
             state.value=state.value.copy(phase=CanonicalViewerPhase.Inventory,scope=inventory.scope,inventory=inventory)
             if(selection!=null) {
-                if(inventory.rows.none {it.sessionId==selection.sessionId}) state.value=state.value.copy(error=if (continuing) Words.SharedChatUnavailable else Words.ProjectConversationNotListed)
-                else review(selection.sessionId)
+                if (inventory.rows.any { it.sessionId == selection.sessionId }) {
+                    review(selection.sessionId)
+                } else {
+                    val problem = when {
+                        first.mayHaveUnsearchedRows || inventory.mayHaveUnsearchedRows -> Words.StoredSelectionLimited
+                        continuing -> Words.SharedChatUnavailable
+                        else -> Words.ProjectConversationNotListed
+                    }
+                    state.value = state.value.copy(error = problem)
+                }
             }
         }
     }

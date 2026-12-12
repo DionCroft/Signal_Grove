@@ -36,8 +36,13 @@ internal class CanonicalStoredSession(
 internal class CanonicalSessionInventory(
     val binding: CanonicalRuntimeBinding,
     val rows: List<CanonicalStoredSession>,
-    val scope: CanonicalSessionScope = CanonicalSessionScope.Stored
+    val scope: CanonicalSessionScope = CanonicalSessionScope.Stored,
+    val nextCursor: String? = null
 ) {
+    val mayHaveUnsearchedRows: Boolean
+        get() = nextCursor != null || (rows.size == CanonicalSessionProtocol.ListLimit &&
+            (scope != CanonicalSessionScope.Stored || CanonicalSessionProtocol.ListCursorCapability !in binding.capabilities))
+
     override fun toString() = "CanonicalSessionInventory(redacted)"
     fun review(sessionId: String): CanonicalResumeReview {
         val row = rows.singleOrNull { it.sessionId == sessionId } ?: throw CanonicalReviewChanged()
@@ -104,6 +109,9 @@ internal class CanonicalSessionSnapshot(
 }
 
 internal object CanonicalSessionProtocol {
+    const val ListLimit = 200
+    const val ListCursorCapability = "session-list-cursor-v1"
+
     private fun text(j: JsonObject, key: String, max: Int = 8192): String =
         (j[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.takeIf { it.isNotBlank() && it.length <= max && it.none(Char::isISOControl) &&
@@ -127,7 +135,17 @@ internal object CanonicalSessionProtocol {
     fun inventory(j: JsonObject, binding: CanonicalRuntimeBinding, scope: CanonicalSessionScope = CanonicalSessionScope.Stored): CanonicalSessionInventory {
         if (j["scope"] != JsonPrimitive(scope.wire)) throw GatewayProtocolException()
         val rows = j["sessions"] as? JsonArray ?: throw GatewayProtocolException()
-        require(rows.size <= 200)
+        require(rows.size <= ListLimit)
+        val cursor = if (scope == CanonicalSessionScope.Stored && ListCursorCapability in binding.capabilities) {
+            when (val value = j["next_cursor"]) {
+                null, JsonNull -> null
+                is JsonPrimitive -> value.takeIf { it.isString }?.content?.takeIf {
+                    it.isNotBlank() && it.length <= 1024 && it.none(Char::isISOControl) &&
+                        it.codePoints().noneMatch { codePoint -> codePoint in 0xD800..0xDFFF }
+                } ?: throw GatewayProtocolException()
+                else -> throw GatewayProtocolException()
+            }
+        } else null
         val parsed = rows.map { element ->
             val row = element as? JsonObject ?: throw GatewayProtocolException()
             val title = (row["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw GatewayProtocolException()
@@ -150,7 +168,7 @@ internal object CanonicalSessionProtocol {
                 label(row,"source",256),label(row,"model",1024),number(row,"message_count"),start,flag(row,"running"),digest(normalized))
         }
         require(parsed.map { it.sessionId }.toSet().size == parsed.size)
-        return CanonicalSessionInventory(binding, parsed, scope)
+        return CanonicalSessionInventory(binding, parsed, scope, cursor)
     }
 
     fun snapshot(j: JsonObject, binding: CanonicalRuntimeBinding, requested: String): CanonicalSessionSnapshot {

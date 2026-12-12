@@ -88,10 +88,23 @@ internal class CanonicalSessionsRepository(
         if (api.profiles(tokens).singleOrNull { it.name == target.profile }?.pluginHome?.identity() != homeId) throw CanonicalScopeChanged()
         currentCoroutineContext().ensureActive()
     }
-    override suspend fun prepare(target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, scope: CanonicalSessionScope): CanonicalSessionInventory {
-        ready.await(); scope(target,homeId,api,tokens)
-        val inventory = api.canonicalGateway(tokens,target,homeId).use { it.sessionInventory(scope) }
-        home(target,homeId,api,tokens)
+    override suspend fun prepare(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        scope: CanonicalSessionScope
+    ): CanonicalSessionInventory = prepareInventory(target, homeId, api, tokens, scope)
+
+    override suspend fun prepareStoredSelection(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, sessionId: String
+    ): CanonicalSessionInventory = prepareInventory(target, homeId, api, tokens, CanonicalSessionScope.Stored, sessionId)
+
+    private suspend fun prepareInventory(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        scope: CanonicalSessionScope, exactSessionId: String? = null
+    ): CanonicalSessionInventory {
+        ready.await()
+        scope(target, homeId, api, tokens)
+        val inventory = api.canonicalGateway(tokens, target, homeId).use { it.sessionInventory(scope, exactSessionId) }
+        home(target, homeId, api, tokens)
         return inventory
     }
     suspend fun discoverApprovals(

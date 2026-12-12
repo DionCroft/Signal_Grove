@@ -1,5 +1,37 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Open older Hermes conversations
+
+An exact saved-chat selection on gateways that support stored-list
+cursors can scan up to four pages using the same authenticated
+authority. The app searches again from the first page before sending
+the reviewed open request. It checks the exact session ID and reviewed
+fingerprint. Older gateways still use a single page. An incomplete
+search is reported as such.
+
+The WebSocket tests covered a target that changed page, an alias
+decoy, fingerprint drift, invalid and repeated cursors, and a bounded
+lookup without a match. The integrated build passed 1,362 JVM tests
+and both lint variants. Thirteen targeted compact-screen and media
+checks passed on each of Android 8 and 17 on the same APK pair.
+
+## 12 December 2026 - Isolated stock scheduler and approved clip
+
+On Windows loopback, the pinned Hermes 0.23.6 timer scanned twice and
+settled one due occurrence with a synthetic model response. Native
+gateway housekeeping recovered the queued delivery across reopen
+and kept one admission in the original conversation. Native sign-in
+and two WebSocket reads recovered the same Piper WAV and fixture PNG.
+A media request scoped to a different session was refused.
+
+An optional startup candidate for one owner-approved fixed AVC/AAC
+clip passed eight focused tests and 93 compatibility tests on
+Windows. The exact job and origin received text, voice and the pinned
+clip once. Missing or wrong approval left text and voice available.
+A cancelled occurrence wrote no clip. Reconnecting recovered the
+original delivery. These tests used isolated homes and media
+fixtures. Live rollout and the Xiaomi checks remain open.
+
 ## 12 December 2026 - Compact chat opening review
 
 The acknowledgement is reachable beside the open controls. Tapping

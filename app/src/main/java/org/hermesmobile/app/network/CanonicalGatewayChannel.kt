@@ -329,10 +329,40 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         }
     }
 
-    internal suspend fun sessionInventory(scope: CanonicalSessionScope = CanonicalSessionScope.Stored): CanonicalSessionInventory {
+    internal suspend fun sessionInventory(
+        scope: CanonicalSessionScope = CanonicalSessionScope.Stored, exactSessionId: String? = null
+    ): CanonicalSessionInventory {
         synchronized(this) { check(!resuming && !resumed) }
         val identity = binding
-        val result = call("session.list", buildJsonObject { put("scope",scope.wire); put("limit",200) })
+        if (exactSessionId == null || scope != CanonicalSessionScope.Stored ||
+            CanonicalSessionProtocol.ListCursorCapability !in identity.capabilities
+        ) return sessionInventoryPage(identity, scope, null)
+
+        // Stored list cursors locate pages, not sessions. Only an exact row in this
+        // authenticated attempt is eligible for review.
+        return withTimeoutOrNull(15_000) {
+            var page = sessionInventoryPage(identity, scope, null)
+            val seen = mutableSetOf<String>()
+            repeat(3) { // At most four stored pages total.
+                if (page.rows.any { it.sessionId == exactSessionId }) return@withTimeoutOrNull page
+                val cursor = page.nextCursor ?: return@withTimeoutOrNull page
+                seen.add(cursor)
+                page = sessionInventoryPage(identity, scope, cursor)
+                if (page.nextCursor?.let(seen::contains) == true) throw GatewayProtocolException()
+            }
+            page
+        } ?: throw GatewayUnavailable()
+    }
+
+    private suspend fun sessionInventoryPage(
+        identity: CanonicalRuntimeBinding, scope: CanonicalSessionScope, cursor: String?
+    ): CanonicalSessionInventory {
+        if (binding !== identity) throw CanonicalScopeChanged()
+        val result = call("session.list", buildJsonObject {
+            put("scope", scope.wire)
+            put("limit", CanonicalSessionProtocol.ListLimit)
+            if (cursor != null) put("cursor", cursor)
+        })
         if (binding !== identity) throw CanonicalScopeChanged()
         return CanonicalSessionProtocol.inventory(result, identity, scope)
     }
@@ -603,7 +633,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         beforeSend: suspend () -> Unit,
         acknowledged: suspend (CanonicalSessionSnapshot) -> Unit
     ): Attachment {
-        val current = sessionInventory(review.expected.scope)
+        // The reviewed row can have moved to another page. Start a fresh read and
+        // let the same exact-row fingerprint and authority checks govern the resume.
+        val current = sessionInventory(review.expected.scope, exactSessionId = review.row.sessionId)
         if (previous != null) {
             val known = previous.owner; val owner = current.binding
             if (known.target != owner.target || known.homeId != owner.homeId || known.profileId != owner.profileId ||

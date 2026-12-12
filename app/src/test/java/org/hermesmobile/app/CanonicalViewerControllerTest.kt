@@ -46,6 +46,7 @@ class CanonicalViewerControllerTest {
     }
     private class Repo:CanonicalViewerRepository {
         var link=Link();var prepares=0;var adoptions=0;var cursorReads=0
+        val storedSelections = mutableListOf<String>()
         var workspaceCalls=0;var workspaceGate:CompletableDeferred<Unit>?=null;var workspaceError:Exception?=null
         val contextOwners = mutableListOf<CanonicalFeedOwner>()
         val transcriptCursors = mutableListOf<String?>()
@@ -66,6 +67,12 @@ class CanonicalViewerControllerTest {
         override suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,scope:CanonicalSessionScope):CanonicalSessionInventory {
             prepares++;prepareGate?.let {withContext(NonCancellable) {it.await()}};prepareError?.let {throw it}
             return inventoryReader(scope)
+        }
+        override suspend fun prepareStoredSelection(
+            target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, sessionId: String
+        ): CanonicalSessionInventory {
+            storedSelections += sessionId
+            return prepare(target, homeId, api, tokens, CanonicalSessionScope.Stored)
         }
         override suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,previous:CanonicalReplayCheckpoint?,requireHeartbeat:Boolean):CanonicalViewerLink {
             adoptions++;this.previous=previous;this.requireHeartbeat=requireHeartbeat
@@ -375,6 +382,21 @@ class CanonicalViewerControllerTest {
         }
         assertEquals(0,repo.prepares);assertEquals(0,repo.adoptions);assertEquals(0,repo.cursorReads)
     }}
+    @Test fun boundedStoredLookupReportsTheUnsearchedPagesWithoutAdoptingAnything() = runTest { exercise {
+        repo.inventoryReader = { scope ->
+            val binding = f.inventory(scope).binding
+            CanonicalSessionInventory(binding, emptyList(), scope,
+                nextCursor = if (scope == CanonicalSessionScope.Stored) "additional-pages" else null)
+        }
+        viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "older-history"), continueChat = true)
+        runCurrent()
+        assertEquals(listOf("older-history"), repo.storedSelections)
+        assertEquals(2, repo.prepares) // Stored plus the original Live fallback.
+        assertEquals(0, repo.adoptions)
+        assertNull(viewer.state.value.review)
+        assertTrue(checkNotNull(viewer.state.value.error).en.contains("more sessions"))
+    } }
+
     @Test fun projectSelectionDoesNotGuessAnAliasOrAdoptAnAbsentSession()=runTest {exercise {
         viewer.loadSelection(CanonicalViewerSelection(f.target,f.home,1,"absent"));runCurrent()
         assertEquals(Words.ProjectConversationNotListed,viewer.state.value.error);assertNull(viewer.state.value.review);assertEquals(0,repo.adoptions)

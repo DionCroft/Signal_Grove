@@ -38,6 +38,9 @@ internal data class CanonicalInboxSyncStatus(
 internal interface CanonicalViewerRepository {
     suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,
                         scope:CanonicalSessionScope=CanonicalSessionScope.Stored):CanonicalSessionInventory
+    suspend fun prepareStoredSelection(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, sessionId: String
+    ): CanonicalSessionInventory = prepare(target, homeId, api, tokens, CanonicalSessionScope.Stored)
     suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,
                       previous:CanonicalReplayCheckpoint?=null,requireHeartbeat:Boolean=false):CanonicalViewerLink
     suspend fun changeWorkspace(review:CanonicalWorkspaceReview,api:ManagementClient,tokens:ManagementTokens):CanonicalWorkspaceAcknowledgement =
