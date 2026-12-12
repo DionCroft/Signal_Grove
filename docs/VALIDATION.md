@@ -1,5 +1,21 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled media over the Android HTTPS connection
+
+A second Android 8 test subscribed to an isolated Hermes conversation
+before a single native scheduled occurrence ran. The unchanged debug
+app received one message in that conversation. It read the PNG and the
+locally synthesized Piper WAV through Hermes and matched both byte
+digests with the server. Reviewing the delivery receipt kept the new
+message unread. A separate native check confirmed Hermes refused both
+attachment reads through a different existing conversation. The
+scheduled occurrence and its destination had one completion each.
+
+This test covers Android delivery and access for images and voice-note
+bytes. Physical playback, video and links, lock-screen alerts, and
+recovery on the live Pi over Wi-Fi and mobile data still need acceptance.
+
+
 ## 12 December 2026 - Android follow-up over native Hermes HTTPS
 
 The unchanged Android 8 debug app from e4cd2fc used its native
