@@ -1,5 +1,38 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Retained maintenance blocks startup admission
+
+The isolated ARM64 gateway completed two starts and two native
+planned stops against a sealed source and frozen environment. A
+retained same-epoch marker took effect after the restarted API
+had already sent its first authenticated validation response.
+The probe was malformed and created no model work.
+
+The [Hermes 0.23.6 startup patch](../scripts/native/hermes-0.23.6-retained-maintenance.patch)
+applies the existing marker before opening the control and HTTP
+listeners. Startup preserves the held status until the ordinary
+watcher observes that the marker has cleared. Eight focused
+cases passed on the public source using the real marker parser
+and watcher with simulated listener boundaries. They covered
+absent, stale, expired and malformed markers, the launch profile
+scope, and an interrupted boot.
+
+The maintained Pi rehearsal clone applies the same change at
+unique anchors in its two customized files. The original and
+updated files were verified separately, the changes were byte
+reversible, and the parsed startup code confirmed the marker
+check precedes both listener stages. The live service snapshot
+identified the effective native start and stop hooks. Its three
+Tailscale HTTPS routes point to loopback and Funnel is disabled.
+
+The isolated rerun received a retryable HTTP 503 as the first
+authenticated response with the retained marker. Submission stayed
+held until explicit release, and a stale marker left the gateway
+available. Both planned stops exited cleanly and removed their
+private watchdog sockets. The sandbox audit recorded eight blocked
+lookups for its dummy model endpoint on loopback. The test recorded
+zero model work admissions.
+
 ## 12 December 2026 - Verified session lists show unread messages
 
 Live sessions and Stored list show unread counts for the exact

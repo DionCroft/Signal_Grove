@@ -1,0 +1,36 @@
+--- a/gateway/run_bootstrap.py
++++ b/gateway/run_bootstrap.py
+@@ -1007,6 +1007,12 @@
+ 
+         # Right after the PID claim (which makes us authoritative). Fatal: local clients attach only
+         # with tickets minted on this listener, so startup aborts without it.
++        # A retained maintenance marker must hold before any listener accepts work.
++        from gateway.drain_control import drain_requested
++        from gateway.run_common import startup_should_abort
++
++        if await asyncio.to_thread(drain_requested) and not startup_should_abort(runner):
++            runner._enter_external_drain()
+         _control_server = await _start_gateway_start_control_socket(runner)
+         if _control_server is None:
+             raise RuntimeError("gateway session bootstrap control listener unavailable")
+--- a/gateway/run_startup.py
++++ b/gateway/run_startup.py
+@@ -1498,7 +1498,8 @@
+                 "Gateway started with no connected platforms — %d platform(s) queued for retry: %s",
+                 len(startup_retryable_errors), "; ".join(startup_retryable_errors),
+             )
+-            _write_runtime_status_quiet(gateway_state="degraded", exit_reason=None)
++            if not self._external_drain_active:
++                _write_runtime_status_quiet(gateway_state="degraded", exit_reason=None)
+         # No adapter for any enabled platform: fleet nodes share one config.yaml but hold a subset of
+         # credentials, so degrade gracefully.
+         logger.warning(
+@@ -1740,7 +1741,7 @@
+         # A boot that could not start every configured platform is not a normal run: stamp ``degraded``
+         # so ``gateway status`` / /api/status / the health snapshot surface it, instead of only a log
+         # line next to "Gateway running with N platform(s)".
+-        self._update_runtime_status(self._serving_state())
++        self._update_runtime_status("draining" if self._external_drain_active else self._serving_state())
+         await self._start_finish_wiring(connected_count)
+         self._start_spawn_background_watchers()
+         from hermes_cli.observability.shared_metrics_startup import record_process_ready

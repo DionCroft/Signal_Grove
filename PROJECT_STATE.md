@@ -60,8 +60,12 @@ refusal of fresh work during maintenance and recovery of already
 owned work after client disconnect. The maintained ARM64 handlers
 passed the held SQLite admission, maintenance refusal and exact
 receipt recovery checks in the fresh environment.
-Complete the process lifecycle rehearsal before requesting live
-activation. The Xiaomi trial still awaits installer
+The foreground rehearsal found a startup window before a retained
+maintenance marker took effect. The staged fix now checks the marker
+before opening listeners and preserves the held status during boot.
+The strict isolated rerun confirmed the first authenticated request
+was held and both planned stops completed. Live activation remains
+pending. The Xiaomi trial still awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.
 
