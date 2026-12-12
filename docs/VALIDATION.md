@@ -1,5 +1,27 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Rehearsed dispatcher registry recovery
+
+The Pi and CADMUS dispatcher candidates register the currently
+serving Spark model. The installed policy hashes matched both
+reviewed preimages. Six Pi checks and eight CADMUS checks passed
+offline. A paired rehearsal reproduced the approved candidate bytes,
+restored both original files byte for byte, and left both copies
+unapplied when one preimage failed the check. Production remains at
+the observed baseline.
+
+The read-only queue checks found CADMUS clear of restart-sensitive
+requests. The Pi reported registered gateway activity idle and the
+fleet unready to switch. Two dispatcher jobs had unknown status.
+One matched the intentionally held Surface commissioning operation
+with a previously recorded cancelled native receipt and zero tools.
+The other had no stored dispatcher assistant reply. Both original
+records and their holds remain intact.
+
+A reviewed ingress fence, fresh idle checks, verified backups and
+owner approval are still needed for the paired change. The Xiaomi
+installation and live private messaging checks remain open.
+
 ## 12 December 2026 - Saved Hermes model and active Spark model differ
 
 The maintained read-only status check found the Pi's saved Nemotron
