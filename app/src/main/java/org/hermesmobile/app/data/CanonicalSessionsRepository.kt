@@ -204,9 +204,45 @@ internal class CanonicalSessionsRepository(
         ready.await()
         scope(owner.target, owner.homeId, api, tokens)
         withTimeoutOrNull(25_000) {
-            api.canonicalGateway(tokens, owner.target, owner.homeId).use { it.readTranscript(owner, cursor, requestMedia = true) }
+            api.canonicalGateway(tokens, owner.target, owner.homeId).use {
+                it.readTranscript(owner, cursor, requestMedia = true, requestPlayableMedia = api.base.isHttps)
+            }
                 .also { api.identity(tokens); home(owner.target, owner.homeId, api, tokens) }
         } ?: throw GatewayUnavailable()
+    }
+
+    override suspend fun readCompletionMedia(
+        offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
+    ): CanonicalVerifiedCompletionMedia {
+        val owner = offer.owner
+        if (!api.base.isHttps) throw CanonicalNotSupported()
+        var verified: CanonicalVerifiedCompletionMedia? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                ready.await()
+                scope(owner.target, owner.homeId, api, tokens)
+                withTimeoutOrNull(120_000) {
+                    api.canonicalGateway(tokens, owner.target, owner.homeId).use { channel ->
+                        api.identity(tokens)
+                        home(owner.target, owner.homeId, api, tokens)
+                        offer.startTransfer(owner).use { transfer ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val request = transfer.nextRequest(owner) ?: break
+                                transfer.accept(owner, request, channel.readCompletionMedia(owner, request))
+                            }
+                            api.identity(tokens)
+                            home(owner.target, owner.homeId, api, tokens)
+                            checkNotNull(transfer.takeVerified(owner)).also { verified = it }
+                        }
+                    }
+                } ?: throw GatewayUnavailable()
+            }
+            verified = null
+            return result
+        } finally {
+            verified?.close()
+        }
     }
 
     override suspend fun syncScheduledInbox(

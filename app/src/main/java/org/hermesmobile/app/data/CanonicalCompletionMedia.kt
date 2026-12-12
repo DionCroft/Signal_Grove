@@ -1,0 +1,249 @@
+package org.hermesmobile.app.data
+
+import java.security.MessageDigest
+import java.util.Base64
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import org.hermesmobile.app.network.GatewayProtocolException
+
+internal enum class CanonicalCompletionMediaKind(val wire: String, val mimeType: String, val minBytes: Int, val maxBytes: Int) {
+    Audio("audio", "audio/wav", 44, 2 * 1024 * 1024),
+    Video("video", "video/mp4", 16, 16 * 1024 * 1024)
+}
+
+/** A playable attachment on one authenticated, projected scheduled completion. No bytes are requested by parsing. */
+internal class CanonicalCompletionMedia private constructor(
+    val owner: CanonicalFeedOwner,
+    val deliveryId: String,
+    val id: String,
+    val kind: CanonicalCompletionMediaKind,
+    val sizeBytes: Int,
+    val sha256: String
+) {
+    val mimeType: String get() = kind.mimeType
+
+    fun startTransfer(currentOwner: CanonicalFeedOwner): CanonicalCompletionMediaTransfer =
+        CanonicalVerifiedCompletionMedia.Transfer.start(this, currentOwner)
+
+    override fun toString() = "CanonicalCompletionMedia(redacted)"
+
+    companion object {
+        const val Capability = "session-completion-media-v1"
+        const val IncludeParameter = "include_playable_media"
+        const val ReadMethod = "session.media.read"
+        const val MaxChunkBytes = 128 * 1024
+        private const val MaxPerDelivery = 2
+        private val digestPattern = Regex("[a-f0-9]{64}")
+        private val descriptorFields = setOf("kind", "id", "mime_type", "size_bytes", "sha256")
+
+        /** Call only on the foreground transcript negotiated for this owner, with its already-validated delivery ID. */
+        fun offersForRow(
+            owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?
+        ): List<CanonicalCompletionMedia> {
+            if (deliveryId == null || !digestPattern.matches(deliveryId) ||
+                row["row_kind"] != JsonPrimitive("message") || row["role"] != JsonPrimitive("user") ||
+                row["display_kind"] != JsonPrimitive(HermesInternalNotificationKind) ||
+                row["row_id"].transcriptRowId() == null
+            ) return emptyList()
+            val delivery = row["delivery"] as? JsonObject ?: return emptyList()
+            if (delivery.keys != setOf("kind", "id") || delivery["kind"] != JsonPrimitive("scheduled") ||
+                delivery["id"] != JsonPrimitive(deliveryId)
+            ) return emptyList()
+            val descriptors = row["playable_media"] as? JsonArray ?: return emptyList()
+            if (descriptors.size !in 1..MaxPerDelivery) return emptyList()
+            val ids = mutableSetOf<String>()
+            return descriptors.map { element ->
+                val descriptor = element as? JsonObject ?: return emptyList()
+                if (descriptor.keys != descriptorFields) return emptyList()
+                val kind = CanonicalCompletionMediaKind.entries.singleOrNull {
+                    descriptor["kind"] == JsonPrimitive(it.wire) && descriptor["mime_type"] == JsonPrimitive(it.mimeType)
+                } ?: return emptyList()
+                val id = descriptor.string("id")?.takeIf(digestPattern::matches) ?: return emptyList()
+                val digest = descriptor.string("sha256")?.takeIf(digestPattern::matches) ?: return emptyList()
+                val size = descriptor.int("size_bytes")?.takeIf { it in kind.minBytes..kind.maxBytes } ?: return emptyList()
+                if (!ids.add(id)) return emptyList()
+                CanonicalCompletionMedia(owner, deliveryId, id, kind, size, digest)
+            }
+        }
+    }
+}
+
+/** Validated data for one player. No URI, path, raw byte access, or persistent staging. */
+internal class CanonicalVerifiedCompletionMedia private constructor(
+    val offer: CanonicalCompletionMedia,
+    private var bytes: ByteArray?
+) : AutoCloseable {
+    val sizeBytes: Int get() = offer.sizeBytes
+
+    @Synchronized
+    fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        require(position >= 0 && offset in 0..buffer.size && size in 0..(buffer.size - offset))
+        if (size == 0) return 0
+        val source = bytes ?: return -1
+        if (position >= source.size) return -1
+        val start = position.toInt()
+        val count = minOf(size, source.size - start)
+        source.copyInto(buffer, offset, start, start + count)
+        return count
+    }
+
+    @Synchronized
+    override fun close() {
+        bytes?.fill(0)
+        bytes = null
+    }
+
+    override fun toString() = "CanonicalVerifiedCompletionMedia(redacted)"
+
+    internal class Transfer private constructor(private val offer: CanonicalCompletionMedia) : AutoCloseable {
+        private var bytes: ByteArray? = ByteArray(offer.sizeBytes)
+        private var offset = 0
+        private var pending: Read? = null
+
+        /** Single outstanding request. On failure or cancellation the caller closes the transfer. */
+        @Synchronized
+        fun nextRequest(currentOwner: CanonicalFeedOwner): Read? {
+            val payload = requireActive(currentOwner)
+            if (pending != null) reject()
+            if (offset == payload.size) return null
+            return Read(offer, offset, minOf(CanonicalCompletionMedia.MaxChunkBytes, payload.size - offset))
+                .also { pending = it }
+        }
+
+        @Synchronized
+        fun accept(currentOwner: CanonicalFeedOwner, request: Read, response: JsonObject) {
+            val payload = requireActive(currentOwner)
+            if (pending !== request) reject()
+            val chunk = decode(request, response) ?: reject()
+            try {
+                chunk.copyInto(payload, offset)
+                offset += chunk.size
+                pending = null
+                if (offset == payload.size && !validCompletedPayload(offer, payload)) reject()
+            } finally {
+                chunk.fill(0)
+            }
+        }
+
+        /** Transfer ownership once. Incomplete or rejected bytes never reach the player. */
+        @Synchronized
+        fun takeVerified(currentOwner: CanonicalFeedOwner): CanonicalVerifiedCompletionMedia? {
+            val payload = requireActive(currentOwner)
+            if (pending != null || offset != payload.size) return null
+            bytes = null
+            return CanonicalVerifiedCompletionMedia(offer, payload)
+        }
+
+        @Synchronized
+        override fun close() {
+            bytes?.fill(0)
+            bytes = null
+            pending = null
+        }
+
+        private fun requireActive(currentOwner: CanonicalFeedOwner): ByteArray {
+            if (currentOwner != offer.owner) {
+                close()
+                throw CanonicalReviewChanged()
+            }
+            return bytes ?: throw IllegalStateException("The media transfer is closed.")
+        }
+
+        private fun reject(): Nothing {
+            close()
+            throw GatewayProtocolException()
+        }
+
+        override fun toString() = "CanonicalCompletionMediaTransfer(redacted)"
+
+        internal class Read internal constructor(
+            private val offer: CanonicalCompletionMedia,
+            val offset: Int,
+            val limit: Int
+        ) {
+            val method: String get() = CanonicalCompletionMedia.ReadMethod
+
+            fun belongsTo(owner: CanonicalFeedOwner): Boolean = offer.owner == owner
+
+            fun params(): JsonObject = buildJsonObject {
+                put("session_id", offer.owner.sessionId)
+                put("delivery_id", offer.deliveryId)
+                put("attachment_id", offer.id)
+                put("offset", offset)
+                put("limit", limit)
+            }
+
+            override fun toString() = "CanonicalCompletionMediaRead(redacted)"
+
+        }
+
+        private fun decode(request: Read, response: JsonObject): ByteArray? {
+            val limit = request.limit
+            val next = request.offset + limit
+            if (response.keys != replyFields ||
+                response["session_id"] != JsonPrimitive(offer.owner.sessionId) ||
+                response["delivery_id"] != JsonPrimitive(offer.deliveryId) ||
+                response["attachment_id"] != JsonPrimitive(offer.id) ||
+                response.int("offset") != request.offset || response.int("next_offset") != next ||
+                response.int("total_bytes") != offer.sizeBytes ||
+                response["done"] != JsonPrimitive(next == offer.sizeBytes)
+            ) return null
+            val encoded = response.string("content_base64")?.takeIf { it.length == ((limit + 2) / 3) * 4 }
+                ?: return null
+            val chunk = try {
+                Base64.getDecoder().decode(encoded)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            if (chunk.size != limit || Base64.getEncoder().encodeToString(chunk) != encoded) {
+                chunk.fill(0)
+                return null
+            }
+            return chunk
+        }
+
+        companion object {
+            private val replyFields = setOf(
+                "session_id", "delivery_id", "attachment_id", "offset", "next_offset",
+                "total_bytes", "content_base64", "done"
+            )
+
+            internal fun start(offer: CanonicalCompletionMedia, currentOwner: CanonicalFeedOwner): Transfer {
+                if (currentOwner != offer.owner) throw CanonicalReviewChanged()
+                return Transfer(offer)
+            }
+        }
+    }
+}
+
+internal typealias CanonicalCompletionMediaTransfer = CanonicalVerifiedCompletionMedia.Transfer
+internal typealias CanonicalCompletionMediaRead = CanonicalVerifiedCompletionMedia.Transfer.Read
+
+private fun JsonObject.string(key: String): String? =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.int(key: String): Int? =
+    (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+
+private fun validCompletedPayload(offer: CanonicalCompletionMedia, bytes: ByteArray): Boolean {
+    val expected = ByteArray(32) { offer.sha256.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(bytes))) return false
+    return when (offer.kind) {
+        CanonicalCompletionMediaKind.Audio -> bytes.hasAscii(0, "RIFF") && bytes.hasAscii(8, "WAVE") &&
+            bytes.uint32(4, littleEndian = true) == bytes.size.toLong() - 8
+        CanonicalCompletionMediaKind.Video -> bytes.hasAscii(4, "ftyp") &&
+            bytes.uint32(0, littleEndian = false) in 16L..bytes.size.toLong()
+    }
+}
+
+private fun ByteArray.hasAscii(offset: Int, marker: String): Boolean =
+    marker.indices.all { this[offset + it].toInt() == marker[it].code }
+
+private fun ByteArray.uint32(offset: Int, littleEndian: Boolean): Long {
+    val indices = if (littleEndian) 3 downTo 0 else 0..3
+    return indices.fold(0L) { number, index -> (number shl 8) or (this[offset + index].toLong() and 255) }
+}

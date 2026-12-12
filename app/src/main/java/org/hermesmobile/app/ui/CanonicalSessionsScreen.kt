@@ -1,5 +1,6 @@
 package org.hermesmobile.app.ui
 
+import android.net.ConnectivityManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,6 +9,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -18,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.hermesmobile.app.background.ApprovalNetworkChanges
 import org.hermesmobile.app.data.*
 import java.text.DateFormat
 import java.util.Date
@@ -39,6 +42,19 @@ import java.util.Date
     LaunchedEffect(controller,selection) {if(selection==null) controller.load(CanonicalSessionScope.Live) else controller.loadSelection(selection, continuing)}
     val approval = selection?.approval
     val projectContinuation = continuing && approval == null && selection?.sourceProject != null
+    val playbackRoutes = remember(controller) { ApprovalNetworkChanges() }
+    val application = LocalContext.current.applicationContext
+    var playback by remember(controller, selection) { mutableStateOf<CanonicalCompletionPlaybackRequest?>(null) }
+    var playbackRoute by remember(controller, selection) { mutableLongStateOf(0L) }
+    if (continuing && approval == null) {
+        DisposableEffect(application, playbackRoutes) {
+            val monitor = playbackRoutes.listen(application.getSystemService(ConnectivityManager::class.java))
+            onDispose { monitor.close() }
+        }
+    }
+    playback?.let { request ->
+        CanonicalCompletionMediaDialog(controller, request, playbackRoutes, playbackRoute) { playback = null }
+    }
     val title = when {
         approval != null -> Words.SharedApprovalReview
         continuing -> Words.SharedChatOpen
@@ -208,6 +224,14 @@ import java.util.Date
                             Text(author, style = MaterialTheme.typography.labelMedium)
                             SelectionContainer { Text(message.text) }
                             CanonicalTranscriptAttachments(message)
+                            message.playableMedia.forEach { offer ->
+                                CanonicalCompletionMediaPlayButton(offer, enabled = playback == null && canRead) {
+                                    controller.reviewCompletionPlayback(offer)?.let {
+                                        playbackRoute = playbackRoutes.current
+                                        playback = it
+                                    }
+                                }
+                            }
                             if (message.truncated) Text(label(Words.ViewerPreviewLimited))
                             if (inbox != null && message.role == TranscriptRole.Activity && message.deliveryId != null) {
                                 if (message.deliveryId in inbox.markedRead) {

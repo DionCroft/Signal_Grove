@@ -26,7 +26,8 @@ internal class CanonicalTranscriptMessage(
     val text: String,
     val truncated: Boolean,
     val deliveryId: String? = null,
-    val images: List<CanonicalTranscriptImage> = emptyList()
+    val images: List<CanonicalTranscriptImage> = emptyList(),
+    val playableMedia: List<CanonicalCompletionMedia> = emptyList()
 ) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
@@ -50,9 +51,13 @@ internal class CanonicalTranscriptPage(
             requestedCursor: String?,
             withDeliveryIdentity: Boolean = false,
             order: TranscriptOrder = TranscriptOrder.Latest,
-            withMedia: Boolean = false
+            withMedia: Boolean = false,
+            playableMediaOwner: CanonicalFeedOwner? = null
         ): CanonicalTranscriptPage {
-            if (result["session_id"] != JsonPrimitive(sessionId)) throw GatewayProtocolException()
+            if (result["session_id"] != JsonPrimitive(sessionId) ||
+                (playableMediaOwner != null && (playableMediaOwner.sessionId != sessionId ||
+                    !withDeliveryIdentity || order != TranscriptOrder.Latest))
+            ) throw GatewayProtocolException()
             val reset = flag(result["reset"])
             val cursor = when (val raw = result["next_cursor"]) {
                 JsonNull -> null
@@ -108,7 +113,8 @@ internal class CanonicalTranscriptPage(
                 val clip = text.take(32_768).trimEnd(Char::isHighSurrogate)
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
                 CanonicalTranscriptMessage(
-                    role, clip, trimmedByHermes || clip.length < text.length, deliveryId, images[index].orEmpty()
+                    role, clip, trimmedByHermes || clip.length < text.length, deliveryId, images[index].orEmpty(),
+                    playableMediaOwner?.let { CanonicalCompletionMedia.offersForRow(it, row, deliveryId) }.orEmpty()
                 )
             }
             return CanonicalTranscriptPage(messages, cursor, reset, rows.size)

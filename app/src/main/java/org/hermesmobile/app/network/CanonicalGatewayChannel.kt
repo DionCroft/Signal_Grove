@@ -95,7 +95,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     private var receivedBytes = 0L
     private data class Pending(
         val id: String, val waiter: CompletableDeferred<JsonObject>, val workspace: Boolean,
-        val attachedRead: Boolean, val sharedChat: Boolean, val transcript: Boolean
+        val attachedRead: Boolean, val sharedChat: Boolean, val transcript: Boolean, val completionMedia: Boolean
     )
     private val requests = Mutex()
     private var nextId = 1L
@@ -140,6 +140,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             verified == null -> 262_144
             // Hermes budgets up to 2 MiB for rows before adding the response envelope.
             pending?.transcript == true -> 2_097_152 + 16_384
+            pending?.completionMedia == true -> 262_144
             else -> 2_097_152
         }
         require(text.length <= maximum)
@@ -297,7 +298,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
         require(method in setOf("session.list", "session.stats", "session.transcript", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
-            CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read) ||
+            CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
+            CanonicalCompletionMedia.ReadMethod) ||
             method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || method in SharedChatProtocol.methods)
         val request: Pending
         synchronized(this) {
@@ -306,7 +308,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             request = Pending((++nextId).toString(), CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
-                method in SharedChatProtocol.methods || sharedReplay, method == "session.transcript")
+                method in SharedChatProtocol.methods || sharedReplay, method == "session.transcript",
+                method == CanonicalCompletionMedia.ReadMethod)
             pending = request
             val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",params) }
             if (socket?.send(frame.toString()) != true) {
@@ -665,20 +668,25 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     }
 
     internal suspend fun readTranscript(
-        expected: CanonicalFeedOwner, cursor: String?, requestMedia: Boolean = false
-    ): CanonicalTranscriptPage = readTranscriptPage(expected, cursor, TranscriptOrder.Latest, requestMedia)
+        expected: CanonicalFeedOwner, cursor: String?, requestMedia: Boolean = false,
+        requestPlayableMedia: Boolean = false
+    ): CanonicalTranscriptPage =
+        readTranscriptPage(expected, cursor, TranscriptOrder.Latest, requestMedia, requestPlayableMedia)
 
     internal suspend fun readScheduledDeliveries(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage =
         readTranscriptPage(expected, cursor, TranscriptOrder.Oldest)
 
     private suspend fun readTranscriptPage(
-        expected: CanonicalFeedOwner, cursor: String?, order: TranscriptOrder, requestMedia: Boolean = false
+        expected: CanonicalFeedOwner, cursor: String?, order: TranscriptOrder, requestMedia: Boolean = false,
+        requestPlayableMedia: Boolean = false
     ): CanonicalTranscriptPage {
         val current = requireUnattachedOwner(expected)
         if ("session-transcript-v1" !in current.capabilities) throw CanonicalNotSupported()
         val withDeliveryIdentity = CanonicalTranscriptPage.DeliveryCapability in current.capabilities
         val withMedia = requestMedia && order == TranscriptOrder.Latest &&
             CanonicalTranscriptImage.Capability in current.capabilities
+        val withPlayableMedia = requestPlayableMedia && order == TranscriptOrder.Latest && withDeliveryIdentity &&
+            CanonicalCompletionMedia.Capability in current.capabilities
         if (order == TranscriptOrder.Oldest && !withDeliveryIdentity) throw CanonicalNotSupported()
         val result = call("session.transcript", buildJsonObject {
             put("session_id", expected.sessionId)
@@ -687,10 +695,28 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             put("inline_images", false)
             if (withDeliveryIdentity) put("include_delivery_identity", true)
             if (withMedia) put("include_media", true)
+            if (withPlayableMedia) put(CanonicalCompletionMedia.IncludeParameter, true)
             if (cursor != null) put("cursor", cursor)
         })
         if (binding !== current) throw CanonicalScopeChanged()
-        return CanonicalTranscriptPage.parse(result, expected.sessionId, cursor, withDeliveryIdentity, order, withMedia)
+        return CanonicalTranscriptPage.parse(
+            result, expected.sessionId, cursor, withDeliveryIdentity, order, withMedia,
+            playableMediaOwner = expected.takeIf { withPlayableMedia }
+        )
+    }
+
+    internal suspend fun readCompletionMedia(
+        owner: CanonicalFeedOwner, request: CanonicalCompletionMediaRead
+    ): JsonObject {
+        val current = requireUnattachedOwner(owner)
+        if (!request.belongsTo(owner)) throw CanonicalReviewChanged()
+        if (!current.capabilities.containsAll(setOf(
+                "session-transcript-v1", CanonicalTranscriptPage.DeliveryCapability, CanonicalCompletionMedia.Capability
+            ))
+        ) throw CanonicalNotSupported()
+        val result = call(request.method, request.params())
+        if (binding !== current) throw CanonicalScopeChanged()
+        return result
     }
 
     private suspend fun attachedWorkerCall(

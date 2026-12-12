@@ -4,6 +4,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 
 import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.util.Base64
 import java.io.File
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,6 +20,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.data.*
@@ -107,6 +112,9 @@ class CanonicalViewerUiTest {
         val link=Link();val reads=mutableListOf<CanonicalSessionScope>()
         var workspaceChanges=0
         var contextReads = 0
+        var completionBytes: ByteArray? = null
+        var completionReads = 0
+        var verifiedCompletion: CanonicalVerifiedCompletionMedia? = null
         var transcriptFixture = false
         var workspaceError:Exception?=null
         var adoptions=0;var requireHeartbeat=false;var saves=0;var previousReads=0
@@ -132,11 +140,63 @@ class CanonicalViewerUiTest {
         override suspend fun readTranscript(
             owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
         ): CanonicalTranscriptPage {
-            if (!transcriptFixture) throw CanonicalNotSupported()
             assertEquals(this@CanonicalViewerUiTest.owner, owner)
+            val bytes = completionBytes
+            if (bytes != null && cursor == null) {
+                val delivery = "c".repeat(64)
+                val row = buildJsonObject {
+                    put("row_kind", "message")
+                    put("role", "user")
+                    put("display_kind", HermesInternalNotificationKind)
+                    put("row_id", 17)
+                    put("delivery", buildJsonObject {
+                        put("kind", "scheduled")
+                        put("id", delivery)
+                    })
+                    put("playable_media", buildJsonArray { add(buildJsonObject {
+                        put("kind", "audio")
+                        put("id", "d".repeat(64))
+                        put("mime_type", "audio/wav")
+                        put("size_bytes", bytes.size)
+                        put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes)
+                            .joinToString("") { "%02x".format(it) })
+                    }) })
+                }
+                val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery)
+                assertEquals(1, offers.size)
+                return CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
+                    TranscriptRole.Activity, "Scheduled fixture arrived", false, delivery, playableMedia = offers
+                )), null, false)
+            }
+            if (!transcriptFixture) throw CanonicalNotSupported()
             return CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(TranscriptRole.Assistant,
                 if (cursor == null) "Newest fixture message" else "Earlier fixture message", false)),
                 if (cursor == null) "earlier-cursor" else null, false)
+        }
+        override suspend fun readCompletionMedia(
+            offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
+        ): CanonicalVerifiedCompletionMedia {
+            assertEquals(owner, offer.owner)
+            assertSame(this@CanonicalViewerUiTest.tokens, tokens)
+            completionReads++
+            val bytes = checkNotNull(completionBytes)
+            return offer.startTransfer(owner).use { transfer ->
+                while (true) {
+                    val request = transfer.nextRequest(owner) ?: break
+                    val end = request.offset + request.limit
+                    transfer.accept(owner, request, buildJsonObject {
+                        put("session_id", owner.sessionId)
+                        put("delivery_id", offer.deliveryId)
+                        put("attachment_id", offer.id)
+                        put("offset", request.offset)
+                        put("next_offset", end)
+                        put("total_bytes", bytes.size)
+                        put("content_base64", Base64.getEncoder().encodeToString(bytes.copyOfRange(request.offset, end)))
+                        put("done", end == bytes.size)
+                    })
+                }
+                checkNotNull(transfer.takeVerified(owner)).also { verifiedCompletion = it }
+            }
         }
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {previousReads++;return null}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {
@@ -154,7 +214,10 @@ class CanonicalViewerUiTest {
 
     private val repo by lazy { Repo() }
     private var access:CanonicalViewerAccess?=null
-    private val viewer by lazy { CanonicalViewerController(scope,repo,{access},guard::set) }
+    private val grantRevision = MutableStateFlow(1L)
+    private val viewer by lazy {
+        CanonicalViewerController(scope, repo, { access }, guard::set, managementGrantRevision = grantRevision)
+    }
     private var shown by mutableStateOf(true)
     private var available by mutableStateOf(true)
     private fun render(pending:Boolean=false,large:Boolean=false,selection:CanonicalViewerSelection?=null) {
@@ -683,6 +746,55 @@ class CanonicalViewerUiTest {
         compose.onNodeWithText("Newest fixture message").assertIsDisplayed()
         assertTrue(sent.isEmpty())
         assertEquals(1, repo.adoptions)
+    }
+
+    @Test fun scheduledVoiceNoteReadsOnlyOnTapAndReleasesOnGrantChange() {
+        val sampleRate = 16_000
+        val dataBytes = 10 * sampleRate * Short.SIZE_BYTES
+        repo.completionBytes = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()).putInt(36 + dataBytes).put("WAVE".toByteArray())
+            put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            putInt(sampleRate).putInt(2 * sampleRate).putShort(2).putShort(16)
+            put("data".toByteArray()).putInt(dataBytes)
+        }.array()
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5_000) { viewer.state.value.transcript.page != null }
+        val play = scroll("canonical-viewer-list", "canonical-completion-play")
+        compose.runOnIdle { assertEquals(0, repo.completionReads) }
+
+        // Android decoder callbacks use elapsed time; advance UI frames without jumping the test clock.
+        compose.mainClock.autoAdvance = false
+        try {
+            play.assertIsEnabled().performClick()
+            val settledStates = listOf("Playing", "Playback finished", "This attachment could not be played.")
+            var observed: String? = null
+            compose.waitUntil(10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                observed = settledStates.firstOrNull { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+                observed != null
+            }
+            compose.runOnIdle {
+                assertEquals("Preview status after one scoped read", 1, repo.completionReads)
+                assertEquals("Observed preview state", "Playing", observed)
+                val asset = checkNotNull(repo.verifiedCompletion)
+                assertEquals(1, asset.readAt(0L, ByteArray(1), 0, 1))
+                access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), tokens)
+                grantRevision.value = 2L
+            }
+            compose.waitUntil(5_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithText("Playing").fetchSemanticsNodes().isEmpty()
+            }
+            compose.runOnIdle {
+                assertEquals(1, repo.completionReads)
+                assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun continuedProjectChatShowsVerifiedWorkspaceOnlyAfterOpeningTheReviewedRoot() {

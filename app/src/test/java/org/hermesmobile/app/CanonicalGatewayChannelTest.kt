@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.mockwebserver.*
 import okio.ByteString.Companion.encodeUtf8
+import org.hermesmobile.app.data.CanonicalCompletionMedia
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalReplayCursor
@@ -24,6 +25,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CanonicalGatewayChannelTest {
+    private companion object {
+        val completionWave: ByteArray = java.nio.ByteBuffer.allocate(48).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(40); put("WAVEfmt ".toByteArray()); putInt(16)
+            putShort(1); putShort(1); putInt(8000); putInt(16000); putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(4); putInt(0)
+        }.array()
+        val sourceScope = "a".repeat(64)
+        val completionId = "e".repeat(64)
+        val completionModes = setOf("transcript-completion", "transcript-completion-no-delivery", "transcript-completion-legacy")
+        fun completionRow() = buildJsonObject {
+            put("row_kind", "message")
+            put("role", "user")
+            put("row_id", 42)
+            put("text", "Scheduled result ready")
+            put("display_kind", "internal_notification")
+            put("delivery", buildJsonObject { put("kind", "scheduled"); put("id", sourceScope) })
+            put("playable_media", buildJsonArray {
+                add(buildJsonObject {
+                    put("kind", "audio"); put("id", completionId); put("mime_type", "audio/wav")
+                    put("size_bytes", completionWave.size)
+                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(completionWave)
+                    put("sha256", digest.joinToString("") { "%02x".format(it) })
+                })
+            })
+        }
+    }
     private class Fixture(val mode: String = "normal") : Closeable {
         val server = MockWebServer()
         val http = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false).build()
@@ -146,6 +173,8 @@ class CanonicalGatewayChannelTest {
                                     }
                                 )) else row
                             }).toString()
+                        } else if (mode in completionModes && !older) {
+                            JsonArray(listOf(completionRow())).toString()
                         } else if (mode in setOf("transcript-media", "transcript-media-hidden-capability") && !older) {
                             JsonArray(Json.parseToJsonElement(rows).jsonArray.map { element ->
                                 val row = element.jsonObject
@@ -164,6 +193,25 @@ class CanonicalGatewayChannelTest {
                             }).toString()
                         } else rows
                         ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"session_id":"$session","rows":$projected,"next_cursor":$cursor,"reset":false}}""")
+                        return
+                    }
+                    if (request["method"] == JsonPrimitive(CanonicalCompletionMedia.ReadMethod)) {
+                        val params = request.getValue("params").jsonObject
+                        val result = buildJsonObject {
+                            put("session_id", params.getValue("session_id"))
+                            put("delivery_id", params.getValue("delivery_id"))
+                            put("attachment_id", params.getValue("attachment_id"))
+                            put("offset", params.getValue("offset"))
+                            put("next_offset", completionWave.size)
+                            put("total_bytes", completionWave.size)
+                            put("content_base64", java.util.Base64.getEncoder().encodeToString(completionWave))
+                            put("done", true)
+                        }
+                        ws.send(buildJsonObject {
+                            put("jsonrpc", "2.0")
+                            put("id", request.getValue("id"))
+                            put("result", result)
+                        }.toString())
                         return
                     }
                     if (request["method"] == JsonPrimitive("session.stats")) {
@@ -188,6 +236,13 @@ class CanonicalGatewayChannelTest {
                             result = when (mode) {
                                 "transcript-delivery", "transcript-forward" -> result.replace(
                                     "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-delivery-identity-v1\""
+                                )
+                                "transcript-completion" -> result.replace(
+                                    "\"session-transcript-v1\"",
+                                    "\"session-transcript-v1\",\"session-delivery-identity-v1\",\"session-completion-media-v1\""
+                                )
+                                "transcript-completion-no-delivery" -> result.replace(
+                                    "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-completion-media-v1\""
                                 )
                                 "transcript-media" -> result.replace(
                                     "\"session-transcript-v1\"",
@@ -425,6 +480,61 @@ class CanonicalGatewayChannelTest {
                 assertEquals(JsonPrimitive(true), params["include_delivery_identity"])
                 assertEquals(JsonPrimitive(false), params["inline_images"])
             }
+        }
+    }
+
+    @Test fun scheduledPlaybackNegotiatesBothCapabilitiesAndReadsForTheExactOwnerOnly() = runBlocking {
+        for (mode in completionModes) Fixture(mode).use { fixture ->
+            val enabled = mode == "transcript-completion"
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val owner = CanonicalFeedOwner(fixture.target, home(), "/fixture/default", "fixture-instance", "desktop", 7)
+                    val foreground = channel.readTranscript(owner, null, requestPlayableMedia = true)
+                    assertEquals(if (enabled) 1 else 0, foreground.messages.sumOf { it.playableMedia.size })
+                    assertTrue(channel.readTranscript(owner, null).messages.all { it.playableMedia.isEmpty() })
+                    if (enabled) {
+                        assertTrue(channel.readScheduledDeliveries(owner, null).messages.all { it.playableMedia.isEmpty() })
+                    }
+                    val row = completionRow()
+                    val offer = if (enabled) foreground.messages.single().playableMedia.single()
+                        else CanonicalCompletionMedia.offersForRow(owner, row, sourceScope).single()
+                    val foreign = owner.copy(target = owner.target.copy(actor = "different"))
+                    val foreignOffer = CanonicalCompletionMedia.offersForRow(foreign, row, sourceScope).single()
+                    foreignOffer.startTransfer(foreign).use { invalid ->
+                        assertTrue(runCatching {
+                            channel.readCompletionMedia(owner, checkNotNull(invalid.nextRequest(foreign)))
+                        }.exceptionOrNull() is CanonicalReviewChanged)
+                    }
+                    offer.startTransfer(owner).use { transfer ->
+                        val chunk = checkNotNull(transfer.nextRequest(owner))
+                        if (enabled) {
+                            transfer.accept(owner, chunk, channel.readCompletionMedia(owner, chunk))
+                            checkNotNull(transfer.takeVerified(owner)).use { asset ->
+                                val read = ByteArray(asset.sizeBytes)
+                                assertEquals(read.size, asset.readAt(0, read, 0, read.size))
+                                assertArrayEquals(completionWave, read)
+                            }
+                        } else {
+                            assertTrue(runCatching { channel.readCompletionMedia(owner, chunk) }
+                                .exceptionOrNull() is CanonicalNotSupported)
+                        }
+                    }
+                }
+            }
+            val reads = fixture.calls.filter { it["method"] == JsonPrimitive("session.transcript") }
+                .map { it.getValue("params").jsonObject }
+            assertEquals(if (enabled) JsonPrimitive(true) else null, reads.first()["include_playable_media"])
+            assertTrue(reads.drop(1).none { "include_playable_media" in it })
+            assertTrue(reads.none { "include_media" in it })
+            val chunks = fixture.calls.filter { it["method"] == JsonPrimitive("session.media.read") }
+            assertEquals(if (enabled) 1 else 0, chunks.size)
+            if (enabled) assertEquals(buildJsonObject {
+                put("session_id", "desktop")
+                put("delivery_id", sourceScope)
+                put("attachment_id", completionId)
+                put("offset", 0)
+                put("limit", completionWave.size)
+            }, chunks.single().getValue("params"))
         }
     }
 

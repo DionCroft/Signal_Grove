@@ -60,6 +60,15 @@ internal data class CanonicalTranscriptRead(
     val returnedToLatest: Boolean = false
 )
 
+internal class CanonicalCompletionPlaybackRequest(
+    val offer: CanonicalCompletionMedia,
+    val access: CanonicalViewerAccess,
+    val link: CanonicalViewerLink,
+    val viewerGeneration: Long
+) {
+    override fun toString() = "CanonicalCompletionPlaybackRequest(redacted)"
+}
+
 internal data class CanonicalScheduledInboxRead(
     val status: CanonicalInboxSyncStatus? = null,
     val busy: Boolean = false,
@@ -98,7 +107,8 @@ internal class CanonicalViewerController(
     private val now:()->Long=System::currentTimeMillis,
     private val heartbeatDelay:Long=15_000,
     private val heartbeatDeadline:Long=20_000,
-    private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> }
+    private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> },
+    private val managementGrantRevision: StateFlow<Long>? = null
 ) {
     val state=MutableStateFlow(CanonicalViewerState())
     val sharedChat = SharedChatController(scope, guard)
@@ -367,6 +377,45 @@ internal class CanonicalViewerController(
                     it.copy(transcript = result)
                 }
             }
+        }
+    }
+
+    fun reviewCompletionPlayback(offer: CanonicalCompletionMedia): CanonicalCompletionPlaybackRequest? {
+        val access = acceptedContext ?: return null
+        val link = connection ?: return null
+        return CanonicalCompletionPlaybackRequest(offer, access, link, generation).takeIf(::completionPlaybackCurrent)
+    }
+
+    fun completionPlaybackCurrent(request: CanonicalCompletionPlaybackRequest): Boolean {
+        val view = state.value
+        val offer = request.offer
+        return continuing && approvalNotice == null && view.phase == CanonicalViewerPhase.Following &&
+            current(request.viewerGeneration, request.access) && connection === request.link &&
+            (managementGrantRevision?.value ?: request.access.generation) == request.access.generation &&
+            request.link.attachment.snapshot.owner == offer.owner &&
+            view.transcript.page?.messages.orEmpty().any { message ->
+                message.playableMedia.any {
+                    it.owner == offer.owner && it.deliveryId == offer.deliveryId && it.id == offer.id &&
+                        it.kind == offer.kind && it.sizeBytes == offer.sizeBytes && it.sha256 == offer.sha256
+                }
+            }
+    }
+
+    suspend fun awaitCompletionPlaybackInvalidation(request: CanonicalCompletionPlaybackRequest) {
+        val grants = managementGrantRevision ?: flowOf(request.access.generation)
+        combine(state, grants) { _, _ -> completionPlaybackCurrent(request) }.first { !it }
+    }
+
+    suspend fun loadCompletionPlayback(request: CanonicalCompletionPlaybackRequest): CanonicalVerifiedCompletionMedia {
+        if (!completionPlaybackCurrent(request)) throw CanonicalReviewChanged()
+        val media = repository.readCompletionMedia(request.offer, request.access.api, request.access.tokens)
+        try {
+            currentCoroutineContext().ensureActive()
+            if (!completionPlaybackCurrent(request) || media.offer !== request.offer) throw CanonicalReviewChanged()
+            return media
+        } catch (error: Exception) {
+            media.close()
+            throw error
         }
     }
 

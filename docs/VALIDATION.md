@@ -1,5 +1,27 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Scheduled voice and video previews
+
+A conversation shows a play control for a scheduled attachment when its
+verified server supports delivery identity and playable media. A tap retrieves
+the scoped bytes over the authenticated connection, checks the complete
+digest, and verifies the decoder track before playback. The secure preview
+holds the bytes in memory and closes on pause, an expired or changed grant,
+or a changed route. The first supported formats are PCM WAV audio and a
+single H.264 video track.
+
+The combined source passed 1,342 JVM tests, both lint variants, and both
+debug APK assembly tasks. Eight repository device tests and one additional
+native wire fixture passed on an offline Android 14 emulator. They checked
+tap-only playback, cleanup on grant change, both supported extractor formats,
+and rejection of a verified container with an unsupported track.
+
+The isolated Hermes 0.23.6 media candidate passed 117 native tests. The Kotlin
+client reconstructed a synthetic WAV and MP4 with matching hashes, and Android
+accepted both tracks. Live delivery, producer provisioning, user-controlled
+retention and Xiaomi acceptance remain pending.
+
+
 ## 12 December 2026 - Approval alert delivery
 
 An approval whose notification channel was blocked or whose post was rejected

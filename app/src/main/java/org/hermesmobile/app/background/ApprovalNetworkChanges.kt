@@ -36,8 +36,12 @@ internal class ApprovalNetworkChanges {
         }
     }
 
+    suspend fun awaitChange(onRevision: Long) {
+        revision.first { it != onRevision }
+    }
+
     suspend fun waitForNextCheck(onRevision: Long, delayMillis: Long) {
-        withTimeoutOrNull(delayMillis) { revision.first { it != onRevision } }
+        withTimeoutOrNull(delayMillis) { awaitChange(onRevision) }
     }
 
     fun listen(connectivity: ConnectivityManager?): Closeable {

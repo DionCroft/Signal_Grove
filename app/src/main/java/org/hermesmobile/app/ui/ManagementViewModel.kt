@@ -192,7 +192,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
                         // Notification delivery is separate from the authenticated chat stream.
                     }
                 }
-            })
+            }, managementGrantRevision = reviewGeneration)
     }
     internal val canonicalViewer get()=canonicalDelegate.value
     internal fun canonicalAvailable()= !state.value.busy && canonicalAccess()!=null
