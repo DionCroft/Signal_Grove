@@ -56,7 +56,7 @@ class CanonicalViewerControllerTest {
         var transcriptReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
         val scheduledInboxOwners = mutableListOf<CanonicalFeedOwner>()
         val observedInboxOwners = mutableListOf<CanonicalFeedOwner>()
-        var inboxUnread: Flow<Int> = emptyFlow()
+        var inboxStatuses: Flow<CanonicalInboxSyncStatus?> = emptyFlow()
         val markedDeliveries = mutableListOf<Pair<CanonicalFeedOwner, String>>()
         var inboxReader: suspend () -> CanonicalInboxSyncStatus = { throw CanonicalNotSupported() }
         var inboxMarkUnread = 0
@@ -101,9 +101,9 @@ class CanonicalViewerControllerTest {
             transcriptCursors += cursor
             return transcriptReader(cursor)
         }
-        override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> {
+        override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> {
             observedInboxOwners += owner
-            return inboxUnread
+            return inboxStatuses
         }
         override suspend fun syncScheduledInbox(
             owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
@@ -581,10 +581,17 @@ class CanonicalViewerControllerTest {
         assertFalse(viewer.completionStorageCurrent(request))
     } }
 
-    @Test fun backgroundUnreadSurvivesAnOlderSyncResultAndClearsOnScopeChange() = runTest { exercise {
-        val counts = MutableStateFlow(3)
-        repo.inboxUnread = counts
-        repo.inboxReader = { CanonicalInboxSyncStatus(3, caughtUp = true) }
+    @Test fun backgroundInboxProgressSurvivesAnOlderSyncResultAndClearsOnScopeChange() = runTest { exercise {
+        fun snapshot(revision: Long, unread: Int, caughtUp: Boolean, alerts: Boolean) = CanonicalInboxSyncStatus(
+            unread, caughtUp, ScheduledInboxConsent(
+                CanonicalInboxCheckpoint("profile", "session", "runtime", 3, "cursor-$revision", revision, caughtUp),
+                CanonicalInboxSubscription("profile", "session", "history", if (alerts) 1 else 2, alerts)
+            )
+        )
+        val initial = snapshot(1, 3, caughtUp = true, alerts = true)
+        val statuses = MutableStateFlow<CanonicalInboxSyncStatus?>(initial)
+        repo.inboxStatuses = statuses
+        repo.inboxReader = { initial }
         repo.link.scheduledInboxAvailable = true
         val selection = CanonicalViewerSelection(f.target, f.home, 1, f.inventory().rows.single().sessionId)
         viewer.loadSelection(selection, continueChat = true)
@@ -594,30 +601,41 @@ class CanonicalViewerControllerTest {
         runCurrent()
         assertEquals(listOf(repo.link.attachment.snapshot.owner), repo.observedInboxOwners)
         assertEquals(3, viewer.state.value.scheduledInbox?.unreadCount)
+        assertTrue(checkNotNull(viewer.state.value.scheduledInbox?.status).caughtUp)
 
         val refresh = CompletableDeferred<Unit>().also(gates::add)
         repo.inboxReader = {
             refresh.await()
-            CanonicalInboxSyncStatus(3, caughtUp = true)
+            initial
         }
         viewer.refreshScheduledInbox()
         runCurrent()
-        counts.value = 5
+        statuses.value = snapshot(2, 5, caughtUp = false, alerts = false)
         runCurrent()
         assertTrue(checkNotNull(viewer.state.value.scheduledInbox).busy)
         assertEquals(5, viewer.state.value.scheduledInbox?.unreadCount)
+        assertFalse(checkNotNull(viewer.state.value.scheduledInbox?.status).caughtUp)
         refresh.complete(Unit)
         runCurrent()
-        assertFalse(checkNotNull(viewer.state.value.scheduledInbox).busy)
-        assertEquals(5, viewer.state.value.scheduledInbox?.unreadCount)
+        val inbox = checkNotNull(viewer.state.value.scheduledInbox)
+        assertFalse(inbox.busy)
+        assertEquals(5, inbox.unreadCount)
+        val latestConsent = checkNotNull(inbox.status?.consent)
+        assertEquals(2L, latestConsent.checkpoint.revision)
+        assertFalse(latestConsent.checkpoint.caughtUp)
+        assertFalse(latestConsent.enabled)
+
+        statuses.value = snapshot(3, 5, caughtUp = true, alerts = false)
+        runCurrent()
+        assertTrue(checkNotNull(viewer.state.value.scheduledInbox?.status).caughtUp)
         assertTrue(repo.markedDeliveries.isEmpty())
         assertEquals(2, repo.scheduledInboxOwners.size)
 
         access = CanonicalViewerAccess(f.target, f.home, 2, ManagementClient(f.target.url, false), f.tokens)
-        counts.value = 6
+        statuses.value = snapshot(4, 6, caughtUp = false, alerts = false)
         runCurrent()
         assertNull(viewer.state.value.scheduledInbox)
-        assertEquals(0, counts.subscriptionCount.value)
+        assertEquals(0, statuses.subscriptionCount.value)
     } }
 
     @Test fun scheduledInboxResumesBoundedChecksAndMarksOnlyTheCurrentlyDisplayedMessage() = runTest { exercise {

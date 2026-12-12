@@ -6,7 +6,6 @@ import java.util.UUID
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.network.*
@@ -302,8 +301,8 @@ internal class CanonicalSessionsRepository(
         }
     }
 
-    override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> =
-        inbox?.unreadCount(owner)?.distinctUntilChanged() ?: emptyFlow()
+    override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> =
+        inbox?.observeStatus(owner) ?: emptyFlow()
 
     override suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
@@ -354,18 +353,12 @@ internal class CanonicalSessionsRepository(
                 response.messages.mapNotNull { it.deliveryId },
                 reset = response.reset
             )
-            checkpoint = store.applyPage(owner, checkpoint, requested, page, subscription) ?: return null
-            if (!response.reset && page.rowCount == 0 && page.nextCursor == requested) {
-                return inboxStatus(store, owner, checkNotNull(checkpoint), caughtUp = true)
-            }
+            val committed = store.applyPage(owner, checkpoint, requested, page, subscription) ?: return null
+            if (committed.caughtUp) return store.observeStatus(owner).first()
+            checkpoint = committed
         }
-        return inboxStatus(store, owner, checkNotNull(checkpoint), caughtUp = false)
+        return store.observeStatus(owner).first()
     }
-
-    private suspend fun inboxStatus(
-        store: CanonicalInboxDao, owner: CanonicalFeedOwner, checkpoint: CanonicalInboxCheckpoint, caughtUp: Boolean
-    ) = CanonicalInboxSyncStatus(store.unreadCount(owner).first(), caughtUp,
-        ScheduledInboxConsent(checkpoint, store.subscription(owner)))
 
     override suspend fun setScheduledInboxAlerts(
         owner: CanonicalFeedOwner, consent: ScheduledInboxConsent, enabled: Boolean

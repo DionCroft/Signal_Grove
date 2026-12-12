@@ -52,7 +52,7 @@ internal interface CanonicalViewerRepository {
     suspend fun readCompletionMedia(
         offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalVerifiedCompletionMedia = throw CanonicalNotSupported()
-    fun observeScheduledInboxUnread(owner: CanonicalFeedOwner): Flow<Int> = emptyFlow()
+    fun observeScheduledInboxStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> = emptyFlow()
     suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalInboxSyncStatus = throw CanonicalNotSupported()

@@ -2,6 +2,7 @@ package org.hermesmobile.app.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -12,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
 
 private val inboxDeliveryId = Regex("[a-f0-9]{64}")
@@ -74,6 +77,14 @@ internal data class CanonicalInboxSubscription(
     val enabled: Boolean
 ) {
     override fun toString() = "CanonicalInboxSubscription(redacted)"
+}
+
+internal data class CanonicalInboxStoredStatus(
+    @Embedded val checkpoint: CanonicalInboxCheckpoint,
+    @Embedded(prefix = "consent_") val subscription: CanonicalInboxSubscription?,
+    val unread: Int
+) {
+    override fun toString() = "CanonicalInboxStoredStatus(redacted)"
 }
 
 @Entity(tableName = "canonical_inbox_alerts", foreignKeys = [
@@ -241,6 +252,17 @@ internal abstract class CanonicalInboxDao {
         return countForSession(keys.profile, keys.session)
     }
 
+    fun observeStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> {
+        val keys = InboxKeys.from(owner)
+        return statusForSession(keys.profile, keys.session, keys.instance, owner.authorityEpoch)
+            .distinctUntilChanged().map { stored ->
+                stored?.let {
+                    CanonicalInboxSyncStatus(it.unread, it.checkpoint.caughtUp,
+                        ScheduledInboxConsent(it.checkpoint, it.subscription))
+                }
+            }
+    }
+
     suspend fun find(owner: CanonicalFeedOwner, deliveryId: String): CanonicalInboxDelivery? {
         require(inboxDeliveryId.matches(deliveryId))
         val keys = InboxKeys.from(owner)
@@ -353,6 +375,20 @@ internal abstract class CanonicalInboxDao {
         ORDER BY arrival DESC LIMIT :limit
     """)
     protected abstract fun recentForSession(profile: String, session: String, beforeArrival: Long, limit: Int): Flow<List<CanonicalInboxDelivery>>
+
+    @Query("""
+        SELECT c.*, s.profileKey AS consent_profileKey, s.sessionKey AS consent_sessionKey,
+            s.sessionRef AS consent_sessionRef, s.consentRevision AS consent_consentRevision,
+            s.enabled AS consent_enabled, (
+                SELECT COUNT(*) FROM canonical_inbox_deliveries d
+                WHERE d.profileKey = c.profileKey AND d.sessionKey = c.sessionKey AND d.seen = 0
+            ) AS unread
+        FROM canonical_inbox_checkpoints c
+        LEFT JOIN canonical_inbox_subscriptions s ON s.profileKey = c.profileKey AND s.sessionKey = c.sessionKey
+        WHERE c.profileKey = :profile AND c.sessionKey = :session AND c.instanceKey = :instance AND c.authorityEpoch = :epoch
+    """)
+    protected abstract fun statusForSession(profile: String, session: String, instance: String, epoch: Long):
+        Flow<CanonicalInboxStoredStatus?>
 
     @Query("SELECT COUNT(*) FROM canonical_inbox_deliveries WHERE profileKey = :profile AND sessionKey = :session AND seen = 0")
     protected abstract fun countForSession(profile: String, session: String): Flow<Int>

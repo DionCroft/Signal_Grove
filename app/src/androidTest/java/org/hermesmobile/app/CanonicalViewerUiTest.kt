@@ -146,14 +146,14 @@ class CanonicalViewerUiTest {
             contextReads++
             return HermesContextStats(8192, 12288, 1024, 1050, 3)
         }
-        override fun observeScheduledInboxUnread(owner: CanonicalFeedOwner) =
-            checkNotNull(scheduledInbox).unreadCount(owner)
+        override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner) =
+            checkNotNull(scheduledInbox).observeStatus(owner)
 
         override suspend fun syncScheduledInbox(
             owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
         ): CanonicalInboxSyncStatus {
             scheduledInboxSyncs++
-            return CanonicalInboxSyncStatus(checkNotNull(scheduledInbox).unreadCount(owner).first(), caughtUp = true)
+            return checkNotNull(checkNotNull(scheduledInbox).observeStatus(owner).first())
         }
 
         override suspend fun readTranscript(
@@ -328,34 +328,57 @@ class CanonicalViewerUiTest {
         assertEquals(1, repo.adoptions)
         assertEquals(listOf(CanonicalSessionScope.Stored), repo.reads)
     }
-    @Test fun openConversationUpdatesUnreadBadgeWhenItsRoomInboxChanges() {
+    @Test fun openConversationTracksUnreadAndCatchUpFromItsRoomInbox() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()
         val inbox = db.canonicalInbox()
         try {
+            val baseline = runBlocking {
+                val first = checkNotNull(inbox.applyPage(owner, null, null, CanonicalInboxPage("baseline", 0, emptyList())))
+                checkNotNull(inbox.applyPage(owner, first, first.cursor, CanonicalInboxPage(first.cursor, 0, emptyList())))
+            }
+            val subscription = runBlocking { checkNotNull(inbox.subscribe(owner, baseline, null)) }
             scheduledInbox = inbox
             sharedMode = true
             render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+            val list = "canonical-viewer-list"
             val badgeTag = "canonical-scheduled-inbox-unread"
+            val statusTag = "canonical-scheduled-inbox-status"
             compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+            compose.onNodeWithTag(statusTag).assertDoesNotExist()
             consent()
             compose.onNodeWithTag("canonical-open-confirm").performClick()
-            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.status != null }
-            scroll("canonical-viewer-list", badgeTag)
-                .assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "0"))
+            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.status?.caughtUp == true }
+            scroll(list, badgeTag).assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "0"))
+            scroll(list, statusTag).assertTextEquals(ScheduledInboxWords.CaughtUp.en)
+
+            val page = CanonicalInboxPage("first-delivery", 1, listOf("1".repeat(64)))
+            runBlocking {
+                checkNotNull(inbox.applyPage(owner.copy(sessionId = "other-conversation"), null, null, page))
+                val observed = checkNotNull(inbox.observeStatus(owner).first())
+                assertTrue(observed.caughtUp)
+                assertEquals(0, observed.unread)
+                assertEquals(subscription, observed.consent?.subscription)
+            }
+            val catchUp = runBlocking { checkNotNull(inbox.applyPage(owner, baseline, baseline.cursor, page, subscription)) }
+            compose.waitUntil(5000) {
+                viewer.state.value.scheduledInbox?.let { it.unreadCount == 1 && it.status?.caughtUp == false } == true
+            }
+            scroll(list, badgeTag).assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "1"))
+            scroll(list, statusTag).assertTextEquals(ScheduledInboxWords.More.en)
 
             runBlocking {
-                val page = CanonicalInboxPage("first-delivery", 1, listOf("1".repeat(64)))
-                checkNotNull(inbox.applyPage(owner.copy(sessionId = "other-conversation"), null, null, page))
-                checkNotNull(inbox.applyPage(owner, null, null, page))
+                checkNotNull(inbox.applyPage(owner, catchUp, catchUp.cursor,
+                    CanonicalInboxPage(catchUp.cursor, 0, emptyList()), subscription))
             }
-            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.unreadCount == 1 }
-            scroll("canonical-viewer-list", badgeTag)
-                .assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "1"))
+            compose.waitUntil(5000) { viewer.state.value.scheduledInbox?.status?.caughtUp == true }
+            scroll(list, statusTag).assertTextEquals(ScheduledInboxWords.CaughtUp.en)
+            scroll(list, badgeTag).assertTextEquals(ScheduledInboxWords.Unread.en.replace("{count}", "1"))
             assertEquals(1, repo.scheduledInboxSyncs)
             assertEquals(1, runBlocking { inbox.unreadCount(owner).first() })
             compose.onNodeWithTag("canonical-close").performClick()
             compose.onNodeWithTag(badgeTag).assertDoesNotExist()
+            compose.onNodeWithTag(statusTag).assertDoesNotExist()
         } finally {
             compose.runOnIdle { viewer.close() }
             db.close()

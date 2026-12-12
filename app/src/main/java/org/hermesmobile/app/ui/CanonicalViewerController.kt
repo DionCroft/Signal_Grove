@@ -70,13 +70,28 @@ internal class CanonicalCompletionPlaybackRequest(
 }
 
 internal data class CanonicalScheduledInboxRead(
-    val status: CanonicalInboxSyncStatus? = null,
+    val refreshedStatus: CanonicalInboxSyncStatus? = null,
     val busy: Boolean = false,
     val problem: LocalizedText? = null,
     val markedRead: Set<String> = emptySet(),
-    val observedUnread: Int? = null
+    val observedStatus: CanonicalInboxSyncStatus? = null
 ) {
-    val unreadCount get() = observedUnread ?: status?.unread ?: 0
+    val status: CanonicalInboxSyncStatus?
+        get() {
+            val refreshed = refreshedStatus ?: return null
+            val observed = observedStatus ?: return refreshed
+            val localConsent = observed.consent ?: return refreshed
+            val refreshedConsent = refreshed.consent ?: return observed
+            val newest = if (refreshedConsent.checkpoint.revision > localConsent.checkpoint.revision) refreshed else observed
+            val newestSubscription = if ((refreshedConsent.subscription?.consentRevision ?: 0) >
+                (localConsent.subscription?.consentRevision ?: 0)
+            ) refreshedConsent.subscription else localConsent.subscription
+            val consent = checkNotNull(newest.consent)
+            return if (consent.subscription == newestSubscription) newest
+            else newest.copy(consent = ScheduledInboxConsent(consent.checkpoint, newestSubscription))
+        }
+
+    val unreadCount get() = status?.unread ?: 0
     override fun toString() = "CanonicalScheduledInboxRead(redacted)"
 }
 
@@ -123,7 +138,7 @@ internal class CanonicalViewerController(
     private var transcriptTask: Job? = null
     private var transcriptRefreshQueued = false
     private var scheduledInboxTask: Job? = null
-    private var scheduledInboxUnreadTask: Job? = null
+    private var scheduledInboxStatusTask: Job? = null
     private var projectTask: Job? = null
     private var projectReadGeneration = 0L
     @Volatile private var connection:CanonicalViewerLink?=null
@@ -244,7 +259,7 @@ internal class CanonicalViewerController(
                     readTranscript()
                     if (attached.scheduledInboxAvailable) {
                         state.update { it.copy(scheduledInbox = CanonicalScheduledInboxRead()) }
-                        observeScheduledInboxUnread(id, access, attached)
+                        observeScheduledInboxStatus(id, access, attached)
                         refreshScheduledInbox()
                     }
                 }
@@ -451,22 +466,28 @@ internal class CanonicalViewerController(
         state.update { it.copy(transcript = it.transcript.copy(reading = false)) }
     }
 
-    private fun observeScheduledInboxUnread(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
-        fun showUnread(count: Int?) {
+    private fun observeScheduledInboxStatus(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
+        fun showStatus(status: CanonicalInboxSyncStatus?) {
             requireCurrent(id, access)
             if (connection !== link) return
-            state.update { it.copy(scheduledInbox = it.scheduledInbox?.copy(observedUnread = count)) }
+            state.update {
+                val inbox = it.scheduledInbox ?: return@update it
+                val next = if (status == null && inbox.observedStatus != null) {
+                    inbox.copy(refreshedStatus = null, observedStatus = null)
+                } else inbox.copy(observedStatus = status)
+                it.copy(scheduledInbox = next)
+            }
         }
-        scheduledInboxUnreadTask = scope.launch {
-            repository.observeScheduledInboxUnread(link.attachment.snapshot.owner)
-                .catch { showUnread(null) }
-                .collect { showUnread(it) }
+        scheduledInboxStatusTask = scope.launch {
+            repository.observeScheduledInboxStatus(link.attachment.snapshot.owner)
+                .catch { showStatus(null) }
+                .collect { showStatus(it) }
         }
     }
 
     fun refreshScheduledInbox() {
         runScheduledInbox(ScheduledInboxWords.RefreshFailed) { owner, access, inbox ->
-            inbox.copy(status = repository.syncScheduledInbox(owner, access.api, access.tokens))
+            inbox.copy(refreshedStatus = repository.syncScheduledInbox(owner, access.api, access.tokens))
         }
     }
 
@@ -475,7 +496,7 @@ internal class CanonicalViewerController(
             val status = inbox.status ?: return@runScheduledInbox inbox
             val consent = status.consent ?: return@runScheduledInbox inbox
             if (consent.enabled == enabled || (enabled && !status.caughtUp)) return@runScheduledInbox inbox
-            inbox.copy(status = status.copy(consent = repository.setScheduledInboxAlerts(owner, consent, enabled)))
+            inbox.copy(refreshedStatus = status.copy(consent = repository.setScheduledInboxAlerts(owner, consent, enabled)))
         }
     }
 
@@ -492,7 +513,7 @@ internal class CanonicalViewerController(
             // A queued tap must still identify the card that is displayed when the write begins.
             if (state.value.transcript.page !== page || state.value.transcript.reading) return@runScheduledInbox inbox
             val unread = repository.markScheduledDeliverySeen(owner, deliveryId)
-            inbox.copy(status = checkNotNull(inbox.status).copy(unread = unread),
+            inbox.copy(refreshedStatus = checkNotNull(inbox.status).copy(unread = unread),
                 markedRead = inbox.markedRead + deliveryId)
         }
     }
@@ -520,9 +541,9 @@ internal class CanonicalViewerController(
                 currentCoroutineContext().ensureActive()
                 requireCurrent(id, access)
                 if (connection === link) state.update {
-                    // A sync result can predate a newer unread count written by the background monitor.
+                    // The background monitor may have advanced the inbox while this request was in flight.
                     val previous = it.scheduledInbox ?: return@update it
-                    val updated = result.copy(busy = false, observedUnread = previous.observedUnread)
+                    val updated = result.copy(busy = false, observedStatus = previous.observedStatus)
                     it.copy(scheduledInbox = updated.retainVisibleMarks(it.transcript.page))
                 }
             } catch (error: CancellationException) {
@@ -539,7 +560,7 @@ internal class CanonicalViewerController(
                     else -> failure
                 }
                 val unsupported = error is CanonicalNotSupported || error is GatewayRpcException && error.code == -32601
-                if (unsupported) scheduledInboxUnreadTask?.cancel()
+                if (unsupported) scheduledInboxStatusTask?.cancel()
                 state.update {
                     val previous = it.scheduledInbox ?: return@update it
                     val next = when {
@@ -561,8 +582,8 @@ internal class CanonicalViewerController(
     private fun stopScheduledInbox() {
         scheduledInboxTask?.cancel()
         scheduledInboxTask = null
-        scheduledInboxUnreadTask?.cancel()
-        scheduledInboxUnreadTask = null
+        scheduledInboxStatusTask?.cancel()
+        scheduledInboxStatusTask = null
         state.update { it.copy(scheduledInbox = null) }
     }
 

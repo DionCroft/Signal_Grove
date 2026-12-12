@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Live catch-up status in open Hermes chats
+
+An open chat observes unread count, catch-up progress and alert consent
+from one Room snapshot for its verified conversation. Background sync
+updates the label as a page arrives and again when the inbox catches
+up, without a manual refresh. A slow foreground refresh preserves newer
+checkpoint and consent revisions. Alert changes still require the
+reviewed checkpoint and consent.
+
+The patch passed 1,375 JVM tests, 56 device-policy checks, both lint
+variants, and both debug APK builds. Android 8 and 17 each passed 14
+device tests. The new UI regression verifies that an unrelated
+conversation leaves the open inbox unchanged, the exact conversation
+shows more messages while catching up, and a quiet page restores the
+up-to-date label while preserving the unread count. The device cohort
+also checks generic alert routing with the disposable Swipe keyguard.
+
 ## 12 December 2026 - Android catches up two scheduled deliveries in order
 
 On an Android 8 emulator, the verified debug build authenticated to the
