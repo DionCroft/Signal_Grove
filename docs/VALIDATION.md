@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Saved Hermes model and active Spark model differ
+
+The maintained read-only status check found the Pi's saved Nemotron
+default unreachable. Spark was serving the registered Nemotron
+Abliterated model. Its model inventory rejected an anonymous request and
+returned the exact registered model on the authenticated request.
+
+The Pi's saved inference policy allowed only registered Spark
+endpoints. Both saved fallback fields were empty. The installed main
+agent, runtime provider and auxiliary client contained calls to the
+inference guard. These checks establish the observed model identity,
+saved policy and installed hooks. A live Hermes reply remains untested.
+
+The ordinary Chat Automatic setting chooses a request model for API
+turns. The native Continue in Hermes composer submits the draft to the
+existing Hermes conversation and follows Hermes session routing. For
+the live acceptance test, inspect that conversation's routing before
+sending and account for the unreachable saved default.
+
 ## 12 December 2026 - Xiaomi normal installer reached owner confirmation
 
 The built-in Xiaomi File Manager opened the hash-verified trial APK from
