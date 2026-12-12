@@ -1,5 +1,42 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Isolated Pi composition preserves the deployed source
+
+The source-only clone started from the process-bound maintained
+Pi generation. The reviewed overlay added 46 files, replaced 18
+and found four already matching. The final inventory contained
+18,651 files and 1,131 directories. It preserved every other
+source file and mode, including all six protected custom modules
+and the deployed Python dependency declarations and locks.
+
+The original copy reached the expected counts before its
+verification receipt timed out. A read-only verifier then checked
+the complete staging tree twice against the approved bytes and
+modes. The deployed source and target inventories stayed stable.
+Generated Python caches were excluded without opening their
+contents. No live source moved or left the Pi.
+
+A separate copy passed the five-file maintenance dry-run and
+receipt verification. The deployed API customization needed only
+one reversible expression change. The other four files matched
+their reviewed replacement hashes. The final whole-tree inventory
+confirmed that unrelated files stayed intact.
+
+The maintained-source clone, before the separate maintenance
+patch, repeated the four-stage ARM64 rollback rehearsal. Both
+ordinary receipts survived, SQLite schema stayed at 34, and the
+candidate reopened the exact 6,133-byte MP4 in seven ranges.
+The tests used synthetic profiles and left the running gateway
+and live data untouched.
+
+The staging clone still needs its own validated maintained PM
+environment, integrated tests of the custom maintenance source,
+and deployment approval. In particular, fresh Bot Chat can write
+session state before its admission. Keep it separate from owned
+cron results, process completions and replays in the remaining
+maintenance design. The Xiaomi trial still needs installer
+confirmation and acceptance over Wi-Fi and mobile data.
+
 ## 12 December 2026 - Composed maintenance gates keep media behavior
 
 A five-file patch on the sealed media candidate passed seven

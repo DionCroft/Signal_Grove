@@ -51,12 +51,14 @@ The synthetic rollback used the process-bound older source and
 preserved ordinary receipts and attachment data. The installed
 generation lacks the native workspace adapter and private **Run once**
 operator at the candidate's expected paths. The sealed media
-candidate passed focused maintenance and media checks. Compose
-the next candidate from the deployed source to preserve its custom
-files, then verify the complete maintenance hold and approved live
-rollout. The Xiaomi trial still awaits installer confirmation and
-private acceptance over Wi-Fi and mobile data before the stable
-release gates.
+candidate passed focused maintenance and media checks. The new
+isolated Pi clone preserves the deployed custom source and locks
+and has passed synthetic receipt and media rollback. A separate
+staged copy contains the five reviewed maintenance changes. Next
+verify its maintained runtime dependencies and remaining producer
+gates before asking for live activation. The Xiaomi trial still
+awaits installer confirmation and private acceptance over Wi-Fi
+and mobile data before the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
