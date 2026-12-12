@@ -63,9 +63,11 @@ receipt recovery checks in the fresh environment.
 The foreground rehearsal found a startup window before a retained
 maintenance marker took effect. The staged fix now checks the marker
 before opening listeners and preserves the held status during boot.
-The strict isolated rerun confirmed the first authenticated request
-was held and both planned stops completed. Live activation remains
-pending. The Xiaomi trial still awaits installer
+The strict isolated rerun passed its sandbox audit, confirmed HTTP
+503 on the first authenticated request and completed both planned
+stops. Hermes PM built a fresh frozen environment directly from the
+patched source and verified that its source inventory was preserved.
+Live activation remains pending. The Xiaomi trial awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.
 

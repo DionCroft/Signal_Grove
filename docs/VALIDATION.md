@@ -29,9 +29,32 @@ The isolated rerun received a retryable HTTP 503 as the first
 authenticated response with the retained marker. Submission stayed
 held until explicit release, and a stale marker left the gateway
 available. Both planned stops exited cleanly and removed their
-private watchdog sockets. The sandbox audit recorded eight blocked
-lookups for its dummy model endpoint on loopback. The test recorded
-zero model work admissions.
+private watchdog sockets. That run recorded eight blocked lookups
+for its dummy model endpoint on loopback.
+
+The strict rerun restricted those eight requests to the fixture's
+verified empty dummy endpoint and returned synthetic connection
+refusals. The sandbox audit passed. The first authenticated request
+received HTTP 503, explicit release reopened submissions, and a
+stale marker left submissions available. Both native planned stops
+exited cleanly. The test admitted zero model work.
+
+A new offline Hermes PM build installed the patched checkout from its
+own absolute source path. The build verified all 19,782 original
+source inventory entries and added seven packaging metadata entries.
+The live gateway still uses its current generation.
+
+## 12 December 2026 - Xiaomi private messaging trial 127
+
+The isolated trial was built from 657f54c with 774 app and build
+inputs identical to the tested Android source at 850e9f3. Debug lint,
+APK assembly, signature verification, package inspection and ARM64
+packaging passed. The 145,631,287-byte APK was transferred to the
+Xiaomi's Downloads and verified there by full size and SHA-256
+`71e28b501cdb459683100a2878b83330785ed8331acb48f0a8d52848767c32f9`.
+At transfer time the trial package had not been installed. Owner
+installer confirmation, private sign-in and end-to-end acceptance
+remain open.
 
 ## 12 December 2026 - Verified session lists show unread messages
 
