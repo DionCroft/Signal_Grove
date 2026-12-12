@@ -35,6 +35,7 @@ import org.hermesmobile.app.R
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.ScheduledInboxMonitorPolling
 
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
@@ -125,6 +126,7 @@ internal class ScheduledInboxMonitorService : Service() {
         val store = app.database.canonicalInbox()
         val repository = CanonicalSessionsRepository(app.database.dao(), app.managementReady, store)
         val job = currentCoroutineContext()
+        val polling = ScheduledInboxMonitorPolling()
         var afterSessionKey: String? = null
         var revision = routes.current
         var failures = 0
@@ -144,6 +146,7 @@ internal class ScheduledInboxMonitorService : Service() {
                 api.discardIdleConnections()
                 revision = route
                 afterSessionKey = null
+                polling.reset()
             }
             var pollSoon = false
             try {
@@ -170,18 +173,21 @@ internal class ScheduledInboxMonitorService : Service() {
                 verifiedHome = home
                 if (!cycle.subscribed && end == null) return ScheduledInboxWords.MonitorNoChats
                 afterSessionKey = cycle.nextSessionKey
-                pollSoon = afterSessionKey != null || cycle.catchingUp
+                var postedNotice = false
                 for ((owner, pending) in cycle.notices) {
                     val key = ScheduledInboxAlertKey.parse(pending.noticeId) ?: continue
                     val current: suspend () -> Boolean = {
                         job.isActive && routes.current == route && matchesLogin() && unexpired() &&
                             store.isCurrentAlert(owner, pending)
                     }
-                    if (ScheduledInboxAlert.post(app, key, current) &&
-                        (!current() || !store.markAlertPosted(owner, pending))) {
+                    if (!ScheduledInboxAlert.post(app, key, current)) continue
+                    if (current() && store.markAlertPosted(owner, pending)) {
+                        postedNotice = true
+                    } else {
                         ScheduledInboxAlert.cancel(app, key)
                     }
                 }
+                pollSoon = polling.after(cycle, postedNotice)
                 failures = if (cycle.retry) (failures + 1).coerceAtMost(3) else 0
                 statusValue.value = if (cycle.retry) ScheduledInboxWords.MonitorRetry else ScheduledInboxWords.MonitorActive
             } catch (error: CancellationException) {
@@ -201,6 +207,7 @@ internal class ScheduledInboxMonitorService : Service() {
                         (error is GatewayRpcException && error.code == -32601) ->
                         return ScheduledInboxWords.MonitorUnsupported
                     else -> {
+                        polling.reset()
                         pollSoon = false
                         failures = (failures + 1).coerceAtMost(3)
                         statusValue.value = ScheduledInboxWords.MonitorRetry

@@ -11,6 +11,7 @@ import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxNotice
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.ScheduledInboxMonitorCheck
+import org.hermesmobile.app.data.ScheduledInboxMonitorPolling
 import org.hermesmobile.app.data.ScopedScheduledInboxNotice
 import org.hermesmobile.app.network.CanonicalScopeChanged
 import org.hermesmobile.app.network.GatewayRpcException
@@ -33,6 +34,52 @@ class ScheduledInboxMonitorCheckTest {
         ),
         CanonicalInboxNotice("e".repeat(64), "healthy", "f".repeat(64), 1, 1, posted = false, seen = false)
     )
+
+    @Test fun verifiedNoticeBacklogDrainsFourInOrderAndRechecksAfterPosting() {
+        val pending = (1L..5).map { arrival ->
+            readyNotice.notice.copy(noticeId = arrival.toString().repeat(64), arrival = arrival)
+        }
+        val full = ScheduledInboxMonitorCheck.forSubscription(null, readyNotice.owner, pending, catchingUp = false)
+        assertEquals(pending.take(4), full.notices.map { it.notice })
+        assertTrue(full.notices.all { it.owner == readyNotice.owner })
+        assertTrue(full.morePendingNotices)
+        assertTrue(ScheduledInboxMonitorPolling().after(full, postedNotice = true))
+
+        val tail = ScheduledInboxMonitorCheck.forSubscription(null, readyNotice.owner, pending.drop(4), catchingUp = false)
+        assertEquals(pending.drop(4), tail.notices.map { it.notice })
+        assertFalse(tail.morePendingNotices)
+        assertFalse(ScheduledInboxMonitorPolling().after(tail, postedNotice = true))
+    }
+
+    @Test fun blockedNoticeBacklogKeepsIdleDelayWithoutBreakingConversationRotation() {
+        val pending = (1L..5).map { arrival -> readyNotice.notice.copy(arrival = arrival) }
+        val batch = ScheduledInboxMonitorCheck.forSubscription(null, readyNotice.owner, pending, catchingUp = false)
+        assertTrue(batch.morePendingNotices)
+        val polling = ScheduledInboxMonitorPolling()
+        assertFalse(polling.after(batch, postedNotice = false))
+        assertTrue(polling.after(batch.copy(nextSessionKey = firstKey), postedNotice = false))
+        assertTrue(polling.after(batch.copy(catchingUp = true), postedNotice = false))
+    }
+
+    @Test fun earlierBacklogProgressSurvivesOneWrapWithoutBypassingErrorBackoff() {
+        val pending = (1L..5).map { arrival -> readyNotice.notice.copy(arrival = arrival) }
+        val earlier = ScheduledInboxMonitorCheck.forSubscription(firstKey, readyNotice.owner, pending, catchingUp = false)
+        val last = ScheduledInboxMonitorCheck(null, true, emptyList())
+        val polling = ScheduledInboxMonitorPolling()
+        assertTrue(polling.after(earlier, postedNotice = true))
+        assertTrue(polling.after(last, postedNotice = false))
+
+        assertTrue(polling.after(earlier, postedNotice = false))
+        assertFalse(polling.after(last, postedNotice = false))
+
+        assertTrue(polling.after(earlier, postedNotice = true))
+        assertFalse(polling.after(last.copy(retry = true), postedNotice = false))
+        assertFalse(polling.after(last, postedNotice = false))
+
+        assertTrue(polling.after(earlier, postedNotice = true))
+        polling.reset()
+        assertFalse(polling.after(last, postedNotice = false))
+    }
 
     @Test fun fullChannelTimeoutAfterSelectionKeepsProgressOnTheCurrentRoute() = runTest {
         val routes = ApprovalNetworkChanges()
@@ -76,6 +123,7 @@ class ScheduledInboxMonitorCheckTest {
             throw GatewayUnavailable()
         }
         assertEquals(ScheduledInboxMonitorCheck(null, true, emptyList(), retry = true), result)
+        assertFalse(ScheduledInboxMonitorPolling().after(result, postedNotice = false))
     }
 
     @Test fun failuresBeforeChoosingAnAuthenticatedConversationDoNotAdvance() = runTest {

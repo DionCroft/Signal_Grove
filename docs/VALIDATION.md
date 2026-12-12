@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Faster delivery of queued inbox notifications
+
+The monitor processes up to four pending notices per subscribed chat.
+When a fifth validated notice is ready, a successful notification
+that is durably marked posted prompts a follow-up after the next
+rotation wraps. With no posting progress, the same queue keeps its
+normal idle interval. Authentication, exact consent, route checks,
+and retry backoff still apply.
+
+The change passed 1,378 JVM tests, including eight monitor checks for
+ordered batches, multiple subscriptions, failed posts and retry. Debug
+and release lint and the app and test APK builds passed. The exact debug
+pair passed 14 inbox, notification, and Swipe keyguard regressions
+on each of Android 8 and Android 17.
+
 ## 12 December 2026 - Live catch-up status in open Hermes chats
 
 An open chat observes unread count, catch-up progress and alert consent

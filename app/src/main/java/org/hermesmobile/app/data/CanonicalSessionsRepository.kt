@@ -63,11 +63,21 @@ internal data class ScheduledInboxMonitorCheck(
     val subscribed: Boolean,
     val notices: List<ScopedScheduledInboxNotice>,
     val retry: Boolean = false,
-    val catchingUp: Boolean = false
+    val catchingUp: Boolean = false,
+    val morePendingNotices: Boolean = false
 ) {
     override fun toString() = "ScheduledInboxMonitorCheck(redacted)"
 
     companion object {
+        const val NoticeLimit = 4
+
+        fun forSubscription(
+            nextSessionKey: String?, owner: CanonicalFeedOwner, pending: List<CanonicalInboxNotice>, catchingUp: Boolean
+        ) = ScheduledInboxMonitorCheck(
+            nextSessionKey, true, pending.take(NoticeLimit).map { ScopedScheduledInboxNotice(owner, it) },
+            catchingUp = catchingUp, morePendingNotices = pending.size > NoticeLimit
+        )
+
         /** Remember rotation after authentication, even if the selected transcript closes its channel. */
         suspend fun scan(
             read: suspend (attempting: (nextSessionKey: String?) -> Unit) -> ScheduledInboxMonitorCheck
@@ -92,6 +102,23 @@ internal data class ScheduledInboxMonitorCheck(
                 }
             }
         }
+    }
+}
+
+internal class ScheduledInboxMonitorPolling {
+    private var backlogProgress = false
+
+    fun reset() {
+        backlogProgress = false
+    }
+
+    fun after(cycle: ScheduledInboxMonitorCheck, postedNotice: Boolean): Boolean {
+        backlogProgress = backlogProgress || (cycle.morePendingNotices && postedNotice)
+        val rotating = cycle.nextSessionKey != null
+        val pollSoon = rotating || cycle.catchingUp || (!cycle.retry && backlogProgress)
+        // Earlier conversations can warrant one prompt follow-up after the rotation wraps.
+        if (!rotating) reset()
+        return pollSoon
     }
 }
 
@@ -383,10 +410,10 @@ internal class CanonicalSessionsRepository(
             // Limit one socket and one transcript page to each conversation's turn.
             val owner = binding.inboxOwner(subscription.sessionRef)
             val status = syncInboxPages(owner, api, tokens, store, channel, subscription, pageLimit = 1)
-            val notices = if (status == null) emptyList() else store.pendingAlerts(owner, limit = 4)
-                .filter { it.consentRevision == subscription.consentRevision }
-                .map { ScopedScheduledInboxNotice(owner, it) }
-            ScheduledInboxMonitorCheck(nextSessionKey, true, notices, catchingUp = status?.caughtUp == false)
+            val pending = if (status == null) emptyList() else
+                store.pendingAlerts(owner, limit = ScheduledInboxMonitorCheck.NoticeLimit + 1)
+                    .filter { it.consentRevision == subscription.consentRevision }
+            ScheduledInboxMonitorCheck.forSubscription(nextSessionKey, owner, pending, catchingUp = status?.caughtUp == false)
         }
     }
 
