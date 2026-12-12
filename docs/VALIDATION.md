@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Updated private Xiaomi inbox trial
+
+The private trial at version code 126 uses 8df1909 and includes the
+verified media retention fix. An offline Android 17 emulator upgraded
+from trial 125, retained the trial UID and local state, and launched the
+new build. The ordinary debug app retained its UID, version and APK
+bytes.
+
+The Xiaomi Downloads copy matched the signed trial APK byte for byte.
+The transfer preserved the earlier APK and the installed Signal Grove
+packages. One USB install returned INSTALL_FAILED_USER_RESTRICTED and
+the isolated trial package remained absent. Installation through
+the phone installer, fresh Hermes sign-in and live acceptance remain
+pending.
+
 ## 12 December 2026 - Kept media across verified Hermes restarts
 
 A newly kept attachment can reopen after a Hermes runtime restart when
