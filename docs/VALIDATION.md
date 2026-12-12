@@ -1,5 +1,27 @@
 # Current development validation — audit follow-up
 
+## 12 December 2026 - Verified stock scheduled video and link on Pi ARM64
+
+A fresh owner-private Pi generation verified all 28,448 reconstructed
+Hermes 0.23.6 source files and the locked ARM64 Web runtime. In a
+loopback-only namespace, the stock scheduler produced one occurrence
+and one native admission to the original synthetic conversation.
+Rescanning produced no duplicate.
+
+Two separately ticketed, authenticated WebSocket connections read the
+same notice and link after reconnect. Each reconstructed the exact
+6,133-byte MP4 in seven ranges. The gateway refused a read addressed
+to the other existing conversation. The fixture used no external
+service or inference endpoint.
+
+The initial composed run timed out during sealed extraction. A second
+run verified source and runtime before reaching the Piper installer
+timeout. The video case used a separate recovery directory and an
+extended extraction deadline with identical pins and assertions. The
+standalone dispatcher retry also timed out. These results cover the
+isolated stock video and link path. Live inference, live
+scheduling and the Xiaomi network acceptance are still open.
+
 ## 12 December 2026 - Keep a native chat draft when maintenance refuses a send
 
 Signal Grove treats the exact maintenance refusal on a native prompt

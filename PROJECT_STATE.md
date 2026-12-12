@@ -40,11 +40,14 @@ after a single outage. Repeating its cursor returned the same delivery
 IDs. The separate Xiaomi trial is staged in Downloads for the normal
 installer and owner sign-in.
 
-Next stage the reviewed Hermes candidate in a separate, approved Pi
-generation and run its isolated ARM64 smoke. The live rollout still
-needs the native inbox, media producers and reviewed **Run once**
-handling. Finish private Xiaomi acceptance over both networks before
-the stable release gates.
+The separate Pi generation verified the sealed ARM64 runtime and
+passed the stock scheduler's MP4 and link scenario on two ticketed
+connections. It delivered once to the original test chat and refused
+a media read in another conversation. The dispatcher and Piper
+scenario timeouts remain recorded. The live rollout still needs the
+native inbox, media producers and reviewed **Run once** handling.
+Finish private Xiaomi acceptance over both networks before the
+stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
