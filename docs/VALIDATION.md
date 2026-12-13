@@ -10,12 +10,13 @@ distinguishes a queued request from a claimed request. Reopening
 restores its original send time and checks the existing receipt.
 Uncertain requests retain the same submission identity.
 
-The focused offline build passed all 57 JVM canonical viewer cases
-and compiled the Android Compose and Room tests. The new Android
-tests cover the visible card, the durable local claim before the
-wire request, and the send time after reopening. Device execution,
-worker heartbeat, tool stages, and cross-device activity history
-remain open.
+The focused offline build passed all 57 JVM canonical viewer cases.
+Three Android 17 instrumentation cases passed on a fresh offline
+emulator with the exact activity patch. They verified the Compose
+card through a same-chat reply, the Room claim before the fixture
+received the wire request, and lost-acknowledgment recovery after
+reopening Room without resending. Physical live acceptance, worker
+heartbeat, tool stages and cross-device activity history remain open.
 
 ## 13 December 2026 - Durable native receipt lookup by input ID
 

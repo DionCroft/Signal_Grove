@@ -92,7 +92,8 @@ data remain open before the stable release gates.
 The shared-chat activity card now acknowledges local receipt, shows
 elapsed time while awaiting Hermes confirmation, and reports a
 queued or claimed request from the existing receipt. The initial
-Android slice passed 57 focused JVM cases. The Hermes candidate
+Android slice passed 57 focused JVM cases and three offline Android
+17 instrumentation cases. The Hermes candidate
 adds an authenticated exact-input receipt lookup that passed three
 SQLite recovery and isolation cases.
 
