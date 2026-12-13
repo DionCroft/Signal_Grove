@@ -152,10 +152,12 @@ The live canary needs the exact local Kat conversation and owner
 binding, verified installed provider and credential routes, and one
 short approved p239 render to confirm format and timing.
 
-The next device gate is the API and management sign-in on Xiaomi
-trial 130. Use the original test conversation to verify the phone
-reply before the remaining approvals, media and network-switch
-checks. [Validation](docs/VALIDATION.md#android-playback-through-native-https-and-websockets).
+Xiaomi trial 131 upgraded from 130 with the original private-trial
+signer. The phone reached the private API and management sign-in over
+both Wi-Fi and mobile data using the trial's own app identity. The
+trial needs its API key and management sign-in before the original
+conversation, approval and media tests.
+[Trial 131 validation](docs/VALIDATION.md#13-december-2026---verify-the-signed-xiaomi-trial-and-private-routes).
 
 ## Private delivery across reconnect · 13 December 2026
 

@@ -1,5 +1,33 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Verify the signed Xiaomi trial and private routes
+
+The exact `e610f20` private trial (`1.1.0-beta.19.p0.8`, code 131)
+upgraded in place over USB with the original trial signer. The app UID,
+saved preferences and notification permission carried forward. The
+regular and older debug installations were independently verified.
+
+USB debugging, Install via USB and USB debugging (Security settings)
+were enabled. Wireless debugging was off. A standard injected tap had
+no effect. USB keyboard focus successfully confirmed the normal Xiaomi
+installer prompt for the verified temporary test companion.
+
+A credential-free probe ran under the installed trial's Android app
+identity and used normal hostname and certificate validation. It
+verified the Tailscale route with each underlay individually. Over
+Wi-Fi and mobile data the Hermes API returned HTTP 401 before and after
+the management HTTPS route redirected to its same-origin sign-in page
+and loaded it with HTTP 200. The original radio and effective
+mobile-data settings were restored, then the Wi-Fi route passed again.
+The temporary companion was removed and the three app packages were
+verified after cleanup.
+
+This confirms access to both private HTTPS endpoints. The trial still
+needs its own Hermes API key and management sign-in to exercise the
+original chat, approvals and other authenticated workflows. The hosted
+matrix for the same source is tracked separately.
+[Hosted Android CI](https://github.com/DionCroft/Signal_Grove/actions/runs/49105871627).
+
 ## 13 December 2026 - Keep a private reply voice note on this phone
 
 After opening a playable Hermes reply, choose **Keep on this phone**
