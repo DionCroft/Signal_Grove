@@ -309,6 +309,41 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Android inbox recovery over private HTTPS
+
+The Android 8 (API 26) emulator ran the actual Signal Grove debug APK
+built from application source 0e1afc3324207c37c0b02f7143a74cf7a1944508
+against an isolated native Hermes Webapp over verified HTTPS. A test
+companion used the normal review, composer and Room storage. The relay
+withheld one accepted submission acknowledgement. Reopening the same
+conversation reconciled the operation from unknown to confirmed and
+displayed the original reply after exactly one submission. The model
+reply came from a deterministic fixture.
+
+After the viewer closed, one approved native scheduler occurrence
+delivered a note with PNG and Piper WAV attachments to that same
+conversation. The Android inbox recovered one receipt and repeated sync
+kept the same ID. Preview preserved the unread count. The test's
+disposable HTTPS trust root and ADB reverse mappings were removed.
+Android evidence SHA-256
+49387fe9f44d3562a1eb794f922c05d88ed7725e0d8ed218159a0b40736fa6c3.
+
+A separate isolated native test delivered one approved scheduled note
+with a link and MP4 while the listener was down. It read 2,991 bytes,
+then reopened the listener, authority and SQLite state and authenticated
+again. Reading the remaining 3,142 bytes reconstructed the same pinned
+6,133-byte MP4. The same receipt and cursor survived, a further scan was
+quiet, and both a different chat under the same profile and an
+independently authenticated foreign profile were denied access.
+Media evidence SHA-256
+c5fe42c7fd3fa48574f99cf205055db52105f673e1143ef89dfcf939965eadd2.
+
+On the Xiaomi, Demo mode was verified off in the installed isolated
+trial 128. The private API address was prefilled and the key field
+was empty. The owner's phone sign-ins, the production Pi workflow,
+physical playback, and lock-screen delivery over Wi-Fi and mobile
+data remain open.
+
 ## 13 December 2026 - Original reply and approved note across reconnect
 
 Three independently authenticated native WebSocket connections used

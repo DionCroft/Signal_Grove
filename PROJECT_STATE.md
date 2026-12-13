@@ -104,6 +104,14 @@ private URL is prefilled and the key field is ready for owner entry.
 
 ## Private delivery across reconnect · 13 December 2026
 
+The Android 8 app used private HTTPS against isolated native Hermes to
+recover the original reply and one approved scheduled note without
+resubmitting. A separate native test resumed a partially downloaded
+scheduled MP4 after reopening the listener and authority. The Xiaomi
+trial now has Demo mode off and the private address prefilled. Actual
+phone delivery still needs the owner's API key and Hermes management
+sign-in. Production activation is pending.
+
 A combined native fixture recovered one original phone admission,
 its reply and one approved scheduled note after a disconnect. The
 saved cursor preserved order and both media reads were scoped to
