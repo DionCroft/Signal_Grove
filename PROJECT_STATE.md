@@ -105,6 +105,9 @@ A separate journal revision records the start and return of the
 native read and search tools in the same ordered timeline. Ten
 focused cases and an older-writer rehearsal passed. The journal
 stores only allowlisted tool names, opaque step IDs and timestamps.
+Two authenticated loopback clients followed one admission across
+gateway reopen, saw one real native file read begin and finish, and
+recovered one final reply without resubmitting.
 
 Next wire the canonical viewer to the verified owner-scoped journal.
 Keep gateway and worker heartbeat signals distinct.

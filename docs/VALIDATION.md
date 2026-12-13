@@ -29,8 +29,24 @@ claim unknown. Apply the v1 patch before this one and verify the
 The TypeScript and OpenRPC v1 mirror preimages are
 `5a2861a0eb94ea5be9964fb233ac57f55a201455b3a311b5cac29715b36648a5` and
 `8102986da42bfe86a855936f58eeaa4b7eaa3ed60af6da4d93e604f11be0e4c9`.
-These tests ran in isolation. The exact Pi tool path and Android
-display of this timeline remain open.
+Two further Windows loopback runs used the actual Hermes Webapp
+and stock agent with a deterministic local model fixture. Two
+independent readers renewed their native tickets after the queued
+admission survived gateway and store reopen. During the v2 run, both
+readers saw the tool's start while the real file handler waited before
+opening its fixture bytes. The tool returned once. Both readers saw
+its matching completion while the final reply was held, then advanced
+their cursor to the terminal event. The original conversation received
+one final reply from one submission. A wrong-conversation receipt was
+refused. V1 cursor compatibility passed on the same v2 server. The
+Windows fixture chose the stock shell-free reader and used forwarded
+HTTPS semantics on HTTP loopback. A real TLS connection, Pi tool
+execution, phone rendering of this timeline and p239 remain open.
+
+The v2 result SHA-256 is
+2104e16abf051d83a76fdbaffebe09b7a8b9fe7536e4e40ae1220982b137d100.
+The hold-before-read checkpoint SHA-256 is
+30135c3549afc876e2e06fd6f130c90383ae78e3cc333ede9d9db76795df283a.
 
 ## 13 December 2026 - Durable native admission activity
 
