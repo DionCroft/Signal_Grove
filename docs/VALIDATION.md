@@ -309,6 +309,22 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Signed private trial 129 on Xiaomi
+
+The exact saved-chat guard commit 57687c9edad47a31ec3f441a3a2debfa6ea38b07
+passed offline assembly and debug lint. Its arm64-only Xiaomi trial
+uses version code 129, version name 1.1.0-beta.19.p0.6 and the same
+private trial package and signing certificate as trial 128.
+
+The in-place USB update retained the app ID and Android notification
+permission. The SHA-256 of the installed APK matched the verified
+artifact
+70619a99d4d0abfbbe6984081a87f96909356ac56a04adf5617492a64913790a.
+The upgraded trial opened and kept Demo mode off. The private API
+draft was re-entered after updating and verified beside the empty
+API key field. Both owner sign-ins and physical authenticated
+acceptance remain open.
+
 ## 13 December 2026 - Saved-chat review stays with its verified account
 
 An open Continue in Hermes review holds the first verified account,

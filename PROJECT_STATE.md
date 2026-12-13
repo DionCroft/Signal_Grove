@@ -105,7 +105,8 @@ approval of the controlled downtime and exact rollout, and receipt
 reconciliation between stop and start. The Xiaomi trial still needs
 a saved Hermes connection before its live acceptance. Trial 128
 passed offline lint and assembly with trial 127's package and signer.
-Trial 128 is installed on the Xiaomi in place of trial 127. The
+Trial 129 replaced 128 on the Xiaomi with the same signer and app ID.
+The alert permission and Demo mode setting were retained. The
 private URL is prefilled and the key field is ready for owner entry.
 The Xiaomi's validated Tailscale Wi-Fi path reached the protected
 API and the same-origin management sign-in page with the phone's
