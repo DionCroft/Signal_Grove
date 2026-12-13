@@ -35,6 +35,12 @@ job configuration. Development builds can renew the same verified
 HTTPS sign-in while a monitor is running. Live monitor renewal
 remains part of the Xiaomi test.
 
+Android 8 also recovered a scheduled Piper WAV after a transfer
+interruption. The same unread receipt supplied a fresh validated
+download. The Android player completed playback. Both other-chat
+and foreign-profile reads were refused. Physical Xiaomi playback
+and the configured p239 voice still need verification.
+
 The isolated native client recovered two scheduled arrivals in order
 after a single outage. Repeating its cursor returned the same delivery
 IDs. Signed trial 127 installed beside the existing debug packages
@@ -105,12 +111,12 @@ approval of the controlled downtime and exact rollout, and receipt
 reconciliation between stop and start. The Xiaomi trial still needs
 a saved Hermes connection before its live acceptance. Trial 128
 passed offline lint and assembly with trial 127's package and signer.
-Trial 129 replaced 128 on the Xiaomi with the same signer and app ID.
-The alert permission and Demo mode setting were retained. The
-private URL is prefilled and the key field is ready for owner entry.
-The Xiaomi's validated Tailscale Wi-Fi path reached the protected
-API and the same-origin management sign-in page with the phone's
-standard HTTPS checks. The trial still needs both owner sign-ins.
+Signed trial 130 replaced 129 on the Xiaomi via USB using the same
+signer and app ID. The trial UID and notification permission were
+retained, and the regular and older debug installs were verified.
+Developer Options already allowed USB debugging and installation.
+The trial's Server screen now has the verified private HTTPS address
+prefilled. The API key and management sign-in still need owner entry.
 
 ## Private delivery across reconnect · 13 December 2026
 

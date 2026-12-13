@@ -1,5 +1,45 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - USB upgrade to private trial 130
+
+The Xiaomi accepted an in-place ADB install of the signed ARM64
+trial built from `e0dfe3f23494a0558d822c65827dc0a92c715eab`.
+The installed APK digest matched the staged APK
+`3d976b38a017fd0fc663283ccaa43098c7f8f715366573b8a89aff9fb40ddc5a`.
+Android retained the trial UID and notification permission. The
+production and older debug APKs, UIDs and notification permissions
+matched their preflight values. Offline assembly and debug lint passed.
+
+On HyperOS, USB debugging, Install via USB, and USB debugging
+(Security settings) were already enabled. A verified USB keyboard
+activation opened the upgraded trial's Settings. The trial was left
+on Server with the private HTTPS API address prefilled. The workstation
+verified TLS and received HTTP 401 without credentials. The owner API key
+and separate management sign-in are required for live acceptance.
+The saved connection in the older debug app displayed Connected
+to Hermes. Its refreshed history did not surface the nominated
+test chat in this check.
+
+## 13 December 2026 - Recover an interrupted scheduled voice note
+
+On Android 8, the exact `e0dfe3f` app opened a synthetic original
+conversation over authenticated loopback HTTPS, recovered its one
+admission after an acknowledgement was lost, and reopened one unread
+note from the native Hermes scheduler. A boundary test dropped the
+WAV stream after 131,072 bytes. Android exposed no partial asset and
+retained the unread state. The fresh ticket opened the same delivery
+and restarted the verified download from byte zero. The complete
+149,036-byte Piper WAV matched the server digest and the production
+Android player reported Completed. The test drove the production
+repository and player through instrumentation. A second chat on the
+same profile and a separately authenticated profile both received
+no WAV bytes.
+
+Combined validation SHA-256
+`4e319d42cda176a7832bf3d179fc3bf294849c9098513510207608909b8fc5c5`.
+Phone playback, the configured p239 voice and live private delivery
+remain open.
+
 ## 13 December 2026 - Recover a settled native run after reconnect
 
 The [latest activity patch](../scripts/native/hermes-0.23.6-admission-activity-latest.patch)
