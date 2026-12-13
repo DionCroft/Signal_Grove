@@ -1,6 +1,7 @@
 package org.hermesmobile.app.ui
 
 import android.os.SystemClock
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -144,6 +145,7 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
             null -> null
         }
         if (observed != null) Text(label(observed))
+        activity.recordedTiming?.let { SharedChatRecordedElapsed(it, activity.status) }
     }
     for (event in activity.events.takeLast(4)) {
         val stage = when (event.kind) {
@@ -185,6 +187,32 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
             Text(label(if (activity.reading) SharedActivityWords.Checking else SharedActivityWords.Check))
         }
     }
+}
+
+@Composable
+private fun SharedChatRecordedElapsed(timing: SharedChatTiming, status: SharedPromptStatus?) {
+    val live = status == SharedPromptStatus.Queued || status == SharedPromptStatus.Started
+    val word = when {
+        live && timing.endedAt == null -> SharedActivityWords.ElapsedInHermes
+        status == SharedPromptStatus.Terminal && timing.endedAt?.let { it >= timing.startedAt } == true ->
+            SharedActivityWords.RecordedDuration
+        else -> return
+    }
+    val wallClock = remember(timing) { System.currentTimeMillis() }
+    if (live && wallClock < timing.startedAt) return
+    val initialElapsed = timing.elapsedAt(wallClock)
+    var elapsed by remember(timing) { mutableLongStateOf(initialElapsed) }
+    if (live) {
+        LaunchedEffect(timing) {
+            val observedAt = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(1_000)
+                elapsed = initialElapsed + (SystemClock.elapsedRealtime() - observedAt)
+            }
+        }
+    }
+    Text(label(word).replace("{duration}", DateUtils.formatElapsedTime(elapsed / 1_000)),
+        Modifier.testTag("shared-chat-recorded-elapsed"), style = MaterialTheme.typography.labelMedium)
 }
 
 @Composable

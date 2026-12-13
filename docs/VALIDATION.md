@@ -1,5 +1,44 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Show elapsed time for a reopened Hermes request
+
+The observed chat activity card takes its start from the verified
+admission event. An active or queued receipt shows elapsed time
+estimated from the phone's clock and then advanced with the device's
+monotonic clock. A completed receipt shows the fixed difference
+between the recorded admission and terminal timestamps. Older
+receipts without an admission event keep their timestamped steps.
+
+The timing stays with the same verified receipt across pagination
+and a reviewed reconnect. The controller and protocol checks passed
+124 focused JVM cases. Debug lint and both APK builds passed.
+Six Compose cases passed on each offline Android 8 and Android 17
+guest using the same APK pair. The waiting fixture showed 17 minutes
+in Hermes, followed the existing receipt to the final recorded
+duration, and issued no new prompt. The fixture used a synthetic
+Hermes repository. Physical Xiaomi acceptance remains open.
+
+## 13 December 2026 - Reopen a request during a native file read
+
+An isolated Hermes runtime held one request in its queue for 12.144
+seconds while the authenticated gateway responded and no model or tool
+started. A viewer checkpointed the stock read_file start and left
+before file bytes were read. Another authenticated viewer observed
+the single completion.
+
+The local fixture provider then went silent for 60.187 seconds while
+gateway pings still succeeded. The original admission recovered and
+produced one final reply in the same conversation. The native fixture
+recorded one prompt and one file read across three authority epochs.
+A later reopen replayed just the missing tool completion and terminal
+event from the original cursor.
+It used a deterministic local provider and forwarded HTTPS semantics
+on disposable loopback. The live Pi path and the configured voice
+delivery remain open.
+
+Native validation digest
+d392e2db1eb24675fc0901cbaf8c7601823e895dde4a2c6c495355cfe41a39be.
+
 ## 13 December 2026 - USB upgrade to private trial 130
 
 The Xiaomi accepted an in-place ADB install of the signed ARM64

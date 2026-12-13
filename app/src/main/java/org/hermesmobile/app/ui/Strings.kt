@@ -2661,6 +2661,8 @@ internal enum class SharedActivityWords(
     ReceiptClaimed("Hermes picked up the message from the queue.","Hermes 已从队列中领取此消息。","Hermes yǐ cóng duìliè zhōng lǐngqǔ cǐ xiāoxī."),
     ReceiptUnknown("Hermes has not confirmed the outcome.","Hermes 尚未确认结果。","Hermes shàngwèi quèrèn jiéguǒ."),
     ReceiptFinal("Hermes recorded the final state.","Hermes 已记录最终状态。","Hermes yǐ jìlù zuìzhōng zhuàngtài."),
+    ElapsedInHermes("Time in Hermes · about {duration}","Hermes 已用时 · 约 {duration}","Hermes yǐ yòngshí · yuē {duration}"),
+    RecordedDuration("Time in Hermes · {duration}","Hermes 已用时 · {duration}","Hermes yǐ yòngshí · {duration}"),
     ProviderOutput("Model output observed · {time}","检测到模型输出 · {time}","Jiǎncè dào móxíng shūchū · {time}"),
     ProviderQuiet("No recent model output. Last observed · {time}","近期未检测到模型输出。上次检测 · {time}","Jìnqī wèi jiǎncè dào móxíng shūchū. Shàngcì jiǎncè · {time}"),
     ProviderResumed("Model output resumed · {time}","模型恢复输出 · {time}","Móxíng huīfù shūchū · {time}"),

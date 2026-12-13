@@ -64,6 +64,8 @@ class CanonicalViewerUiTest {
     private var waitingActivityMode = false
     private var waitingActivityReads = 0
     private var waitingSettled = false
+    private var waitingAcceptedAt = 1_700_000_000_000L
+    private var waitingDuration = 500L
     private var claimedHealth: SharedAdmissionHealth? = null
     private val v2Admission = SharedAdmissionReference("observed-v2-admission", 8)
     private val v2ToolsReturn = CompletableDeferred<Unit>()
@@ -129,17 +131,19 @@ class CanonicalViewerUiTest {
             if (waitingActivityMode) {
                 assertEquals(v2Admission, admission)
                 journalReads += admission to after
-                val accepted = SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 1_700_000_000_000L,
+                val accepted = SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, waitingAcceptedAt,
                     SharedAdmissionExecution(3, null))
                 val execution = SharedAdmissionExecution(3, 3)
                 val events = if (waitingSettled) listOf(
                     accepted,
-                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 1_700_000_000_001L, execution),
-                    v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile),
-                    v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
-                    SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 1_700_000_000_500L, execution)
+                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, waitingAcceptedAt + 1, execution),
+                    v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile)
+                        .copy(recordedAtMs = waitingAcceptedAt + 2),
+                    v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile)
+                        .copy(recordedAtMs = waitingAcceptedAt + 3),
+                    SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, waitingAcceptedAt + waitingDuration, execution)
                 ) else if (claimedHealth != null) listOf(accepted,
-                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 1_700_000_000_001L, execution))
+                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, waitingAcceptedAt + 1, execution))
                 else listOf(accepted)
                 val status = when {
                     waitingSettled -> SharedPromptStatus.Terminal
@@ -563,6 +567,8 @@ class CanonicalViewerUiTest {
     @Test fun waitingCardFollowsAnExistingRequestToItsFinalEvent() {
         sharedMode = true
         waitingActivityMode = true
+        waitingDuration = 17 * 60_000L
+        waitingAcceptedAt = System.currentTimeMillis() - waitingDuration
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
         consent()
         compose.onNodeWithTag("canonical-open-confirm").performClick()
@@ -570,6 +576,8 @@ class CanonicalViewerUiTest {
 
         scroll("canonical-viewer-list", "shared-chat-observed-activity")
         compose.onNodeWithText(SharedActivityWords.ReceiptQueued.en).assertIsDisplayed()
+        scroll("canonical-viewer-list", "shared-chat-recorded-elapsed")
+            .assertTextContains("Time in Hermes · about 17:", substring = true)
         assertEquals(1, waitingActivityReads)
         assertTrue(sent.isEmpty())
 
@@ -580,6 +588,7 @@ class CanonicalViewerUiTest {
         compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.cursor == 384L }
         scroll("canonical-viewer-list", "shared-chat-observed-activity")
         compose.onNodeWithText(SharedActivityWords.ReceiptFinal.en).assertIsDisplayed()
+        scroll("canonical-viewer-list", "shared-chat-recorded-elapsed").assertTextEquals("Time in Hermes · 17:00")
         assertEquals(v2Admission to 0L, journalReads.first())
         assertTrue(journalReads.drop(1).all { it == (v2Admission to 128L) })
         assertEquals(1, waitingActivityReads)

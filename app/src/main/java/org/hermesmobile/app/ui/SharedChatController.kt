@@ -56,9 +56,19 @@ internal data class SharedChatActivityView(
     val unavailable: Boolean = false,
     val terminalPagesRead: Int = 0,
     val needsTerminalDrain: Boolean = false,
-    val health: SharedChatHealthView? = null
+    val health: SharedChatHealthView? = null,
+    val recordedTiming: SharedChatTiming? = null
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
+
+    fun timingAfter(page: SharedAdmissionActivity): SharedChatTiming? {
+        val started = recordedTiming?.startedAt
+            ?: page.events.firstOrNull { it.kind == SharedAdmissionEventKind.Admitted }?.recordedAtMs
+            ?: return null
+        val finished = recordedTiming?.endedAt
+            ?: page.events.firstOrNull { it.kind == SharedAdmissionEventKind.Terminal }?.recordedAtMs
+        return SharedChatTiming(started, finished)
+    }
 
     override fun toString() = "SharedChatActivityView(redacted)"
 }
@@ -374,7 +384,8 @@ internal class SharedChatController(
                     needsTerminalDrain = terminalPages in 1 until MaxAutomaticTerminalActivityPages &&
                         page.events.size == SharedChatProtocol.AdmissionActivityLimit &&
                         page.events.none { it.kind == SharedAdmissionEventKind.Terminal },
-                    health = working.health?.takeIf { it.claim == claim }
+                    health = working.health?.takeIf { it.claim == claim },
+                    recordedTiming = working.timingAfter(page)
                 )
                 if (publish(working, observed) && claim != null) {
                     val health = readHealth(link, observed, claim)

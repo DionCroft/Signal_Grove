@@ -327,6 +327,7 @@ class CanonicalViewerControllerTest {
             assertEquals(1, link.waitingReads)
             assertEquals(SharedPromptStatus.Queued, viewer.sharedChat.state.value.activity?.status)
             assertEquals(listOf(admitted), viewer.sharedChat.state.value.activity?.events)
+            assertEquals(SharedChatTiming(10), viewer.sharedChat.state.value.activity?.recordedTiming)
             status = SharedPromptStatus.Started
             viewer.sharedChat.apply(listOf(admissionUpdate(f.owner, f.cursor.sequence + 1, admission)))
             viewer.sharedChat.refreshActivityAfterHeartbeat()
@@ -394,6 +395,8 @@ class CanonicalViewerControllerTest {
             val execution = SharedAdmissionExecution(owner.authorityEpoch, 3)
             val step = SharedAdmissionToolStep("a".repeat(32), "fixture-file-step-start", SharedAdmissionTool.ReadFile)
             val prefix = listOf(
+                SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 20,
+                    SharedAdmissionExecution(owner.authorityEpoch, null)),
                 SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 100, execution),
                 SharedAdmissionEvent(257, SharedAdmissionEventKind.ToolStarted, 130, execution, step)
             )
@@ -448,6 +451,9 @@ class CanonicalViewerControllerTest {
             assertEquals(listOf(admission to 0L, admission to 257L), reads)
             assertEquals(prefix + suffix, viewer.sharedChat.state.value.activity?.events)
             assertEquals(SharedPromptStatus.Terminal, viewer.sharedChat.state.value.activity?.status)
+            val timing = checkNotNull(viewer.sharedChat.state.value.activity?.recordedTiming)
+            assertEquals(SharedChatTiming(20, 240), timing)
+            assertEquals(220L, timing.elapsedAt(100_000))
             assertEquals(1, second.latestReads)
             assertEquals(0, first.submissions + second.submissions)
             advanceTimeBy(301)
@@ -1073,6 +1079,7 @@ class CanonicalViewerControllerTest {
             assertEquals(listOf(0L, 280L), cursors)
             val activity = checkNotNull(chat.state.value.activity)
             assertEquals(rows, activity.events)
+            assertNull(activity.recordedTiming)
             assertEquals(SharedPromptStatus.Terminal, activity.status)
             assertFalse(activity.needsTerminalDrain)
             assertEquals(0, link.submissions)
