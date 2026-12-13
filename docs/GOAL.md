@@ -23,6 +23,30 @@ this before the stable release work below.
 
 [Current evidence and next gate](../PROJECT_STATE.md#p0-private-messaging--12-december-2026).
 
+### Live request activity
+
+Show a text activity card in the original private conversation for each
+request. Acknowledge receipt on the phone promptly and show when Hermes-Pi
+accepts the request. Report confirmed steps such as safe tool names and short
+descriptions, reply preparation, voice generation and delivery when the
+source reports them. Show page counts when the tool actually provides them.
+Keep the normal final reply and configured p239 voice delivery.
+
+Show elapsed time and the timestamp of the last confirmed activity. Use
+separate, run-bound heartbeats with a bounded freshness threshold so users
+can distinguish waiting for the gateway or first claim, a worker that stops
+reporting, and recovery of the same run.
+
+Persist ordered events and run state on the server. Preserve stable IDs
+and resume after the last recorded event when the conversation is reopened,
+reconnected or viewed from another authorized device. Keep the payload
+suitable for the private owner conversation and reusable by future clients.
+
+Verify a long real read, a delay before the gateway starts work, and a
+mid-run reconnect or device switch. The original run must be able to finish
+and deliver exactly one final reply without asking the owner to submit the
+prompt again.
+
 ## Active scope · 27 November 2026
 
 Execute the Signal Grove follow-up from the 27 November product and release audit. Work in the order below, commit and push tested chunks, and record evidence against each acceptance check.
