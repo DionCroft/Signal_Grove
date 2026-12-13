@@ -73,7 +73,8 @@ internal data class SharedAdmissionActivity(
     val status: SharedPromptStatus,
     val events: List<SharedAdmissionEvent>,
     val version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1,
-    val execution: SharedAdmissionExecution? = null
+    val execution: SharedAdmissionExecution? = null,
+    val completedReply: Boolean = false
 )
 
 internal enum class SharedAdmissionHealthSource(val delegated: Boolean) {
@@ -299,7 +300,10 @@ internal object SharedChatProtocol {
         val execution = if (receipt.status == SharedPromptStatus.Started &&
             result["execution_generation"] != JsonNull && v2
         ) SharedAdmissionExecution(number(result["authority_epoch"]), number(result["execution_generation"])) else null
-        return SharedAdmissionActivity(receipt.status, events, version, execution)
+        return SharedAdmissionActivity(
+            receipt.status, events, version, execution,
+            completedReply = receipt.status == SharedPromptStatus.Terminal && receipt.outcome == "completed"
+        )
     }
 
     private fun parseToolActivity(

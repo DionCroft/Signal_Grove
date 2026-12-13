@@ -68,6 +68,7 @@ class CanonicalViewerUiTest {
     private var waitingDuration = 500L
     private var claimedHealth: SharedAdmissionHealth? = null
     private val v2Admission = SharedAdmissionReference("observed-v2-admission", 8)
+    private val replyVoiceAdmission = SharedAdmissionReference("a".repeat(32), 9)
     private val v2ToolsReturn = CompletableDeferred<Unit>()
     private val journalReads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
     private var scheduledInbox: CanonicalInboxDao? = null
@@ -98,8 +99,13 @@ class CanonicalViewerUiTest {
 
     private inner class Link(
         private val discoverV2: Boolean = false,
-        override val latestAdmissionActivityAvailable: Boolean = false
+        override val latestAdmissionActivityAvailable: Boolean = false,
+        override val replyVoiceAvailable: Boolean = false
     ):CanonicalViewerLink {
+        val replyVoiceOperations = mutableListOf<String>()
+        private var replyVoiceRequested = false
+        private val latestAdmission get() = if (replyVoiceAvailable) replyVoiceAdmission else v2Admission
+
         override val sharedChatAvailable get() = sharedMode
         override val latestWaitingActivityAvailable get() = waitingActivityMode
         override val admissionHealthAvailable get() = claimedHealth != null
@@ -124,7 +130,49 @@ class CanonicalViewerUiTest {
         override suspend fun readLatestAdmissionActivity(): SharedAdmissionReference {
             check(latestAdmissionActivityAvailable)
             latestActivityReads++
-            return v2Admission
+            return latestAdmission
+        }
+
+        override suspend fun readReplyVoice(admission: SharedAdmissionReference): CanonicalReplyVoice {
+            assertTrue(replyVoiceAvailable)
+            assertEquals(replyVoiceAdmission, admission)
+            replyVoiceOperations += CanonicalReplyVoiceProtocol.Status
+            val status = if (replyVoiceRequested) CanonicalReplyVoiceStatus.Ready else CanonicalReplyVoiceStatus.Absent
+            return CanonicalReplyVoiceProtocol.parse(owner, admission, buildJsonObject {
+                put("ref", buildJsonObject {
+                    put("session_id", owner.sessionId)
+                    put("profile_id", owner.profileId)
+                })
+                put("admission_id", admission.id)
+                put("sequence", status.sequence)
+                put("status", status.wire)
+                put("delivery", if (status == CanonicalReplyVoiceStatus.Ready) buildJsonObject {
+                    put("kind", "reply_voice")
+                    put("id", "b".repeat(64))
+                    put("attachment", buildJsonObject {
+                        put("kind", "audio")
+                        put("id", "c".repeat(64))
+                        put("mime_type", "audio/wav")
+                        put("size_bytes", 48)
+                        put("sha256", "d".repeat(64))
+                    })
+                } else JsonNull)
+            })
+        }
+
+        override suspend fun requestReplyVoice(admission: SharedAdmissionReference): CanonicalReplyVoice {
+            assertTrue(replyVoiceAvailable)
+            assertEquals(replyVoiceAdmission, admission)
+            assertFalse(replyVoiceRequested)
+            replyVoiceOperations += CanonicalReplyVoiceProtocol.Request
+            replyVoiceRequested = true
+            // The server accepted the request before the response became unavailable.
+            throw GatewayUnavailable()
+        }
+
+        override suspend fun loadReplyVoice(offer: CanonicalCompletionMedia): CanonicalVerifiedCompletionMedia {
+            replyVoiceOperations += CanonicalReplyVoiceProtocol.Read
+            error("This fixture displays the playback action without loading audio.")
         }
 
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
@@ -154,7 +202,7 @@ class CanonicalViewerUiTest {
                     SharedAdmissionActivityVersion.V2, execution.takeIf { status == SharedPromptStatus.Started })
             }
             if (latestAdmissionActivityAvailable) {
-                assertEquals(v2Admission, admission)
+                assertEquals(latestAdmission, admission)
                 assertEquals(0L, after)
                 journalReads += admission to after
                 val execution = SharedAdmissionExecution(3, 3)
@@ -163,7 +211,7 @@ class CanonicalViewerUiTest {
                     v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile),
                     v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
                     SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 1_700_000_000_500L, execution)
-                ), SharedAdmissionActivityVersion.V2)
+                ), SharedAdmissionActivityVersion.V2, completedReply = replyVoiceAvailable)
             }
             if (journalV2) {
                 assertEquals(v2Admission, admission)
@@ -562,6 +610,44 @@ class CanonicalViewerUiTest {
         assertEquals(1, latestActivityReads)
         assertEquals(2, repo.adoptions)
         assertTrue(sent.isEmpty())
+    }
+
+    @Test fun replyVoiceRecoversAnUnconfirmedRequestWithoutGeneratingAgain() {
+        sharedMode = true
+        val link = Link(latestAdmissionActivityAvailable = true, replyVoiceAvailable = true)
+        repo.link = link
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.completedReply == true }
+        compose.runOnIdle { assertTrue(link.replyVoiceOperations.isEmpty()) }
+
+        val status = CanonicalReplyVoiceProtocol.Status
+        val request = CanonicalReplyVoiceProtocol.Request
+        val generateTag = "canonical-reply-voice-generate"
+        val playTag = "canonical-reply-voice-play"
+        scroll("canonical-viewer-list", "canonical-reply-voice").performClick()
+        compose.onNodeWithTag(generateTag).assertIsDisplayed().assertIsEnabled()
+        compose.runOnIdle { assertEquals(listOf(status), link.replyVoiceOperations) }
+        compose.onNodeWithTag(generateTag).performClick()
+
+        compose.onNodeWithText(ReplyVoiceWords.Unconfirmed.en).assertIsDisplayed()
+        compose.onNodeWithTag(generateTag).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(status, request), link.replyVoiceOperations) }
+        compose.onNodeWithTag("canonical-reply-voice-check").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText(ReplyVoiceWords.Ready.en).assertIsDisplayed()
+        compose.onNodeWithTag(playTag).assertIsDisplayed().assertIsEnabled()
+        compose.runOnIdle { assertEquals(listOf(status, request, status), link.replyVoiceOperations) }
+
+        compose.onNode(hasText(Words.Close.en) and hasClickAction() and !hasTestTag("canonical-close")).performClick()
+        compose.onNodeWithTag(playTag).assertDoesNotExist()
+        scroll("canonical-viewer-list", "canonical-reply-voice").performClick()
+        compose.onNodeWithTag(playTag).assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag(generateTag).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf(status, request, status, status), link.replyVoiceOperations)
+            assertTrue(sent.isEmpty())
+        }
     }
 
     @Test fun waitingCardFollowsAnExistingRequestToItsFinalEvent() {

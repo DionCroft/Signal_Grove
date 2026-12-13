@@ -175,7 +175,7 @@ internal class CanonicalRetainedMediaStore(
         offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
         isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
     ) {
-        if (grant.owner != offer.owner || grant.revision < 0 || grant.expiresAtSeconds <= now() / 1000 ||
+        if (offer.isReplyVoice || grant.owner != offer.owner || grant.revision < 0 || grant.expiresAtSeconds <= now() / 1000 ||
             !isCurrent(grant)
         ) throw CanonicalReviewChanged()
     }

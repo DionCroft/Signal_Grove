@@ -81,8 +81,8 @@ private enum class CompletionPlaybackWords(
     Failed("This attachment could not be played.", "无法播放此附件。", "Wúfǎ bōfàng cǐ fùjiàn.")
 }
 
-private fun CanonicalCompletionMedia.title(): CompletionPlaybackWords = when (kind) {
-    CanonicalCompletionMediaKind.Audio -> CompletionPlaybackWords.Audio
+private fun CanonicalCompletionMedia.title(): LocalizedText = when (kind) {
+    CanonicalCompletionMediaKind.Audio -> if (isReplyVoice) ReplyVoiceWords.Play else CompletionPlaybackWords.Audio
     CanonicalCompletionMediaKind.Video -> CompletionPlaybackWords.Video
     CanonicalCompletionMediaKind.Png, CanonicalCompletionMediaKind.Jpeg,
     CanonicalCompletionMediaKind.Webp -> CompletionPlaybackWords.Picture

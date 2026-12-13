@@ -52,6 +52,39 @@ internal class CanonicalSessionConnection(
     override val admissionHealthAvailable get() = sharedChatAvailable && channel.admissionHealthAvailable
     override suspend fun readAdmissionHealth(admission: SharedAdmissionReference, claim: SharedAdmissionExecution) =
         withVerifiedScope { channel.readAdmissionHealth(it, admission, claim) }
+    override val replyVoiceAvailable get() = sharedChatAvailable && channel.replyVoiceAvailable
+    override suspend fun readReplyVoice(admission: SharedAdmissionReference) =
+        withVerifiedScope { channel.readReplyVoice(it, admission) }
+
+    override suspend fun requestReplyVoice(admission: SharedAdmissionReference) =
+        withVerifiedScope { channel.requestReplyVoice(it, admission) }
+
+    override suspend fun loadReplyVoice(offer: CanonicalCompletionMedia): CanonicalVerifiedCompletionMedia {
+        if (!replyVoiceAvailable) throw CanonicalNotSupported()
+        if (!offer.isReplyVoice) throw CanonicalReviewChanged()
+        var verified: CanonicalVerifiedCompletionMedia? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(120_000) {
+                    withVerifiedScope { snapshot ->
+                        offer.startTransfer(snapshot.owner).use { transfer ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val request = transfer.nextRequest(snapshot.owner) ?: break
+                                transfer.accept(snapshot.owner, request, channel.readReplyVoiceRange(snapshot, request))
+                            }
+                            checkNotNull(transfer.takeVerified(snapshot.owner)).also { verified = it }
+                        }
+                    }
+                } ?: throw GatewayUnavailable()
+            }
+            verified = null
+            return result
+        } finally {
+            verified?.close()
+        }
+    }
+
     override suspend fun pendingPrompt() = sharedChat.pending()
     override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit) = sharedChat.send(text, onClaimed)
     override suspend fun checkPrompt(pending: SharedChatPending) = sharedChat.observe(pending)
@@ -309,7 +342,7 @@ internal class CanonicalSessionsRepository(
         offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalVerifiedCompletionMedia {
         val owner = offer.owner
-        if (!api.base.isHttps) throw CanonicalNotSupported()
+        if (!api.base.isHttps || offer.isReplyVoice) throw CanonicalNotSupported()
         var verified: CanonicalVerifiedCompletionMedia? = null
         try {
             val result = withContext(Dispatchers.IO) {

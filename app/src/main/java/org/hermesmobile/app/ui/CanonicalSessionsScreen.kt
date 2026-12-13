@@ -49,6 +49,8 @@ import java.util.Date
     val application = LocalContext.current.applicationContext
     var playback by remember(controller, selection) { mutableStateOf<CanonicalCompletionPlaybackRequest?>(null) }
     var playbackRoute by remember(controller, selection) { mutableLongStateOf(0L) }
+    var replyVoice by remember(controller, selection) { mutableStateOf<CanonicalReplyVoiceReview?>(null) }
+    var replyVoiceRoute by remember(controller, selection) { mutableLongStateOf(0L) }
     if (continuing && approval == null) {
         DisposableEffect(application, playbackRoutes) {
             val monitor = playbackRoutes.listen(application.getSystemService(ConnectivityManager::class.java))
@@ -57,6 +59,9 @@ import java.util.Date
     }
     playback?.let { request ->
         CanonicalCompletionMediaDialog(controller, request, playbackRoutes, playbackRoute) { playback = null }
+    }
+    replyVoice?.let { review ->
+        CanonicalReplyVoiceDialog(controller, review, playbackRoutes, replyVoiceRoute) { replyVoice = null }
     }
     val title = when {
         approval != null -> Words.SharedApprovalReview
@@ -159,6 +164,19 @@ import java.util.Date
                 }
                 if (continuing) {
                     item(key = "shared-status") { SharedChatStatus(shared, controller.sharedChat, approval != null) }
+                    if (shared.activity?.completedReply == true && controller.reviewReplyVoice() != null) {
+                        item(key = "reply-voice") {
+                            TextButton(
+                                onClick = {
+                                    controller.reviewReplyVoice()?.let { review ->
+                                        replyVoiceRoute = playbackRoutes.current
+                                        replyVoice = review
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice")
+                            ) { Text(label(ReplyVoiceWords.Title)) }
+                        }
+                    }
                     if (s.phase == CanonicalViewerPhase.Following && !shared.available) {
                         item { Text(label(Words.SharedChatUnavailable)) }
                     }

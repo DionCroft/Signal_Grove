@@ -297,11 +297,12 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     }
 
     private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
+        val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods
         require(method in setOf("session.list", "session.stats", "session.transcript", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
             ) || method in CanonicalCompletionMedia.RangeMethods ||
-            method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || method in SharedChatProtocol.methods)
+            method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || sharedMethod)
         val request: Pending
         synchronized(this) {
             if (stopped.get()) throw firstFailure.get() ?: GatewayUnavailable()
@@ -309,8 +310,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             request = Pending((++nextId).toString(), method, CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
-                method in SharedChatProtocol.methods || sharedReplay, method == "session.transcript",
-                method in CanonicalCompletionMedia.RangeMethods)
+                sharedMethod || sharedReplay, method == "session.transcript",
+                method in CanonicalCompletionMedia.RangeMethods || method == CanonicalReplyVoiceProtocol.Read)
             pending = request
             val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",params) }
             if (socket?.send(frame.toString()) != true) {
@@ -745,7 +746,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         owner: CanonicalFeedOwner, request: CanonicalCompletionMediaRead
     ): JsonObject {
         val current = requireUnattachedOwner(owner)
-        if (!request.belongsTo(owner)) throw CanonicalReviewChanged()
+        if (request.method !in CanonicalCompletionMedia.RangeMethods || !request.belongsTo(owner)) {
+            throw CanonicalReviewChanged()
+        }
         if (!current.capabilities.containsAll(setOf(
                 "session-transcript-v1", CanonicalTranscriptPage.DeliveryCapability, request.capability
             ))
@@ -779,6 +782,36 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val result = call(method, params, sharedReplay = method == "session.events.since")
         if (binding !== current) throw CanonicalScopeChanged()
         return result
+    }
+
+    internal val replyVoiceAvailable get() = verified?.let {
+        it.target.url.startsWith("https://") && CanonicalReplyVoiceProtocol.Capability in it.capabilities
+    } == true
+
+    internal suspend fun readReplyVoice(
+        expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference
+    ): CanonicalReplyVoice = replyVoice(expected, admission, CanonicalReplyVoiceProtocol.Status)
+
+    internal suspend fun requestReplyVoice(
+        expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference
+    ): CanonicalReplyVoice = replyVoice(expected, admission, CanonicalReplyVoiceProtocol.Request)
+
+    private suspend fun replyVoice(
+        expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference, method: String
+    ): CanonicalReplyVoice {
+        if (!replyVoiceAvailable) throw CanonicalNotSupported()
+        val result = sharedCall(expected, method, CanonicalReplyVoiceProtocol.params(expected.owner, admission))
+        return CanonicalReplyVoiceProtocol.parse(expected.owner, admission, result)
+    }
+
+    internal suspend fun readReplyVoiceRange(
+        expected: CanonicalSessionSnapshot, request: CanonicalCompletionMediaRead
+    ): JsonObject {
+        if (!replyVoiceAvailable) throw CanonicalNotSupported()
+        if (request.method != CanonicalReplyVoiceProtocol.Read || !request.belongsTo(expected.owner)) {
+            throw CanonicalReviewChanged()
+        }
+        return sharedCall(expected, request.method, request.params())
     }
 
     internal suspend fun submitPrompt(expected: CanonicalSessionSnapshot, id: String, text: String): SharedPromptReceipt? {

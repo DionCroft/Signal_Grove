@@ -53,6 +53,18 @@ class SharedAdmissionActivityTest {
         SharedAdmissionActivityVersion.V2
     )
 
+    @Test fun onlyVerifiedTerminalCompletionOffersReplyVoice() {
+        fun activity(status: String, outcome: JsonElement) = SharedChatProtocol.admissionActivity(
+            owner, admission, 0, JsonObject(pending() + mapOf(
+                "status" to JsonPrimitive(status), "outcome" to outcome, "activity_v2" to JsonArray(emptyList())
+            )), SharedAdmissionActivityVersion.V2
+        )
+        assertTrue(activity("terminal", JsonPrimitive("completed")).completedReply)
+        assertFalse(activity("terminal", JsonPrimitive("cancelled")).completedReply)
+        assertFalse(activity("unknown", JsonNull).completedReply)
+        assertFalse(activity("started", JsonPrimitive("completed")).completedReply)
+    }
+
     @Test fun latestAcceptsOnlyTerminalReceiptEvidenceForTheExactChatAndProfile() {
         fun latest(row: JsonElement) = SharedChatProtocol.latestAdmissionActivity(
             owner, buildJsonObject { put("receipt", row) }

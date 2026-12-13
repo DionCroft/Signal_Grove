@@ -128,6 +128,7 @@ class CanonicalAttachmentWireTest {
                                 mode == "admission-health-delegated-no-base" -> listOf("admission-activity-v2",
                                     "admission-activity-health-delegated-v1")
                                 mode == "admission-health-v1-only" -> listOf("admission-activity-v1", "admission-activity-health-v1")
+                                mode == "reply-voice-cleartext" -> listOf(CanonicalReplyVoiceProtocol.Capability)
                                 else -> emptyList()
                             }
                             reply(if (extra.isEmpty()) description else JsonObject(description + (
@@ -343,6 +344,20 @@ class CanonicalAttachmentWireTest {
     private fun Fixture.listCursors(): List<String?> =
         calls.filter { it["method"] == JsonPrimitive("session.list") }
             .map { it.getValue("params").jsonObject["cursor"]?.jsonPrimitive?.content }
+
+    @Test fun replyVoiceDoesNotUseCleartextEvenWhenTheAttachedRuntimeAdvertisesIt() = runBlocking {
+        Fixture("reply-voice-cleartext").use { fixture ->
+            fixture.connect().use { channel ->
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                assertFalse(channel.replyVoiceAvailable)
+                val admission = SharedAdmissionReference("a".repeat(32), 7)
+                assertTrue(runCatching { channel.readReplyVoice(snapshot, admission) }.exceptionOrNull() is CanonicalNotSupported)
+                assertTrue(runCatching { channel.requestReplyVoice(snapshot, admission) }.exceptionOrNull() is CanonicalNotSupported)
+                assertTrue(fixture.calls.none { it["method"]?.jsonPrimitive?.content in CanonicalReplyVoiceProtocol.methods })
+            }
+        }
+    }
 
     @Test fun attachedLatestActivitySendsOnlyTheConversationAndKeepsRecoveryReadOnly() = runBlocking {
         Fixture("admission-latest").use { fixture ->

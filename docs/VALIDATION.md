@@ -1,5 +1,40 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Request a private voice note for a completed reply
+
+The live viewer offers **Reply voice note** for the latest verified
+completed request when the attached HTTPS gateway advertises
+`reply-voice-v1`. Opening the dialog checks status. **Generate voice
+note** is a separate action. The app sends the conversation and admission
+IDs, and Hermes selects the configured voice. If acknowledgement is
+interrupted, a status check recovers the existing receipt. Playback reads
+bounded WAV chunks from the same attachment and verifies their size,
+SHA-256 and format. The app keeps the audio in memory for playback.
+
+The isolated Hermes 0.23.6 candidate passed nine tests, including two
+identical reply texts in one conversation. The renderer received only
+the newly completed reply occurrence. A second viewer recovered the
+same result. A foreign conversation or profile, hidden reply, revoked
+grant or changed source could not read it. Tests used synthetic PCM.
+Production voice configuration and physical playback remain open.
+
+A loopback HTTPS and WebSocket test used two separately authenticated
+connections to the same test profile. The maintained dispatcher ran one
+prompt and the renderer ran once. The second connection read the
+remaining WAV bytes from the same ready receipt. The full audio digest
+matched. Requests for a different conversation or profile were rejected.
+
+The Android candidate passed 1,430 JVM tests with zero failures or
+skips. Wire tests cover the typed receipt, scope matching, cleartext
+refusal and WAV integrity. Debug and release lint and both debug APK
+builds passed.
+
+Eleven focused UI cases passed on both Android 8 and Android 17 using
+the same debug app and test APKs. The new case lost acknowledgement
+after one generation request, then found the existing note on a status
+check and after reopening. It did not send another prompt, generate a
+second note or fetch audio before a playback tap.
+
 ## 13 December 2026 - Complete hosted standard coverage for Xiaomi trial 130
 
 The exact trial source e0dfe3f23494a0558d822c65827dc0a92c715eab passed
@@ -12,6 +47,10 @@ separate. [Hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49
 
 Independent standard coverage receipt SHA-256
 53cf91277c5edf667919852ad8f82a973b314d91b94d8cd9520ff78c8cf0b073.
+
+A separate in-place USB reinstall of the signed trial succeeded on
+the Xiaomi. The original APK hash, app UID and notification grant
+matched after install. Live acceptance uses the signed-in trial.
 
 ## 13 December 2026 - Rehearse a compatible Windows worker runtime
 

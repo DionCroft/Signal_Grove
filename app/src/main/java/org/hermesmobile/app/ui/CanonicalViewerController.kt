@@ -69,6 +69,16 @@ internal class CanonicalCompletionPlaybackRequest(
     override fun toString() = "CanonicalCompletionPlaybackRequest(redacted)"
 }
 
+internal class CanonicalReplyVoiceReview(
+    val admission: SharedAdmissionReference,
+    val owner: CanonicalFeedOwner,
+    val access: CanonicalViewerAccess,
+    val link: CanonicalViewerLink,
+    val viewerGeneration: Long
+) {
+    override fun toString() = "CanonicalReplyVoiceReview(redacted)"
+}
+
 internal data class CanonicalScheduledInboxRead(
     val refreshedStatus: CanonicalInboxSyncStatus? = null,
     val busy: Boolean = false,
@@ -505,6 +515,59 @@ internal class CanonicalViewerController(
         try {
             currentCoroutineContext().ensureActive()
             if (!completionPlaybackCurrent(request) || media.offer !== request.offer) throw CanonicalReviewChanged()
+            return media
+        } catch (error: Exception) {
+            media.close()
+            throw error
+        }
+    }
+
+    fun reviewReplyVoice(): CanonicalReplyVoiceReview? {
+        val access = acceptedContext ?: return null
+        val link = connection ?: return null
+        val activity = sharedChat.state.value.activity ?: return null
+        return CanonicalReplyVoiceReview(activity.admission, link.attachment.snapshot.owner, access, link, generation)
+            .takeIf(::replyVoiceCurrent)
+    }
+
+    fun replyVoiceCurrent(review: CanonicalReplyVoiceReview): Boolean {
+        val chat = sharedChat.state.value
+        val activity = chat.activity ?: return false
+        return continuing && approvalNotice == null && state.value.phase == CanonicalViewerPhase.Following &&
+            chat.available && !chat.busy && chat.pending == null &&
+            activity.admission == review.admission && activity.status == SharedPromptStatus.Terminal &&
+            activity.completedReply && !activity.unavailable && CanonicalReplyVoiceProtocol.supports(review.admission) &&
+            connection === review.link && review.link.replyVoiceAvailable &&
+            review.link.attachment.snapshot.owner == review.owner &&
+            review.access.tokens.expiresAt > now() / 1_000 && completionGrantRevisionCurrent(review.access.generation) &&
+            current(review.viewerGeneration, review.access)
+    }
+
+    suspend fun awaitReplyVoiceInvalidation(review: CanonicalReplyVoiceReview) {
+        val grants = managementGrantRevision ?: flowOf(review.access.generation)
+        combine(state, sharedChat.state, grants) { _, _, _ -> replyVoiceCurrent(review) }.first { !it }
+    }
+
+    suspend fun checkReplyVoice(review: CanonicalReplyVoiceReview, generate: Boolean): CanonicalReplyVoice {
+        if (!replyVoiceCurrent(review)) throw CanonicalReviewChanged()
+        val status = if (generate) review.link.requestReplyVoice(review.admission)
+            else review.link.readReplyVoice(review.admission)
+        currentCoroutineContext().ensureActive()
+        if (!replyVoiceCurrent(review) || status.admission != review.admission ||
+            status.offer?.let { it.owner != review.owner || !it.isReplyVoice } == true
+        ) throw CanonicalReviewChanged()
+        return status
+    }
+
+    suspend fun loadReplyVoice(review: CanonicalReplyVoiceReview, voice: CanonicalReplyVoice): CanonicalVerifiedCompletionMedia {
+        val offer = voice.offer ?: throw CanonicalReviewChanged()
+        if (!replyVoiceCurrent(review) || voice.admission != review.admission ||
+            !offer.isReplyVoice || offer.owner != review.owner
+        ) throw CanonicalReviewChanged()
+        val media = review.link.loadReplyVoice(offer)
+        try {
+            currentCoroutineContext().ensureActive()
+            if (!replyVoiceCurrent(review) || media.offer !== offer) throw CanonicalReviewChanged()
             return media
         } catch (error: Exception) {
             media.close()

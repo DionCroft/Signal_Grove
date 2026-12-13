@@ -21,6 +21,10 @@ internal interface CanonicalViewerLink:Closeable {
     val admissionHealthAvailable: Boolean get() = false
     suspend fun readAdmissionHealth(admission: SharedAdmissionReference, claim: SharedAdmissionExecution): SharedAdmissionHealth? =
         throw CanonicalNotSupported()
+    val replyVoiceAvailable: Boolean get() = false
+    suspend fun readReplyVoice(admission: SharedAdmissionReference): CanonicalReplyVoice = throw CanonicalNotSupported()
+    suspend fun requestReplyVoice(admission: SharedAdmissionReference): CanonicalReplyVoice = throw CanonicalNotSupported()
+    suspend fun loadReplyVoice(offer: CanonicalCompletionMedia): CanonicalVerifiedCompletionMedia = throw CanonicalNotSupported()
     val scheduledInboxAvailable: Boolean get() = false
     suspend fun pendingPrompt(): SharedChatPending? = null
     suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt? = throw CanonicalNotSupported()

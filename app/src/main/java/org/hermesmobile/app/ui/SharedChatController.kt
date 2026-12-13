@@ -59,7 +59,8 @@ internal data class SharedChatActivityView(
     val terminalPagesRead: Int = 0,
     val needsTerminalDrain: Boolean = false,
     val healthEvidence: SharedChatHealthView? = null,
-    val recordedTiming: SharedChatTiming? = null
+    val recordedTiming: SharedChatTiming? = null,
+    val completedReply: Boolean = false
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
     val health get() = healthEvidence?.takeIf { it.reported }
@@ -313,6 +314,7 @@ internal class SharedChatController(
                 originatedHere = originatedHere,
                 status = status ?: retained.status,
                 checkedAt = null,
+                completedReply = false,
                 reading = false,
                 unavailable = false,
                 terminalPagesRead = 0,
@@ -388,7 +390,8 @@ internal class SharedChatController(
                         page.events.size == SharedChatProtocol.AdmissionActivityLimit &&
                         page.events.none { it.kind == SharedAdmissionEventKind.Terminal },
                     healthEvidence = working.healthEvidence?.takeIf { it.claim == claim },
-                    recordedTiming = working.timingAfter(page)
+                    recordedTiming = working.timingAfter(page),
+                    completedReply = page.completedReply
                 )
                 if (publish(working, observed) && claim != null) {
                     val health = readHealth(link, observed, claim)
