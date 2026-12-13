@@ -373,6 +373,21 @@ draft was re-entered after updating and verified beside the empty
 API key field. Both owner sign-ins and physical authenticated
 acceptance remain open.
 
+## 13 December 2026 - Physical Xiaomi USB mouse input
+
+HyperOS already had USB debugging, Install via USB and USB debugging
+(Security settings) enabled. Wireless debugging was off. ADB scrolling
+worked, while coordinate taps in Settings and Signal Grove did not
+activate the intended controls. With the same authorized cable,
+scrcpy 4.1 in UHID mouse mode showed the Android pointer. A click
+opened Dark mode options, and an independent Android UI read verified
+the submenu. The mirror was closed and the trial's connection form
+was restored. No settings values were changed.
+[Official scrcpy mouse controls](https://github.com/Genymobile/scrcpy/blob/v4.1/doc/mouse.md).
+
+Validation evidence SHA-256
+ab6a1c658b7040e8a64143bfbb0f4a782b3b5a858760c9bb8c64c452619acc05.
+
 ## 13 December 2026 - Saved-chat review stays with its verified account
 
 An open Continue in Hermes review holds the first verified account,
