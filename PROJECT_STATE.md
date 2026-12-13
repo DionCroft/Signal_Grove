@@ -87,6 +87,18 @@ data remain open before the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
+## Pi cutover gate · 13 December 2026
+
+A fresh read-only sample bound the old gateway to all five reviewed
+admission modules and found zero registered activity across 17
+counters. The live dispatcher had zero active rows and two historical
+unknowns. The isolated hard stop callback closed the old browser
+intake and preserved the original native receipt across reopen.
+Production still requires the verified scheduled backup, explicit
+approval of the controlled downtime and exact rollout, and receipt
+reconciliation between stop and start. The Xiaomi trial still needs
+a saved Hermes connection before its live acceptance.
+
 ## Private request activity
 
 The shared-chat activity card now acknowledges local receipt, shows

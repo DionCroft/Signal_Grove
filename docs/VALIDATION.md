@@ -309,6 +309,38 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Live Pi preflight and controlled-stop rehearsal
+
+The live gateway matched the five reviewed old admission modules.
+The candidate reference was absent from the loaded unit. The legacy
+loopback API refused an unsigned model request with HTTP 401. The
+same gateway incarnation reported zero work in its 17 registered
+counters. The separate dispatcher ledger snapshot had zero active
+rows and two unresolved historical rows. The deployed dispatcher
+registry still matched its reviewed preimage. These checks establish
+a current process and ledger sample. Ingress can still admit work.
+
+The isolated old-runtime teardown callback refused fresh and repeated
+submissions with the hard-drain state engaged. An already-issued
+browser ticket was rejected during upgrade, and an existing socket
+closed on its next input. The native actor could still read the
+original admission during teardown. After an authority reopen, the
+exact stored receipt survived and the synthetic duplicate returned
+the same ID. The SQLite admission count stayed at one. The teardown
+fixture ran without real adapters, model work or a systemd stop.
+Its result SHA-256 is
+d8ba33f2c1517c651a06ef3d02d32cb462d1b094aaed333194fb7cac3cab440a.
+
+The receipt review held the transition on a queued original request.
+For a live change, verify the current encrypted recovery archive and
+approve the downtime and exact sources. Treat the old graceful stop
+and candidate start as separate operations. Before switching, check
+clean exit, original process and writer absence, and exact receipt
+continuity. A pending or uncertain new original receipt calls for
+reconciliation with its original ID. Preserve the known historical
+holds. Validate first-response admission hold and owner readiness in
+the candidate before reopening intake.
+
 ## 12 December 2026 - Xiaomi private messaging trial 127
 
 The isolated trial was built from 657f54c with 774 app and build
