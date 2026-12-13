@@ -61,6 +61,9 @@ class CanonicalViewerUiTest {
     private var journalV2 = false
     private var settledActivityOnReconnect = false
     private var latestActivityReads = 0
+    private var waitingActivityMode = false
+    private var waitingActivityReads = 0
+    private var waitingSettled = false
     private val v2Admission = SharedAdmissionReference("observed-v2-admission", 8)
     private val v2ToolsReturn = CompletableDeferred<Unit>()
     private val journalReads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
@@ -95,11 +98,18 @@ class CanonicalViewerUiTest {
         override val latestAdmissionActivityAvailable: Boolean = false
     ):CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
+        override val latestWaitingActivityAvailable get() = waitingActivityMode
         override val admissionActivityVersion get() = when {
-            journalV2 || latestAdmissionActivityAvailable -> SharedAdmissionActivityVersion.V2
+            journalV2 || latestAdmissionActivityAvailable || waitingActivityMode -> SharedAdmissionActivityVersion.V2
             journalMode -> SharedAdmissionActivityVersion.V1
             else -> null
         }
+        override suspend fun readLatestWaitingActivity(): SharedAdmissionReference {
+            check(waitingActivityMode)
+            waitingActivityReads++
+            return v2Admission
+        }
+
         override suspend fun readLatestAdmissionActivity(): SharedAdmissionReference {
             check(latestAdmissionActivityAvailable)
             latestActivityReads++
@@ -107,6 +117,24 @@ class CanonicalViewerUiTest {
         }
 
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
+            if (waitingActivityMode) {
+                assertEquals(v2Admission, admission)
+                journalReads += admission to after
+                val accepted = SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 1_700_000_000_000L,
+                    SharedAdmissionExecution(3, null))
+                val execution = SharedAdmissionExecution(3, 3)
+                val events = if (waitingSettled) listOf(
+                    accepted,
+                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 1_700_000_000_001L, execution),
+                    v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile),
+                    v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
+                    SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 1_700_000_000_500L, execution)
+                ) else listOf(accepted)
+                return SharedAdmissionActivity(
+                    if (waitingSettled) SharedPromptStatus.Terminal else SharedPromptStatus.Queued,
+                    events.filter { it.sequence > after }, SharedAdmissionActivityVersion.V2
+                )
+            }
             if (latestAdmissionActivityAvailable) {
                 assertEquals(v2Admission, admission)
                 assertEquals(0L, after)
@@ -170,7 +198,11 @@ class CanonicalViewerUiTest {
         val initial=CanonicalFeedDelivery(CanonicalFeedStatus(CanonicalFeedPhase.Following,cursor,null,0),emptyList())
         val snapshot=CanonicalSessionSnapshot(owner,"fixture-history","fixture-history","fixture-subscription",cursor,2,3,discoverV2,2,true,CanonicalWorkspaceDirectory.Reported("/fixture/private-project"),
             if (sharedMode) JsonArray(listOf(approval("fixture-read"), approval("fixture-skip"))) else JsonArray(emptyList()),
-            pendingPromptRows = if (discoverV2) v2PendingRows() else JsonArray(emptyList()))
+            pendingPromptRows = when {
+                discoverV2 -> v2PendingRows()
+                waitingActivityMode -> buildJsonArray { add(buildJsonObject { put("status", "queued") }) }
+                else -> JsonArray(emptyList())
+            })
         override val attachment=CanonicalGatewayChannel.Attachment(snapshot,initial)
         override val receipt=ManagementOperation("native-viewer-receipt",target.resourceScope,target.apiScope,target.url,target.profile,target.actor,
             CanonicalResumeAction.Id,"fixture-history",inventory(CanonicalSessionScope.Live).review("fixture-history").summary(),"confirmed",snapshot.receiptSummary(),1,home)
@@ -511,6 +543,32 @@ class CanonicalViewerUiTest {
         assertEquals(listOf(v2Admission to 0L), journalReads)
         assertEquals(1, latestActivityReads)
         assertEquals(2, repo.adoptions)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun waitingCardFollowsAnExistingRequestToItsFinalEvent() {
+        sharedMode = true
+        waitingActivityMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.cursor == 128L }
+
+        scroll("canonical-viewer-list", "shared-chat-observed-activity")
+        compose.onNodeWithText(SharedActivityWords.ReceiptQueued.en).assertIsDisplayed()
+        assertEquals(1, waitingActivityReads)
+        assertTrue(sent.isEmpty())
+
+        compose.runOnUiThread {
+            waitingSettled = true
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+        }
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.cursor == 384L }
+        scroll("canonical-viewer-list", "shared-chat-observed-activity")
+        compose.onNodeWithText(SharedActivityWords.ReceiptFinal.en).assertIsDisplayed()
+        assertEquals(v2Admission to 0L, journalReads.first())
+        assertTrue(journalReads.drop(1).all { it == (v2Admission to 128L) })
+        assertEquals(1, waitingActivityReads)
         assertTrue(sent.isEmpty())
     }
 

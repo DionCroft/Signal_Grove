@@ -71,6 +71,8 @@ internal class SharedChatController(
     private var activityRead: Job? = null
     private var retainedActivity: RetainedChatActivity? = null
     private var canDiscoverLatest = false
+    private var canDiscoverWaiting = false
+    private var waitingDiscoveryDue = false
     private var liveObservedAdmission: SharedAdmissionReference? = null
     private var finalObservedReads: FinalObservedActivityReads? = null
     val activityReadInFlight get() = activityRead?.isActive == true
@@ -104,6 +106,9 @@ internal class SharedChatController(
         ready = false
         canDiscoverLatest = notice == null && pending == null && link.latestAdmissionActivityAvailable &&
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isEmpty()
+        canDiscoverWaiting = notice == null && pending == null && link.latestWaitingActivityAvailable &&
+            !snapshot.reportedRunning && snapshot.pendingPromptRows.isNotEmpty()
+        waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
             available = true, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
             status = pending?.let {
@@ -119,7 +124,7 @@ internal class SharedChatController(
             if (pending == null) liveObservedAdmission = admission
             showActivity(link, admission, originatedHere = pending != null)
         }
-        if (!canDiscoverLatest) retainedActivity = null
+        if (!canDiscoverLatest && !canDiscoverWaiting) retainedActivity = null
     }
 
     fun start() {
@@ -129,24 +134,36 @@ internal class SharedChatController(
         when {
             before.pending != null -> checkPending(before.pending)
             before.activity != null -> checkActivity(before.activity)
-            canDiscoverLatest -> discoverLatestActivity()
+            canDiscoverWaiting -> discoverActivity(SharedPromptStatus.Queued)
+            canDiscoverLatest -> discoverActivity(SharedPromptStatus.Terminal)
         }
     }
 
-    private fun discoverLatestActivity() {
+    private fun discoverActivity(status: SharedPromptStatus) {
         val link = attached ?: return
         val attachment = isCurrent ?: return
-        if (!current(link)) return
+        val waiting = status == SharedPromptStatus.Queued
+        fun eligible(): Boolean {
+            val current = state.value
+            if (current.pending != null || current.busy || current.checking) return false
+            return if (waiting) canDiscoverWaiting &&
+                (current.activity == null ||
+                    (current.activity.status == SharedPromptStatus.Terminal && !current.activity.needsTerminalDrain))
+            else canDiscoverLatest && current.activity == null
+        }
+        if (!ready || !current(link) || activityReadInFlight || !eligible() || (waiting && !waitingDiscoveryDue)) return
+        if (waiting) waitingDiscoveryDue = false
         val read = scope.launch(start = CoroutineStart.LAZY) {
             fun stillAttached() = isCurrent === attachment && current(link)
             try {
-                val admission = link.readLatestAdmissionActivity()
+                val admission = if (waiting) link.readLatestWaitingActivity() else link.readLatestAdmissionActivity()
                 ensureActive()
-                val latest = state.value
-                if (admission != null && stillAttached() && canDiscoverLatest &&
-                    latest.pending == null && latest.activity == null && !latest.busy && !latest.checking
-                ) {
-                    showActivity(link, admission, originatedHere = false, status = SharedPromptStatus.Terminal)
+                if (admission != null && stillAttached() && eligible()) {
+                    if (waiting) {
+                        liveObservedAdmission = admission
+                        finalObservedReads = null
+                    }
+                    showActivity(link, admission, originatedHere = false, status = status)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -159,6 +176,7 @@ internal class SharedChatController(
                     val latest = state.value
                     if (isActive && latest.pending == null) {
                         latest.activity?.takeIf { it.checkedAt == null }?.let(::checkActivity)
+                        if (!waiting) discoverActivity(SharedPromptStatus.Queued)
                     }
                 }
             }
@@ -203,8 +221,19 @@ internal class SharedChatController(
                         ) {
                             confirmedPendingRows = true
                             if (running == JsonPrimitive(true) || pending.isNotEmpty()) canDiscoverLatest = false
-                            discovered = if (running == JsonPrimitive(true))
-                                SharedChatProtocol.activeAdmission(owner, pending, generation) else null
+                            canDiscoverWaiting = running == JsonPrimitive(false) && pending.isNotEmpty() &&
+                                link.latestWaitingActivityAvailable
+                            waitingDiscoveryDue = canDiscoverWaiting
+                            discovered = if (running == JsonPrimitive(true)) {
+                                SharedChatProtocol.activeAdmission(owner, pending, generation)
+                            } else if (canDiscoverWaiting) {
+                                // The queue update is a hint, never the source of an observed receipt.
+                                liveObservedAdmission?.takeIf { admission ->
+                                    state.value.activity?.let {
+                                        it.admission == admission && it.status == SharedPromptStatus.Queued
+                                    } == true
+                                }
+                            } else null
                         }
                     }
                 }
@@ -221,6 +250,7 @@ internal class SharedChatController(
             liveObservedAdmission = discovered
             if (state.value.pending == null && !state.value.busy) {
                 showActivity(link, discovered, originatedHere = false)?.let(::checkActivity)
+                if (discovered == null) discoverActivity(SharedPromptStatus.Queued)
             }
         }
     }
@@ -256,8 +286,12 @@ internal class SharedChatController(
 
     /** Called after the attached viewer's gateway heartbeat. This is a read cadence, not worker liveness. */
     fun refreshActivityAfterHeartbeat() {
-        val activity = state.value.activity ?: return
-        if (activity.unavailable || (activity.status == SharedPromptStatus.Terminal && !activity.needsTerminalDrain)) return
+        val activity = state.value.activity
+        if (activity == null || (activity.status == SharedPromptStatus.Terminal && !activity.needsTerminalDrain)) {
+            discoverActivity(SharedPromptStatus.Queued)
+            return
+        }
+        if (activity.unavailable) return
         val backed = activity.originatedHere || activity.admission == liveObservedAdmission
         if (backed || activity.needsTerminalDrain || finalObservedReads?.admission == activity.admission) {
             checkActivity(activity)
@@ -497,6 +531,8 @@ internal class SharedChatController(
         activityRead?.cancel()
         activityRead = null
         canDiscoverLatest = false
+        canDiscoverWaiting = false
+        waitingDiscoveryDue = false
         liveObservedAdmission = null
         finalObservedReads = null
         state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),

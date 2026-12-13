@@ -25,6 +25,13 @@ class CanonicalViewerControllerTest {
         override var sharedChatAvailable = false
         override var admissionActivityVersion: SharedAdmissionActivityVersion? = null
         override var latestAdmissionActivityAvailable = false
+        override var latestWaitingActivityAvailable = false
+        var waitingReads = 0
+        var waiting: suspend () -> SharedAdmissionReference? = { error("Unexpected waiting activity read") }
+        override suspend fun readLatestWaitingActivity(): SharedAdmissionReference? {
+            waitingReads++
+            return waiting()
+        }
         var latestReads = 0
         var latest: suspend () -> SharedAdmissionReference? = { error("Unexpected latest activity read") }
         override suspend fun readLatestAdmissionActivity(): SharedAdmissionReference? {
@@ -253,6 +260,123 @@ class CanonicalViewerControllerTest {
             assertFalse(activity.needsTerminalDrain)
             assertNull(state.pending)
             assertEquals("", state.reply)
+            assertEquals(0, link.submissions)
+        }
+    }
+
+    private fun waitingQueueUpdate(owner: CanonicalFeedOwner, sequence: Long) =
+        CanonicalFeedEvent.parse(buildJsonObject {
+            put("type", "session.info")
+            put("session_id", owner.sessionId)
+            put("seq", sequence)
+            put("replay_epoch", CanonicalViewerFixtures.cursor.epoch)
+            put("payload", buildJsonObject {
+                put("stored_session_id", owner.sessionId)
+                put("desktop_protocol", "hermes-gateway-v1")
+                put("authority_epoch", owner.authorityEpoch)
+                put("execution_generation", 3)
+                put("running", false)
+                put("pending", buildJsonArray { add(buildJsonObject { put("status", "queued") }) })
+            })
+        }, owner, CanonicalViewerFixtures.cursor, 65536)
+
+    @Test fun attachedViewerFollowsExactWaitingReceiptThroughClaimAndCompletion() = runTest {
+        exercise {
+            val link = repo.link
+            val admission = SharedAdmissionReference("initially-waiting", 8)
+            val admitted = SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 10,
+                SharedAdmissionExecution(1, null))
+            val execution = SharedAdmissionExecution(1, 3)
+            val claimed = SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 30, execution)
+            val finished = SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 60, execution)
+            val initial = link.attachment
+            val snapshot = initial.snapshot
+            val hint = buildJsonArray { add(buildJsonObject { put("admission_id", "unverified-queue-hint") }) }
+            link.attachment = CanonicalGatewayChannel.Attachment(
+                CanonicalSessionSnapshot(snapshot.owner, snapshot.requestedSessionId, snapshot.reportedStoredId,
+                    snapshot.subscriptionId, snapshot.cursor, snapshot.revision, snapshot.executionGeneration, false,
+                    snapshot.messageCount, snapshot.messagesOmitted, pendingPromptRows = hint), initial.initial
+            )
+            link.sharedChatAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            link.latestWaitingActivityAvailable = true
+            link.waiting = { admission }
+            val cursors = mutableListOf<Long>()
+            var status = SharedPromptStatus.Queued
+            link.readActivity = { exact, after ->
+                assertEquals(admission, exact)
+                cursors += after
+                val recorded = when (status) {
+                    SharedPromptStatus.Queued -> listOf(admitted)
+                    SharedPromptStatus.Started -> listOf(admitted, claimed)
+                    else -> listOf(admitted, claimed, finished)
+                }
+                SharedAdmissionActivity(status, recorded.filter { it.sequence > after }, SharedAdmissionActivityVersion.V2)
+            }
+
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            assertEquals(0, link.waitingReads)
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            assertEquals(1, link.waitingReads)
+            assertEquals(SharedPromptStatus.Queued, viewer.sharedChat.state.value.activity?.status)
+            assertEquals(listOf(admitted), viewer.sharedChat.state.value.activity?.events)
+            status = SharedPromptStatus.Started
+            viewer.sharedChat.apply(listOf(admissionUpdate(f.owner, f.cursor.sequence + 1, admission)))
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(SharedPromptStatus.Started, viewer.sharedChat.state.value.activity?.status)
+            status = SharedPromptStatus.Terminal
+            viewer.sharedChat.apply(listOf(admissionUpdate(f.owner, f.cursor.sequence + 2, null)))
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(listOf(admitted, claimed, finished), viewer.sharedChat.state.value.activity?.events)
+            assertEquals(listOf(0L, 128L, 256L), cursors)
+            assertEquals(1, link.waitingReads)
+            assertEquals(0, link.submissions)
+        }
+    }
+
+    @Test fun verifiedClaimTakesOverWhenAWaitingLookupIsInFlight() = runTest {
+        exercise {
+            val link = repo.link
+            val claimed = SharedAdmissionReference("verified-running", 9)
+            val delayed = CompletableDeferred<SharedAdmissionReference?>()
+            gates += CompletableDeferred<Unit>().also { cancellation ->
+                cancellation.invokeOnCompletion { delayed.complete(null) }
+            }
+            link.sharedChatAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            link.latestWaitingActivityAvailable = true
+            link.waiting = { delayed.await() }
+            val reads = mutableListOf<SharedAdmissionReference>()
+            link.readActivity = { exact, _ ->
+                reads += exact
+                SharedAdmissionActivity(SharedPromptStatus.Started, emptyList(), SharedAdmissionActivityVersion.V2)
+            }
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            assertEquals(0, link.waitingReads)
+            viewer.sharedChat.state.value = viewer.sharedChat.state.value.copy(busy = true)
+            viewer.sharedChat.apply(listOf(waitingQueueUpdate(f.owner, f.cursor.sequence + 1)))
+            runCurrent()
+            assertEquals(0, link.waitingReads)
+            viewer.sharedChat.state.value = viewer.sharedChat.state.value.copy(busy = false)
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(1, link.waitingReads)
+            viewer.sharedChat.apply(listOf(admissionUpdate(f.owner, f.cursor.sequence + 2, claimed)))
+            runCurrent()
+            assertEquals(emptyList<SharedAdmissionReference>(), reads)
+            delayed.complete(SharedAdmissionReference("obsolete-waiting", 8))
+            runCurrent()
+            assertEquals(listOf(claimed), reads)
+            assertEquals(claimed, viewer.sharedChat.state.value.activity?.admission)
             assertEquals(0, link.submissions)
         }
     }

@@ -53,8 +53,8 @@ After claim, the waiting read returned null and the journal followed
 one real fixture file read through one final reply. The test issued
 one prompt submission. Wire evidence SHA-256
 53ebcccd46e783282dfbf26bb65482d1cc32502497d44dc82c90d0a910fa0521.
-Android rendering, independent worker heartbeat and deployment to
-the live Pi remain open.
+Independent worker heartbeat and deployment to the live Pi remain
+open.
 
 ## 13 December 2026 - Resume the exact Android activity cursor
 
@@ -73,6 +73,26 @@ cursor and displayed the missing tool and terminal events without a
 second phone submission. The device used a fixture Hermes repository.
 Validation SHA-256
 a52d056904cf21234a1a99cbc2cadbcb9432609b0b91f56c39c756493b4011ad.
+
+## 13 December 2026 - Android follows an existing queued request
+
+After a verified attachment, Signal Grove checks for an owned
+waiting request when Hermes reports that the chat has pending work.
+The waiting card uses the exact receipt returned by the gateway.
+Later reads follow that receipt through claim and settlement without
+sending a prompt. A verified active turn and a phone send still take
+priority. Servers without the waiting capability keep the existing
+activity behavior. Exact journal pages and discovery both verify the
+current authenticated scope before and after reading.
+
+The Android slice passed 120 focused JVM cases and debug lint.
+Four UI cases passed on each of offline Android 8 and Android 17
+with the same signed debug APK pair. Both guests displayed a
+waiting card, followed its original activity cursor and displayed
+the final event without sending a phone prompt. The UI fixtures used
+a synthetic Hermes repository. The native loopback result above
+covers deployment-independent Hermes behavior. Validation SHA-256
+2fe5eb8f91d0ed2bc95121f379fb3d05fb61a3478f6439485eecd960aad1e7ae.
 
 ## 13 December 2026 - Android rediscovers settled activity
 

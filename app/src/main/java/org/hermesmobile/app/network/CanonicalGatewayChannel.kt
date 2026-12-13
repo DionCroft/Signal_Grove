@@ -808,6 +808,16 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return SharedChatProtocol.latestAdmissionActivity(expected.owner, result)
     }
 
+    internal val latestWaitingActivityAvailable get() =
+        admissionActivityVersion != null && SharedChatProtocol.WaitingActivityCapability in binding.capabilities
+
+    internal suspend fun readLatestWaitingActivity(expected: CanonicalSessionSnapshot): SharedAdmissionReference? {
+        if (!latestWaitingActivityAvailable) throw CanonicalNotSupported()
+        val params = buildJsonObject { put("session_id", expected.owner.sessionId) }
+        val result = sharedCall(expected, SharedChatProtocol.WaitingActivity, params)
+        return SharedChatProtocol.latestWaitingActivity(expected.owner, result)
+    }
+
     internal suspend fun readAdmissionActivity(
         expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference, after: Long
     ): SharedAdmissionActivity {

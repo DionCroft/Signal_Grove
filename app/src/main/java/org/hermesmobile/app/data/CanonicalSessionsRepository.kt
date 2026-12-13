@@ -45,8 +45,10 @@ internal class CanonicalSessionConnection(
     override val admissionActivityVersion get() = channel.admissionActivityVersion.takeIf { sharedChatAvailable }
     override val latestAdmissionActivityAvailable get() = sharedChatAvailable && channel.latestAdmissionActivityAvailable
     override suspend fun readLatestAdmissionActivity() = withVerifiedScope { channel.readLatestAdmissionActivity(it) }
+    override val latestWaitingActivityAvailable get() = sharedChatAvailable && channel.latestWaitingActivityAvailable
+    override suspend fun readLatestWaitingActivity() = withVerifiedScope { channel.readLatestWaitingActivity(it) }
     override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
-        channel.readAdmissionActivity(attachment.snapshot, admission, after)
+        withVerifiedScope { channel.readAdmissionActivity(it, admission, after) }
     override suspend fun pendingPrompt() = sharedChat.pending()
     override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit) = sharedChat.send(text, onClaimed)
     override suspend fun checkPrompt(pending: SharedChatPending) = sharedChat.observe(pending)

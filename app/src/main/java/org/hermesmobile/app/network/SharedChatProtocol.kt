@@ -109,6 +109,8 @@ internal object SharedChatProtocol {
     const val Receipt = "prompt.receipt"
     const val LatestActivity = "prompt.activity.latest"
     const val LatestActivityCapability = "admission-activity-latest-v1"
+    const val WaitingActivity = "prompt.activity.waiting"
+    const val WaitingActivityCapability = "admission-activity-waiting-v1"
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
     const val AdmissionActivityLimit = 25
@@ -119,10 +121,10 @@ internal object SharedChatProtocol {
         "event_id", "sequence", "kind", "authority_epoch", "execution_generation", "recorded_at_ms"
     )
     private val toolFields = phaseFields + setOf("tool", "step_id")
-    private val latestReceiptFields = setOf(
+    private val discoveredReceiptFields = setOf(
         "admission_id", "ref", "sequence", "authority_epoch", "execution_generation", "status", "outcome"
     )
-    val methods = setOf(Submit, Receipt, LatestActivity, Respond, PendingApproval)
+    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, Respond, PendingApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
 
@@ -163,17 +165,28 @@ internal object SharedChatProtocol {
             reply.take(MaxReply).trimEnd { Character.isHighSurrogate(it) }, reply.length > MaxReply)
     }
 
-    fun latestAdmissionActivity(owner: CanonicalFeedOwner, result: JsonObject): SharedAdmissionReference? {
+    fun latestAdmissionActivity(owner: CanonicalFeedOwner, result: JsonObject): SharedAdmissionReference? =
+        discoveredAdmissionActivity(owner, result, SharedPromptStatus.Terminal)
+
+    fun latestWaitingActivity(owner: CanonicalFeedOwner, result: JsonObject): SharedAdmissionReference? =
+        discoveredAdmissionActivity(owner, result, SharedPromptStatus.Queued)
+
+    private fun discoveredAdmissionActivity(
+        owner: CanonicalFeedOwner, result: JsonObject, status: SharedPromptStatus
+    ): SharedAdmissionReference? {
         require(result.keys == setOf("receipt"))
         val raw = result.getValue("receipt")
         if (raw == JsonNull) return null
         val row = raw as? JsonObject ?: throw GatewayProtocolException()
-        require(row.keys == latestReceiptFields)
+        require(row.keys == discoveredReceiptFields)
         val ref = row["ref"] as? JsonObject ?: throw GatewayProtocolException()
         require(ref.keys == setOf("session_id", "profile_id"))
-        val latest = receipt(owner, row)
-        require(latest.status == SharedPromptStatus.Terminal)
-        return SharedAdmissionReference(latest.id, latest.sequence)
+        val found = receipt(owner, row)
+        require(found.status == status)
+        if (status == SharedPromptStatus.Queued) {
+            require(found.outcome == null && row["execution_generation"] == JsonNull)
+        }
+        return SharedAdmissionReference(found.id, found.sequence)
     }
 
     fun admissionActivity(

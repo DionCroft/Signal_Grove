@@ -2657,7 +2657,7 @@ internal enum class SharedActivityWords(
     ReadFileReturned("File read step returned · {time}","文件读取步骤已返回 · {time}","Wénjiàn dúqǔ bùzhòu yǐ fǎnhuí · {time}"),
     SearchFilesStarted("Started searching files · {time}","开始搜索文件 · {time}","Kāishǐ sōusuǒ wénjiàn · {time}"),
     SearchFilesReturned("File search step returned · {time}","文件搜索步骤已返回 · {time}","Wénjiàn sōusuǒ bùzhòu yǐ fǎnhuí · {time}"),
-    ReceiptQueued("Hermes queued the message.","Hermes 已将消息排队。","Hermes yǐ jiāng xiāoxī páiduì."),
+    ReceiptQueued("Waiting for Hermes to pick up the message.","正在等待 Hermes 领取这条消息。","Zhèngzài děngdài Hermes lǐngqǔ zhè tiáo xiāoxī."),
     ReceiptClaimed("Hermes picked up the message from the queue.","Hermes 已从队列中领取此消息。","Hermes yǐ cóng duìliè zhōng lǐngqǔ cǐ xiāoxī."),
     ReceiptUnknown("Hermes has not confirmed the outcome.","Hermes 尚未确认结果。","Hermes shàngwèi quèrèn jiéguǒ."),
     ReceiptFinal("Hermes recorded the final state.","Hermes 已记录最终状态。","Hermes yǐ jìlù zuìzhōng zhuàngtài."),

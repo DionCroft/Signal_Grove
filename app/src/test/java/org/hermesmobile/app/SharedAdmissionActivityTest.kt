@@ -91,6 +91,43 @@ class SharedAdmissionActivityTest {
         }) }.isFailure)
     }
 
+    @Test fun waitingDiscoveryRequiresAnOwnedQueuedReceiptWithNoClaimOrContent() {
+        fun waiting(row: JsonElement) = SharedChatProtocol.latestWaitingActivity(
+            owner, buildJsonObject { put("receipt", row) }
+        )
+        val queued = JsonObject(pending().filterKeys { it !in setOf("input_id", "text", "steering") } + mapOf(
+            "status" to JsonPrimitive("queued"), "execution_generation" to JsonNull
+        ))
+        assertNull(waiting(JsonNull))
+        assertEquals(admission, waiting(queued))
+        for (bad in listOf(
+            JsonObject(queued - "outcome"),
+            JsonObject(queued + ("status" to JsonPrimitive("started"))),
+            JsonObject(queued + ("status" to JsonPrimitive("terminal"))),
+            JsonObject(queued + ("execution_generation" to JsonPrimitive(3))),
+            JsonObject(queued + ("outcome" to JsonPrimitive("completed"))),
+            JsonObject(queued + ("authority_epoch" to JsonPrimitive(owner.authorityEpoch + 1))),
+            JsonObject(queued + ("ref" to buildJsonObject {
+                put("session_id", "another-chat")
+                put("profile_id", owner.profileId)
+            })),
+            JsonObject(queued + ("ref" to buildJsonObject {
+                put("session_id", owner.sessionId)
+                put("profile_id", "another-profile")
+            })),
+            JsonObject(queued + ("ref" to JsonObject(queued.getValue("ref").jsonObject +
+                ("principal_id" to JsonPrimitive("private-principal"))))),
+            JsonObject(queued + ("text" to JsonPrimitive("private fixture prompt"))),
+            JsonObject(queued + ("result" to JsonNull))
+        )) {
+            assertTrue(runCatching { waiting(bad) }.isFailure)
+        }
+        assertTrue(runCatching { SharedChatProtocol.latestWaitingActivity(owner, buildJsonObject {
+            put("receipt", JsonNull)
+            put("text", "private fixture prompt")
+        }) }.isFailure)
+    }
+
     @Test fun followsSparseV2SequenceAndCorrelatesAStepAcrossPages() {
         val first = parseV2(0, v2Phase(1, "admitted"), v2Phase(2), v2Tool(257))
         val second = parseV2(257, v2Tool(258, "tool_completed"), v2Phase(3, "terminal"))

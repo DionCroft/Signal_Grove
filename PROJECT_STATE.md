@@ -150,6 +150,13 @@ physical acceptance are the next production gates.
 
 ## Private request activity
 
+The shared chat can now discover a queued request from another device
+and follow the original receipt through claim and completion. A
+reviewed reconnect to the same authenticated run resumes after the
+last event already seen. Isolated native and offline Android checks
+passed. Live Pi activation, authenticated Xiaomi acceptance and
+independent worker heartbeat are still open.
+
 The native overlay can now rediscover the latest owned terminal
 activity after a viewer returns. The isolated native test closed
 the viewer before settlement, reopened the authority and recovered
