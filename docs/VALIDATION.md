@@ -71,6 +71,26 @@ Isolated test receipt SHA-256
 Read-only preflight receipt SHA-256
 `d6e05a1dfa7214fb691723b8a43ed38978c20c33efe9173e8b74eb4d75313f07`.
 
+### Bind a native approval to the current durable admission
+
+The revised guard confirmed the prepared request through Hermes's private
+executing context and matched the owner and current fences in the
+started row. In one isolated in-process smart-mode conversation, an
+expected-principal mismatch, stale request and different model override
+each produced zero approvals. Allow once produced one request, one
+settlement and one marker. A second tool call with identical arguments
+was blocked. Deny produced one settlement and no marker. Reconnecting
+recovered all five receipts with no resubmission.
+
+The native rehearsal used a Windows fixture for the private state store.
+A read-only Pi check confirmed the required POSIX interfaces and the
+profile directory checks. The two enabled plugins with registered hooks
+still require callback provenance review. The exact Linux state store and
+physical approval decisions are separate acceptance checks.
+
+Combined sanitized receipt SHA-256
+`8479237bee81b4abcbb7daabc0bebaef246b834e284a7816e56b9904343d4902`.
+
 ## 13 December 2026 - Restore hosted Android policy preflight
 
 The `38ef80b` hosted run stopped at two policy assertions that expected
@@ -87,6 +107,12 @@ The complete Android 8 and 17 device suites remain open. The Windows
 and hosted policy receipt SHA-256 values are `8bca98476f9c1d72e3feafb2ad0a0e917954a7db46be3924ffc79fb29ec12be9` and
 `840d37c09284426a693fb7202eae6bba080d45402cf4e5122660cc9b4b22291a`.
 [Earlier hosted failure](https://github.com/DionCroft/Signal_Grove/actions/runs/49111042549) · [New hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49144379212).
+
+Independent inspection of the hosted build ZIP found 1,437 passing JVM
+tests and zero debug or release lint errors. Both debug APK signatures
+verified. Android 8 and 17 device results and the original-key release
+APK have separate gates. Build receipt SHA-256
+`0a2ae92d2a08972b1efceed670a92c7f60b6b74417345444ca012ab390a500b7`.
 
 ## 13 December 2026 - Isolate the Kanban and relay UI fixtures
 

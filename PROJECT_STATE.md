@@ -33,8 +33,10 @@ reconnect in the same chat. The live default profile uses smart approval
 mode. Its saved Spark endpoint refused the connection, and the Pi
 authenticated to the model inventory of the running Spark profile.
 The isolated native turn used a single-request model override while
-keeping the chat's original model lock. The live approval producer
-and locked-screen phone checks are still open.
+keeping the chat's original model lock. An isolated native guard now
+matches the current durable admission and allows one reviewed effect.
+Live Linux storage, active hook provenance and the locked-screen phone
+checks are still open.
 [Native approval rehearsal](docs/VALIDATION.md#13-december-2026---native-hermes-approval-rehearsal).
 
 Generic scheduled alerts and unlock handling have separate emulator coverage.
