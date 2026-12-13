@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Isolate the Kanban and relay UI fixtures
+
+The earlier `e610f20` hosted Android 8 shards each recorded one
+failure. Kanban caught an unexpected fixture call during a stale
+inventory review. Relay saw one ticket request during a case that
+expects zero. Both named cases passed when run individually on
+Android 8 using the exact hosted APK pair.
+
+The tests now mount their isolated management screen before signing
+in, so the Home approval reader cannot interfere with those fixtures.
+All original assertions remain. The two full management classes,
+32 checks in total, passed on each of Android 8 and Android 17 in
+the same cumulative build. The build also passed 1,437 JVM tests,
+both lint variants and 32 device inventory policy tests.
+[Hosted Android 8 evidence](https://github.com/DionCroft/Signal_Grove/actions/runs/49105871627).
+Combined focused device receipt SHA-256 `742e9d177b01016265ecec8b7d5ce9965f8c06273e6a1c0379a407ead35d4885`.
+
 ## 13 December 2026 - Recheck kept scheduled media with Hermes
 
 Opening an encrypted copy or choosing Keep now requires a fresh
