@@ -360,8 +360,14 @@ code 128 and version name 1.1.0-beta.19.p0.5. Offline lint and APK
 assembly passed. Package, signer and all four native ABIs matched
 trial 127. The artifact SHA-256 is
 7c32b58d9db25b855505d56859af01533dda6926d8191958cfcad70156426adf.
-The preview is ready for the protected in-place trial upgrade once
-the current phone setup is complete. Its live acceptance remains open.
+USB installation upgraded the physical Xiaomi's isolated trial
+from 127 to 128 in place. Android retained the application ID and
+the installed APK matched the approved preview digest. The settings
+form was restored with the verified private HTTPS address and an
+empty key field. The install receipt SHA-256 is
+b43134d3cdf544154f21d8558ef83690a5c75f66d24a9c6ba08119794668b70d.
+The phone still needs its own saved API connection and authenticated
+management session before live acceptance.
 
 ## 13 December 2026 - Live Pi preflight and controlled-stop rehearsal
 
