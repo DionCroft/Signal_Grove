@@ -31,6 +31,19 @@ authenticated attachment. Local and delegated reports preserved
 their negotiated wire shapes. The tests used a fixture hook and
 isolated SQLite. Live deployment and Xiaomi acceptance remain open.
 
+A separate Android 8 integration case ran the exact app against the
+staged native gateway over HTTPS and WSS. The production Android
+sign-in and gateway reader opened the original running admission.
+Android read the absent report, received the enrolled worker-control
+sample with that exact Pi claim, then saw the report clear at
+settlement and read the original final reply. A legacy health read
+kept its original response shape. The fixture supplied worker
+evidence through isolated SQLite and used a disposable TLS endpoint.
+The full local JVM suite passed 1,425 tests on the application source.
+
+Paired evidence SHA-256
+b65fe67433bd1ba3b5316b375263c47a3d21489403eb9feeb33960b851ebc728.
+
 ## 13 December 2026 - Show elapsed time for a reopened Hermes request
 
 The observed chat activity card takes its start from the verified
