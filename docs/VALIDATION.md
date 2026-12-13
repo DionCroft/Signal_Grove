@@ -35,6 +35,34 @@ after one generation request, then found the existing note on a status
 check and after reopening. It did not send another prompt, generate a
 second note or fetch audio before a playback tap.
 
+### Android playback through native HTTPS and WebSockets
+
+The debug app from commit `289b5cf75d6490474bf39f5b942034a558d05c47`
+was rebuilt byte for byte and passed 1,430 JVM tests and debug lint.
+The Android 8 guest used the app’s production management client,
+gateway transport, media loader and player against isolated Hermes
+0.23.6. Trust for the disposable certificate was provisioned in the
+guest’s Android system store.
+
+Signal Grove signed in again after closing the first attachment,
+reopened the same conversation and found the same ready receipt.
+Hermes recorded one original prompt, one explicit voice request and
+one render. The fresh viewer downloaded from byte zero, verified the
+full 168,044-byte WAV digest and completed Android playback. The app
+and native gateway both refused the unrelated conversation’s read.
+The guest and both loopback listeners closed, and transient
+credentials were retired.
+
+Android 8 host receipt SHA-256
+`f00c6e0b382ddbda8bb16f84f14a0ce96f841337863c843fecdf16fd727803da`.
+
+The first Android 17 instrumented run completed the authenticated native voice
+exchange, including all five range reads, and reported a WorkManager
+initialization exception from the instrumented app process. The
+packaged app includes the WorkManager initializer. That run did not
+verify playback. The Android 17 test log SHA-256 is
+`ec4080c673727b033af25cc5f8a5c971e853bebe2223c087938093c7f8e4bb04`.
+
 ## 13 December 2026 - Complete hosted standard coverage for Xiaomi trial 130
 
 The exact trial source e0dfe3f23494a0558d822c65827dc0a92c715eab passed

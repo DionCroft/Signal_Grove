@@ -134,6 +134,19 @@ still open. Complete the Xiaomi API key and Hermes management
 sign-in for live chat, workspace and locked-screen approval
 acceptance. [Validation](docs/VALIDATION.md#13-december-2026---rehearse-a-compatible-windows-worker-runtime).
 
+## Ordinary reply voice · 13 December 2026
+
+The exact Signal Grove app on Android 8 has played a private reply
+voice note from the isolated Hermes gateway over native HTTPS and
+WebSockets. A fresh authentication reopened the same voice receipt.
+The app verified the complete WAV, and an unrelated conversation
+could not read it. Hermes generated one synthetic clip.
+
+The next device gate is the API and management sign-in on Xiaomi
+trial 130. Use the original test conversation to verify the phone
+reply before the remaining approvals, media and network-switch
+checks. [Validation](docs/VALIDATION.md#android-playback-through-native-https-and-websockets).
+
 ## Private delivery across reconnect · 13 December 2026
 
 An open saved-chat review now stays with its first verified Hermes
