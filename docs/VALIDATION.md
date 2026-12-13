@@ -45,6 +45,15 @@ state. Android build evidence SHA-256 is
 Discovering runs completed while the viewer was away, independent
 worker heartbeat and the live Xiaomi checks remain open.
 
+The same application code passed four Android 17 Compose checks in
+an offline emulator. A dedicated v2 case opened the same conversation
+after a fresh review, read cursors 0 and 258, and showed start and
+return for both exact tool names. Automatic refresh advanced the
+journal without resubmitting the original phone prompt. The fixture
+used a synthetic authorized transport. The application APK and
+companion were separate builds. Device result SHA-256 is
+f6bbe934269a8372134518608db3b4c038f98345eeab237ba51ec1f69a2f685a.
+
 ## 13 December 2026 - Native read tools in the activity timeline
 
 The [tool journal patch](../scripts/native/hermes-0.23.6-admission-tool-activity.patch)

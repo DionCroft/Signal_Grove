@@ -120,6 +120,10 @@ viewer refreshes the same admission automatically and drains a bounded
 terminal page sequence, without resubmitting. The integrated change
 passed 107 focused JVM cases. Next preserve discoveries after
 reopen and confirm independent worker heartbeat.
+
+The exact application code also passed four offline Android 17
+Compose checks, including tool-name display and an explicit reattach
+with automatic cursor continuation and one total phone submission.
 Verify one real long read, a stall before the first tool call,
 and replay on a second device through final text and the configured
 voice delivery without resubmitting the request.
