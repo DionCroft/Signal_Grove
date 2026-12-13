@@ -63,6 +63,9 @@ internal interface CanonicalViewerRepository {
     suspend fun readContext(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens): HermesContextStats
     suspend fun readTranscript(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
                                cursor: String?): CanonicalTranscriptPage = throw CanonicalNotSupported()
+    suspend fun readCompletionOffers(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+    ): CanonicalTranscriptPage = throw CanonicalNotSupported()
     suspend fun readCompletionMedia(
         offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalVerifiedCompletionMedia = throw CanonicalNotSupported()

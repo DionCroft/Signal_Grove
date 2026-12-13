@@ -319,6 +319,9 @@ class CanonicalViewerUiTest {
         var completionBytes: ByteArray? = null
         var completionKind = CanonicalCompletionMediaKind.Audio
         var completionReads = 0
+        var completionAttachmentId = "d".repeat(64)
+        var completionOfferVisible = true
+        val completionOfferCursors = mutableListOf<String?>()
         var holdCompletionRead = false
         val completionCancelled = CompletableDeferred<Unit>()
         var verifiedCompletion: CanonicalVerifiedCompletionMedia? = null
@@ -383,7 +386,7 @@ class CanonicalViewerUiTest {
                     })
                     put(if (completionKind.isPicture) "scheduled_images" else "playable_media", buildJsonArray { add(buildJsonObject {
                         put("kind", completionKind.wire)
-                        put("id", "d".repeat(64))
+                        put("id", completionAttachmentId)
                         put("mime_type", completionKind.mimeType)
                         put("size_bytes", bytes.size)
                         put("sha256", fixtureMediaDigest(bytes))
@@ -400,6 +403,16 @@ class CanonicalViewerUiTest {
                 if (cursor == null) "Newest fixture message" else "Earlier fixture message", false)),
                 if (cursor == null) "earlier-cursor" else null, false)
         }
+        override suspend fun readCompletionOffers(
+            owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+        ): CanonicalTranscriptPage {
+            assertEquals(this@CanonicalViewerUiTest.owner, owner)
+            assertSame(this@CanonicalViewerUiTest.tokens, tokens)
+            completionOfferCursors += cursor
+            return if (completionOfferVisible) readTranscript(owner, api, tokens, cursor)
+            else CanonicalTranscriptPage(emptyList(), null, false)
+        }
+
         override suspend fun readCompletionMedia(
             offer: CanonicalCompletionMedia, api: ManagementClient, tokens: ManagementTokens
         ): CanonicalVerifiedCompletionMedia {
@@ -1586,6 +1599,76 @@ class CanonicalViewerUiTest {
             compose.onAllNodesWithTag("canonical-completion-picture").fetchSemanticsNodes().isEmpty()
         }
         compose.runOnIdle { assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0, ByteArray(1), 0, 1)) }
+    }
+
+    @Test fun savedScheduledPictureRequiresFreshReceiptToKeepAndToPlay() {
+        repo.completionBytes = scheduledPicture()
+        repo.completionKind = CanonicalCompletionMediaKind.Png
+        repo.completionAttachmentId = "f".repeat(64)
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5_000) { viewer.state.value.transcript.page != null }
+        val picture = "canonical-completion-picture"
+        val keep = "canonical-completion-keep"
+        val remove = "canonical-completion-remove"
+
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        awaitCompletionControl(picture)
+        awaitCompletionControl(keep)
+        compose.runOnIdle {
+            assertEquals(1, repo.completionReads)
+            assertTrue("No metadata request before uncached playback", repo.completionOfferCursors.isEmpty())
+            repo.completionOfferVisible = false
+        }
+        compose.onNodeWithTag(keep).performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(RetainedMediaWords.ChangeFailed.en).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag(remove).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf<String?>(null), repo.completionOfferCursors)
+            assertEquals(1, repo.completionReads)
+            repo.completionOfferVisible = true
+        }
+        compose.onNodeWithTag(keep).performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl(remove)
+        compose.onNodeWithTag("canonical-completion-close").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(picture).fetchSemanticsNodes().isEmpty() }
+
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        awaitCompletionControl(picture)
+        compose.runOnIdle {
+            assertEquals(listOf<String?>(null, null, null), repo.completionOfferCursors)
+            assertEquals("The checked cache hit uses no additional media range", 1, repo.completionReads)
+        }
+        compose.onNodeWithTag("canonical-completion-close").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(picture).fetchSemanticsNodes().isEmpty() }
+        compose.runOnIdle { repo.completionOfferVisible = false }
+
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("This picture could not be opened.").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag(picture).assertDoesNotExist()
+        compose.onNodeWithTag(remove).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf<String?>(null, null, null, null), repo.completionOfferCursors)
+            assertEquals("Stale retained media may not fall through to a range load", 1, repo.completionReads)
+            repo.completionOfferVisible = true
+        }
+
+        compose.onNodeWithTag("canonical-completion-close").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("canonical-completion-close").fetchSemanticsNodes().isEmpty()
+        }
+        scroll("canonical-viewer-list", "canonical-completion-picture-open").performClick()
+        awaitCompletionControl(picture)
+        awaitCompletionControl(remove)
+        compose.onNodeWithTag(remove).performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl(keep)
+        compose.runOnIdle { assertEquals(1, repo.completionReads) }
     }
 
     @Test fun pausingScheduledPictureCancelsItsPendingReadBeforeAnotherFrame() {

@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Recheck kept scheduled media with Hermes
+
+Opening an encrypted copy or choosing Keep now requires a fresh
+authenticated transcript read that confirms the same conversation,
+delivery, attachment and digest on the reviewed page. The check omits
+inline media bytes. A withdrawn offer prevents reuse of the saved
+copy. Following a successful check, opening a kept clip still avoids
+downloading its bytes. Opening a fresh clip retains the normal
+authenticated range requests.
+
+The real loopback Hermes fixture issued an older cursor on an ordinary
+transcript read and used it again for descriptor-only confirmation of
+the same MP4. The Android 8 and 17 tests checked uncached playback,
+withdrawal before Keep, the verified cache hit, refusal after
+withdrawal, and removal. Ordinary reply-voice retention passed its
+existing ready-receipt check. The JVM regression also rejected a
+reset of the older cursor.
+Native fixture receipt SHA-256 `d8ede8cb8067fbe734b6c6b6e9b7b7761966759f160cdc16665d5dbe901b45ae`.
+
 ## 13 December 2026 - Reopen a scheduled alert while its message is unread
 
 Signal Grove keeps the generic scheduled notification available when

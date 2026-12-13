@@ -85,6 +85,8 @@ class CanonicalViewerControllerTest {
         val contextOwners = mutableListOf<CanonicalFeedOwner>()
         val transcriptCursors = mutableListOf<String?>()
         var transcriptReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
+        val completionOfferCursors = mutableListOf<String?>()
+        var completionOffersReader: suspend (String?) -> CanonicalTranscriptPage = { throw CanonicalNotSupported() }
         val scheduledInboxOwners = mutableListOf<CanonicalFeedOwner>()
         val observedInboxOwners = mutableListOf<CanonicalFeedOwner>()
         var inboxStatuses: Flow<CanonicalInboxSyncStatus?> = emptyFlow()
@@ -131,6 +133,14 @@ class CanonicalViewerControllerTest {
             assertEquals(link.attachment.snapshot.owner, owner)
             transcriptCursors += cursor
             return transcriptReader(cursor)
+        }
+        override suspend fun readCompletionOffers(
+            owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+        ): CanonicalTranscriptPage {
+            assertEquals(link.attachment.snapshot.owner, owner)
+            assertSame(CanonicalViewerFixtures.tokens, tokens)
+            completionOfferCursors += cursor
+            return completionOffersReader(cursor)
         }
         override fun observeScheduledInboxStatus(owner: CanonicalFeedOwner): Flow<CanonicalInboxSyncStatus?> {
             observedInboxOwners += owner
@@ -1865,23 +1875,47 @@ class CanonicalViewerControllerTest {
         assertEquals(1, repo.adoptions)
     } }
 
-    private fun Harness.openRetainedMediaFixture(): CanonicalCompletionPlaybackRequest {
+    private fun Harness.openRetainedMediaFixture(olderCursor: String? = null): CanonicalCompletionPlaybackRequest {
         val owner = repo.link.attachment.snapshot.owner
         val delivery = "a".repeat(64)
         val row = Json.parseToJsonElement(
             """{"row_kind":"message","role":"user","display_kind":"internal_notification","row_id":1,"delivery":{"kind":"scheduled","id":"$delivery"},"playable_media":[{"kind":"audio","id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","mime_type":"audio/wav","size_bytes":44,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}"""
         ).jsonObject
         val offer = CanonicalCompletionMedia.offersForRow(owner, row, delivery).single()
-        repo.transcriptReader = { CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
+        repo.transcriptReader = { cursor -> CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
             TranscriptRole.Activity, "Scheduled audio fixture", false, delivery, completionMedia = listOf(offer)
-        )), null, false) }
+        )), if (cursor == null) olderCursor else null, false) }
         viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
         tests.runCurrent()
         viewer.approve(checkNotNull(viewer.state.value.review), false)
         tests.runCurrent()
         assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+        if (olderCursor != null) {
+            viewer.readTranscript(older = true)
+            tests.runCurrent()
+            assertTrue(viewer.state.value.transcript.older)
+        }
         return checkNotNull(viewer.reviewCompletionPlayback(offer))
     }
+
+    @Test fun retainedScheduledMediaRechecksTheExactOlderPageAndRefusesCursorReset() = runTest { exercise {
+        val olderCursor = "older-review-page"
+        val request = openRetainedMediaFixture(olderCursor)
+        val oldPage = checkNotNull(viewer.state.value.transcript.page)
+        assertEquals(olderCursor, request.transcriptCursor)
+        repo.completionOffersReader = { oldPage }
+        viewer.verifyRetainedCompletion(request)
+        assertEquals(listOf(olderCursor), repo.completionOfferCursors)
+        assertSame(oldPage, viewer.state.value.transcript.page)
+
+        repo.completionOffersReader = { CanonicalTranscriptPage(oldPage.messages, null, true) }
+        assertTrue(runCatching { viewer.verifyRetainedCompletion(request) }.exceptionOrNull() is CanonicalReviewChanged)
+
+        repo.completionOffersReader = { CanonicalTranscriptPage(emptyList(), null, false) }
+        assertTrue(runCatching { viewer.verifyRetainedCompletion(request) }.exceptionOrNull() is CanonicalReviewChanged)
+        assertEquals(listOf(olderCursor, olderCursor, olderCursor), repo.completionOfferCursors)
+        assertSame(oldPage, viewer.state.value.transcript.page)
+    } }
 
     @Test fun retainedMediaStorageLosesTheClosedViewerBeforeDisposalOrGrantChange() = runTest { exercise {
         val request = openRetainedMediaFixture()

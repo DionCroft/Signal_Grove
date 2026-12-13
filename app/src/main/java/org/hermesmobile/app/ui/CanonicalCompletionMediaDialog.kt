@@ -125,6 +125,7 @@ internal fun CanonicalCompletionMediaDialog(
             override val allowRetention = true
             override fun current() = controller.completionPlaybackCurrent(request)
             override fun storageCurrent() = controller.completionStorageCurrent(request)
+            override suspend fun authorizeRetention() = controller.verifyRetainedCompletion(request)
             override suspend fun awaitInvalidation() = controller.awaitCompletionPlaybackInvalidation(request)
             override suspend fun load() = controller.loadCompletionPlayback(request)
         }
@@ -241,13 +242,20 @@ internal fun CanonicalCompletionMediaDialog(
                     try {
                         val guard = storageGuard(currentCoroutineContext())
                         val retained = if (!source.allowRetention) null else try {
-                            source.authorizeRetention()
-                            if (!current()) {
-                                finish()
-                                return@coroutineScope
+                            if (source.offer.isReplyVoice) {
+                                source.authorizeRetention()
+                                if (!current()) {
+                                    finish()
+                                    return@coroutineScope
+                                }
                             }
                             val presence = withContext(Dispatchers.IO) { store.status(source.offer, grant, guard) }
                             if (presence == CanonicalRetainedMediaPresence.Kept) {
+                                if (!source.offer.isReplyVoice) source.authorizeRetention()
+                                if (!current()) {
+                                    finish()
+                                    return@coroutineScope
+                                }
                                 savedCopy = SavedCopy.Kept
                                 openRetained(store, source.offer, grant, guard)
                             } else {

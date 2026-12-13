@@ -324,13 +324,25 @@ internal class CanonicalSessionsRepository(
 
     override suspend fun readTranscript(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+    ): CanonicalTranscriptPage = readTranscriptPage(owner, api, tokens, cursor, includeInlineMedia = true)
+
+    override suspend fun readCompletionOffers(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?
+    ): CanonicalTranscriptPage {
+        if (!api.base.isHttps) throw CanonicalNotSupported()
+        return readTranscriptPage(owner, api, tokens, cursor, includeInlineMedia = false)
+    }
+
+    private suspend fun readTranscriptPage(
+        owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens, cursor: String?,
+        includeInlineMedia: Boolean
     ): CanonicalTranscriptPage = withContext(Dispatchers.IO) {
         ready.await()
         scope(owner.target, owner.homeId, api, tokens)
         withTimeoutOrNull(25_000) {
             api.canonicalGateway(tokens, owner.target, owner.homeId).use {
                 it.readTranscript(
-                    owner, cursor, requestMedia = true, requestPlayableMedia = api.base.isHttps,
+                    owner, cursor, requestMedia = includeInlineMedia, requestPlayableMedia = api.base.isHttps,
                     requestPictures = api.base.isHttps
                 )
             }

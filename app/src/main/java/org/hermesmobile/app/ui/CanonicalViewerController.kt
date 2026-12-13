@@ -57,14 +57,16 @@ internal data class CanonicalTranscriptRead(
     val older: Boolean = false,
     val reading: Boolean = false,
     val problem: Words? = null,
-    val returnedToLatest: Boolean = false
+    val returnedToLatest: Boolean = false,
+    val requestedCursor: String? = null
 )
 
 internal class CanonicalCompletionPlaybackRequest(
     val offer: CanonicalCompletionMedia,
     val access: CanonicalViewerAccess,
     val link: CanonicalViewerLink,
-    val viewerGeneration: Long
+    val viewerGeneration: Long,
+    val transcriptCursor: String?
 ) {
     override fun toString() = "CanonicalCompletionPlaybackRequest(redacted)"
 }
@@ -446,7 +448,8 @@ internal class CanonicalViewerController(
                         it.copy(
                             transcript = CanonicalTranscriptRead(
                                 page = page, older = isOlder, reading = repeatLatest,
-                                returnedToLatest = cursor != null && page.reset
+                                returnedToLatest = cursor != null && page.reset,
+                                requestedCursor = cursor.takeIf { isOlder }
                             ),
                             scheduledInbox = it.scheduledInbox?.retainVisibleMarks(page)
                         )
@@ -479,7 +482,9 @@ internal class CanonicalViewerController(
     fun reviewCompletionPlayback(offer: CanonicalCompletionMedia): CanonicalCompletionPlaybackRequest? {
         val access = acceptedContext ?: return null
         val link = connection ?: return null
-        return CanonicalCompletionPlaybackRequest(offer, access, link, generation).takeIf(::completionPlaybackCurrent)
+        if (offer.isReplyVoice) return null
+        return CanonicalCompletionPlaybackRequest(offer, access, link, generation, state.value.transcript.requestedCursor)
+            .takeIf(::completionPlaybackCurrent)
     }
 
     fun completionPlaybackCurrent(request: CanonicalCompletionPlaybackRequest): Boolean =
@@ -493,12 +498,26 @@ internal class CanonicalViewerController(
             request.viewerGeneration == generation && connection === request.link &&
             completionGrantRevisionCurrent(request.access.generation) &&
             request.link.attachment.snapshot.owner == offer.owner &&
-            view.transcript.page?.messages.orEmpty().any { message ->
-                message.completionMedia.any {
-                    it.owner == offer.owner && it.deliveryId == offer.deliveryId && it.id == offer.id &&
-                        it.kind == offer.kind && it.sizeBytes == offer.sizeBytes && it.sha256 == offer.sha256
-                }
+            view.transcript.requestedCursor == request.transcriptCursor && view.transcript.page.exposesScheduledOffer(offer)
+    }
+
+    private fun CanonicalTranscriptPage?.exposesScheduledOffer(offer: CanonicalCompletionMedia): Boolean =
+        this?.messages?.any { message ->
+            message.deliveryId == offer.deliveryId && message.completionMedia.any {
+                !it.isReplyVoice && it.owner == offer.owner && it.deliveryId == offer.deliveryId && it.id == offer.id &&
+                    it.kind == offer.kind && it.sizeBytes == offer.sizeBytes && it.sha256 == offer.sha256
             }
+        } == true
+
+    suspend fun verifyRetainedCompletion(request: CanonicalCompletionPlaybackRequest) {
+        if (!completionPlaybackCurrent(request)) throw CanonicalReviewChanged()
+        val page = repository.readCompletionOffers(
+            request.offer.owner, request.access.api, request.access.tokens, request.transcriptCursor
+        )
+        currentCoroutineContext().ensureActive()
+        if (!completionPlaybackCurrent(request) || (request.transcriptCursor != null && page.reset) ||
+            !page.exposesScheduledOffer(request.offer)
+        ) throw CanonicalReviewChanged()
     }
 
     fun completionGrantRevisionCurrent(revision: Long): Boolean =
