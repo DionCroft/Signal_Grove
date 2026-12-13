@@ -101,6 +101,11 @@ leave gaps in recorded activity. The sealed Pi ARM64 candidate passed
 an independent five-process SQLite check for cursor recovery, recorded
 timestamps and older-writer compatibility. Live activation remains open.
 
+A separate journal revision records the start and return of the
+native read and search tools in the same ordered timeline. Ten
+focused cases and an older-writer rehearsal passed. The journal
+stores only allowlisted tool names, opaque step IDs and timestamps.
+
 Next wire the canonical viewer to the verified owner-scoped journal.
 Keep gateway and worker heartbeat signals distinct.
 Verify one real long read, a stall before the first tool call,

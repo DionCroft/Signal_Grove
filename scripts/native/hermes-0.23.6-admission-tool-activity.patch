@@ -1,0 +1,573 @@
+diff --git a/gateway/run_turn_progress.py b/gateway/run_turn_progress.py
+--- a/gateway/run_turn_progress.py
++++ b/gateway/run_turn_progress.py
+@@ -1049,8 +1049,14 @@
+             "type": "tool.completed", "tool_call_id": str(call_id or ""), "tool_name": name, "is_error": bool(is_error),
+         })
+ 
++    def _observe_local_tool_activity(self, call_id, tool_name, kind):
++        activity = getattr(self, '_local_tool_activity', None)
++        if activity is not None:
++            activity.observe(self._approval_owner, self._ctx.agent_holder[0], call_id, tool_name, kind)
++
+     def combined_tool_start_callback(self, call_id, tool_name, args):
+-        """Compose the voice ack + native task-card start consumers."""
++        """Compose native tool activity, voice acknowledgment and task-card start."""
++        self._observe_local_tool_activity(call_id, tool_name, 'tool_started')
+         if local_viewer_turn(self):
+             from gateway import local_viewer_events
+             local_viewer_events.note_tool_start(self, call_id, tool_name, args)
+@@ -1062,6 +1068,7 @@
+             self.native_tool_start_callback(call_id, tool_name, args)
+ 
+     def combined_tool_complete_callback(self, call_id, tool_name, args, result):
++        self._observe_local_tool_activity(call_id, tool_name, 'tool_completed')
+         from agent.display import _detect_tool_failure
+         is_error, _ = _detect_tool_failure(tool_name, result)
+         owner = self._approval_owner
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -269,6 +269,8 @@
+                     raise TypeError("'NoneType' object is not subscriptable")
+                 generation = row.runtime_generation
+                 self._approval_owner = (authority, owner_id, generation)
++                from gateway.session_tool_activity import LocalToolActivity
++                self._local_tool_activity = LocalToolActivity()
+ 
+ 
+     def _publish_execution(self, event_type, payload):
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -859,11 +859,12 @@
+         receipt, _ = self._visible_receipt(actor, ref, record)
+         return receipt
+ 
+-    async def receipt_with_activity(self, actor, ref, admission_id, *, input_id, after):
++    async def receipt_with_activity(self, actor, ref, admission_id, *, input_id, after, include_tools=False):
+         self.authorize(actor, ref, 'session:submit')
+         store = authority_persistence(self)
++        snapshot = store.admissions.activity_snapshot_v2 if include_tools else store.admissions.activity_snapshot
+         record, entries = await asyncio.to_thread(
+-            store.admissions.activity_snapshot, principal_id=actor.subject, session_id=ref.session_id,
++            snapshot, principal_id=actor.subject, session_id=ref.session_id,
+             admission_id=admission_id, request_id=input_id, after=after)
+         if record is None and admission_id is not None:
+             # The original by-ID read can also address retained terminal tombstones. Their
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -609,7 +609,7 @@
+         from gateway.session_stored_reads import DELIVERY_IDENTITY_CAPABILITY
+         return {'instance_id': self.authority.instance_id, 'profile_id': self.authority.profile_id,
+                 'authority_epoch': self.authority.epoch,
+-                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
++                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+                                  DELIVERY_IDENTITY_CAPABILITY, INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+@@ -964,9 +964,12 @@
+         return result
+ 
+     async def receipt(self, ref, params):
+-        after = params.get('activity_after')
+-        if 'activity_after' in params and (type(after) is not int or not 0 <= after < 2**63):
+-            raise AuthorityRefusal('invalid_params', field='activity_after')
++        include_tools = 'activity_v2_after' in params
++        cursor_key = 'activity_v2_after' if include_tools else 'activity_after'
++        after = params.get(cursor_key)
++        if cursor_key in params and (type(after) is not int or not 0 <= after < 2**63
++                                     or (include_tools and 'activity_after' in params)):
++            raise AuthorityRefusal('invalid_params', field=cursor_key)
+         admission_id = params.get('admission_id')
+         input_id = params.get('input_id')
+         if 'input_id' in params:
+@@ -980,14 +983,14 @@
+             raise AuthorityRefusal('invalid_params', field='admission_id')
+         if after is not None:
+             receipt, entries = await self.authority.receipt_with_activity(
+-                self.actor, ref, admission_id, input_id=input_id, after=after)
++                self.actor, ref, admission_id, input_id=input_id, after=after, include_tools=include_tools)
+         elif input_id is not None:
+             receipt = await self.authority.receipt(self.actor, ref, input_id=input_id)
+         else:
+             receipt = await self.authority.receipt(self.actor, ref, admission_id)
+         out = asdict(receipt)
+         if after is not None:
+-            out['activity'] = [asdict(entry) for entry in entries]
++            out['activity_v2' if include_tools else 'activity'] = [asdict(entry) for entry in entries]
+         if params.get('include_result') is True and receipt.status == 'terminal':
+             # The exact structured result the turn committed with settlement (`finish_result`):
+             # a finite viewer reads its ledger (tokens, cost, model, exit reason) from here, the same
+diff --git a/gateway/session_tool_activity.py b/gateway/session_tool_activity.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_tool_activity.py
+@@ -0,0 +1,55 @@
++"""Bounded metadata bridge from the adopted in-process native tool callbacks."""
++import logging
++from threading import Lock
++from uuid import uuid4
++
++from gateway.session_persistence import authority_persistence
++from persistence.authority.admissions import ACTIVITY_READ_TOOLS
++from persistence.core.errors import PersistenceError
++
++
++logger = logging.getLogger(__name__)
++
++
++class LocalToolActivity:
++    def __init__(self):
++        self._steps = {}
++        self._lock = Lock()
++
++    def observe(self, owner, agent, call_id, tool, kind):
++        if (owner is None or agent is None or not isinstance(tool, str) or tool not in ACTIVITY_READ_TOOLS
++                or not isinstance(call_id, str) or not 0 < len(call_id) <= 256):
++            return
++        authority, session_id, generation = owner
++        live = authority.sessions.get(session_id)
++        if live is None:
++            return
++        with live.event_stream.lock:
++            adopted = authority.adopted.get(session_id)
++            if (authority.executing.get(session_id) != generation or adopted is None
++                    or adopted[0] != generation or adopted[1] is not agent):
++                return
++            stamp = live.event_stream.execution
++            if stamp.get('authority_epoch') != authority.epoch or stamp.get('execution_generation') != generation:
++                return
++            admission_id = stamp.get('admission_id')
++            if not admission_id:
++                return
++        # The provider's call ID only lives in this turn-local map. Neither it nor any
++        # tool arguments, results or previews enter the durable publisher.
++        key = call_id, tool
++        with self._lock:
++            step_id = self._steps.get(key)
++            if step_id is None:
++                if kind != 'tool_started' or len(self._steps) >= 32:
++                    return
++                step_id = self._steps[key] = uuid4().hex
++        try:
++            store = authority_persistence(authority)
++            store.admissions.record_tool_activity(
++                session_id=session_id, admission_id=admission_id, epoch=authority.epoch,
++                generation=generation, step_id=step_id, kind=kind, tool=tool)
++        except PersistenceError:
++            # This executes on the native agent worker thread, using the short activity-write wait.
++            # The ordinary callback and the turn still proceed after a dropped evidence write.
++            logger.debug('Native tool activity could not be recorded')
+diff --git a/persistence/authority/admissions.py b/persistence/authority/admissions.py
+--- a/persistence/authority/admissions.py
++++ b/persistence/authority/admissions.py
+@@ -123,6 +123,23 @@
+     recorded_at_ms: int
+ 
+ 
++ACTIVITY_READ_TOOLS = frozenset({'read_file', 'search_files'})
++AdmissionToolName = Literal['read_file', 'search_files']
++AdmissionToolPhase = Literal['tool_started', 'tool_completed']
++
++
++@dataclass(frozen=True, slots=True)
++class AdmissionToolActivityEntry:
++    event_id: str
++    sequence: int
++    kind: AdmissionToolPhase
++    step_id: str
++    tool: AdmissionToolName
++    authority_epoch: int
++    execution_generation: int
++    recorded_at_ms: int
++
++
+ @dataclass(frozen=True, slots=True)
+ class ClaimedAdmission(AdmissionRecord):
+     """The row ``claim`` started: ``transcript_mark`` is the highest ``messages.id`` at the claim, ``queued_owner_epoch`` the ``owner_epoch`` the row held while queued, which ``return_claim`` restores."""
+@@ -343,6 +360,17 @@
+ 
+     # Reads
+ 
++    def record_tool_activity(self, *, session_id: str, admission_id: str, epoch: int, generation: int,
++                             step_id: str, kind: AdmissionToolPhase, tool: AdmissionToolName) -> None:
++        """Record a trusted local callback while its exact current claim owns the conversation."""
++        ...
++
++    def activity_snapshot_v2(self, *, principal_id: str, session_id: str, admission_id: str | None,
++                             request_id: str | None, after: int) -> tuple[
++                                 AdmissionRecord | None, list[AdmissionActivityEntry | AdmissionToolActivityEntry]]:
++        """One admission and the same scoped snapshot of phase and tool lifecycle observations."""
++        ...
++
+     def activity_snapshot(self, *, principal_id: str, session_id: str, admission_id: str | None,
+                           request_id: str | None, after: int) -> tuple[AdmissionRecord | None, list[AdmissionActivityEntry]]:
+         """One live admission and its exact owner's recorded transitions in one snapshot."""
+diff --git a/persistence/sqlite/_schema_ddl.py b/persistence/sqlite/_schema_ddl.py
+--- a/persistence/sqlite/_schema_ddl.py
++++ b/persistence/sqlite/_schema_ddl.py
+@@ -297,6 +297,19 @@
+     PRIMARY KEY (admission_id, sequence)
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS session_admission_activity_target ON session_admission_activity(target_session_id);
++CREATE TABLE IF NOT EXISTS session_admission_tool_activity (
++    admission_id TEXT NOT NULL,
++    phase_sequence INTEGER NOT NULL,
++    subordinal INTEGER NOT NULL CHECK (subordinal BETWEEN 1 AND 64),
++    step_id TEXT NOT NULL CHECK (length(step_id)=32),
++    kind TEXT NOT NULL CHECK (kind IN ('tool_started','tool_completed')),
++    tool TEXT NOT NULL CHECK (tool IN ('read_file','search_files')),
++    recorded_at_ms INTEGER NOT NULL,
++    PRIMARY KEY (admission_id, phase_sequence, subordinal),
++    UNIQUE (admission_id, step_id, kind),
++    FOREIGN KEY (admission_id, phase_sequence)
++        REFERENCES session_admission_activity(admission_id, sequence) ON DELETE CASCADE
++) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS completion_note_media (
+     delivery_id TEXT NOT NULL CHECK (length(delivery_id) = 64),
+     attachment_id TEXT NOT NULL CHECK (length(attachment_id) = 64),
+diff --git a/persistence/sqlite/admin/_recovery.py b/persistence/sqlite/admin/_recovery.py
+--- a/persistence/sqlite/admin/_recovery.py
++++ b/persistence/sqlite/admin/_recovery.py
+@@ -47,7 +47,7 @@
+ # ordinary full backup/restore instead preserves the complete ledger for startup
+ # reconciliation (started -> unknown; never blindly replay started work).
+ _RUNTIME_TABLES = ("runtime_epoch", "session_admissions", "worker_executions", "worker_receipts",
+-                   "session_admission_activity")
++                   "session_admission_activity", "session_admission_tool_activity")
+ _INVENTORY_TABLES = (*_CANONICAL_TABLES, "state_meta", *_TOPIC_TABLES, *_AUXILIARY_TABLES, *_RUNTIME_TABLES)
+ 
+ # Derived-index / optional-schema markers: a fresh destination regenerates these, never copies them.
+diff --git a/persistence/sqlite/authority/_admission_tool_activity.py b/persistence/sqlite/authority/_admission_tool_activity.py
+new file mode 100644
+--- /dev/null
++++ b/persistence/sqlite/authority/_admission_tool_activity.py
+@@ -0,0 +1,95 @@
++"""Safe native tool observations and the merged activity timeline projection."""
++from time import time_ns
++
++from persistence.authority.admissions import AdmissionActivityEntry, AdmissionToolActivityEntry
++
++
++_TOOL_STEP_CAP = 32
++_PHASE_STRIDE = 128
++
++
++def record_tool_activity(holder, *, session_id, admission_id, epoch, generation, step_id, kind, tool):
++    recorded_at_ms = time_ns() // 1_000_000
++
++    def write(conn):
++        conn.execute(
++            """WITH claim AS (
++                   SELECT e.sequence
++                     FROM session_admission_activity e
++                     JOIN session_admissions a ON a.admission_id=e.admission_id
++                    WHERE a.admission_id=? AND a.target_session_id=? AND a.status='started'
++                      AND a.owner_epoch=? AND a.generation=?
++                      AND e.target_session_id=a.target_session_id AND e.kind='claimed'
++                      AND e.authority_epoch=a.owner_epoch AND e.execution_generation=a.generation
++                      AND EXISTS (SELECT 1 FROM runtime_epoch r WHERE r.singleton=1 AND r.epoch=a.owner_epoch)
++               ), prior AS (
++                   SELECT t.subordinal, t.kind, t.step_id, t.tool
++                     FROM session_admission_tool_activity t JOIN claim
++                       ON t.admission_id=? AND t.phase_sequence=claim.sequence
++               )
++               INSERT INTO session_admission_tool_activity(
++                   admission_id, phase_sequence, subordinal, step_id, kind, tool, recorded_at_ms)
++               SELECT ?, claim.sequence, (SELECT COALESCE(MAX(subordinal), 0) + 1 FROM prior), ?, ?, ?, ?
++                 FROM claim
++                WHERE (?='tool_started' AND (SELECT COUNT(*) FROM prior WHERE kind='tool_started')<?)
++                   OR (?='tool_completed' AND EXISTS (
++                        SELECT 1 FROM prior WHERE kind='tool_started' AND step_id=? AND tool=?)
++                        AND NOT EXISTS (SELECT 1 FROM prior WHERE kind='tool_completed' AND step_id=?))
++               ON CONFLICT(admission_id, step_id, kind) DO NOTHING""",
++            (admission_id, session_id, epoch, generation, admission_id,
++             admission_id, step_id, kind, tool, recorded_at_ms,
++             kind, _TOOL_STEP_CAP, kind, step_id, tool, step_id),
++        )
++
++    holder._execute_write(write, patience_s=holder._ACTIVITY_WRITE_PATIENCE_S)
++
++
++def activity_snapshot_v2(holder, *, principal_id, session_id, admission_id, request_id, after):
++    """A shared chronology in one read snapshot, without changing v1 sequences or old writers."""
++    if request_id is None:
++        selector, identity = 'a.admission_id=?', (admission_id,)
++    else:
++        selector, identity = 'a.principal_id=? AND a.request_id=?', (principal_id, request_id)
++    with holder._read_ctx() as conn:
++        rows = conn.execute(
++            f"""WITH chosen AS (SELECT a.* FROM session_admissions a WHERE a.target_session_id=? AND {selector}),
++                      phases AS (
++                          SELECT e.* FROM session_admission_activity e
++                           JOIN chosen a ON a.admission_id=e.admission_id
++                             AND a.target_session_id=e.target_session_id AND a.principal_id=?
++                      ), combined AS (
++                          SELECT e.sequence*? AS timeline_sequence, e.sequence AS phase_sequence,
++                                 0 AS subordinal, e.kind, e.authority_epoch, e.execution_generation,
++                                 e.recorded_at_ms, NULL AS step_id, NULL AS tool
++                            FROM phases e
++                          UNION ALL
++                          SELECT e.sequence*?+t.subordinal, e.sequence, t.subordinal, t.kind,
++                                 e.authority_epoch, e.execution_generation, t.recorded_at_ms, t.step_id, t.tool
++                            FROM phases e JOIN session_admission_tool_activity t
++                              ON t.admission_id=e.admission_id AND t.phase_sequence=e.sequence
++                      )
++                 SELECT a.*, e.timeline_sequence, e.phase_sequence, e.subordinal, e.kind AS event_kind,
++                        e.authority_epoch AS event_epoch, e.execution_generation AS event_generation,
++                        e.recorded_at_ms AS event_recorded_at_ms, e.step_id, e.tool
++                   FROM chosen a LEFT JOIN combined e ON e.timeline_sequence>?
++                  ORDER BY e.timeline_sequence LIMIT 25""",
++            (session_id, *identity, principal_id, _PHASE_STRIDE, _PHASE_STRIDE, after),
++        ).fetchall()
++    if not rows:
++        return None, []
++    admission_id = rows[0]['admission_id']
++    entries = []
++    for row in rows:
++        if row['timeline_sequence'] is None:
++            continue
++        common = dict(sequence=row['timeline_sequence'], kind=row['event_kind'],
++                      authority_epoch=row['event_epoch'], execution_generation=row['event_generation'],
++                      recorded_at_ms=row['event_recorded_at_ms'])
++        phase = row['phase_sequence']
++        if row['subordinal']:
++            entries.append(AdmissionToolActivityEntry(
++                event_id=f"{admission_id}:{phase}:tool:{row['subordinal']}",
++                step_id=row['step_id'], tool=row['tool'], **common))
++        else:
++            entries.append(AdmissionActivityEntry(event_id=f'{admission_id}:{phase}', **common))
++    return rows[0], entries
+diff --git a/persistence/sqlite/authority/admissions.py b/persistence/sqlite/authority/admissions.py
+--- a/persistence/sqlite/authority/admissions.py
++++ b/persistence/sqlite/authority/admissions.py
+@@ -11,6 +11,9 @@
+ from persistence.authority.admissions import (
+     ANY_HEAD,
+     AdmissionActivityEntry,
++    AdmissionToolActivityEntry,
++    AdmissionToolName,
++    AdmissionToolPhase,
+     AdmissionRecord,
+     AdmissionResult,
+     AnyHead,
+@@ -29,6 +32,7 @@
+ from .._backend import SQLiteStore, register_repository
+ from . import _admission_media as media
+ from ._admission_activity import activity_snapshot
++from ._admission_tool_activity import activity_snapshot_v2, record_tool_activity
+ from . import _admission_owner as owner
+ from . import _admission_store as store
+ from ._runtime import refused, retry_terminal_admission
+@@ -162,6 +166,21 @@
+ 
+     # Reads
+ 
++    def record_tool_activity(self, *, session_id: str, admission_id: str, epoch: int, generation: int,
++                             step_id: str, kind: AdmissionToolPhase, tool: AdmissionToolName) -> None:
++        with refused():
++            record_tool_activity(self._store.holder(), session_id=session_id, admission_id=admission_id,
++                                 epoch=epoch, generation=generation, step_id=step_id, kind=kind, tool=tool)
++
++    def activity_snapshot_v2(self, *, principal_id: str, session_id: str, admission_id: str | None,
++                            request_id: str | None, after: int) -> tuple[
++                                AdmissionRecord | None, list[AdmissionActivityEntry | AdmissionToolActivityEntry]]:
++        with refused():
++            row, entries = activity_snapshot_v2(self._store.holder(), principal_id=principal_id,
++                                               session_id=session_id, admission_id=admission_id,
++                                               request_id=request_id, after=after)
++            return _record(store._row(row)), entries
++
+     def activity_snapshot(self, *, principal_id: str, session_id: str, admission_id: str | None,
+                           request_id: str | None, after: int) -> tuple[AdmissionRecord | None, list[AdmissionActivityEntry]]:
+         with refused():
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -48,6 +48,7 @@
+     input_id: str | None = None
+     include_result: bool | None = None
+     activity_after: int | None = None  # Optional per-admission cursor. 0 starts at the first recorded entry.
++    activity_v2_after: int | None = None  # Shared phase-and-tool cursor. Use this or activity_after.
+ 
+ 
+ class PromptAdmissionActivity(Result):
+@@ -59,6 +60,17 @@
+     recorded_at_ms: int
+ 
+ 
++class PromptToolActivity(Result):
++    event_id: str
++    sequence: int
++    kind: Literal["tool_started", "tool_completed"]
++    step_id: str
++    tool: Literal["read_file", "search_files"]
++    authority_epoch: int
++    execution_generation: int
++    recorded_at_ms: int
++
++
+ class PromptReceiptResult(AdmissionStatus):
+     """``result`` / ``usage``: the structured turn result committed at settlement, only with
+     ``include_result`` on a terminal admission that saved one."""
+@@ -66,6 +78,7 @@
+     result: JsonValue | None = None
+     usage: dict[str, JsonValue] | None = None
+     activity: list[PromptAdmissionActivity] | None = None
++    activity_v2: list[PromptAdmissionActivity | PromptToolActivity] | None = None
+ 
+ 
+ canonical_method("prompt.receipt", params=PromptReceiptParams, result=PromptReceiptResult,
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4860,6 +4860,7 @@
+   input_id?: string | null
+   include_result?: boolean | null
+   activity_after?: number | null
++  activity_v2_after?: number | null
+ }
+ /** ``result`` / ``usage``: the structured turn result committed at settlement, only with ``include_result`` on a terminal admission that saved one. */
+ export interface PromptReceiptResult {
+@@ -4873,6 +4874,7 @@
+   result?: unknown | null
+   usage?: Record<string, unknown> | null
+   activity?: PromptAdmissionActivity[] | null
++  activity_v2?: (PromptAdmissionActivity | PromptToolActivity)[] | null
+ }
+ export interface CanonicalSessionRef {
+   profile_id: string
+@@ -4884,6 +4886,16 @@
+   kind: 'admitted' | 'claimed' | 'unknown' | 'terminal'
+   authority_epoch: number | null
+   execution_generation: number | null
++  recorded_at_ms: number
++}
++export interface PromptToolActivity {
++  event_id: string
++  sequence: number
++  kind: 'tool_started' | 'tool_completed'
++  step_id: string
++  tool: 'read_file' | 'search_files'
++  authority_epoch: number
++  execution_generation: number
+   recorded_at_ms: number
+ }
+ export interface PromptCancelParams {
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -34718,6 +34718,18 @@
+             ],
+             "default": null,
+             "title": "Activity After"
++          },
++          "activity_v2_after": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Activity V2 After"
+           }
+         },
+         "required": [
+@@ -34814,6 +34826,28 @@
+             ],
+             "default": null,
+             "title": "Activity"
++          },
++          "activity_v2": {
++            "anyOf": [
++              {
++                "items": {
++                  "anyOf": [
++                    {
++                      "$ref": "#/components/schemas/PromptAdmissionActivity"
++                    },
++                    {
++                      "$ref": "#/components/schemas/PromptToolActivity"
++                    }
++                  ]
++                },
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Activity V2"
+           }
+         },
+         "required": [
+@@ -35209,6 +35243,63 @@
+         ],
+         "title": "PromptSubmitStatus",
+         "type": "string"
++      },
++      "PromptToolActivity": {
++        "additionalProperties": false,
++        "properties": {
++          "event_id": {
++            "title": "Event Id",
++            "type": "string"
++          },
++          "sequence": {
++            "title": "Sequence",
++            "type": "integer"
++          },
++          "kind": {
++            "enum": [
++              "tool_started",
++              "tool_completed"
++            ],
++            "title": "Kind",
++            "type": "string"
++          },
++          "step_id": {
++            "title": "Step Id",
++            "type": "string"
++          },
++          "tool": {
++            "enum": [
++              "read_file",
++              "search_files"
++            ],
++            "title": "Tool",
++            "type": "string"
++          },
++          "authority_epoch": {
++            "title": "Authority Epoch",
++            "type": "integer"
++          },
++          "execution_generation": {
++            "title": "Execution Generation",
++            "type": "integer"
++          },
++          "recorded_at_ms": {
++            "title": "Recorded At Ms",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "event_id",
++          "sequence",
++          "kind",
++          "step_id",
++          "tool",
++          "authority_epoch",
++          "execution_generation",
++          "recorded_at_ms"
++        ],
++        "title": "PromptToolActivity",
++        "type": "object"
+       },
+       "ProviderLimit": {
+         "additionalProperties": false,

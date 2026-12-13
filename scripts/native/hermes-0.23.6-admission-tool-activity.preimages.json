@@ -1,0 +1,46 @@
+{
+  "gateway/run_turn_progress.py": {
+    "candidate_sha256": "f41ad8befc57ea6e89ee024ccc770d9c40bea17eaedaacfa7dd32f4af4c845cf",
+    "preimage_sha256": "543085ccf5ef2c677c1af626cbb4bb66d576d3df3122f986f7f7897af20e5a9b"
+  },
+  "gateway/run_turn_runner.py": {
+    "candidate_sha256": "a3f13ca802639ae5e4df801415a5e30afab713c3ae432ea25330a1bda55db74b",
+    "preimage_sha256": "5f6592ae45333e21e8295f72034f0e8db51c1afa7eb3f91cc9ed1c9be833ed10"
+  },
+  "gateway/session_authority.py": {
+    "candidate_sha256": "5077f05ced6e5ec6c05aed51ce417432301028b227cd04f56197a1e220f9b4bf",
+    "preimage_sha256": "9a1023665a77c71469d6b633af0b337908ade208928df85901671502c053aa7f"
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "4ee4b9ace01fb6c3db995312ae36d1760d42c6999bd2efbca1fdedc38df8802b",
+    "preimage_sha256": "f82d3d5fa5ddce730429fe785a2c2688c42097b4890512f7380ac7c6e628214c"
+  },
+  "gateway/session_tool_activity.py": {
+    "candidate_sha256": "272f96e0ca8110c3e9da7a6827c4fb0c3f2079d4b28fb2f030065e3f1b2dac61",
+    "preimage_sha256": null
+  },
+  "persistence/authority/admissions.py": {
+    "candidate_sha256": "e3443378769cc419f53135962efcbf65d6966c59569874d6eb7a08588b05c0ca",
+    "preimage_sha256": "48c4aa914b835e1a9755830f08dabf7bfe7988c444d0523aacbe5afcfe9c7ec1"
+  },
+  "persistence/sqlite/_schema_ddl.py": {
+    "candidate_sha256": "f47877a5838041f868d870c5d1f53a0f7fff3efef79278360bb2f397a07a0701",
+    "preimage_sha256": "5f127ab829c86c93130cc24f0ef88229454a9c100afcb941497183dc6f1e10db"
+  },
+  "persistence/sqlite/admin/_recovery.py": {
+    "candidate_sha256": "1c058974be14388bc09c053b24ea5145bd7ae0689cc769f703db5621c9006921",
+    "preimage_sha256": "1fc8394e3dd2b28980503a81e2ae64e7ecc44653ee446c7e785ebc71890be2d2"
+  },
+  "persistence/sqlite/authority/_admission_tool_activity.py": {
+    "candidate_sha256": "1a254234e65775d16770d2aabea74065a0d4a56f9545f0dea43d41d67c5b7459",
+    "preimage_sha256": null
+  },
+  "persistence/sqlite/authority/admissions.py": {
+    "candidate_sha256": "9eb7d74f9ee60e39123a1b136a53eaf0f98890d49051f1ea3021d42166c82775",
+    "preimage_sha256": "902b374cbb283018e97d4f000835bb77fc9df5153441cd8e3f6fe08d6a8ed922"
+  },
+  "tui_gateway/contracts/canonical.py": {
+    "candidate_sha256": "dfc770fff49a0884286a183aab9a7295b564067457da4726359550fded11c41d",
+    "preimage_sha256": "1439bb1f8c3bb83c6a6e91736e71c29d18c45cf150ab282045d7b860be4cbe22"
+  }
+}

@@ -1,5 +1,37 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Native read tools in the activity timeline
+
+The [tool journal patch](../scripts/native/hermes-0.23.6-admission-tool-activity.patch)
+extends the durable admission journal. On gateways advertising
+`admission-activity-v2`, `prompt.receipt` accepts `activity_v2_after`
+and returns up to 25 chronological events in `activity_v2`. Phase
+IDs remain stable. Sequence numbers order native phases and tool
+steps together and stay independent of wall time. Keep each cursor
+bound to its protocol version, owner, conversation and admission.
+
+The in-process queue owner records native start and return callbacks
+for `read_file` and `search_files`. It stores the fixed tool name, an
+opaque step ID and an observation time. Tool return alone does not
+establish success. Paths, arguments, raw provider IDs and results
+stay out of the journal. The first 32 starts in a claim have space
+for their matching completions. Events from workers and independent
+heartbeats require their own evidence.
+
+Ten [focused cases](../scripts/native/hermes_0236_admission_tool_activity_fixture.py)
+passed twice, including one actual native file read using the
+shell-free reader, two-reader replay, clock rollback, owner and
+generation fences and full completion at the cap. The
+[three-process recovery check](../scripts/native/hermes_0236_admission_tool_old_writer_fixture.py)
+retained the tool events when the previous writer marked the same
+claim unknown. Apply the v1 patch before this one and verify the
+[tool preimages](../scripts/native/hermes-0.23.6-admission-tool-activity.preimages.json).
+The TypeScript and OpenRPC v1 mirror preimages are
+`5a2861a0eb94ea5be9964fb233ac57f55a201455b3a311b5cac29715b36648a5` and
+`8102986da42bfe86a855936f58eeaa4b7eaa3ed60af6da4d93e604f11be0e4c9`.
+These tests ran in isolation. The exact Pi tool path and Android
+display of this timeline remain open.
+
 ## 13 December 2026 - Durable native admission activity
 
 The [activity journal patch](../scripts/native/hermes-0.23.6-admission-activity.patch)
