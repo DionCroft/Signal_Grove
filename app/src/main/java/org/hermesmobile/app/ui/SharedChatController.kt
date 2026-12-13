@@ -15,6 +15,11 @@ internal data class SharedChatTiming(val startedAt: Long, val endedAt: Long? = n
     fun finish(now: Long): SharedChatTiming = if (endedAt == null) copy(endedAt = now) else this
 }
 
+private const val MaxAutomaticTerminalActivityPages = 4
+private const val MaxFinalObservedActivityReads = 2
+
+private data class FinalObservedActivityReads(val admission: SharedAdmissionReference, val count: Int = 0)
+
 internal data class SharedChatActivityView(
     val admission: SharedAdmissionReference,
     val originatedHere: Boolean,
@@ -23,7 +28,9 @@ internal data class SharedChatActivityView(
     val events: List<SharedAdmissionEvent> = emptyList(),
     val checkedAt: Long? = null,
     val reading: Boolean = false,
-    val unavailable: Boolean = false
+    val unavailable: Boolean = false,
+    val terminalPagesRead: Int = 0,
+    val needsTerminalDrain: Boolean = false
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
 
@@ -61,6 +68,9 @@ internal class SharedChatController(
     private var action: Job? = null
     private var poll: Job? = null
     private var activityRead: Job? = null
+    private var liveObservedAdmission: SharedAdmissionReference? = null
+    private var finalObservedReads: FinalObservedActivityReads? = null
+    val activityReadInFlight get() = activityRead?.isActive == true
     private var ready = false
     private var approvalOnly: SharedApproval? = null
 
@@ -96,6 +106,7 @@ internal class SharedChatController(
             else if (snapshot.reportedRunning) SharedChatProtocol.activeAdmission(
                 snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration
             ) else null
+            if (pending == null) liveObservedAdmission = admission
             showActivity(link, admission, originatedHere = pending != null)
         }
     }
@@ -114,7 +125,8 @@ internal class SharedChatController(
         var approvals = before
         val exact = approvalOnly
         val owner = link.attachment.snapshot.owner
-        var discovered: SharedAdmissionReference? = null
+        var discovered = liveObservedAdmission
+        var confirmedPendingRows = false
         for (event in events) {
             if (event.sequence <= snapshotSequence) continue
             when (event.type) {
@@ -135,16 +147,30 @@ internal class SharedChatController(
                         val generation = (payload["execution_generation"] as? JsonPrimitive)
                             ?.takeUnless { it.isString }?.longOrNull
                         val pending = payload["pending"] as? JsonArray
-                        discovered = if (payload["running"] == JsonPrimitive(true) && generation != null && pending != null)
-                            SharedChatProtocol.activeAdmission(owner, pending, generation) else null
+                        val running = payload["running"]
+                        if (generation != null && generation >= 0 && pending != null && pending.size <= 256 &&
+                            (running == JsonPrimitive(true) || running == JsonPrimitive(false))
+                        ) {
+                            confirmedPendingRows = true
+                            discovered = if (running == JsonPrimitive(true))
+                                SharedChatProtocol.activeAdmission(owner, pending, generation) else null
+                        }
                     }
                 }
             }
         }
         if (approvals != before) state.value = state.value.copy(approvals = approvals,
             status = if (exact != null && approvals.isEmpty()) Words.ManagementReviewChanged else state.value.status)
-        if (state.value.pending == null && !state.value.busy) {
-            showActivity(link, discovered, originatedHere = false)?.let(::checkActivity)
+        if (confirmedPendingRows) {
+            if (discovered == null) {
+                liveObservedAdmission?.let { finalObservedReads = FinalObservedActivityReads(it) }
+            } else {
+                finalObservedReads = null
+            }
+            liveObservedAdmission = discovered
+            if (state.value.pending == null && !state.value.busy) {
+                showActivity(link, discovered, originatedHere = false)?.let(::checkActivity)
+            }
         }
     }
 
@@ -162,12 +188,22 @@ internal class SharedChatController(
         return SharedChatActivityView(admission, originatedHere, version).also { state.value = state.value.copy(activity = it) }
     }
 
+    /** Called after the attached viewer's gateway heartbeat. This is a read cadence, not worker liveness. */
+    fun refreshActivityAfterHeartbeat() {
+        val activity = state.value.activity ?: return
+        if (activity.unavailable || (activity.status == SharedPromptStatus.Terminal && !activity.needsTerminalDrain)) return
+        val backed = activity.originatedHere || activity.admission == liveObservedAdmission
+        if (backed || activity.needsTerminalDrain || finalObservedReads?.admission == activity.admission) {
+            checkActivity(activity)
+        }
+    }
+
     fun checkActivity(expected: SharedChatActivityView) {
         val link = attached ?: return
         val version = link.admissionActivityVersion ?: return
         val stateBefore = state.value
         if (!ready || !current(link) || approvalOnly != null ||
-            stateBefore.busy || stateBefore.checking || stateBefore.activity !== expected || activityRead?.isActive == true
+            stateBefore.busy || stateBefore.checking || stateBefore.activity !== expected || activityReadInFlight
         ) return
         val working = if (expected.version == version) expected.copy(reading = true, unavailable = false)
             else SharedChatActivityView(expected.admission, expected.originatedHere, version, reading = true)
@@ -179,17 +215,32 @@ internal class SharedChatController(
             try {
                 val page = link.readAdmissionActivity(working.admission, working.cursor)
                 require(page.version == working.version && link.admissionActivityVersion == working.version)
+                require(working.status != SharedPromptStatus.Terminal || page.status == SharedPromptStatus.Terminal)
                 val events = working.events + page.events
                 // Keep the full latest claim for validation even when its start and completion span pages.
                 val limit = if (page.version == SharedAdmissionActivityVersion.V2) {
                     SharedChatProtocol.verifyToolActivity(events, events.firstOrNull()?.sequence?.minus(1) ?: 0L)
                     SharedChatProtocol.ActivityToolLimit + 1
                 } else 40
+                if (current(link) && state.value.activity === working) {
+                    finalObservedReads?.takeIf { it.admission == working.admission }?.let { followUp ->
+                        val updated = followUp.copy(count = followUp.count + 1)
+                        finalObservedReads = updated.takeIf {
+                            it.count < MaxFinalObservedActivityReads && page.status != SharedPromptStatus.Terminal
+                        }
+                    }
+                }
+                val terminalPages = if (page.status == SharedPromptStatus.Terminal)
+                    (working.terminalPagesRead + 1).coerceAtMost(MaxAutomaticTerminalActivityPages) else 0
                 publish(working.copy(
                     status = page.status,
                     events = events.takeLast(limit),
                     checkedAt = now(),
-                    reading = false
+                    reading = false,
+                    terminalPagesRead = terminalPages,
+                    needsTerminalDrain = terminalPages in 1 until MaxAutomaticTerminalActivityPages &&
+                        page.events.size == SharedChatProtocol.AdmissionActivityLimit &&
+                        page.events.none { it.kind == SharedAdmissionEventKind.Terminal }
                 ))
             } catch (error: CancellationException) {
                 throw error
@@ -199,7 +250,8 @@ internal class SharedChatController(
                 if (current(link)) {
                     activityRead = null
                     state.value.activity?.takeIf {
-                        it.admission != working.admission && it.checkedAt == null && state.value.pending == null
+                        it.admission != working.admission && it.admission == liveObservedAdmission &&
+                            it.checkedAt == null && state.value.pending == null
                     }?.let(::checkActivity)
                 }
             }
@@ -324,7 +376,7 @@ internal class SharedChatController(
         poll = scope.launch {
             try {
                 while (current(link)) {
-                    if (!state.value.busy && activityRead?.isActive != true) {
+                    if (!state.value.busy && !activityReadInFlight) {
                         state.value = state.value.copy(checking = true)
                         val receipt = try { link.checkPrompt(pending) }
                         finally { if (current(link)) state.value = state.value.copy(checking = false) }
@@ -364,6 +416,8 @@ internal class SharedChatController(
         action?.cancel()
         poll?.cancel()
         activityRead?.cancel()
+        liveObservedAdmission = null
+        finalObservedReads = null
         val before = state.value
         state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,

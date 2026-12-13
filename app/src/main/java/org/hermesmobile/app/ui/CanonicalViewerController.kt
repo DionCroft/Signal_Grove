@@ -300,10 +300,12 @@ internal class CanonicalViewerController(
                             requireCurrent(id,access)
                             // The native socket serializes RPCs. Do not start a heartbeat timeout
                             // while a bounded worker read is already checking that same scope.
-                            if (projectTask?.isActive == true || sharedChat.state.value.let { it.busy || it.checking || it.activity?.reading == true }) continue
+                            if (projectTask?.isActive == true || sharedChat.activityReadInFlight ||
+                                sharedChat.state.value.let { it.busy || it.checking }) continue
                             beat(attached)
                             requireCurrent(id,access)
                             state.value=state.value.copy(heartbeatAt=now())
+                            if (continuing && approvalNotice == null) sharedChat.refreshActivityAfterHeartbeat()
                         }
                     }
                     attached.observations().collect {delivery->apply(id,access,attached,delivery)}

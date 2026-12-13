@@ -114,11 +114,12 @@ client's verified active request. The separate observer passed 97 JVM
 cases and two Android 17 Compose checks. Its cursor is scoped to the
 open viewer, which can check for more events without sending again.
 
-Android now also negotiates the v2 tool journal and shows localized
-file-read and file-search start and return. The v2 source passed 102
-focused JVM cases. Next refresh the open viewer automatically and
-preserve discoveries after reopen. Keep gateway and worker heartbeat
-signals distinct.
+Android negotiates the v2 tool journal and shows the exact read
+and search tool names with start and return descriptions. An attached
+viewer refreshes the same admission automatically and drains a bounded
+terminal page sequence, without resubmitting. The integrated change
+passed 107 focused JVM cases. Next preserve discoveries after
+reopen and confirm independent worker heartbeat.
 Verify one real long read, a stall before the first tool call,
 and replay on a second device through final text and the configured
 voice delivery without resubmitting the request.

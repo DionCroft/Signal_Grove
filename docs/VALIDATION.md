@@ -30,9 +30,20 @@ result from a return event alone.
 The v2 change passed 102 focused JVM cases and compiled the Android
 test APK sources. The tests cover the real WebSocket request shape and
 32 concurrent starts with completion order reversed across pages.
-Automatic refresh, rediscovery after a run finishes while the viewer
-is closed, independent worker heartbeat and live Xiaomi validation
-remain open.
+The attached viewer now refreshes activity after successful gateway
+checks. It allows one activity read at a time, pages bounded results,
+and stops automatic reads when the receipt is terminal and the page
+has finished draining. A disappearing active row gets up to two exact
+follow-up reads. Manual Check remains available. It labels tool
+steps with the exact allowlisted tool name and a short description.
+
+The combined change passed 107 focused JVM checks and compiled
+the Android instrumentation tests. Those checks include terminal
+pagination, backing-row removal, and busy, held and detached viewer
+state. Android build evidence SHA-256 is
+54ccd32f8433abd7eec30800bac07aac6deead81a4c67570ffa82c9b86d5f7b5.
+Discovering runs completed while the viewer was away, independent
+worker heartbeat and the live Xiaomi checks remain open.
 
 ## 13 December 2026 - Native read tools in the activity timeline
 

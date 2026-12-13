@@ -127,7 +127,13 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
                 null -> continue
             }
         }
-        Text(label(stage).replace("{time}", time.format(Date(event.recordedAtMs))),
+        val description = label(stage).replace("{time}", time.format(Date(event.recordedAtMs)))
+        val toolId = when (stage) {
+            SharedActivityWords.ReadFileStarted, SharedActivityWords.ReadFileReturned -> "read_file"
+            SharedActivityWords.SearchFilesStarted, SharedActivityWords.SearchFilesReturned -> "search_files"
+            else -> null
+        }
+        Text(toolId?.let { "$it · $description" } ?: description,
             Modifier.testTag("shared-chat-activity-stage"), style = MaterialTheme.typography.labelMedium)
     }
     activity.checkedAt?.let {

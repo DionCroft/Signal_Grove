@@ -166,7 +166,7 @@ class CanonicalViewerControllerTest {
         repo.link.sharedChatAvailable = true
     }
 
-    private fun admissionUpdate(owner: CanonicalFeedOwner, sequence: Long, admission: SharedAdmissionReference) =
+    private fun admissionUpdate(owner: CanonicalFeedOwner, sequence: Long, admission: SharedAdmissionReference?) =
         CanonicalFeedEvent.parse(buildJsonObject {
             put("type", "session.info")
             put("session_id", owner.sessionId)
@@ -177,9 +177,9 @@ class CanonicalViewerControllerTest {
                 put("desktop_protocol", "hermes-gateway-v1")
                 put("authority_epoch", owner.authorityEpoch)
                 put("execution_generation", 3)
-                put("running", true)
+                put("running", admission != null)
                 put("pending", buildJsonArray {
-                    add(buildJsonObject {
+                    if (admission != null) add(buildJsonObject {
                         put("status", "started")
                         put("outcome", JsonNull)
                         put("admission_id", admission.id)
@@ -386,6 +386,211 @@ class CanonicalViewerControllerTest {
             assertEquals(1, reads)
             assertEquals(SharedPromptStatus.Started, chat.state.value.activity?.status)
             assertNull(chat.state.value.pending)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun verifiedGatewayHeartbeatsRefreshTheShownActivityAndStopAtTerminal() = runTest {
+        exercise {
+            val link = repo.link
+            link.sharedChatAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V1
+            val admission = SharedAdmissionReference("own-admission", 7)
+            link.pending = SharedChatPending("own-submission", admission.id, admission.sequence)
+            link.readReceipt = { SharedPromptReceipt(admission.id, admission.sequence, SharedPromptStatus.Started, null) }
+            val cursors = mutableListOf<Long>()
+            link.readActivity = { requested, after ->
+                assertEquals(admission, requested)
+                cursors += after
+                if (after == 0L) SharedAdmissionActivity(SharedPromptStatus.Started,
+                    listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Claimed, 50)))
+                else SharedAdmissionActivity(SharedPromptStatus.Terminal,
+                    listOf(SharedAdmissionEvent(2, SharedAdmissionEventKind.Terminal, 60)))
+            }
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            assertTrue(cursors.isEmpty())
+            assertEquals(1, link.beats)
+
+            advanceTimeBy(301)
+            runCurrent()
+            assertEquals(4, link.beats)
+            assertEquals(listOf(0L, 1L), cursors)
+            assertEquals(SharedPromptStatus.Terminal, viewer.sharedChat.state.value.activity?.status)
+            assertEquals(0, link.submissions)
+        }
+    }
+
+    @Test fun losingObservedBackingFollowsTheExactReceiptThroughSettlement() = runTest {
+        val link = Link().apply { sharedChatAvailable = true; admissionActivityVersion = SharedAdmissionActivityVersion.V1 }
+        val observed = SharedAdmissionReference("external-admission", 8)
+        val calls = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+        link.readActivity = { ref, after ->
+            calls += ref to after
+            when (calls.size) {
+                1 -> SharedAdmissionActivity(SharedPromptStatus.Started,
+                    listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Claimed, 50)))
+                2 -> SharedAdmissionActivity(SharedPromptStatus.Started, emptyList())
+                else -> SharedAdmissionActivity(SharedPromptStatus.Terminal,
+                    listOf(SharedAdmissionEvent(2, SharedAdmissionEventKind.Terminal, 80)))
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            val owner = link.attachment.snapshot.owner
+            val next = link.attachment.snapshot.cursor.sequence + 1
+            chat.apply(listOf(admissionUpdate(owner, next, observed)))
+            runCurrent()
+            chat.apply(listOf(admissionUpdate(owner, next + 1, null)))
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            chat.apply(listOf(admissionUpdate(owner, next + 2, null)))
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(listOf(observed to 0L, observed to 1L, observed to 1L), calls)
+            assertEquals(SharedPromptStatus.Terminal, chat.state.value.activity?.status)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun boundedTerminalCatchUpStopsOnTheTerminalEventOrPageBudget() = runTest {
+        for (shortTail in listOf(true, false)) {
+            val link = Link().apply { sharedChatAvailable = true; admissionActivityVersion = SharedAdmissionActivityVersion.V1 }
+            val admission = SharedAdmissionReference("local-admission", 7)
+            link.pending = SharedChatPending("local-submission", admission.id, admission.sequence)
+            link.readReceipt = { SharedPromptReceipt(admission.id, admission.sequence, SharedPromptStatus.Started, null) }
+            val cursors = mutableListOf<Long>()
+            link.readActivity = { requested, after ->
+                assertEquals(admission, requested)
+                cursors += after
+                val rows = if (shortTail && after != 0L) listOf(
+                    SharedAdmissionEvent(after + 1, SharedAdmissionEventKind.Terminal, 100)
+                ) else (1L..25).map { SharedAdmissionEvent(after + it, SharedAdmissionEventKind.Claimed, 40) }
+                SharedAdmissionActivity(SharedPromptStatus.Terminal, rows)
+            }
+            val chat = SharedChatController(this, { _, _ -> })
+            try {
+                chat.attach(link) { true }
+                chat.start()
+                runCurrent()
+                repeat(6) {
+                    chat.refreshActivityAfterHeartbeat()
+                    runCurrent()
+                }
+                assertEquals(if (shortTail) listOf(0L, 25L) else listOf(0L, 25L, 50L, 75L), cursors)
+                assertFalse(checkNotNull(chat.state.value.activity).needsTerminalDrain)
+                assertEquals(0, link.submissions)
+            } finally {
+                chat.close()
+                link.close()
+            }
+        }
+    }
+
+    @Test fun v2TerminalCatchUpRetainsToolPairsAcrossFullPages() = runTest {
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V2
+        }
+        val admission = SharedAdmissionReference("local-admission", 7)
+        link.pending = SharedChatPending("local-submission", admission.id, admission.sequence)
+        link.readReceipt = { SharedPromptReceipt(admission.id, admission.sequence, SharedPromptStatus.Started, null) }
+        val execution = SharedAdmissionExecution(1, 3)
+        fun toolRows(offset: Long, kind: SharedAdmissionEventKind) = (1..24).map { index ->
+            val sequence = offset + index
+            val step = SharedAdmissionToolStep(index.toString(16).padStart(32, '0'),
+                "event-$sequence", SharedAdmissionTool.ReadFile)
+            SharedAdmissionEvent(sequence, kind, 50, execution, step)
+        }
+        val rows = listOf(SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 40, execution)) +
+            toolRows(256, SharedAdmissionEventKind.ToolStarted) +
+            toolRows(280, SharedAdmissionEventKind.ToolCompleted) +
+            SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 80, execution)
+        val cursors = mutableListOf<Long>()
+        link.readActivity = { requested, after ->
+            assertEquals(admission, requested)
+            cursors += after
+            SharedAdmissionActivity(SharedPromptStatus.Terminal,
+                rows.filter { it.sequence > after }.take(SharedChatProtocol.AdmissionActivityLimit),
+                SharedAdmissionActivityVersion.V2)
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            runCurrent()
+            repeat(3) {
+                chat.refreshActivityAfterHeartbeat()
+                runCurrent()
+            }
+            assertEquals(listOf(0L, 280L), cursors)
+            val activity = checkNotNull(chat.state.value.activity)
+            assertEquals(rows, activity.events)
+            assertEquals(SharedPromptStatus.Terminal, activity.status)
+            assertFalse(activity.needsTerminalDrain)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun automaticRefreshWaitsForLocalReceiptChecksAndRequiresManualRetryAfterFailure() = runTest {
+        val link = Link().apply { sharedChatAvailable = true; admissionActivityVersion = SharedAdmissionActivityVersion.V1 }
+        val admission = SharedAdmissionReference("local-admission", 7)
+        link.pending = SharedChatPending("local-submission", admission.id, admission.sequence)
+        val allowLocalCheck = CompletableDeferred<Unit>()
+        val allowActivity = CompletableDeferred<Unit>()
+        link.readReceipt = {
+            allowLocalCheck.await()
+            SharedPromptReceipt(admission.id, admission.sequence, SharedPromptStatus.Started, null)
+        }
+        var activityReads = 0
+        link.readActivity = { _, _ ->
+            if (++activityReads == 1) {
+                allowActivity.await()
+                throw IOException("unavailable fixture")
+            }
+            SharedAdmissionActivity(SharedPromptStatus.Terminal, emptyList())
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            runCurrent()
+            assertTrue(chat.state.value.checking)
+            chat.refreshActivityAfterHeartbeat()
+            assertEquals(0, activityReads)
+
+            allowLocalCheck.complete(Unit)
+            runCurrent()
+            chat.refreshActivityAfterHeartbeat()
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(1, activityReads)
+            allowActivity.complete(Unit)
+            runCurrent()
+            assertTrue(checkNotNull(chat.state.value.activity).unavailable)
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(1, activityReads)
+
+            chat.checkActivity(checkNotNull(chat.state.value.activity))
+            runCurrent()
+            assertEquals(2, activityReads)
+            assertFalse(checkNotNull(chat.state.value.activity).unavailable)
             assertEquals(0, link.submissions)
         } finally {
             chat.close()
