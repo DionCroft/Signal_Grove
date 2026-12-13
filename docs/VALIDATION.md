@@ -309,6 +309,50 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Original reply and approved note across reconnect
+
+Three independently authenticated native WebSocket connections used
+one isolated conversation. The first submitted once and disconnected
+before reading its acknowledgement. A fresh connection found the
+original admission by input identity, then the reply and one locally
+approved scheduled note settled while clients were disconnected.
+The old forward cursor recovered the prompt, reply and note in that
+order. Repeating the old cursor returned the same rows, and the
+advanced cursor returned none. Rescanning the scheduler did not
+repeat the occurrence.
+
+The stock timer and native queue ran with a deterministic reply
+fixture and local Piper. The same conversation returned the WAV in
+four verified range reads and the exact PNG. Another existing
+conversation was denied the receipt and both attachments. The
+fixture's existing authentication code ran over isolated loopback.
+The paired result SHA-256 is
+3e2292c79944234414845e91c80f555a71941e6a6c349b0a92bbc31286197452.
+
+Separate isolated tests ran the captured ordinary-chat plugin,
+classifier, engine and adapter with native and dispatcher SQLite
+ledgers. Both the Spark fast-helper and Pi loopback-helper branches
+used one controlled model call, produced one same-chat completion,
+and recovered the exact receipt after an unread acknowledgement.
+Fast and fallback result SHA-256 values are
+a16d1ae23e11fa7b89cf44be67d0c7eabe534bbef14051abafa65d7ba1428366
+and fa381ec47ad849a6fff49ccb7337e69ce7bbfee6d735c9b3f04a0ac32f532de0.
+
+Fresh read-only checks on the live dispatcher matched the source
+that selects the ordinary LFM3 route. Its two registered helper
+endpoints returned the expected model IDs with HTTP 200 under
+existing authentication and HTTP 401 without it. This readiness
+sample sent no generation. The separate specialist registry change
+is outside the same-chat test.
+
+A comparison of four retained, sanitized physical attempt snapshots
+found the same two admissions as at baseline. The terminal failed
+row predates that phone attempt, and no requested prompt or reply
+marker appeared. The comparison digest is
+70ba2f2f939fcbe1f87aa7419655dc807daf79ab1fa2cdaad42b322eddf829f3.
+Live delivery, physical attachments and locked-screen decisions still
+need an authenticated Xiaomi run over Wi-Fi and mobile data.
+
 ## 13 December 2026 - Private Xiaomi preview 128
 
 A local preview of the tested Android source assembled with version

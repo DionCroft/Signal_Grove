@@ -102,6 +102,18 @@ passed offline lint and assembly with trial 127's package and signer.
 Trial 127 is installed, with version 128 staged locally for the
 next in-place upgrade.
 
+## Private delivery across reconnect · 13 December 2026
+
+A combined native fixture recovered one original phone admission,
+its reply and one approved scheduled note after a disconnect. The
+saved cursor preserved order and both media reads were scoped to
+the original conversation. Separate ordinary-chat fixtures verified
+the Spark fast-helper and Pi fallback branches. Both helpers now
+also pass live authenticated model-list checks. The previous phone
+attempt produced no matching admission. The pre-existing failed
+row is separate. The gateway-only rollout and authenticated
+physical acceptance are the next production gates.
+
 ## Private request activity
 
 The shared-chat activity card now acknowledges local receipt, shows
