@@ -76,14 +76,17 @@ internal data class SharedAdmissionActivity(
     val execution: SharedAdmissionExecution? = null
 )
 
-internal enum class SharedAdmissionHealthSource { ProviderOutput, WorkerControl }
+internal enum class SharedAdmissionHealthSource(val delegated: Boolean) {
+    ProviderOutput(false), WorkerControl(false), ExternalProviderOutput(true), ExternalWorkerControl(true)
+}
 
 internal data class SharedAdmissionHealth(
     val source: SharedAdmissionHealthSource,
     val observation: Long,
     val observedAtMs: Long,
     val ageMs: Long,
-    val recoveredAtMs: Long?
+    val recoveredAtMs: Long?,
+    val device: String? = null
 ) {
     override fun toString() = "SharedAdmissionHealth(redacted)"
 }
@@ -126,6 +129,7 @@ internal object SharedChatProtocol {
     const val WaitingActivityCapability = "admission-activity-waiting-v1"
     const val ActivityHealth = "prompt.activity.health"
     const val ActivityHealthCapability = "admission-activity-health-v1"
+    const val DelegatedActivityHealthCapability = "admission-activity-health-delegated-v1"
     const val MaxActivityHealthAgeMs = 86_400_000L
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
@@ -144,6 +148,8 @@ internal object SharedChatProtocol {
         "admission_id", "sequence", "ref", "authority_epoch", "execution_generation",
         "source", "observation", "observed_at_ms", "age_ms", "recovered_at_ms"
     )
+    private val delegatedHealthFields = healthFields + "device"
+    private val deviceLabel = Regex("[A-Z][A-Z0-9-]{0,31}")
     val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, Respond, PendingApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
@@ -210,13 +216,28 @@ internal object SharedChatProtocol {
     }
 
     fun admissionHealth(
-        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, claim: SharedAdmissionExecution, result: JsonObject
+        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, claim: SharedAdmissionExecution,
+        result: JsonObject, includeDelegated: Boolean = false
     ): SharedAdmissionHealth? {
         require(result.keys == setOf("sample"))
         val value = result.getValue("sample")
         if (value == JsonNull) return null
         val sample = value as? JsonObject ?: throw GatewayProtocolException()
-        require(sample.keys == healthFields)
+        val source = when (sample["source"]) {
+            JsonPrimitive("provider_output") -> SharedAdmissionHealthSource.ProviderOutput
+            JsonPrimitive("worker_control") -> SharedAdmissionHealthSource.WorkerControl
+            JsonPrimitive("external_provider_output") -> SharedAdmissionHealthSource.ExternalProviderOutput
+            JsonPrimitive("external_worker_control") -> SharedAdmissionHealthSource.ExternalWorkerControl
+            else -> throw GatewayProtocolException()
+        }
+        val device = if (source.delegated) {
+            require(includeDelegated && sample.keys == delegatedHealthFields)
+            (sample["device"] as? JsonPrimitive)?.takeIf { it.isString && deviceLabel.matches(it.content) }?.content
+                ?: throw GatewayProtocolException()
+        } else {
+            require(sample.keys == healthFields)
+            null
+        }
         val ref = sample["ref"] as? JsonObject ?: throw GatewayProtocolException()
         require(ref.keys == setOf("session_id", "profile_id"))
         require(ref["session_id"] == JsonPrimitive(owner.sessionId) && ref["profile_id"] == JsonPrimitive(owner.profileId))
@@ -225,18 +246,13 @@ internal object SharedChatProtocol {
         val generation = number(sample["execution_generation"])
         require(epoch > 0 && generation > 0 && epoch == owner.authorityEpoch &&
             claim == SharedAdmissionExecution(epoch, generation))
-        val source = when (sample["source"]) {
-            JsonPrimitive("provider_output") -> SharedAdmissionHealthSource.ProviderOutput
-            JsonPrimitive("worker_control") -> SharedAdmissionHealthSource.WorkerControl
-            else -> throw GatewayProtocolException()
-        }
         val observation = number(sample["observation"])
         val observedAtMs = number(sample["observed_at_ms"])
         val ageMs = number(sample["age_ms"])
         val recoveredAtMs = sample.getValue("recovered_at_ms").takeUnless { it == JsonNull }?.let(::number)
         require(observation > 0 && observedAtMs > 0 && ageMs <= MaxActivityHealthAgeMs &&
             recoveredAtMs != 0L)
-        return SharedAdmissionHealth(source, observation, observedAtMs, ageMs, recoveredAtMs)
+        return SharedAdmissionHealth(source, observation, observedAtMs, ageMs, recoveredAtMs, device)
     }
 
     fun admissionActivity(

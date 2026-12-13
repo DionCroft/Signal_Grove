@@ -826,12 +826,14 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference, claim: SharedAdmissionExecution
     ): SharedAdmissionHealth? {
         if (!admissionHealthAvailable) throw CanonicalNotSupported()
+        val includeDelegated = SharedChatProtocol.DelegatedActivityHealthCapability in binding.capabilities
         val params = buildJsonObject {
             put("session_id", expected.owner.sessionId)
             put("admission_id", admission.id)
+            if (includeDelegated) put("include_delegated", true)
         }
         val result = sharedCall(expected, SharedChatProtocol.ActivityHealth, params)
-        return SharedChatProtocol.admissionHealth(expected.owner, admission, claim, result)
+        return SharedChatProtocol.admissionHealth(expected.owner, admission, claim, result, includeDelegated)
     }
 
     internal suspend fun readAdmissionActivity(

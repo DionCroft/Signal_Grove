@@ -892,6 +892,73 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun delegatedIdentityStaysPinnedWhenTheOptionalReportDisappears() = runTest {
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            admissionHealthAvailable = true
+        }
+        val admission = SharedAdmissionReference("existing-health", 8)
+        val owner = link.attachment.snapshot.owner
+        val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        val first = SharedAdmissionHealth(SharedAdmissionHealthSource.ExternalWorkerControl, 2, 1_000,
+            65_000, null, "WORKER-LAB")
+        var report: SharedAdmissionHealth? = first
+        var final = false
+        val cursors = mutableListOf<Long>()
+        link.readActivity = { ref, after ->
+            assertEquals(admission, ref)
+            cursors += after
+            val events = when {
+                final -> listOf(SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 110))
+                after == 0L -> listOf(SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 60, claim))
+                else -> emptyList()
+            }
+            SharedAdmissionActivity(if (final) SharedPromptStatus.Terminal else SharedPromptStatus.Started,
+                events, SharedAdmissionActivityVersion.V2, claim.takeUnless { final })
+        }
+        link.readHealth = { ref, execution ->
+            assertEquals(admission, ref)
+            assertEquals(claim, execution)
+            report
+        }
+        val chat = SharedChatController(this, { _, _ -> }, elapsedNow = { 10_000L })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.apply(listOf(admissionUpdate(owner, link.attachment.snapshot.cursor.sequence + 1, admission)))
+            runCurrent()
+            assertEquals(first, chat.state.value.activity?.health?.sample)
+            val mismatches = listOf(null, first.copy(device = "OTHER-WORKER", observation = 3),
+                first.copy(source = SharedAdmissionHealthSource.ExternalProviderOutput, observation = 3),
+                first.copy(observation = 1))
+            for (next in mismatches) {
+                report = next
+                chat.refreshActivityAfterHeartbeat()
+                runCurrent()
+                val view = checkNotNull(chat.state.value.activity)
+                assertNull(view.health)
+                assertFalse(view.unavailable)
+                assertEquals(256L, view.cursor)
+            }
+            val recovered = first.copy(observation = 3, observedAtMs = 1_050, ageMs = 100, recoveredAtMs = 1_050)
+            report = recovered
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertEquals(recovered, chat.state.value.activity?.health?.sample)
+            final = true
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertNull(chat.state.value.activity?.healthEvidence)
+            assertEquals(384L, chat.state.value.activity?.cursor)
+            assertEquals(listOf(0L) + List(6) { 256L }, cursors)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
     @Test fun suspensionDuringAHealthReadKeepsOnlyTheJournal() = runTest {
         val link = Link().apply {
             sharedChatAvailable = true

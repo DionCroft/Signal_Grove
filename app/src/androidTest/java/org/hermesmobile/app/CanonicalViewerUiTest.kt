@@ -595,10 +595,12 @@ class CanonicalViewerUiTest {
         assertTrue(sent.isEmpty())
     }
 
-    private fun checkRunHealth(source: SharedAdmissionHealthSource, delayLabel: String, recoveryLabel: String) {
+    private fun checkRunHealth(
+        source: SharedAdmissionHealthSource, delayLabel: String, recoveryLabel: String, device: String? = null
+    ) {
         sharedMode = true
         waitingActivityMode = true
-        val initial = SharedAdmissionHealth(source, 1, 1_700_000_000_000L, 60_000, null)
+        val initial = SharedAdmissionHealth(source, 1, 1_700_000_000_000L, 60_000, null, device)
         claimedHealth = initial
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
         consent()
@@ -627,6 +629,14 @@ class CanonicalViewerUiTest {
 
     @Test fun delayedAndRecoveredWorkerHeartbeatKeepsTheExactActivityCursor() =
         checkRunHealth(SharedAdmissionHealthSource.WorkerControl, "Worker heartbeat delayed", "Worker responding again")
+
+    @Test fun delegatedWorkerHeartbeatNamesTheEnrolledDeviceAcrossRecovery() =
+        checkRunHealth(SharedAdmissionHealthSource.ExternalWorkerControl, "Worker WORKER-LAB heartbeat delayed",
+            "Worker WORKER-LAB responding again", "WORKER-LAB")
+
+    @Test fun delegatedProviderOutputNamesTheReportingDeviceAcrossRecovery() =
+        checkRunHealth(SharedAdmissionHealthSource.ExternalProviderOutput, "No recent model output reported by WORKER-LAB",
+            "WORKER-LAB reported resumed model output", "WORKER-LAB")
 
     @Test fun reconnectReadsExactV2ToolActivityWithoutSendingThePhonePromptAgain() {
         sharedMode = true

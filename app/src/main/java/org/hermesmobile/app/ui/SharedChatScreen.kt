@@ -228,16 +228,22 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
             if (stale) SharedActivityWords.ProviderQuiet else SharedActivityWords.ProviderOutput
         SharedAdmissionHealthSource.WorkerControl ->
             if (stale) SharedActivityWords.WorkerHeartbeatLate else SharedActivityWords.WorkerResponsive
+        SharedAdmissionHealthSource.ExternalProviderOutput ->
+            if (stale) SharedActivityWords.ExternalProviderQuiet else SharedActivityWords.ExternalProviderOutput
+        SharedAdmissionHealthSource.ExternalWorkerControl ->
+            if (stale) SharedActivityWords.ExternalWorkerHeartbeatLate else SharedActivityWords.ExternalWorkerResponsive
     }
-    Text(label(message).replace("{time}", time.format(Date(sample.observedAtMs))),
+    Text(label(message).replace("{device}", sample.device.orEmpty()).replace("{time}", time.format(Date(sample.observedAtMs))),
         Modifier.testTag("shared-chat-run-health").semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.labelMedium)
     if (!stale) sample.recoveredAtMs?.let { recovered ->
         val recovery = when (sample.source) {
             SharedAdmissionHealthSource.ProviderOutput -> SharedActivityWords.ProviderResumed
             SharedAdmissionHealthSource.WorkerControl -> SharedActivityWords.WorkerRecovered
+            SharedAdmissionHealthSource.ExternalProviderOutput -> SharedActivityWords.ExternalProviderResumed
+            SharedAdmissionHealthSource.ExternalWorkerControl -> SharedActivityWords.ExternalWorkerRecovered
         }
-        Text(label(recovery).replace("{time}", time.format(Date(recovered))),
+        Text(label(recovery).replace("{device}", sample.device.orEmpty()).replace("{time}", time.format(Date(recovered))),
             Modifier.testTag("shared-chat-run-recovered"), style = MaterialTheme.typography.labelMedium)
     }
 }

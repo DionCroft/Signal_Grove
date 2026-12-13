@@ -1,5 +1,36 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Show activity reported by the enrolled worker
+
+Signal Grove requests the delegated health projection only from a
+gateway that advertises the v2 journal, health, and delegated-health
+capabilities. The optional read binds its response to the open
+conversation and exact current claim. It accepts the verified worker
+label alongside heartbeat or model output evidence using distinct
+localized descriptions. Older gateways keep the original request and
+response shapes.
+
+The first verified source and device and their observation counter
+stay bound to that claim after a missing report. A valid report for
+that same claim and source restores the badge. An absent or invalid
+report hides the badge while keeping the recorded activity cursor.
+Settlement and a changed claim retire that evidence.
+
+126 focused JVM tests passed, including wire negotiation, exact claim
+checks, and a missing report followed by a mismatched device. Debug lint
+and both APK builds passed. Eight focused UI checks passed on each of
+Android 8 and Android 17 with the same APK pair. The two new cases
+verified the named worker heartbeat and reported model output during
+stale and recovered states. Both guests used synthetic reports.
+
+The companion native authority candidate passed 11 focused cases
+on strict replay. It read the original executing admission's captured
+scope through an isolated dispatcher ledger, showed the same report
+after 61.2 seconds of silence, and recovered the claim on another
+authenticated attachment. Local and delegated reports preserved
+their negotiated wire shapes. The tests used a fixture hook and
+isolated SQLite. Live deployment and Xiaomi acceptance remain open.
+
 ## 13 December 2026 - Show elapsed time for a reopened Hermes request
 
 The observed chat activity card takes its start from the verified

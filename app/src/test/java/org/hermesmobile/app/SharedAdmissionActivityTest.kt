@@ -168,6 +168,44 @@ class SharedAdmissionActivityTest {
             buildJsonObject { put("sample", JsonNull); put("extra", "unexpected") }) }.isFailure)
     }
 
+    @Test fun delegatedHealthRequiresOptInAnEnrolledLabelAndTheOuterPiClaim() {
+        val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        fun read(sample: JsonElement, includeDelegated: Boolean = true) = SharedChatProtocol.admissionHealth(
+            owner, admission, claim, buildJsonObject { put("sample", sample) }, includeDelegated
+        )
+        val fields = setOf("admission_id", "sequence", "ref", "authority_epoch", "execution_generation")
+        val health = JsonObject(pending().filterKeys { it in fields } + mapOf(
+            "source" to JsonPrimitive("external_worker_control"),
+            "device" to JsonPrimitive("WORKER-LAB"),
+            "observation" to JsonPrimitive(2),
+            "observed_at_ms" to JsonPrimitive(2000),
+            "age_ms" to JsonPrimitive(65_000),
+            "recovered_at_ms" to JsonNull
+        ))
+        assertNull(read(JsonNull))
+        assertEquals(SharedAdmissionHealth(SharedAdmissionHealthSource.ExternalWorkerControl, 2, 2000, 65_000, null,
+            "WORKER-LAB"), read(health))
+        assertEquals(SharedAdmissionHealthSource.ExternalProviderOutput, read(JsonObject(health +
+            ("source" to JsonPrimitive("external_provider_output"))))?.source)
+        assertTrue(runCatching { read(health, includeDelegated = false) }.isFailure)
+        assertTrue(runCatching { read(JsonObject(health - "device")) }.isFailure)
+        for (device in listOf(JsonNull, JsonPrimitive(42), JsonPrimitive("https://HOST"), JsonPrimitive("WORKER LAB"),
+            JsonPrimitive("A".repeat(33)), JsonPrimitive("A\u202eB"), JsonPrimitive("worker-lab"))) {
+            assertTrue(runCatching { read(JsonObject(health + ("device" to device))) }.isFailure)
+        }
+        for (wrong in listOf(
+            "source" to JsonPrimitive("worker_control"),
+            "ref" to JsonObject(health.getValue("ref").jsonObject + ("session_id" to JsonPrimitive("worker-session"))),
+            "authority_epoch" to JsonPrimitive(owner.authorityEpoch + 1),
+            "execution_generation" to JsonPrimitive(4),
+            "admission_id" to JsonPrimitive("worker-admission"),
+            "sequence" to JsonPrimitive(admission.sequence + 1),
+            "worker_claim" to JsonPrimitive("internal-claim")
+        )) {
+            assertTrue(runCatching { read(JsonObject(health + wrong)) }.isFailure)
+        }
+    }
+
     @Test fun followsSparseV2SequenceAndCorrelatesAStepAcrossPages() {
         val first = parseV2(0, v2Phase(1, "admitted"), v2Phase(2), v2Tool(257))
         val second = parseV2(257, v2Tool(258, "tool_completed"), v2Phase(3, "terminal"))

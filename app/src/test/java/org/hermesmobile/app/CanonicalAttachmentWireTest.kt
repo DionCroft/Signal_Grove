@@ -122,6 +122,11 @@ class CanonicalAttachmentWireTest {
                                     listOf("admission-activity-v2", "admission-activity-waiting-v1")
                                 mode == "admission-waiting-without-journal" -> listOf("admission-activity-waiting-v1")
                                 mode == "admission-health" -> listOf("admission-activity-v2", "admission-activity-health-v1")
+                                mode in setOf("admission-health-delegated", "admission-health-delegated-local",
+                                    "admission-health-delegated-empty") -> listOf("admission-activity-v2",
+                                    "admission-activity-health-v1", "admission-activity-health-delegated-v1")
+                                mode == "admission-health-delegated-no-base" -> listOf("admission-activity-v2",
+                                    "admission-activity-health-delegated-v1")
                                 mode == "admission-health-v1-only" -> listOf("admission-activity-v1", "admission-activity-health-v1")
                                 else -> emptyList()
                             }
@@ -200,13 +205,16 @@ class CanonicalAttachmentWireTest {
                             })
                         })
                         SharedChatProtocol.ActivityHealth -> reply(buildJsonObject {
-                            put("sample", buildJsonObject {
+                            put("sample", if (mode == "admission-health-delegated-empty") JsonNull else buildJsonObject {
                                 put("admission_id", "admission-1")
                                 put("sequence", 1)
                                 put("ref", buildJsonObject { put("profile_id", "/fixture/home"); put("session_id", "history") })
                                 put("authority_epoch", 7)
                                 put("execution_generation", 1)
-                                put("source", "worker_control")
+                                if (mode == "admission-health-delegated") {
+                                    put("source", "external_worker_control")
+                                    put("device", "WORKER-LAB")
+                                } else put("source", "worker_control")
                                 put("observation", 4)
                                 put("observed_at_ms", 1_700_000_000_000L)
                                 put("age_ms", 12_000)
@@ -420,21 +428,31 @@ class CanonicalAttachmentWireTest {
     @Test fun attachedHealthOnlyReadsTheExactAdmissionOnTheOptedInV2Gateway() = runBlocking {
         val admission = SharedAdmissionReference("admission-1", 1)
         val claim = SharedAdmissionExecution(7, 1)
-        for (mode in listOf("admission-health", "admission-journal-v2", "admission-health-v1-only")) {
+        val delegatedModes = listOf("admission-health-delegated", "admission-health-delegated-local",
+            "admission-health-delegated-empty")
+        for (mode in delegatedModes + listOf("admission-health", "admission-journal-v2", "admission-health-v1-only",
+            "admission-health-delegated-no-base")) {
             Fixture(mode).use { fixture ->
                 fixture.connect().use { channel ->
                     val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
                         beforeSend = {}, acknowledged = {}).snapshot
-                    val hasHealth = mode == "admission-health"
+                    val hasHealth = mode == "admission-health" || mode in delegatedModes
                     assertEquals(hasHealth, channel.admissionHealthAvailable)
                     if (hasHealth) {
                         val sample = channel.readAdmissionHealth(snapshot, admission, claim)
-                        assertEquals(SharedAdmissionHealth(SharedAdmissionHealthSource.WorkerControl, 4,
-                            1_700_000_000_000L, 12_000, null), sample)
+                        val expected = SharedAdmissionHealth(SharedAdmissionHealthSource.WorkerControl, 4,
+                            1_700_000_000_000L, 12_000, null)
+                        when (mode) {
+                            "admission-health-delegated" -> assertEquals(expected.copy(
+                                source = SharedAdmissionHealthSource.ExternalWorkerControl, device = "WORKER-LAB"), sample)
+                            "admission-health-delegated-empty" -> assertNull(sample)
+                            else -> assertEquals(expected, sample)
+                        }
                         val read = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.ActivityHealth) }
                         assertEquals(buildJsonObject {
                             put("session_id", "history")
                             put("admission_id", admission.id)
+                            if (mode in delegatedModes) put("include_delegated", true)
                         }, read["params"])
                     } else {
                         assertTrue(runCatching { channel.readAdmissionHealth(snapshot, admission, claim) }.exceptionOrNull()
