@@ -309,6 +309,22 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Encrypted Pi backup verified before cutover
+
+The first scheduled publication ended before it wrote a verification
+receipt. The existing encrypted archive, checksum and 23 private
+release parts were preserved. A bounded verification-only recovery
+completed and downloaded the same private publication. An independent
+check tied its receipt to the exact terminal service invocation and
+matched the encrypted archive SHA-256, checksum and 23-part layout.
+The normal private API continued returning its expected authentication
+challenge.
+
+The backup is verified for the existing pre-cutover gate. The planned
+gateway window still needs owner approval, fresh runtime checks and
+post-stop receipt reconciliation. This did not exercise a production
+restore.
+
 ## 13 December 2026 - Native alert selected on Android lock screen
 
 An Android 8 (API 26) guest ran the exact Signal Grove app source

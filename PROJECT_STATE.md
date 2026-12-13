@@ -89,12 +89,18 @@ data remain open before the stable release gates.
 
 ## Pi cutover gate · 13 December 2026
 
+The existing encrypted Pi backup and its private release now pass
+independent verification. The confirmed successful recovery matched
+all 23 published parts and the checksum of the protected local
+archive. The gateway window still needs approval and a separate
+post-stop receipt reconciliation.
+
 A fresh read-only sample bound the old gateway to all five reviewed
 admission modules and found zero registered activity across 17
 counters. The live dispatcher had zero active rows and two historical
 unknowns. The isolated hard stop callback closed the old browser
 intake and preserved the original native receipt across reopen.
-Production still requires the verified scheduled backup, explicit
+Production still requires explicit
 approval of the controlled downtime and exact rollout, and receipt
 reconciliation between stop and start. The Xiaomi trial still needs
 a saved Hermes connection before its live acceptance. Trial 128
