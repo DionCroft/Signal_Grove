@@ -21,6 +21,7 @@ import org.hermesmobile.app.data.CanonicalRetainedMediaUnavailable
 import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalVerifiedCompletionMedia
 import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.network.SharedAdmissionReference
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,7 +42,8 @@ class CanonicalRetainedMediaStoreTest {
     private var now = 1_735_000_000_000L
     private var revision = 4L
     private val keyCalls = mutableListOf<Boolean>()
-    private fun grant(owner: CanonicalFeedOwner = this.owner) = CanonicalRetainedMediaGrant(owner, revision, now / 1000 + 2)
+    private fun grant(owner: CanonicalFeedOwner = this.owner, admission: String? = null) =
+        CanonicalRetainedMediaGrant(owner, revision, now / 1000 + 2, admission)
     private fun current(grant: CanonicalRetainedMediaGrant): Boolean = grant.revision == revision
     private fun store(directory: File, limit: Int = 32, bytes: Long = 64L * 1024 * 1024) =
         CanonicalRetainedMediaStore(directory, { create -> keyCalls += create; secret }, { now }, bytes, limit)
@@ -54,19 +56,31 @@ class CanonicalRetainedMediaStoreTest {
             repeat(payload) { put((it and 0x7f).toByte()) }
         }.array()
 
+    private fun descriptor(bytes: ByteArray, id: String) = buildJsonObject {
+        put("kind", "audio")
+        put("id", id)
+        put("mime_type", "audio/wav")
+        put("size_bytes", bytes.size)
+        put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
+    }
+
+    private fun replyVoiceOffer(
+        bytes: ByteArray, admission: String, owner: CanonicalFeedOwner = this.owner, delivery: String = "c".repeat(64)
+    ): CanonicalCompletionMedia = checkNotNull(CanonicalCompletionMedia.replyVoiceOffer(
+        owner, SharedAdmissionReference(admission, 7), buildJsonObject {
+            put("kind", "reply_voice")
+            put("id", delivery)
+            put("attachment", descriptor(bytes, "d".repeat(64)))
+        }
+    ))
+
     private fun offer(
         bytes: ByteArray, owner: CanonicalFeedOwner = this.owner, delivery: String = "c".repeat(64), id: String = "d".repeat(64)
     ): CanonicalCompletionMedia {
         val row = buildJsonObject {
             put("row_kind", "message"); put("role", "user"); put("display_kind", "internal_notification"); put("row_id", 5)
             put("delivery", buildJsonObject { put("kind", "scheduled"); put("id", delivery) })
-            put("playable_media", buildJsonArray {
-                add(buildJsonObject {
-                    put("kind", "audio"); put("id", id); put("mime_type", "audio/wav")
-                    put("size_bytes", bytes.size)
-                    put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
-                })
-            })
+            put("playable_media", buildJsonArray { add(descriptor(bytes, id)) })
         }
         return CanonicalCompletionMedia.offersForRow(owner, row, delivery).single()
     }
@@ -174,6 +188,114 @@ class CanonicalRetainedMediaStoreTest {
         assertArrayEquals(savedCiphertext, previousFile.readBytes())
         assertTrue(reopened.remove(renewedOffer, renewedGrant, ::current))
         assertEquals(CanonicalRetainedMediaPresence.Missing, reopened.status(renewedOffer, renewedGrant, ::current))
+    }
+
+    @Test fun keptReplyVoiceReopensOnlyWithTheCurrentGrantForTheExactAdmission() {
+        val location = File(working.root, "vault")
+        val bytes = wave()
+        val admission = "a".repeat(32)
+        val original = replyVoiceOffer(bytes, admission)
+        val first = store(location)
+        val prior = grant(admission = admission)
+        assertNull(first.open(original, prior, ::current))
+        assertFalse(location.exists())
+        assertTrue(keyCalls.isEmpty())
+        verify(original, bytes).use { media ->
+            assertThrows(CanonicalReviewChanged::class.java) { first.retain(media, grant(), ::current) }
+            assertEquals(CanonicalRetainedMediaKeep.Kept, first.retain(media, prior, ::current))
+        }
+        val originalFile = checkNotNull(location.listFiles()).single()
+        val ciphertext = originalFile.readBytes()
+        assertTrue(ciphertext.size > bytes.size)
+        assertFalse(ciphertext.toString(Charsets.ISO_8859_1).contains("WAVEfmt "))
+        assertFalse(originalFile.name.contains(admission))
+
+        revision++
+        val restarted = owner.copy(instanceId = "new-runtime", authorityEpoch = owner.authorityEpoch + 1)
+        val currentOffer = replyVoiceOffer(bytes, admission, restarted)
+        val currentGrant = grant(restarted, admission)
+        val reopened = store(location)
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(original, prior, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(original, currentGrant, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(currentOffer, currentGrant) { false } }
+
+        val otherAdmission = "b".repeat(32)
+        val wrongAdmission = grant(restarted, otherAdmission)
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.open(currentOffer, wrongAdmission, ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { reopened.remove(currentOffer, wrongAdmission, ::current) }
+        val otherReply = replyVoiceOffer(bytes, otherAdmission, restarted)
+        assertNull(reopened.open(otherReply, wrongAdmission, ::current))
+        assertFalse(reopened.remove(otherReply, wrongAdmission, ::current))
+        for (other in listOf(
+            restarted.copy(profileId = "other-profile"), restarted.copy(sessionId = "other-chat"),
+            restarted.copy(target = restarted.target.copy(actor = "other-actor"))
+        )) {
+            val otherGrant = grant(other, admission)
+            assertThrows(CanonicalReviewChanged::class.java) { reopened.open(currentOffer, otherGrant, ::current) }
+            assertNull(reopened.open(replyVoiceOffer(bytes, admission, other), otherGrant, ::current))
+        }
+        // A new delivery identity covers a different native voice grant revision.
+        assertNull(reopened.open(replyVoiceOffer(bytes, admission, restarted, "e".repeat(64)), currentGrant, ::current))
+        assertSavedBytes(bytes, checkNotNull(reopened.open(currentOffer, currentGrant, ::current)))
+        assertArrayEquals(ciphertext, originalFile.readBytes())
+        assertTrue(reopened.remove(currentOffer, currentGrant, ::current))
+        assertEquals(CanonicalRetainedMediaPresence.Missing, reopened.status(currentOffer, currentGrant, ::current))
+    }
+
+    @Test fun replyVoiceNeverLooksUpEitherScheduledStorageIdentity() {
+        val location = File(working.root, "vault").apply { mkdirs() }
+        val legacy = writeLegacyFixture(location)
+        val bytes = wave(16)
+        val scheduled = offer(bytes)
+        val admission = "a".repeat(32)
+        val reply = replyVoiceOffer(bytes, admission)
+        val replyGrant = grant(admission = admission)
+        val local = store(location)
+        assertNull(local.open(reply, replyGrant, ::current))
+        assertFalse(local.remove(reply, replyGrant, ::current))
+        assertTrue(legacy.exists())
+
+        val scheduledLocation = File(working.root, "separate-scheduled-vault")
+        val seed = store(scheduledLocation)
+        verify(scheduled, bytes).use { seed.retain(it, grant(), ::current) }
+        val modern = checkNotNull(scheduledLocation.listFiles()).single()
+        assertEquals("3db48c3312926cac9c30935b85d8bb454a06bc0db9151e3b3866f1d2979e1224.vault", modern.name)
+        val scheduledFile = modern.copyTo(File(location, modern.name))
+        assertNull(local.open(reply, replyGrant, ::current))
+        verify(reply, bytes).use { media ->
+            assertEquals(CanonicalRetainedMediaKeep.Kept, local.retain(media, replyGrant, ::current))
+        }
+        assertEquals(3, checkNotNull(location.listFiles()).size)
+        assertSavedBytes(bytes, checkNotNull(local.open(reply, replyGrant, ::current)))
+        assertTrue(local.remove(reply, replyGrant, ::current))
+        assertTrue(legacy.exists())
+        assertTrue(scheduledFile.exists())
+        assertSavedBytes(bytes, checkNotNull(local.open(scheduled, grant(), ::current)))
+        verify(reply, bytes).use { local.retain(it, replyGrant, ::current) }
+        revision++
+        assertEquals(CanonicalRetainedMediaClear(3, 0, 0), local.clearAll())
+    }
+
+    @Test fun replyVoiceVaultStopsOnRevocationDuringWriteOrRead() {
+        val location = File(working.root, "vault")
+        val bytes = wave(300 * 1024)
+        val admission = "a".repeat(32)
+        val reply = replyVoiceOffer(bytes, admission)
+        val replyGrant = grant(admission = admission)
+        val local = store(location)
+        verify(reply, bytes).use { media ->
+            assertThrows(CanonicalReviewChanged::class.java) {
+                local.retain(media, replyGrant) { location.listFiles().orEmpty().none { it.name.endsWith(".vault") } }
+            }
+        }
+        assertTrue(location.listFiles().orEmpty().isEmpty())
+        verify(reply, bytes).use { local.retain(it, replyGrant, ::current) }
+        var checks = 0
+        assertThrows(CanonicalReviewChanged::class.java) {
+            local.open(reply, replyGrant) { ++checks <= 2 }
+        }
+        assertEquals(3, checks)
+        assertSavedBytes(bytes, checkNotNull(local.open(reply, replyGrant, ::current)))
     }
 
     @Test fun legacyCopyCanBeOpenedAndRemovedOnlyByItsExactGeneration() {

@@ -84,6 +84,7 @@ class CanonicalReplyVoiceProtocolTest {
                 assertEquals(attachmentId, offer.id)
                 assertEquals("audio/wav", offer.mimeType)
                 assertTrue(offer.isReplyVoice)
+                assertEquals(admission.id, offer.replyVoiceAdmissionId)
             } else assertNull(parsed.offer)
         }
     }

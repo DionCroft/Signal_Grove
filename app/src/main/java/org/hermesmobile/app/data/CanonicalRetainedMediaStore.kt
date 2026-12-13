@@ -24,7 +24,10 @@ import javax.crypto.spec.GCMParameterSpec
 import org.hermesmobile.app.network.GatewayProtocolException
 
 internal class CanonicalRetainedMediaGrant(
-    val owner: CanonicalFeedOwner, val revision: Long, val expiresAtSeconds: Long
+    val owner: CanonicalFeedOwner,
+    val revision: Long,
+    val expiresAtSeconds: Long,
+    val replyVoiceAdmissionId: String? = null
 ) {
     override fun toString() = "CanonicalRetainedMediaGrant(redacted)"
 }
@@ -134,8 +137,9 @@ internal class CanonicalRetainedMediaStore(
     ): Boolean = access {
         requireGrant(offer, grant, isCurrent)
         requireSafeDirectory()
-        val targets = listOf(file(identity(offer, legacy = true)), file(identity(offer)))
-            .filter { Files.exists(it.toPath(), NOFOLLOW_LINKS) }
+        val primary = file(identity(offer))
+        val candidates = if (offer.isReplyVoice) listOf(primary) else listOf(file(identity(offer, legacy = true)), primary)
+        val targets = candidates.filter { Files.exists(it.toPath(), NOFOLLOW_LINKS) }
         if (targets.any { !regular(it) }) throw CanonicalRetainedMediaUnavailable()
         var removed = false
         for (target in targets) {
@@ -175,8 +179,8 @@ internal class CanonicalRetainedMediaStore(
         offer: CanonicalCompletionMedia, grant: CanonicalRetainedMediaGrant,
         isCurrent: (CanonicalRetainedMediaGrant) -> Boolean
     ) {
-        if (offer.isReplyVoice || grant.owner != offer.owner || grant.revision < 0 || grant.expiresAtSeconds <= now() / 1000 ||
-            !isCurrent(grant)
+        if (grant.owner != offer.owner || grant.replyVoiceAdmissionId != offer.replyVoiceAdmissionId ||
+            grant.revision < 0 || grant.expiresAtSeconds <= now() / 1000 || !isCurrent(grant)
         ) throw CanonicalReviewChanged()
     }
 
@@ -191,7 +195,8 @@ internal class CanonicalRetainedMediaStore(
 
     private fun existing(offer: CanonicalCompletionMedia): StoredEntry? {
         requireSafeDirectory()
-        return existing(offer, identity(offer)) ?: existing(offer, identity(offer, legacy = true))
+        val primary = existing(offer, identity(offer))
+        return if (primary != null || offer.isReplyVoice) primary else existing(offer, identity(offer, legacy = true))
     }
 
     private fun existing(offer: CanonicalCompletionMedia, identity: ByteArray): StoredEntry? {
@@ -329,12 +334,19 @@ internal class CanonicalRetainedMediaStore(
         private fun identity(offer: CanonicalCompletionMedia, legacy: Boolean = false): ByteArray {
             val owner = offer.owner
             val target = owner.target
+            val admission = offer.replyVoiceAdmissionId
             val fields = buildList {
-                add(if (legacy) "signal-grove-retained-completion-media-v1" else "signal-grove-retained-completion-media-v2")
+                add(when {
+                    admission != null -> "signal-grove-retained-reply-voice-v1"
+                    legacy -> "signal-grove-retained-completion-media-v1"
+                    else -> "signal-grove-retained-completion-media-v2"
+                })
                 addAll(listOf(target.apiScope, target.url, target.profile, target.actor, owner.homeId, owner.profileId))
-                // Old files can only be looked up with the original live owner identity.
+                // Old scheduled files can only be looked up with the original live owner identity.
                 if (legacy) addAll(listOf(owner.instanceId, owner.authorityEpoch.toString()))
-                addAll(listOf(owner.sessionId, offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256))
+                add(owner.sessionId)
+                if (admission != null) add(admission)
+                addAll(listOf(offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256))
             }
             val digest = MessageDigest.getInstance("SHA-256")
             for (field in fields) {

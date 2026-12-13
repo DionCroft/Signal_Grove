@@ -530,17 +530,21 @@ internal class CanonicalViewerController(
             .takeIf(::replyVoiceCurrent)
     }
 
-    fun replyVoiceCurrent(review: CanonicalReplyVoiceReview): Boolean {
+    fun replyVoiceCurrent(review: CanonicalReplyVoiceReview): Boolean =
+        continuing && approvalNotice == null && replyVoiceStorageCurrent(review) &&
+            current(review.viewerGeneration, review.access)
+
+    /** Vault I/O uses the published attachment and grant without the UI access callback. */
+    fun replyVoiceStorageCurrent(review: CanonicalReplyVoiceReview): Boolean {
         val chat = sharedChat.state.value
         val activity = chat.activity ?: return false
-        return continuing && approvalNotice == null && state.value.phase == CanonicalViewerPhase.Following &&
+        return state.value.phase == CanonicalViewerPhase.Following && review.viewerGeneration == generation &&
             chat.available && !chat.busy && chat.pending == null &&
             activity.admission == review.admission && activity.status == SharedPromptStatus.Terminal &&
             activity.completedReply && !activity.unavailable && CanonicalReplyVoiceProtocol.supports(review.admission) &&
             connection === review.link && review.link.replyVoiceAvailable &&
             review.link.attachment.snapshot.owner == review.owner &&
-            review.access.tokens.expiresAt > now() / 1_000 && completionGrantRevisionCurrent(review.access.generation) &&
-            current(review.viewerGeneration, review.access)
+            review.access.tokens.expiresAt > now() / 1_000 && completionGrantRevisionCurrent(review.access.generation)
     }
 
     suspend fun awaitReplyVoiceInvalidation(review: CanonicalReplyVoiceReview) {
@@ -554,15 +558,27 @@ internal class CanonicalViewerController(
             else review.link.readReplyVoice(review.admission)
         currentCoroutineContext().ensureActive()
         if (!replyVoiceCurrent(review) || status.admission != review.admission ||
-            status.offer?.let { it.owner != review.owner || !it.isReplyVoice } == true
+            status.offer?.let { it.owner != review.owner || it.replyVoiceAdmissionId != review.admission.id } == true
         ) throw CanonicalReviewChanged()
         return status
+    }
+
+    suspend fun verifyRetainedReplyVoice(review: CanonicalReplyVoiceReview, voice: CanonicalReplyVoice) {
+        val offer = voice.offer ?: throw CanonicalReviewChanged()
+        if (voice.admission != review.admission || offer.replyVoiceAdmissionId != review.admission.id ||
+            offer.owner != review.owner
+        ) throw CanonicalReviewChanged()
+        val current = checkReplyVoice(review, generate = false).offer ?: throw CanonicalReviewChanged()
+        if (current.replyVoiceAdmissionId != offer.replyVoiceAdmissionId || current.owner != offer.owner ||
+            current.deliveryId != offer.deliveryId || current.id != offer.id || current.kind != offer.kind ||
+            current.sizeBytes != offer.sizeBytes || current.sha256 != offer.sha256
+        ) throw CanonicalReviewChanged()
     }
 
     suspend fun loadReplyVoice(review: CanonicalReplyVoiceReview, voice: CanonicalReplyVoice): CanonicalVerifiedCompletionMedia {
         val offer = voice.offer ?: throw CanonicalReviewChanged()
         if (!replyVoiceCurrent(review) || voice.admission != review.admission ||
-            !offer.isReplyVoice || offer.owner != review.owner
+            offer.replyVoiceAdmissionId != review.admission.id || offer.owner != review.owner
         ) throw CanonicalReviewChanged()
         val media = review.link.loadReplyVoice(offer)
         try {

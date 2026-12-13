@@ -10,6 +10,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import org.hermesmobile.app.network.CanonicalReplyVoiceProtocol
 import org.hermesmobile.app.network.GatewayProtocolException
+import org.hermesmobile.app.network.SharedAdmissionReference
 
 internal enum class CanonicalCompletionMediaKind(val wire: String, val mimeType: String, val minBytes: Int, val maxBytes: Int) {
     Audio("audio", "audio/wav", 44, 2 * 1024 * 1024),
@@ -29,9 +30,10 @@ internal class CanonicalCompletionMedia private constructor(
     val kind: CanonicalCompletionMediaKind,
     val sizeBytes: Int,
     val sha256: String,
-    val isReplyVoice: Boolean
+    val replyVoiceAdmissionId: String?
 ) {
     val mimeType: String get() = kind.mimeType
+    val isReplyVoice: Boolean get() = replyVoiceAdmissionId != null
 
     fun startTransfer(currentOwner: CanonicalFeedOwner): CanonicalCompletionMediaTransfer =
         CanonicalVerifiedCompletionMedia.Transfer.start(this, currentOwner)
@@ -77,13 +79,15 @@ internal class CanonicalCompletionMedia private constructor(
             }.orEmpty()
         }
 
-        fun replyVoiceOffer(owner: CanonicalFeedOwner, delivery: JsonObject): CanonicalCompletionMedia? {
-            if (delivery.keys != setOf("kind", "id", "attachment") ||
+        fun replyVoiceOffer(
+            owner: CanonicalFeedOwner, admission: SharedAdmissionReference, delivery: JsonObject
+        ): CanonicalCompletionMedia? {
+            if (!CanonicalReplyVoiceProtocol.supports(admission) || delivery.keys != setOf("kind", "id", "attachment") ||
                 delivery["kind"] != JsonPrimitive("reply_voice")
             ) return null
             val deliveryId = delivery.string("id")?.takeIf(digestPattern::matches) ?: return null
             val descriptor = delivery["attachment"] as? JsonObject ?: return null
-            return parseDescriptor(owner, deliveryId, descriptor, CanonicalCompletionMediaKind.Audio, isReplyVoice = true)
+            return parseDescriptor(owner, deliveryId, descriptor, CanonicalCompletionMediaKind.Audio, admission.id)
         }
 
         private fun parseOffers(
@@ -97,13 +101,13 @@ internal class CanonicalCompletionMedia private constructor(
                 val kind = CanonicalCompletionMediaKind.entries.singleOrNull {
                     it.isPicture == picture && descriptor["mime_type"] == JsonPrimitive(it.mimeType)
                 } ?: return null
-                parseDescriptor(owner, deliveryId, descriptor, kind, isReplyVoice = false) ?: return null
+                parseDescriptor(owner, deliveryId, descriptor, kind) ?: return null
             }
         }
 
         private fun parseDescriptor(
             owner: CanonicalFeedOwner, deliveryId: String, descriptor: JsonObject,
-            kind: CanonicalCompletionMediaKind, isReplyVoice: Boolean
+            kind: CanonicalCompletionMediaKind, replyVoiceAdmissionId: String? = null
         ): CanonicalCompletionMedia? {
             if (descriptor.keys != descriptorFields || descriptor["kind"] != JsonPrimitive(kind.wire) ||
                 descriptor["mime_type"] != JsonPrimitive(kind.mimeType)
@@ -111,7 +115,7 @@ internal class CanonicalCompletionMedia private constructor(
             val id = descriptor.string("id")?.takeIf(digestPattern::matches) ?: return null
             val digest = descriptor.string("sha256")?.takeIf(digestPattern::matches) ?: return null
             val size = descriptor.int("size_bytes")?.takeIf { it in kind.minBytes..kind.maxBytes } ?: return null
-            return CanonicalCompletionMedia(owner, deliveryId, id, kind, size, digest, isReplyVoice)
+            return CanonicalCompletionMedia(owner, deliveryId, id, kind, size, digest, replyVoiceAdmissionId)
         }
     }
 }

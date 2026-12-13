@@ -107,6 +107,7 @@ internal interface CanonicalCompletionPreview {
     val allowRetention: Boolean
     fun current(): Boolean
     fun storageCurrent(): Boolean
+    suspend fun authorizeRetention() = Unit
     suspend fun awaitInvalidation()
     suspend fun load(): CanonicalVerifiedCompletionMedia
 }
@@ -141,7 +142,9 @@ internal fun CanonicalCompletionMediaDialog(
     val scope = rememberCoroutineScope()
     val store = (context.applicationContext as HermesApplication).retainedCompletionMedia
     val grant = remember(source) {
-        CanonicalRetainedMediaGrant(source.offer.owner, source.generation, source.expiresAt)
+        CanonicalRetainedMediaGrant(
+            source.offer.owner, source.generation, source.expiresAt, source.offer.replyVoiceAdmissionId
+        )
     }
     val allowStorage = remember(source) { AtomicBoolean(true) }
     val activeRequest = remember(source) { AtomicReference<Job?>() }
@@ -196,6 +199,8 @@ internal fun CanonicalCompletionMediaDialog(
             val guard = storageGuard(currentCoroutineContext())
             try {
                 if (keep) {
+                    source.authorizeRetention()
+                    if (!current()) return@launch
                     val result = withContext(Dispatchers.IO) { store.retain(checkNotNull(asset), grant, guard) }
                     if (!current()) return@launch
                     if (result == CanonicalRetainedMediaKeep.Full) storageMessage = RetainedMediaWords.Full
@@ -236,6 +241,11 @@ internal fun CanonicalCompletionMediaDialog(
                     try {
                         val guard = storageGuard(currentCoroutineContext())
                         val retained = if (!source.allowRetention) null else try {
+                            source.authorizeRetention()
+                            if (!current()) {
+                                finish()
+                                return@coroutineScope
+                            }
                             val presence = withContext(Dispatchers.IO) { store.status(source.offer, grant, guard) }
                             if (presence == CanonicalRetainedMediaPresence.Kept) {
                                 savedCopy = SavedCopy.Kept

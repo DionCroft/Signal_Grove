@@ -116,9 +116,10 @@ internal fun CanonicalReplyVoiceDialog(
                 override val offer: CanonicalCompletionMedia = playableOffer
                 override val generation = review.access.generation
                 override val expiresAt = review.access.tokens.expiresAt
-                override val allowRetention = false
+                override val allowRetention = true
                 override fun current() = controller.replyVoiceCurrent(review)
-                override fun storageCurrent() = false
+                override fun storageCurrent() = controller.replyVoiceStorageCurrent(review)
+                override suspend fun authorizeRetention() = controller.verifyRetainedReplyVoice(review, playable)
                 override suspend fun awaitInvalidation() = controller.awaitReplyVoiceInvalidation(review)
                 override suspend fun load() = controller.loadReplyVoice(review, playable)
             }

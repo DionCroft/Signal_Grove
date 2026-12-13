@@ -1,5 +1,43 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Keep a private reply voice note on this phone
+
+After opening a playable Hermes reply, choose **Keep on this phone**
+to save an encrypted copy in Signal Grove’s app storage. Each note
+is bound to its exact conversation, profile, admission and media
+descriptor. Signal Grove checks that Hermes still offers that same
+ready clip before each preview and before saving a copy.
+
+**Remove saved copy** deletes the local file for the open note.
+**Settings → Saved media → Clear saved media** also clears kept files
+when their original chats cannot be opened. A revoked or expired
+Hermes authorization prevents opening the saved clip.
+
+All 1,433 JVM tests passed, including the existing scheduled-media
+vault formats, exact admission and profile isolation, and revocation
+during a vault write or read. Debug and release lint and both debug
+APK builds passed.
+
+Twelve focused UI checks passed on each of Android 8 and Android 17
+with the same APK pair. The reply-voice fixture used synthetic Hermes
+status and audio with the app’s encrypted vault and Android player.
+It reopened the saved note after a fresh status check without
+fetching its audio again, refused playback when the ready receipt
+changed, and fetched the audio once after removal. The generation
+request ran once.
+
+Combined Android retention receipt SHA-256
+`5837d1000a3853fda64fdd18b7dc0b995b99df566e48cc8cd6b9b9d0a5dd9163`.
+
+The isolated p239 provider adapter also passed 28 tests. A synthetic
+HTTP provider supplied the authenticated identity and bounded WAV
+response. The native authority rendered once across two viewers of
+the same reply. The real p239 provider still needs installed-service
+verification and a short approved canary.
+
+Isolated p239 adapter test receipt SHA-256
+`85640f14e77eed58260b71c33f897423128c841571cc561cad6b8fc070ff7374`.
+
 ## 13 December 2026 - Request a private voice note for a completed reply
 
 The live viewer offers **Reply voice note** for the latest verified

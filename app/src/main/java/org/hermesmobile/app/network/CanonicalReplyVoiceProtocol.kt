@@ -58,8 +58,8 @@ internal object CanonicalReplyVoiceProtocol {
         } ?: throw GatewayProtocolException()
         val delivery = result["delivery"]
         val offer = if (status == CanonicalReplyVoiceStatus.Ready) {
-            CanonicalCompletionMedia.replyVoiceOffer(owner, delivery as? JsonObject ?: throw GatewayProtocolException())
-                ?: throw GatewayProtocolException()
+            val deliveryObject = delivery as? JsonObject ?: throw GatewayProtocolException()
+            CanonicalCompletionMedia.replyVoiceOffer(owner, admission, deliveryObject) ?: throw GatewayProtocolException()
         } else {
             if (delivery != JsonNull) throw GatewayProtocolException()
             null

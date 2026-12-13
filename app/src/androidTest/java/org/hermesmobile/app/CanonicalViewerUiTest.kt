@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.platform.LocalDensity
@@ -100,9 +101,13 @@ class CanonicalViewerUiTest {
     private inner class Link(
         private val discoverV2: Boolean = false,
         override val latestAdmissionActivityAvailable: Boolean = false,
-        override val replyVoiceAvailable: Boolean = false
+        override val replyVoiceAvailable: Boolean = false,
+        private val replyVoiceBytes: ByteArray? = null
     ):CanonicalViewerLink {
-        val replyVoiceOperations = mutableListOf<String>()
+        val replyVoiceOperations = CopyOnWriteArrayList<String>()
+        var replyVoiceDeliveryId = "b".repeat(64)
+        var verifiedReplyVoice: CanonicalVerifiedCompletionMedia? = null
+            private set
         private var replyVoiceRequested = false
         private val latestAdmission get() = if (replyVoiceAvailable) replyVoiceAdmission else v2Admission
 
@@ -148,13 +153,13 @@ class CanonicalViewerUiTest {
                 put("status", status.wire)
                 put("delivery", if (status == CanonicalReplyVoiceStatus.Ready) buildJsonObject {
                     put("kind", "reply_voice")
-                    put("id", "b".repeat(64))
+                    put("id", replyVoiceDeliveryId)
                     put("attachment", buildJsonObject {
                         put("kind", "audio")
                         put("id", "c".repeat(64))
                         put("mime_type", "audio/wav")
-                        put("size_bytes", 48)
-                        put("sha256", "d".repeat(64))
+                        put("size_bytes", replyVoiceBytes?.size ?: 48)
+                        put("sha256", replyVoiceBytes?.let { fixtureMediaDigest(it) } ?: "d".repeat(64))
                     })
                 } else JsonNull)
             })
@@ -171,8 +176,11 @@ class CanonicalViewerUiTest {
         }
 
         override suspend fun loadReplyVoice(offer: CanonicalCompletionMedia): CanonicalVerifiedCompletionMedia {
+            assertEquals(owner, offer.owner)
+            assertEquals(replyVoiceAdmission.id, offer.replyVoiceAdmissionId)
+            assertEquals(replyVoiceDeliveryId, offer.deliveryId)
             replyVoiceOperations += CanonicalReplyVoiceProtocol.Read
-            error("This fixture displays the playback action without loading audio.")
+            return fixtureVerifiedMedia(offer, checkNotNull(replyVoiceBytes)).also { verifiedReplyVoice = it }
         }
 
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
@@ -378,8 +386,7 @@ class CanonicalViewerUiTest {
                         put("id", "d".repeat(64))
                         put("mime_type", completionKind.mimeType)
                         put("size_bytes", bytes.size)
-                        put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes)
-                            .joinToString("") { "%02x".format(it) })
+                        put("sha256", fixtureMediaDigest(bytes))
                     }) })
                 }
                 val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery, includePictures = completionKind.isPicture)
@@ -406,30 +413,35 @@ class CanonicalViewerUiTest {
                     completionCancelled.complete(Unit)
                 }
             }
-            val bytes = checkNotNull(completionBytes)
-            return offer.startTransfer(owner).use { transfer ->
-                while (true) {
-                    val request = transfer.nextRequest(owner) ?: break
-                    val end = request.offset + request.limit
-                    transfer.accept(owner, request, buildJsonObject {
-                        put("session_id", owner.sessionId)
-                        put("delivery_id", offer.deliveryId)
-                        put("attachment_id", offer.id)
-                        put("offset", request.offset)
-                        put("next_offset", end)
-                        put("total_bytes", bytes.size)
-                        put("content_base64", Base64.getEncoder().encodeToString(bytes.copyOfRange(request.offset, end)))
-                        put("done", end == bytes.size)
-                    })
-                }
-                checkNotNull(transfer.takeVerified(owner)).also { verifiedCompletion = it }
-            }
+            return fixtureVerifiedMedia(offer, checkNotNull(completionBytes)).also { verifiedCompletion = it }
         }
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {previousReads++;return null}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {
             assertEquals(link.receipt.key,key);assertEquals(this@CanonicalViewerUiTest.owner,owner);assertEquals(expectedApplied,cursor);saves++
         }
     }
+    private fun fixtureMediaDigest(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun fixtureVerifiedMedia(offer: CanonicalCompletionMedia, bytes: ByteArray): CanonicalVerifiedCompletionMedia =
+        offer.startTransfer(owner).use { transfer ->
+            while (true) {
+                val request = transfer.nextRequest(owner) ?: break
+                val end = request.offset + request.limit
+                transfer.accept(owner, request, buildJsonObject {
+                    put("session_id", owner.sessionId)
+                    put("delivery_id", offer.deliveryId)
+                    put("attachment_id", offer.id)
+                    put("offset", request.offset)
+                    put("next_offset", end)
+                    put("total_bytes", bytes.size)
+                    put("content_base64", Base64.getEncoder().encodeToString(bytes.copyOfRange(request.offset, end)))
+                    put("done", end == bytes.size)
+                })
+            }
+            checkNotNull(transfer.takeVerified(owner))
+        }
+
     private fun approval(id: String) = buildJsonObject {
         put("kind", "approval")
         put("prompt_id", id)
@@ -648,6 +660,92 @@ class CanonicalViewerUiTest {
             assertEquals(listOf(status, request, status, status), link.replyVoiceOperations)
             assertTrue(sent.isEmpty())
         }
+    }
+
+    @Test fun replyVoiceRetentionRechecksReadyAndRemoveAllowsFreshDownload() {
+        sharedMode = true
+        val deliveryId = java.util.UUID.randomUUID().toString().replace("-", "").repeat(2)
+        val link = Link(latestAdmissionActivityAvailable = true, replyVoiceAvailable = true, replyVoiceBytes = fixtureWav())
+        link.replyVoiceDeliveryId = deliveryId
+        repo.link = link
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5_000) { viewer.sharedChat.state.value.activity?.completedReply == true }
+
+        val status = CanonicalReplyVoiceProtocol.Status
+        val request = CanonicalReplyVoiceProtocol.Request
+        val read = CanonicalReplyVoiceProtocol.Read
+        val play = "canonical-reply-voice-play"
+        val close = "canonical-completion-close"
+        val keep = "canonical-completion-keep"
+        val remove = "canonical-completion-remove"
+        try {
+            scroll("canonical-viewer-list", "canonical-reply-voice").performClick()
+            compose.onNodeWithTag("canonical-reply-voice-generate").assertIsEnabled().performClick()
+            compose.onNodeWithTag("canonical-reply-voice-check").assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(listOf(status, request, status), link.replyVoiceOperations) }
+
+            val firstPlay = link.replyVoiceOperations.size
+            compose.onNodeWithTag(play).assertIsEnabled().performClick()
+            awaitReplyVoicePlayback()
+            val firstAsset = checkNotNull(link.verifiedReplyVoice)
+            assertTrue(link.replyVoiceOperations.drop(firstPlay).takeWhile { it != read }.contains(status))
+            assertEquals(1, link.replyVoiceOperations.count { it == read })
+
+            val beforeKeep = link.replyVoiceOperations.size
+            compose.onNodeWithTag(keep).performScrollTo().assertIsEnabled().performClick()
+            awaitCompletionControl(remove)
+            assertEquals(listOf(status), link.replyVoiceOperations.drop(beforeKeep))
+            compose.onNodeWithTag(close).performClick()
+            compose.onNodeWithTag(play).assertIsDisplayed()
+            assertEquals(-1, firstAsset.readAt(0, ByteArray(1), 0, 1))
+
+            // The old descriptor remains on the dialog. Hermes now reports a different Ready receipt.
+            compose.runOnIdle { link.replyVoiceDeliveryId = "e".repeat(64) }
+            val changedPlay = link.replyVoiceOperations.size
+            compose.onNodeWithTag(play).assertIsEnabled().performClick()
+            compose.onNodeWithText("This attachment could not be played.").assertIsDisplayed()
+            assertEquals(listOf(status), link.replyVoiceOperations.drop(changedPlay))
+            compose.onNodeWithText("Playing").assertDoesNotExist()
+            compose.onNodeWithTag(close).performClick()
+
+            compose.runOnIdle { link.replyVoiceDeliveryId = deliveryId }
+            val savedPlay = link.replyVoiceOperations.size
+            compose.onNodeWithTag(play).assertIsEnabled().performClick()
+            awaitReplyVoicePlayback()
+            assertEquals(listOf(status), link.replyVoiceOperations.drop(savedPlay))
+            compose.onNodeWithTag(remove).performScrollTo().assertIsEnabled().performClick()
+            awaitCompletionControl(keep)
+            compose.onNodeWithTag(close).performClick()
+
+            val afterRemove = link.replyVoiceOperations.size
+            compose.onNodeWithTag(play).assertIsEnabled().performClick()
+            awaitReplyVoicePlayback()
+            assertTrue(link.replyVoiceOperations.drop(afterRemove).takeWhile { it != read }.contains(status))
+            assertEquals(2, link.replyVoiceOperations.count { it == read })
+            assertEquals(1, link.replyVoiceOperations.count { it == request })
+            assertTrue(sent.isEmpty())
+            compose.onNodeWithTag(close).performClick()
+        } finally {
+            link.verifiedReplyVoice?.offer?.let { offer ->
+                val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as HermesApplication
+                val grant = CanonicalRetainedMediaGrant(owner, 1, tokens.expiresAt, offer.replyVoiceAdmissionId)
+                runBlocking(Dispatchers.IO) {
+                    app.retainedCompletionMedia.remove(offer, grant) { it === grant }
+                }
+            }
+        }
+    }
+
+    private fun awaitReplyVoicePlayback() {
+        val settled = listOf("Playing", "Playback finished", "This attachment could not be played.")
+        var visible: String? = null
+        compose.waitUntil(10_000) {
+            visible = settled.firstOrNull { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+            visible != null
+        }
+        assertTrue("Observed reply voice playback state: $visible", visible in settled.take(2))
     }
 
     @Test fun waitingCardFollowsAnExistingRequestToItsFinalEvent() {
@@ -1375,15 +1473,19 @@ class CanonicalViewerUiTest {
         assertEquals(1, repo.adoptions)
     }
 
-    @Test fun scheduledVoiceNoteReadsOnlyOnTapAndReleasesOnGrantChange() {
+    private fun fixtureWav(): ByteArray {
         val sampleRate = 16_000
         val dataBytes = 10 * sampleRate * Short.SIZE_BYTES
-        repo.completionBytes = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+        return ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()).putInt(36 + dataBytes).put("WAVE".toByteArray())
             put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
             putInt(sampleRate).putInt(2 * sampleRate).putShort(2).putShort(16)
             put("data".toByteArray()).putInt(dataBytes)
         }.array()
+    }
+
+    @Test fun scheduledVoiceNoteReadsOnlyOnTapAndReleasesOnGrantChange() {
+        repo.completionBytes = fixtureWav()
         sharedMode = true
         render(large = true, selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
         consent()

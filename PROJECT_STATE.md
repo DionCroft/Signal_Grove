@@ -143,6 +143,15 @@ verified the complete WAV and refused a read from another conversation.
 Hermes generated one synthetic clip per run. Android 17 also passed
 normal app startup with the fixture’s trust root before its cold test.
 
+The client now offers an encrypted local copy after explicit Keep.
+It rechecks the same ready receipt before playback and saving, and
+offers per-note removal and Settings → Saved media cleanup.
+
+An isolated adapter for the configured p239 voice passed 28 tests.
+The live canary needs the exact local Kat conversation and owner
+binding, verified installed provider and credential routes, and one
+short approved p239 render to confirm format and timing.
+
 The next device gate is the API and management sign-in on Xiaomi
 trial 130. Use the original test conversation to verify the phone
 reply before the remaining approvals, media and network-switch
