@@ -309,6 +309,26 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Native alert selected on Android lock screen
+
+An Android 8 (API 26) guest ran the exact Signal Grove app source
+0e1afc3324207c37c0b02f7143a74cf7a1944508 against isolated native
+Hermes with verified HTTPS and real PKCE. The stock scheduler
+settled one approved message in the original conversation. The
+secure Android lock screen showed one generic scheduled-message
+card. The test used two coordinate touches on the exact SystemUI
+row to open its PIN challenge. Android delivered one content intent.
+The note stayed hidden until unlock. Signal Grove then showed that
+exact note, which remained unread. The alert was dismissed by the
+system and stayed dismissed across the next monitor interval.
+Native receipt and app identities matched. This was an emulator
+SystemUI gesture. Live Xiaomi notification acceptance remains open.
+
+Android receipt SHA-256
+85ef0992fa9b1ae35af7ffc8e92ae913f172778b7a22bbb0d8c2781bfdbfb779.
+SystemUI touch receipt SHA-256
+cb71fe0d393fa4322fa39f252a6f2cd142a1f8e03fe87f78363f9cfbda31cb46.
+
 ## 13 December 2026 - Private HTTPS reachability on Xiaomi
 
 The Xiaomi's active validated Tailscale VPN reported Wi-Fi and an
@@ -327,6 +347,22 @@ data still require physical acceptance.
 
 Normal-route evidence SHA-256
 b1af446f462303b2f395bc53faa07e2fbd77e901deea35a50fbfc3883a290c96.
+
+Separate phone-shell runs also verified each private endpoint over
+the Xiaomi's validated cellular Tailscale VPN, with Wi-Fi off.
+The API returned the expected unauthenticated HTTP 401 on one
+run. The management endpoint redirected to its same-origin sign-in
+page and the page returned HTTP 200 on another run. Some reads
+timed out when checking both endpoints in a single window.
+The default data SIM reported home registration, and data roaming
+remained off. Each run restored Wi-Fi, mobile data off and private
+API reachability over the original Wi-Fi VPN. Repeatable combined
+mobile reachability and the authenticated mobile workflow are open.
+
+Cellular API evidence SHA-256
+2baa5f626d51fe7b6dfafecf03976a4ee44d02083a9613681a274ff99001070f.
+Cellular management evidence SHA-256
+28f2073fdf8be16589eecfb84f2f895868e7ace2b9b9d311a61d591313956dee.
 
 ## 13 December 2026 - Scheduled inbox alert behind a PIN
 

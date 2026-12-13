@@ -111,6 +111,11 @@ The Android 8 app posted one generic alert for a real scheduled
 Hermes message while the guest was PIN locked. The exact intent
 opened that note after unlock, and preview kept it unread.
 Android notification permission is enabled on Xiaomi trial 128.
+An actual SystemUI gesture on secure Android 8 then routed one
+scheduled note after PIN unlock and kept it unread with no alert
+repost. Both private Xiaomi cellular endpoints responded in separate
+runs. Combined reads had intermittent timeouts. The original phone
+radio settings and private Wi-Fi VPN access were restored.
 
 
 The Android 8 app used private HTTPS against isolated native Hermes to
