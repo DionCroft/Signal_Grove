@@ -43,14 +43,36 @@ internal data class SharedAdmissionReference(val id: String, val sequence: Long)
     override fun toString() = "SharedAdmissionReference(redacted)"
 }
 
-internal enum class SharedAdmissionEventKind { Admitted, Claimed, Unknown, Terminal }
+internal enum class SharedAdmissionActivityVersion(val capability: String, val cursor: String, val field: String) {
+    V1("admission-activity-v1", "activity_after", "activity"),
+    V2("admission-activity-v2", "activity_v2_after", "activity_v2");
+
+    companion object {
+        fun negotiate(capabilities: Set<String>) = entries.lastOrNull { it.capability in capabilities }
+    }
+}
+
+internal enum class SharedAdmissionEventKind { Admitted, Claimed, Unknown, Terminal, ToolStarted, ToolCompleted }
+internal enum class SharedAdmissionTool { ReadFile, SearchFiles }
+
+internal data class SharedAdmissionExecution(val epoch: Long?, val generation: Long?)
+
+internal data class SharedAdmissionToolStep(val id: String, val eventId: String, val tool: SharedAdmissionTool) {
+    override fun toString() = "SharedAdmissionToolStep(redacted)"
+}
 
 internal data class SharedAdmissionEvent(
-    val sequence: Long, val kind: SharedAdmissionEventKind, val recordedAtMs: Long
+    val sequence: Long,
+    val kind: SharedAdmissionEventKind,
+    val recordedAtMs: Long,
+    val execution: SharedAdmissionExecution? = null,
+    val toolStep: SharedAdmissionToolStep? = null
 )
 
 internal data class SharedAdmissionActivity(
-    val status: SharedPromptStatus, val events: List<SharedAdmissionEvent>
+    val status: SharedPromptStatus,
+    val events: List<SharedAdmissionEvent>,
+    val version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1
 )
 
 internal data class SharedPromptReference(val admissionId: String, val sequence: Long?) {
@@ -87,8 +109,14 @@ internal object SharedChatProtocol {
     const val Receipt = "prompt.receipt"
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
-    const val AdmissionActivityCapability = "admission-activity-v1"
     const val AdmissionActivityLimit = 25
+    private const val ActivityPhaseStride = 128L
+    const val ActivityToolLimit = 64
+    private val stepIdPattern = Regex("[0-9a-f]{32}")
+    private val phaseFields = setOf(
+        "event_id", "sequence", "kind", "authority_epoch", "execution_generation", "recorded_at_ms"
+    )
+    private val toolFields = phaseFields + setOf("tool", "step_id")
     val methods = setOf(Submit, Receipt, Respond, PendingApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
@@ -131,32 +159,88 @@ internal object SharedChatProtocol {
     }
 
     fun admissionActivity(
-        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, after: Long, result: JsonObject
+        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, after: Long, result: JsonObject,
+        version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1
     ): SharedAdmissionActivity {
         require(after >= 0)
         val receipt = receipt(owner, result, expected.id)
         if (receipt.sequence != expected.sequence) throw CanonicalReviewChanged()
-        val rows = result["activity"] as? JsonArray ?: throw GatewayProtocolException()
-        require(rows.size <= AdmissionActivityLimit)
+        val v2 = version == SharedAdmissionActivityVersion.V2
+        val rows = result[version.field] as? JsonArray ?: throw GatewayProtocolException()
+        require(rows.size <= AdmissionActivityLimit && (!v2 || SharedAdmissionActivityVersion.V1.field !in result))
         var ordinal = after
         val events = rows.map { value ->
             val row = value as? JsonObject ?: throw GatewayProtocolException()
             val sequence = number(row["sequence"])
-            require(sequence > ordinal && row["event_id"] == JsonPrimitive("${expected.id}:$sequence"))
+            require(sequence > ordinal)
             val epoch = row.getValue("authority_epoch").takeUnless { it == JsonNull }?.let(::number)
             require(epoch == null || epoch <= owner.authorityEpoch)
-            row.getValue("execution_generation").takeUnless { it == JsonNull }?.let(::number)
+            val generation = row.getValue("execution_generation").takeUnless { it == JsonNull }?.let(::number)
             val kind = when (row["kind"]) {
                 JsonPrimitive("admitted") -> SharedAdmissionEventKind.Admitted
                 JsonPrimitive("claimed") -> SharedAdmissionEventKind.Claimed
                 JsonPrimitive("unknown") -> SharedAdmissionEventKind.Unknown
                 JsonPrimitive("terminal") -> SharedAdmissionEventKind.Terminal
+                JsonPrimitive("tool_started") -> SharedAdmissionEventKind.ToolStarted
+                JsonPrimitive("tool_completed") -> SharedAdmissionEventKind.ToolCompleted
                 else -> throw GatewayProtocolException()
             }
             ordinal = sequence
-            SharedAdmissionEvent(sequence, kind, number(row["recorded_at_ms"]))
+            val timestamp = number(row["recorded_at_ms"])
+            val toolEvent = kind == SharedAdmissionEventKind.ToolStarted || kind == SharedAdmissionEventKind.ToolCompleted
+            if (toolEvent) {
+                require(v2 && row.keys == toolFields && epoch != null && epoch > 0 && generation != null && generation > 0)
+                parseToolActivity(row, sequence, kind, timestamp, SharedAdmissionExecution(epoch, generation))
+            } else {
+                val phase = if (v2) sequence / ActivityPhaseStride else sequence
+                require(!v2 || (phase > 0 && sequence % ActivityPhaseStride == 0L && row.keys == phaseFields))
+                require(row["event_id"] == JsonPrimitive("${expected.id}:$phase"))
+                SharedAdmissionEvent(sequence, kind, timestamp, if (v2) SharedAdmissionExecution(epoch, generation) else null)
+            }
         }
-        return SharedAdmissionActivity(receipt.status, events)
+        if (v2) verifyToolActivity(events, after)
+        return SharedAdmissionActivity(receipt.status, events, version)
+    }
+
+    private fun parseToolActivity(
+        row: JsonObject, sequence: Long, kind: SharedAdmissionEventKind, timestamp: Long,
+        execution: SharedAdmissionExecution
+    ): SharedAdmissionEvent {
+        require(sequence > ActivityPhaseStride && sequence % ActivityPhaseStride in 1L..ActivityToolLimit.toLong())
+        val tool = when (row["tool"]) {
+            JsonPrimitive("read_file") -> SharedAdmissionTool.ReadFile
+            JsonPrimitive("search_files") -> SharedAdmissionTool.SearchFiles
+            else -> throw GatewayProtocolException()
+        }
+        val step = identifier(row["step_id"])
+        require(stepIdPattern.matches(step))
+        return SharedAdmissionEvent(sequence, kind, timestamp, execution,
+            SharedAdmissionToolStep(step, identifier(row["event_id"]), tool))
+    }
+
+    /** A page may start after its claim or tool start. Recheck correlations when joining consecutive pages. */
+    fun verifyToolActivity(events: List<SharedAdmissionEvent>, after: Long) {
+        val ids = mutableSetOf<String>()
+        for ((phase, rows) in events.groupBy { it.sequence / ActivityPhaseStride }) {
+            val toolRows = rows.filter { it.toolStep != null }
+            if (toolRows.isEmpty()) continue
+            val first = rows.first()
+            val phaseStart = phase * ActivityPhaseStride
+            if (first.sequence == phaseStart) require(first.kind == SharedAdmissionEventKind.Claimed)
+            else require(phaseStart <= after)
+            require(toolRows.all { it.execution == first.execution && ids.add(requireNotNull(it.toolStep).eventId) })
+            for (steps in toolRows.groupBy { requireNotNull(it.toolStep).id }.values) {
+                val start = steps.first()
+                if (start.kind == SharedAdmissionEventKind.ToolCompleted) {
+                    require(steps.size == 1 && after > phaseStart)
+                } else {
+                    require(steps.size <= 2)
+                    steps.getOrNull(1)?.let { end ->
+                        require(end.kind == SharedAdmissionEventKind.ToolCompleted && end.toolStep?.tool == start.toolStep?.tool)
+                    }
+                }
+            }
+        }
     }
 
     /** Pick only the exact running-generation admission, excluding provisional steering. */

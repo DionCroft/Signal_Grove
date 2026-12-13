@@ -22,6 +22,7 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import org.hermesmobile.app.data.Conversation
 import org.hermesmobile.app.network.SharedAdmissionEventKind
+import org.hermesmobile.app.network.SharedAdmissionTool
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
 import org.hermesmobile.app.network.SharedPromptStatus
@@ -115,6 +116,16 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
             SharedAdmissionEventKind.Claimed -> SharedActivityWords.Claimed
             SharedAdmissionEventKind.Unknown -> SharedActivityWords.Unknown
             SharedAdmissionEventKind.Terminal -> SharedActivityWords.FinalRecorded
+            SharedAdmissionEventKind.ToolStarted -> when (event.toolStep?.tool) {
+                SharedAdmissionTool.ReadFile -> SharedActivityWords.ReadFileStarted
+                SharedAdmissionTool.SearchFiles -> SharedActivityWords.SearchFilesStarted
+                null -> continue
+            }
+            SharedAdmissionEventKind.ToolCompleted -> when (event.toolStep?.tool) {
+                SharedAdmissionTool.ReadFile -> SharedActivityWords.ReadFileReturned
+                SharedAdmissionTool.SearchFiles -> SharedActivityWords.SearchFilesReturned
+                null -> continue
+            }
         }
         Text(label(stage).replace("{time}", time.format(Date(event.recordedAtMs))),
             Modifier.testTag("shared-chat-activity-stage"), style = MaterialTheme.typography.labelMedium)

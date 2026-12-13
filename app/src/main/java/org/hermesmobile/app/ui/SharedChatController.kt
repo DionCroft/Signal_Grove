@@ -18,6 +18,7 @@ internal data class SharedChatTiming(val startedAt: Long, val endedAt: Long? = n
 internal data class SharedChatActivityView(
     val admission: SharedAdmissionReference,
     val originatedHere: Boolean,
+    val version: SharedAdmissionActivityVersion,
     val status: SharedPromptStatus? = null,
     val events: List<SharedAdmissionEvent> = emptyList(),
     val checkedAt: Long? = null,
@@ -90,7 +91,7 @@ internal class SharedChatController(
             },
             timing = pending?.createdAt?.let { SharedChatTiming(it) }
         )
-        if (notice == null && link.admissionActivityAvailable) {
+        if (notice == null && link.admissionActivityVersion != null) {
             val admission = if (pending != null) pending.activityReference()
             else if (snapshot.reportedRunning) SharedChatProtocol.activeAdmission(
                 snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration
@@ -125,7 +126,7 @@ internal class SharedChatController(
                     }
                 }
                 "approval.settled" -> approvals = approvals.filterNot { SharedChatProtocol.settled(it, event.payload) }
-                "session.info" -> if (exact == null && link.admissionActivityAvailable) {
+                "session.info" -> if (exact == null && link.admissionActivityVersion != null) {
                     val payload = event.payload
                     if (payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
                         payload["authority_epoch"] == JsonPrimitive(owner.authorityEpoch) &&
@@ -156,17 +157,20 @@ internal class SharedChatController(
     private fun showActivity(
         link: CanonicalViewerLink, admission: SharedAdmissionReference?, originatedHere: Boolean
     ): SharedChatActivityView? {
-        if (admission == null || !link.admissionActivityAvailable || state.value.activity?.admission == admission) return null
-        return SharedChatActivityView(admission, originatedHere).also { state.value = state.value.copy(activity = it) }
+        val version = link.admissionActivityVersion ?: return null
+        if (admission == null || state.value.activity?.let { it.admission == admission && it.version == version } == true) return null
+        return SharedChatActivityView(admission, originatedHere, version).also { state.value = state.value.copy(activity = it) }
     }
 
     fun checkActivity(expected: SharedChatActivityView) {
         val link = attached ?: return
+        val version = link.admissionActivityVersion ?: return
         val stateBefore = state.value
-        if (!ready || !current(link) || approvalOnly != null || !link.admissionActivityAvailable ||
+        if (!ready || !current(link) || approvalOnly != null ||
             stateBefore.busy || stateBefore.checking || stateBefore.activity !== expected || activityRead?.isActive == true
         ) return
-        val working = expected.copy(reading = true, unavailable = false)
+        val working = if (expected.version == version) expected.copy(reading = true, unavailable = false)
+            else SharedChatActivityView(expected.admission, expected.originatedHere, version, reading = true)
         state.value = stateBefore.copy(activity = working)
         activityRead = scope.launch {
             fun publish(activity: SharedChatActivityView) {
@@ -174,9 +178,16 @@ internal class SharedChatController(
             }
             try {
                 val page = link.readAdmissionActivity(working.admission, working.cursor)
+                require(page.version == working.version && link.admissionActivityVersion == working.version)
+                val events = working.events + page.events
+                // Keep the full latest claim for validation even when its start and completion span pages.
+                val limit = if (page.version == SharedAdmissionActivityVersion.V2) {
+                    SharedChatProtocol.verifyToolActivity(events, events.firstOrNull()?.sequence?.minus(1) ?: 0L)
+                    SharedChatProtocol.ActivityToolLimit + 1
+                } else 40
                 publish(working.copy(
                     status = page.status,
-                    events = (working.events + page.events).takeLast(40),
+                    events = events.takeLast(limit),
                     checkedAt = now(),
                     reading = false
                 ))

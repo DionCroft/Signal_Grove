@@ -19,10 +19,20 @@ original phone send and did not create a new one. Emulator result
 SHA-256 is
 41dd56d9fec26ebe82057ae0c4523076cfaefca15bfc9856b71498f17d103983.
 
-This viewer currently reads v1 admission phases. The cursor lives in
-the open viewer. Automatic refresh and rediscovery after a run
-finishes away from the viewer remain open, along with v2 tool rows,
-live heartbeat, and physical interoperation.
+A follow-up adds v2 negotiation and localized labels for the native
+file-read and file-search tool callbacks. It verifies the claim and
+matches step IDs across pages. V1 remains available on older servers,
+and a protocol change restarts the cursor. It retains the latest full
+claim for verification while showing four recent events. The product
+shows tool start and return evidence. It makes no claim about the tool
+result from a return event alone.
+
+The v2 change passed 102 focused JVM cases and compiled the Android
+test APK sources. The tests cover the real WebSocket request shape and
+32 concurrent starts with completion order reversed across pages.
+Automatic refresh, rediscovery after a run finishes while the viewer
+is closed, independent worker heartbeat and live Xiaomi validation
+remain open.
 
 ## 13 December 2026 - Native read tools in the activity timeline
 

@@ -23,7 +23,7 @@ class CanonicalViewerControllerTest {
         val events=Channel<CanonicalFeedDelivery>(Channel.UNLIMITED)
         var beats=0;var closes=0;var beat:suspend ()->Unit={}
         override var sharedChatAvailable = false
-        override var admissionActivityAvailable = false
+        override var admissionActivityVersion: SharedAdmissionActivityVersion? = null
         var readActivity: suspend (SharedAdmissionReference, Long) -> SharedAdmissionActivity =
             { _, _ -> error("Unexpected admission activity read") }
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
@@ -203,7 +203,7 @@ class CanonicalViewerControllerTest {
         val second = SharedAdmissionReference("second-fixture", 5)
         val link = Link().apply {
             sharedChatAvailable = true
-            admissionActivityAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V1
             readActivity = { admission, after ->
                 calls += admission to after
                 val rows = if (after == 0L) listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Admitted, 50))
@@ -248,8 +248,116 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun switchesJournalVersionsWithoutReusingTheOtherVersionsCursor() = runTest {
+        val v1 = SharedAdmissionActivityVersion.V1
+        val v2 = SharedAdmissionActivityVersion.V2
+        val calls = mutableListOf<Pair<SharedAdmissionActivityVersion, Long>>()
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = v1
+            readActivity = { _, after ->
+                val version = requireNotNull(admissionActivityVersion)
+                calls += version to after
+                val rows = if (after == 0L) listOf(
+                    SharedAdmissionEvent(if (version == v2) 128 else 1, SharedAdmissionEventKind.Admitted, 50)
+                ) else emptyList()
+                SharedAdmissionActivity(SharedPromptStatus.Started, rows, version)
+            }
+        }
+        val active = SharedAdmissionReference("fixture-active", 3)
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            val snapshot = link.attachment.snapshot
+            chat.apply(listOf(admissionUpdate(snapshot.owner, snapshot.cursor.sequence + 1, active)))
+            runCurrent()
+            var activity = checkNotNull(chat.state.value.activity)
+            assertEquals(1L, activity.cursor)
+
+            link.admissionActivityVersion = v2
+            chat.checkActivity(activity)
+            runCurrent()
+            activity = checkNotNull(chat.state.value.activity)
+            assertEquals(v2, activity.version)
+            assertEquals(listOf(128L), activity.events.map { it.sequence })
+            chat.checkActivity(activity)
+            runCurrent()
+
+            link.admissionActivityVersion = v1
+            chat.checkActivity(checkNotNull(chat.state.value.activity))
+            runCurrent()
+            assertEquals(v1, chat.state.value.activity?.version)
+            assertEquals(listOf(v1 to 0L, v2 to 0L, v2 to 128L, v1 to 0L), calls)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun retainsTheEarliestOf32ConcurrentToolStartsForTheLastPagedReturn() = runTest {
+        val version = SharedAdmissionActivityVersion.V2
+        val execution = SharedAdmissionExecution(1, 1)
+        val admission = SharedAdmissionReference("fixture-active", 3)
+        fun step(index: Int, returning: Boolean, tool: SharedAdmissionTool = SharedAdmissionTool.ReadFile): SharedAdmissionEvent {
+            val sequence = if (returning) 321L - index else 256L + index
+            val kind = if (returning) SharedAdmissionEventKind.ToolCompleted else SharedAdmissionEventKind.ToolStarted
+            val id = index.toString(16).padStart(32, '0')
+            return SharedAdmissionEvent(sequence, kind, 50, execution, SharedAdmissionToolStep(id, "event-$sequence", tool))
+        }
+        val rows = listOf(SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 50, execution)) +
+            (1..32).map { step(it, false) } + (32 downTo 1).map { step(it, true) }
+        var mismatch = true
+        val cursors = mutableListOf<Long>()
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = version
+            readActivity = { actual, after ->
+                assertEquals(admission, actual)
+                cursors += after
+                val page = rows.filter { it.sequence > after }.take(SharedChatProtocol.AdmissionActivityLimit)
+                val returned = if (after == 305L && mismatch) {
+                    page.dropLast(1) + step(1, true, SharedAdmissionTool.SearchFiles)
+                } else page
+                SharedAdmissionActivity(SharedPromptStatus.Started, returned, version)
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            val snapshot = link.attachment.snapshot
+            chat.apply(listOf(admissionUpdate(snapshot.owner, snapshot.cursor.sequence + 1, admission)))
+            runCurrent()
+            repeat(2) {
+                chat.checkActivity(checkNotNull(chat.state.value.activity))
+                runCurrent()
+            }
+            val held = checkNotNull(chat.state.value.activity)
+            assertEquals(305L, held.cursor)
+            assertEquals(50, held.events.size)
+            assertTrue(held.unavailable)
+            mismatch = false
+            chat.checkActivity(held)
+            runCurrent()
+            val final = checkNotNull(chat.state.value.activity)
+            assertEquals(320L, final.cursor)
+            assertEquals(65, final.events.size)
+            assertFalse(final.unavailable)
+            assertEquals(listOf(0L, 280L, 305L, 305L), cursors)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
     @Test fun anotherDeviceCanReadTheExistingActiveAdmissionFromTheVerifiedAttach() = runTest {
-        val link = Link().apply { sharedChatAvailable = true; admissionActivityAvailable = true }
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V1
+        }
         val before = link.attachment
         val original = before.snapshot
         val active = SharedAdmissionReference("existing-fixture", 9)
@@ -299,7 +407,7 @@ class CanonicalViewerControllerTest {
             assertNull(chat.state.value.activity)
 
             val release = CompletableDeferred<Unit>()
-            link.admissionActivityAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V1
             link.readActivity = { _, _ ->
                 withContext(NonCancellable) { release.await() }
                 SharedAdmissionActivity(SharedPromptStatus.Started, listOf(

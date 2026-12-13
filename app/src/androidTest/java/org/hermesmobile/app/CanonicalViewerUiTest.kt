@@ -68,7 +68,7 @@ class CanonicalViewerUiTest {
 
     private inner class Link:CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
-        override val admissionActivityAvailable get() = journalMode
+        override val admissionActivityVersion get() = SharedAdmissionActivityVersion.V1.takeIf { journalMode }
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
             journalReads += admission to after
             val events = if (after == 0L) listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Claimed, 1_700_000_000_000L))

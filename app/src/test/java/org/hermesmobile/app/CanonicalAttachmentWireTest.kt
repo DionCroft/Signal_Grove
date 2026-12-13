@@ -114,12 +114,13 @@ class CanonicalAttachmentWireTest {
                             val description = Json.parseToJsonElement("""{"instance_id":"instance","profile_id":"/fixture/home","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject
                             val features = description.getValue("capabilities").jsonArray
                             val extra = when {
-                                mode.startsWith("paged-") -> "session-list-cursor-v1"
-                                mode == "admission-journal" -> SharedChatProtocol.AdmissionActivityCapability
-                                else -> null
+                                mode.startsWith("paged-") -> listOf("session-list-cursor-v1")
+                                mode == "admission-journal" -> listOf("admission-activity-v1")
+                                mode == "admission-journal-v2" -> listOf("admission-activity-v1", "admission-activity-v2")
+                                else -> emptyList()
                             }
-                            reply(if (extra == null) description else JsonObject(description + (
-                                "capabilities" to JsonArray(features + JsonPrimitive(extra))
+                            reply(if (extra.isEmpty()) description else JsonObject(description + (
+                                "capabilities" to JsonArray(features + extra.map(::JsonPrimitive))
                             )))
                         }
                         "session.list"->{
@@ -214,6 +215,16 @@ class CanonicalAttachmentWireTest {
                                             put("recorded_at_ms", 1_700_000_000_000L)
                                         })
                                     })
+                                } else if (lookup && mode == "admission-journal-v2" &&
+                                    q.getValue("params").jsonObject["activity_v2_after"]?.jsonPrimitive?.long == 128L) {
+                                    put("activity_v2", buildJsonArray { add(buildJsonObject {
+                                        put("event_id", "admission-1:2")
+                                        put("sequence", 256)
+                                        put("kind", "claimed")
+                                        put("authority_epoch", 7)
+                                        put("execution_generation", 2)
+                                        put("recorded_at_ms", 1_700_000_000_000L)
+                                    }) })
                                 } else if (lookup) put("result", buildJsonObject {
                                     put("final_response", "Fixture reply")
                                     put("reasoning", "private")
@@ -299,6 +310,26 @@ class CanonicalAttachmentWireTest {
                 assertEquals("Fixture reply", channel.promptReceipt(snapshot, expected.id).reply)
                 val normal = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) }.getValue("params").jsonObject
                 assertEquals(setOf("session_id", "admission_id", "include_result"), normal.keys)
+            }
+        }
+    }
+
+    @Test fun advertisesBothJournalsAndUsesOnlyTheV2CursorWhenAvailable() = runBlocking {
+        val expected = SharedAdmissionReference("admission-1", 1)
+        Fixture("admission-journal-v2").use { fixture ->
+            fixture.connect().use { channel ->
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                assertEquals(SharedAdmissionActivityVersion.V2, channel.admissionActivityVersion)
+                val page = channel.readAdmissionActivity(snapshot, expected, 128)
+                assertEquals(SharedAdmissionActivityVersion.V2, page.version)
+                assertEquals(256L, page.events.single().sequence)
+                val params = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) }
+                    .getValue("params").jsonObject
+                assertEquals(setOf("session_id", "admission_id", "activity_v2_after"), params.keys)
+                assertEquals(JsonPrimitive(128L), params["activity_v2_after"])
+                assertEquals(JsonPrimitive(expected.id), params["admission_id"])
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
             }
         }
     }

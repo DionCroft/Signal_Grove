@@ -38,6 +38,42 @@ class SharedAdmissionActivityTest {
         owner, admission, after, JsonObject(pending() + ("activity" to JsonArray(rows.toList())))
     )
 
+    private fun v2Phase(ordinal: Long, kind: String = "claimed") =
+        JsonObject(row(ordinal, 80, kind) + ("sequence" to JsonPrimitive(ordinal * 128)))
+
+    private fun v2Tool(sequence: Long, kind: String = "tool_started", tool: String = "read_file") =
+        JsonObject(row(sequence, 70, kind) + mapOf(
+            "event_id" to JsonPrimitive("opaque-tool-event-$sequence"),
+            "step_id" to JsonPrimitive("1234567890abcdef1234567890abcdef"),
+            "tool" to JsonPrimitive(tool)
+        ))
+
+    private fun parseV2(after: Long, vararg rows: JsonObject) = SharedChatProtocol.admissionActivity(
+        owner, admission, after, JsonObject(pending() + ("activity_v2" to JsonArray(rows.toList()))),
+        SharedAdmissionActivityVersion.V2
+    )
+
+    @Test fun followsSparseV2SequenceAndCorrelatesAStepAcrossPages() {
+        val first = parseV2(0, v2Phase(1, "admitted"), v2Phase(2), v2Tool(257))
+        val second = parseV2(257, v2Tool(258, "tool_completed"), v2Phase(3, "terminal"))
+        val events = first.events + second.events
+        assertEquals(SharedAdmissionActivityVersion.V2, first.version)
+        assertEquals(listOf(128L, 256L, 257L, 258L, 384L), events.map { it.sequence })
+        assertEquals(listOf(SharedAdmissionEventKind.ToolStarted, SharedAdmissionEventKind.ToolCompleted),
+            events.filter { it.toolStep != null }.map { it.kind })
+        val steps = events.mapNotNull { it.toolStep }
+        assertEquals(setOf(SharedAdmissionTool.ReadFile), steps.map { it.tool }.toSet())
+        assertEquals(1, steps.map { it.id }.distinct().size)
+        assertFalse(first.toString().contains("opaque-tool-event"))
+        SharedChatProtocol.verifyToolActivity(events, after = 0)
+        assertTrue(
+            runCatching {
+                SharedChatProtocol.verifyToolActivity(first.events + parseV2(257,
+                    v2Tool(258, "tool_completed", "search_files")).events, after = 0)
+            }.isFailure
+        )
+    }
+
     @Test fun keepsActivityOrdinalsIndependentOfClockAndReceiptSequence() {
         val read = parse(0, row(1, 80, "admitted"), row(2, 70))
         assertEquals(SharedPromptStatus.Started, read.status)
@@ -61,6 +97,36 @@ class SharedAdmissionActivityTest {
         val emptyPage = JsonObject(pending() + ("activity" to JsonArray(emptyList())))
         assertTrue(runCatching { SharedChatProtocol.admissionActivity(owner, admission.copy(sequence = 8), 0, emptyPage) }.isFailure)
         assertTrue(runCatching { SharedChatProtocol.admissionActivity(owner.copy(sessionId = "different"), admission, 0, emptyPage) }.isFailure)
+    }
+
+    @Test fun rejectsV2ShapesThatCannotProveASafeReadStep() {
+        val claimed = v2Phase(2)
+        val start = v2Tool(257)
+        val end = v2Tool(258, "tool_completed")
+        val duplicateId = JsonObject(end + ("event_id" to start.getValue("event_id")))
+        assertTrue(parseV2(255, claimed).events.isNotEmpty())
+        assertTrue(parseV2(257, v2Tool(258, "tool_completed", "search_files")).events.isNotEmpty())
+        assertEquals(SharedAdmissionTool.SearchFiles, parseV2(0, claimed,
+            v2Tool(257, tool = "search_files")).events.last().toolStep?.tool)
+        for (bad in listOf(
+            v2Tool(257, tool = "run_command"),
+            v2Tool(321),
+            JsonObject(start + ("args" to JsonPrimitive("private path"))),
+            JsonObject(start + ("step_id" to JsonPrimitive("untrusted ID"))),
+            JsonObject(start + ("execution_generation" to JsonPrimitive(4))),
+            JsonObject(start + ("authority_epoch" to JsonPrimitive(owner.authorityEpoch + 1))),
+            JsonObject(start + ("execution_generation" to JsonNull))
+        )) {
+            assertTrue(runCatching { parseV2(0, claimed, bad) }.isFailure)
+        }
+        assertTrue(runCatching { parseV2(0, v2Phase(2, "admitted"), start) }.isFailure)
+        assertTrue(runCatching { parseV2(0, claimed, end) }.isFailure)
+        assertTrue(runCatching { parseV2(0, claimed, start, duplicateId) }.isFailure)
+        assertTrue(runCatching { parseV2(0, claimed, start, v2Tool(259)) }.isFailure)
+        assertTrue(runCatching { parseV2(0, start) }.isFailure)
+        assertTrue(runCatching { parseV2(0, JsonObject(claimed + ("event_id" to JsonPrimitive("${admission.id}:256")))) }.isFailure)
+        assertTrue(runCatching { parseV2(0, JsonObject(claimed + ("sequence" to JsonPrimitive(255)))) }.isFailure)
+        assertTrue(runCatching { parseV2(257, start) }.isFailure)
     }
 
     @Test fun discoveryKeepsOnlyAnExactUniqueActiveAdmissionAndDropsPromptText() {
