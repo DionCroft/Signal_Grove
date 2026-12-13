@@ -30,9 +30,11 @@ monitoring. A reviewed live request producer is required.
 The isolated native approval rehearsal proved one actual tool effect
 after Allow once, no effect after Deny, and receipt recovery after
 reconnect in the same chat. The live default profile uses smart approval
-mode. Its configured Spark endpoint refused the connection while a
-different registered model was active. Verify the intended model route
-and review a bounded request before the live locked-screen check.
+mode. Its saved Spark endpoint refused the connection, and the Pi
+authenticated to the model inventory of the running Spark profile.
+The isolated native turn used a single-request model override while
+keeping the chat's original model lock. The live approval producer
+and locked-screen phone checks are still open.
 [Native approval rehearsal](docs/VALIDATION.md#13-december-2026---native-hermes-approval-rehearsal).
 
 Generic scheduled alerts and unlock handling have separate emulator coverage.

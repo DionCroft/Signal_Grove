@@ -50,6 +50,27 @@ delivery and decisions over Wi-Fi and mobile data remain open.
 Sanitized validation receipt SHA-256
 `091418806ddad523d8db47b73762d051d491f04f029bcfb25c3eabb95b832531`.
 
+### Single-request model route while the saved endpoint is unavailable
+
+The Pi authenticated to the private inventory of the running Spark profile
+and verified the exact configured model ID. The original test chat's policy
+classified its execution as in-process, and the effective profile declared
+zero fallback routes. No live inference was requested.
+
+An isolated native smart-mode rehearsal used a named model override on each
+of two admissions while the original model endpoint refused connections.
+Both approval choices and their effects matched the reviewed cases.
+Reconnect recovered both receipts and reported the chat's original model.
+The frozen session binding and profile configuration matched their original
+bytes. The first-use accounting recorded the served model in its billing
+fields, which is separate from the conversation's model policy. Trial 132's
+composer does not include the per-admission override field.
+
+Isolated test receipt SHA-256
+`18bdd8037c7e6c6b8529f799427ae2f92e21272cec51ace079129169d4406fca`.
+Read-only preflight receipt SHA-256
+`d6e05a1dfa7214fb691723b8a43ed38978c20c33efe9173e8b74eb4d75313f07`.
+
 ## 13 December 2026 - Restore hosted Android policy preflight
 
 The `38ef80b` hosted run stopped at two policy assertions that expected
