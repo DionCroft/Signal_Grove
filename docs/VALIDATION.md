@@ -309,6 +309,26 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Saved-chat review stays with its verified account
+
+An open Continue in Hermes review holds the first verified account,
+profile, home and session. If the authenticated target changes while
+that review is open, it is retired and the user must close and reopen
+the flow. A refresh of the same account keeps the scope and requires
+fresh confirmation. The guard prevents an already-open review from
+loading a matching session ID from another profile or account.
+
+All 67 focused controller tests and five Compose tests passed. The
+Android 17 emulator was offline and used a fixture Hermes repository.
+The focused cases checked a dropped viewer before a profile switch,
+an account change with the same profile and home, and normal sign-in
+renewal. The changed scopes caused no unintended inventory read,
+viewer attach or prompt send. Both debug APKs assembled and debug
+lint reported zero errors.
+
+Validation evidence SHA-256
+2fb4ad8dfaf98bd398b5bbc3370cb4f944bfca7f2cf0c2f0c24fd52e1e06a9ba.
+
 ## 13 December 2026 - Encrypted Pi backup verified before cutover
 
 The first scheduled publication ended before it wrote a verification

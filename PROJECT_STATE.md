@@ -113,6 +113,11 @@ standard HTTPS checks. The trial still needs both owner sign-ins.
 
 ## Private delivery across reconnect · 13 December 2026
 
+An open saved-chat review now stays with its first verified Hermes
+account, profile, home and session. A changed target requires opening
+a new review. The same account can renew sign-in and confirm again.
+The 67 focused controller and five offline Android 17 cases passed.
+
 The Android 8 app posted one generic alert for a real scheduled
 Hermes message while the guest was PIN locked. The exact intent
 opened that note after unlock, and preview kept it unread.

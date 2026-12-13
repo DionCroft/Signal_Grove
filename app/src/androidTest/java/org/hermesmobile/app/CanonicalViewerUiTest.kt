@@ -46,7 +46,7 @@ class CanonicalViewerUiTest {
     private val owner=CanonicalFeedOwner(target,home,profile,"fixture-runtime","fixture-history",3)
     private val cursor=CanonicalReplayCursor("fixture-ring",0)
     private val tokens=ManagementTokens("native-viewer-test-access","native-viewer-test-refresh","fixture","owner",4102444800)
-    private fun inventory(scope:CanonicalSessionScope)=CanonicalSessionInventory(binding,
+    private fun inventory(scope:CanonicalSessionScope, authority:CanonicalRuntimeBinding=binding)=CanonicalSessionInventory(authority,
         listOf(CanonicalStoredSession("fixture-history","fixture-history","fixture-history","Fixture conversation","cli",null,2,1.0,false,"fingerprint")),scope)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val guard=UpdateWorkGuard()
@@ -179,6 +179,8 @@ class CanonicalViewerUiTest {
     private inner class Repo:CanonicalViewerRepository {
         var link=Link()
         val reads=mutableListOf<CanonicalSessionScope>()
+        val inventoryTargets = mutableListOf<ManagementTarget>()
+        var alternateAuthority: CanonicalRuntimeBinding? = null
         var workspaceChanges=0
         var contextReads = 0
         var scheduledInboxSyncs = 0
@@ -194,7 +196,12 @@ class CanonicalViewerUiTest {
         var expectedApplied=cursor
         var adoptError:Exception?=null
         override suspend fun prepare(target:ManagementTarget,homeId:String,api:ManagementClient,tokens:ManagementTokens,scope:CanonicalSessionScope):CanonicalSessionInventory {
-            assertEquals(this@CanonicalViewerUiTest.target,target);assertEquals(home,homeId);reads+=scope;return inventory(scope)
+            inventoryTargets += target
+            val authority = alternateAuthority?.takeIf { it.target == target } ?: binding
+            assertEquals(authority.target, target)
+            assertEquals(authority.homeId, homeId)
+            reads += scope
+            return inventory(scope, authority)
         }
         override suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,previous:CanonicalReplayCheckpoint?,requireHeartbeat:Boolean):CanonicalViewerLink {
             adoptions++;this.requireHeartbeat=requireHeartbeat;review.consume(review.expected);adoptError?.let {throw it}
@@ -336,6 +343,22 @@ class CanonicalViewerUiTest {
         compose.waitUntil(5000) {viewer.state.value.phase==CanonicalViewerPhase.Inventory}
         compose.waitForIdle()
     }
+    private fun renderSavedChatContinuation(selection: State<CanonicalViewerSelection?>) {
+        compose.runOnUiThread {
+            access = CanonicalViewerAccess(target, home, 1, ManagementClient(target.url, false), tokens)
+            lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        compose.setContent {
+            HermesAppTheme(AppPreferences(chinese = false, pinyin = false, reducedMotion = true)) {
+                CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides lifecycleOwner) {
+                    if (shown) SharedChatContinuation(selection.value, { viewer }, busy = false, signedIn = true,
+                        problem = null, verify = {}) { shown = false }
+                }
+            }
+        }
+        compose.waitUntil(5000) { viewer.state.value.review != null }
+    }
+
     private fun scroll(container:String,tag:String):SemanticsNodeInteraction {
         compose.onNodeWithTag(container).performScrollToNode(hasTestTag(tag))
         return compose.onNodeWithTag(tag).assertIsDisplayed()
@@ -1240,6 +1263,117 @@ class CanonicalViewerUiTest {
         compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
         compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Closed }
         assertNull(viewer.state.value.verifiedWorkspace)
+    }
+
+    @Test fun savedChatContinuationCannotRetargetAHeldViewToMatchingIdInAnotherProfile() {
+        sharedMode = true
+        repo.transcriptFixture = true
+        val original = CanonicalViewerSelection(target, home, 1, owner.sessionId)
+        val selection = mutableStateOf<CanonicalViewerSelection?>(original)
+        renderSavedChatContinuation(selection)
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.transcript.page != null }
+        compose.onNodeWithTag("canonical-viewer-list").performScrollToNode(hasText("Newest fixture message"))
+        compose.onNodeWithText("Newest fixture message").assertIsDisplayed()
+        compose.runOnUiThread { repo.link.events.close() }
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Held }
+
+        val replacement = target.copy(profile = "field")
+        val replacementProfile = "/fixture/field-home"
+        val replacementHome = checkNotNull(PluginHome.project(JsonPrimitive(replacementProfile))).identity()
+        repo.alternateAuthority = CanonicalRuntimeBinding(replacement, replacementHome, replacementProfile, "field-runtime", 1)
+        compose.runOnUiThread {
+            viewer.close()
+            selection.value = null
+            access = null
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            access = CanonicalViewerAccess(replacement, replacementHome, 2, ManagementClient(target.url, false), tokens)
+            grantRevision.value = 2
+            selection.value = CanonicalViewerSelection(replacement, replacementHome, 2, original.sessionId)
+        }
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertIsDisplayed()
+        compose.onNodeWithText("Newest fixture message").assertDoesNotExist()
+        compose.onNodeWithTag("canonical-open-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("shared-chat-draft").assertDoesNotExist()
+        compose.onNodeWithTag("shared-chat-verify").assertDoesNotExist()
+        compose.runOnUiThread {
+            access = CanonicalViewerAccess(target, home, 3, ManagementClient(target.url, false), tokens)
+            grantRevision.value = 3
+            selection.value = original.copy(contextGeneration = 3)
+        }
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertIsDisplayed()
+        assertEquals(listOf(target), repo.inventoryTargets)
+        assertEquals(1, repo.adoptions)
+        assertTrue(sent.isEmpty())
+
+        compose.onNodeWithText(Words.Close.en).performClick()
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertDoesNotExist()
+        compose.runOnUiThread { shown = true }
+        compose.waitUntil(5000) { viewer.state.value.review != null }
+        compose.onNodeWithTag("canonical-open-confirm").assertIsNotEnabled()
+        assertEquals(listOf(target, target), repo.inventoryTargets)
+        assertEquals(1, repo.adoptions)
+    }
+
+    @Test fun savedChatContinuationRejectsChangedActorOnTheSameProfileAndHome() {
+        sharedMode = true
+        val original = CanonicalViewerSelection(target, home, 1, owner.sessionId)
+        val selection = mutableStateOf<CanonicalViewerSelection?>(original)
+        val replacement = target.copy(actor = "fixture · other-owner")
+        repo.alternateAuthority = CanonicalRuntimeBinding(replacement, home, profile, binding.instanceId, binding.authorityEpoch)
+        renderSavedChatContinuation(selection)
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").assertIsEnabled()
+
+        compose.runOnUiThread {
+            viewer.close()
+            val otherLogin = ManagementTokens("fixture-other-access", "fixture-other-refresh",
+                tokens.provider, "other-owner", tokens.expiresAt)
+            access = CanonicalViewerAccess(replacement, home, 2, ManagementClient(target.url, false), otherLogin)
+            grantRevision.value = 2
+            selection.value = original.copy(target = replacement, contextGeneration = 2)
+        }
+
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertIsDisplayed()
+        compose.onNodeWithTag("canonical-open-confirm").assertDoesNotExist()
+        assertEquals(listOf(target), repo.inventoryTargets)
+        assertEquals(0, repo.adoptions)
+        assertTrue(sent.isEmpty())
+
+        compose.onNodeWithText(Words.Close.en).performClick()
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertDoesNotExist()
+        compose.runOnUiThread { shown = true }
+        compose.waitUntil(5000) { viewer.state.value.review != null }
+        compose.onNodeWithTag("canonical-open-confirm").assertIsNotEnabled()
+        assertEquals(listOf(target, replacement), repo.inventoryTargets)
+    }
+
+    @Test fun savedChatContinuationKeepsSameAuthorityRenewalBehindFreshReview() {
+        sharedMode = true
+        val original = CanonicalViewerSelection(target, home, 1, owner.sessionId)
+        val selection = mutableStateOf<CanonicalViewerSelection?>(original)
+        renderSavedChatContinuation(selection)
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").assertIsEnabled()
+
+        compose.runOnUiThread {
+            viewer.close()
+            val renewed = ManagementTokens("fixture-renewed-access", "fixture-renewed-refresh",
+                tokens.provider, tokens.userId, tokens.expiresAt)
+            access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), renewed)
+            grantRevision.value = 2
+            selection.value = original.copy(contextGeneration = 2)
+        }
+        compose.waitUntil(5000) { repo.inventoryTargets.size == 2 && viewer.state.value.review != null }
+        compose.onNodeWithTag("canonical-open-confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("canonical-consent").assertIsOff()
+        compose.onNodeWithText(Words.ManagementReviewChanged.en).assertDoesNotExist()
+        assertEquals(listOf(target, target), repo.inventoryTargets)
+        assertEquals(0, repo.adoptions)
+        assertTrue(sent.isEmpty())
     }
 
     @Test fun continuingChatShowsLastSyncAndOffersANewReviewAfterReturning() {

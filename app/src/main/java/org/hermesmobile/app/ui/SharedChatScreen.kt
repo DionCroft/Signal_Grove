@@ -33,21 +33,54 @@ import org.hermesmobile.app.network.SharedPromptStatus
     close: (refreshHistory: Boolean) -> Unit
 ) {
     val s by management.state.collectAsStateWithLifecycle()
+    val generation by management.reviewGeneration.collectAsStateWithLifecycle()
     LaunchedEffect(chat.scope) { management.bind(chat.scope) }
     val selection = management.sharedChatSelection(chat.scope, chat.remoteId)
-    if (selection != null) {
-        CanonicalSessionsDialog(management.canonicalViewer, available = true, pending = false,
+        ?.takeIf { it.contextGeneration == generation }
+    key(chat.key) {
+        SharedChatContinuation(selection, { management.canonicalViewer }, s.busy,
+            s.signedIn && s.profile.isNotBlank(), s.error, { management.refreshSharedChatAccess(chat.scope) }, close)
+    }
+}
+
+@Composable
+internal fun SharedChatContinuation(
+    selection: CanonicalViewerSelection?,
+    controller: () -> CanonicalViewerController,
+    busy: Boolean,
+    signedIn: Boolean,
+    problem: Words?,
+    verify: () -> Unit,
+    close: (refreshHistory: Boolean) -> Unit
+) {
+    var original by remember { mutableStateOf<CanonicalViewerSelection?>(null) }
+    var retired by remember { mutableStateOf(false) }
+    // The history row supplies a session ID. Keep this open review bound to its first verified authority.
+    val differentAuthority = selection != null && original?.let {
+        it.target != selection.target || it.home != selection.home || it.sessionId != selection.sessionId
+    } == true
+    SideEffect {
+        if (original == null && selection != null) original = selection
+        if (differentAuthority) retired = true
+    }
+    val reviewChanged = retired || differentAuthority
+    if (selection != null && !reviewChanged) {
+        CanonicalSessionsDialog(controller(), available = true, pending = false,
             selection = selection, continuing = true) { close(true) }
     } else {
         AlertDialog(onDismissRequest = { close(false) }, title = { Text(label(Words.SharedChatOpen)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (s.busy) QuietProgress()
-                    Text(label(if (s.signedIn && s.profile.isNotBlank()) Words.ManagementVerify else Words.SharedChatSignIn))
-                    s.error?.let { Text(label(it), color = MaterialTheme.colorScheme.error) }
-                    if (s.signedIn && s.profile.isNotBlank()) {
-                        TextButton({ management.refreshSharedChatAccess(chat.scope) }, enabled = !s.busy,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("shared-chat-verify")) { Text(label(Words.Refresh)) }
+                    if (reviewChanged) {
+                        Text(label(Words.ManagementReviewChanged))
+                    } else {
+                        if (busy) QuietProgress()
+                        Text(label(if (signedIn) Words.ManagementVerify else Words.SharedChatSignIn))
+                        problem?.let { Text(label(it), color = MaterialTheme.colorScheme.error) }
+                        if (signedIn) {
+                            TextButton(verify, enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("shared-chat-verify")) { Text(label(Words.Refresh)) }
+                        }
                     }
                 }
             },
