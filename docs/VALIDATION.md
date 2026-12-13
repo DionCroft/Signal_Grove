@@ -1,5 +1,48 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Keep scheduled delivery in its intended conversation
+
+The maintained Hermes 0.23.6 composition ran one approved fixture job
+while a signed-in WebSocket viewer stayed attached to a different
+conversation in the same profile. The intended conversation received
+one scheduled message with its link and the approved 6,133-byte MP4.
+The open conversation retained its forward cursor and had no scheduled
+row, event or admission.
+
+After the listener and stores reopened, a fresh sign-in recovered the
+same message, cursor and descriptor. Resuming the partial transfer
+produced the exact original MP4 SHA-256. Attempts from the other
+conversation and an independently authenticated profile were refused.
+A second scheduler scan preserved the original completed occurrence.
+The test used a synthetic model reply and loopback endpoints.
+Receipt SHA-256 `072fa55e92a64632a619722822213784d674d764820f7a3ac90e20a19b5d4482`.
+
+Nine scheduler and receipt checks also passed on each of official
+Hermes v1.0.3 and the pinned upstream main using locked dependencies.
+The checked fixtures covered exact chat and thread routing for text and
+images, document dispatch, scoped profile routing, inbox fallback and
+settlement without replay. Main's fixture also checked foreground
+session masking during text and document dispatch. The focused
+scheduler results leave exact document placement in the private
+inbox and wider Hermes compatibility open.
+[Official v1.0.3 source](https://github.com/NousResearch/hermes-agent/tree/0d1146454c1f98757ec420f14ab480c29dc8367e/tests/cron) ·
+[Pinned upstream main](https://github.com/NousResearch/hermes-agent/tree/ea9b257afd36836e43ea3e4763e01ad586bc5082/tests/cron).
+Combined upstream log SHA-256 `b301a25a6f132cb8be3ae28feb456e852db590e9b7405678125449ec0d282d40`.
+
+## 13 December 2026 - Upgrade the Xiaomi to signed trial 132
+
+The `38ef80b` private test build `1.1.0-beta.19.p0.9` (code 132)
+upgraded the Xiaomi from 131 using the original private-trial signer.
+The upgrade retained app identity, saved preferences and notification
+permission. The normal and debug package checks matched their
+preinstall records. The installed APK SHA-256 matched the signed
+build, `b86760678be4b64ec0f08e4ea1b5484d40e959c5b7a3ed59ec6306368fbc58d9`.
+
+The verified private server address is filled in. This separate trial
+still needs the owner's API key and management sign-in to verify
+live approval decisions and replies in the original chat.
+[Exact-source Android CI](https://github.com/DionCroft/Signal_Grove/actions/runs/49111042549).
+
 ## 13 December 2026 - Open private approval notifications after unlock
 
 Signal Grove holds the opaque approval notification route while Android

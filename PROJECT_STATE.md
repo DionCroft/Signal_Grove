@@ -152,14 +152,21 @@ The live canary needs the exact local Kat conversation and owner
 binding, verified installed provider and credential routes, and one
 short approved p239 render to confirm format and timing.
 
-Xiaomi trial 131 upgraded from 130 with the original private-trial
-signer. The phone reached the private API and management sign-in over
-both Wi-Fi and mobile data using the trial's own app identity. The
-trial needs its API key and management sign-in before the original
-conversation, approval and media tests.
-[Trial 131 validation](docs/VALIDATION.md#13-december-2026---verify-the-signed-xiaomi-trial-and-private-routes).
+Xiaomi trial 132 upgraded from 131 with the original private-trial
+signer and includes the unlock-before-review fix. Trial 131 reached the
+private API and management sign-in over Wi-Fi and mobile data using its
+own app identity. The API key and management sign-in are still needed
+on trial 132 before the original conversation, approval and media tests.
+[Trial 132 validation](docs/VALIDATION.md#13-december-2026---upgrade-the-xiaomi-to-signed-trial-132).
 
 ## Private delivery across reconnect · 13 December 2026
+
+The stock scheduler delivered one fixture message to its original
+conversation while an authenticated viewer held a different chat open.
+The other chat stayed quiet and the original clip resumed across
+reconnect. Nine upstream scheduler tests also passed on each of v1.0.3
+and pinned main. Exact live profile and device acceptance remain open.
+[Scheduled routing evidence](docs/VALIDATION.md#13-december-2026---keep-scheduled-delivery-in-its-intended-conversation).
 
 An open saved-chat review now stays with its first verified Hermes
 account, profile, home and session. A changed target requires opening
