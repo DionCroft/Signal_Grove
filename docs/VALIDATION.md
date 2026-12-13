@@ -30,6 +30,32 @@ used a deterministic loopback model. Wire result SHA-256
 6123d4273c3644b23742ab4574c846bef90858d4229fd6148ea1ca2848e8feac.
 Live Pi and authenticated Xiaomi acceptance remain open.
 
+## 13 December 2026 - Discover a request waiting for Hermes
+
+The [waiting activity overlay](../scripts/native/hermes-0.23.6-admission-activity-waiting.patch)
+adds the optional `prompt.activity.waiting` read. An authenticated
+viewer already attached to the conversation can discover its oldest
+visible queued request that has durable admission evidence. The
+read binds the caller and conversation and returns one receipt or
+null. It excludes hidden requests and other owners. The result has
+no prompt text, result or transcript.
+
+Apply this overlay after the latest terminal activity overlay and
+verify the [native preimages](../scripts/native/hermes-0.23.6-admission-activity-waiting.preimages.json).
+Strict replay matched eight source and generated-contract files.
+The [waiting fixture](../scripts/native/hermes_0236_admission_waiting_activity_fixture.py)
+and existing activity checks passed 14 focused cases.
+
+In an authenticated loopback test, the second viewer discovered a
+queued request without the submit acknowledgement or either request
+ID. The gateway reopened and the same request was still queued.
+After claim, the waiting read returned null and the journal followed
+one real fixture file read through one final reply. The test issued
+one prompt submission. Wire evidence SHA-256
+53ebcccd46e783282dfbf26bb65482d1cc32502497d44dc82c90d0a910fa0521.
+Android rendering, independent worker heartbeat and deployment to
+the live Pi remain open.
+
 ## 13 December 2026 - Android rediscovers settled activity
 
 When Continue in Hermes reopens an idle live conversation, the app

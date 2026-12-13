@@ -1,0 +1,34 @@
+{
+  "apps/shared/src/gateway-contract.generated.ts": {
+    "candidate_sha256": "643ee0266e710638a16345b607905f80acfc1d329894ba0065310c2e98d6daf8",
+    "preimage_sha256": "76c06e8de6214732c23c3b217e17ee34ad4750f952d4b34a82f2faaef2ee2c50"
+  },
+  "apps/shared/src/gateway-contract.openrpc.json": {
+    "candidate_sha256": "eaf1b98802b0ddb06f5eb459ed65758e433c07e308d3469eb439b18fbc8d282c",
+    "preimage_sha256": "d71154ab94ce32f4ab04be8865ea6f351861650b6a10b24da024b5c2690b9e51"
+  },
+  "gateway/session_authority.py": {
+    "candidate_sha256": "3aa2f222b305d0db7e76969650dbfb58c71b84c84c29f3656c2a2ab30d09ee26",
+    "preimage_sha256": "2b39548f297ca8976942eb3eb3be17bf0f7d0c67ed33f0597c4a3eca552fb69c"
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "f9d65eb53caf24f1103689af4548d2a9050f19eb869888e9f01411f970c36b3b",
+    "preimage_sha256": "facca80c15930d7f7f0c2bc409278dcc499486422d0e143170f19abe89f3ccc0"
+  },
+  "persistence/authority/admissions.py": {
+    "candidate_sha256": "4968e1ab419ecd848421346b87ca79957c79e3c7fe1e2f46a4386157761d84d9",
+    "preimage_sha256": "a5694872595f057ae379389e25ee89f83b8bc05258a19cdb89b20f105fe4d210"
+  },
+  "persistence/sqlite/authority/_admission_tool_activity.py": {
+    "candidate_sha256": "60a649cfe694f297b888eb47662bdb67ae69d4db853b0e48ceb1aa67a51b5d85",
+    "preimage_sha256": "2b380b9595a85f85261085d142c025e094f52e44df08367515db2c89e2b82ed7"
+  },
+  "persistence/sqlite/authority/admissions.py": {
+    "candidate_sha256": "3242910bd3595da18a1d83a98ef77a195fef6f88b5a2e8894c0cf054c03d30ca",
+    "preimage_sha256": "dd4fd7e775fcda8d856d54e0eecab08508119093f79c9524aa213464d113def8"
+  },
+  "tui_gateway/contracts/canonical.py": {
+    "candidate_sha256": "4f0084c38cdb9824d4a1aa9e962bfb232dcffcdf9f066244747200b07b5a5b39",
+    "preimage_sha256": "7848ef4c3f00d14bf718cb231df7c17ce47b967e30f25c225c321b0746ef9a11"
+  }
+}
