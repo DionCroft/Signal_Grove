@@ -167,18 +167,34 @@ internal class CanonicalViewerController(
             try {requireCurrent(id,access);block()}
             catch(e:CancellationException) {throw e}
             catch(e:Exception) {
-                if(current(id,access)) state.value=state.value.copy(phase=CanonicalViewerPhase.Held,review=null,error=error(e))
+                if (current(id, access)) {
+                    if (e !is GatewayUnavailable) sharedChat.discardRetainedActivity()
+                    state.value = state.value.copy(phase = CanonicalViewerPhase.Held, review = null, error = error(e))
+                }
             }
         }.also {it.invokeOnCompletion {guard(owner,false)}}
     }
     fun load(selected:CanonicalSessionScope)=load(selected,null)
     internal fun loadSelection(selection: CanonicalViewerSelection, continueChat: Boolean = false) =
         load(if (selection.approval != null) CanonicalSessionScope.Live else CanonicalSessionScope.Stored, selection, continueChat)
-    private fun load(selected:CanonicalSessionScope,selection:CanonicalViewerSelection?, continueChat: Boolean = false) {
+    internal fun reconnect(selection: CanonicalViewerSelection) {
+        if (selection.approval == null) load(CanonicalSessionScope.Stored, selection, continueChat = true, reconnecting = true)
+    }
+
+    private fun load(
+        selected: CanonicalSessionScope, selection: CanonicalViewerSelection?, continueChat: Boolean = false,
+        reconnecting: Boolean = false
+    ) {
         if(state.value.busy || state.value.phase==CanonicalViewerPhase.Following) return
-        close()
-        val access=context() ?: run {state.value=CanonicalViewerState(error=Words.ManagementVerify);return}
-        if(selection!=null && (selection.target!=access.target || selection.home!=access.home || selection.contextGeneration!=access.generation)) {
+        val access = context()
+        val matchingSelection = selection == null || access != null && selection.target == access.target &&
+            selection.home == access.home && selection.contextGeneration == access.generation
+        close(retainActivity = reconnecting && matchingSelection && access != null)
+        if (access == null) {
+            state.value = CanonicalViewerState(error = Words.ManagementVerify)
+            return
+        }
+        if (!matchingSelection) {
             state.value=CanonicalViewerState(error=Words.ManagementReviewChanged);return
         }
         val notice = selection?.approval
@@ -263,6 +279,7 @@ internal class CanonicalViewerController(
         if(!reviewCurrent(review)) return
         val access=checkNotNull(acceptedContext);val id=generation
         val notice = approvalNotice
+        if (fresh) sharedChat.discardRetainedActivity()
         // Remove this one-use UI approval before launching any asynchronous work.
         inventoryUnreadTask?.cancel()
         inventoryUnreadTask = null
@@ -272,6 +289,7 @@ internal class CanonicalViewerController(
             val previous=if(fresh || notice != null) null else repository.lastApplied(access.target,access.home,review.approval.row.sessionId)
             requireCurrent(id,access)
             var link:CanonicalViewerLink?=null
+            var reconnectable = false
             try {
                 val attached=repository.adopt(review.approval,access.api,access.tokens,previous,requireHeartbeat=true)
                 link=attached
@@ -311,6 +329,9 @@ internal class CanonicalViewerController(
                     attached.observations().collect {delivery->apply(id,access,attached,delivery)}
                     throw GatewayUnavailable()
                 }
+            } catch (error: Exception) {
+                reconnectable = error is GatewayUnavailable
+                throw error
             } finally {
                 val attachedHere = connection === link
                 if (attachedHere) connection = null
@@ -318,7 +339,7 @@ internal class CanonicalViewerController(
                     link?.close()
                 } finally {
                     if (attachedHere && id == generation && connection == null) {
-                        sharedChat.hold()
+                        sharedChat.hold(retainActivity = reconnectable && current(id, access))
                         stopTranscriptRead()
                         stopScheduledInbox()
                         clearContextRead()
@@ -802,11 +823,18 @@ internal class CanonicalViewerController(
             } finally {guard(owner,false)}
         }
     }
-    fun close() {
+    fun suspendForReconnect() {
+        if (state.value.phase == CanonicalViewerPhase.Closed) return
+        close(retainActivity = continuing && approvalNotice == null && acceptedContext?.same(context()) == true)
+    }
+
+    fun close() = close(retainActivity = false)
+
+    private fun close(retainActivity: Boolean) {
         generation++
         continuing = false
         approvalNotice = null
-        sharedChat.close()
+        sharedChat.close(retainActivity)
         task?.cancel();task=null;workspaceTask?.cancel();workspaceTask=null;connection?.close();connection=null;acceptedContext=null
         stopTranscriptRead()
         stopScheduledInbox()

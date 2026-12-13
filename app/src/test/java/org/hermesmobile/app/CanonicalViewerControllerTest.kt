@@ -257,6 +257,135 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun exactReconnectReadsOnlyTheMissingEventsAfterTheInitialToolStart() = runTest {
+        exercise {
+            val owner = f.owner.copy(sessionId = "history")
+            val admission = SharedAdmissionReference("same-run-across-reattach", 8)
+            val selection = CanonicalViewerSelection(f.target, f.home, 1, owner.sessionId)
+            val execution = SharedAdmissionExecution(owner.authorityEpoch, 3)
+            val step = SharedAdmissionToolStep("a".repeat(32), "fixture-file-step-start", SharedAdmissionTool.ReadFile)
+            val prefix = listOf(
+                SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 100, execution),
+                SharedAdmissionEvent(257, SharedAdmissionEventKind.ToolStarted, 130, execution, step)
+            )
+            val suffix = listOf(
+                SharedAdmissionEvent(258, SharedAdmissionEventKind.ToolCompleted, 200, execution,
+                    step.copy(eventId = "fixture-file-step-return")),
+                SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 240, execution)
+            )
+            val first = repo.link
+            fun Link.bind() {
+                val snapshot = CanonicalSessionSnapshot(owner, owner.sessionId, owner.sessionId,
+                    "activity-subscription", f.cursor, 2, 3, false, 2, true)
+                attachment = CanonicalGatewayChannel.Attachment(snapshot, f.delivery())
+                sharedChatAvailable = true
+                admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            }
+            val reads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+            first.bind()
+            first.readActivity = { ref, after ->
+                reads += ref to after
+                SharedAdmissionActivity(SharedPromptStatus.Started, prefix, SharedAdmissionActivityVersion.V2)
+            }
+            viewer.loadSelection(selection, continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            first.events.send(f.delivery(5, listOf(admissionUpdate(owner, 5, admission))))
+            runCurrent()
+            assertEquals(prefix, viewer.sharedChat.state.value.activity?.events)
+
+            first.events.close()
+            runCurrent()
+            assertEquals(CanonicalViewerPhase.Held, viewer.state.value.phase)
+            assertFalse(viewer.sharedChat.state.value.available)
+            val second = Link().apply {
+                bind()
+                latestAdmissionActivityAvailable = true
+                latest = { admission }
+                readActivity = { ref, after ->
+                    reads += ref to after
+                    SharedAdmissionActivity(SharedPromptStatus.Terminal, suffix, SharedAdmissionActivityVersion.V2)
+                }
+            }
+            repo.link = second
+            viewer.reconnect(selection)
+            runCurrent()
+            assertNull(viewer.sharedChat.state.value.activity)
+            assertEquals(0, second.latestReads)
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+
+            assertEquals(listOf(admission to 0L, admission to 257L), reads)
+            assertEquals(prefix + suffix, viewer.sharedChat.state.value.activity?.events)
+            assertEquals(SharedPromptStatus.Terminal, viewer.sharedChat.state.value.activity?.status)
+            assertEquals(1, second.latestReads)
+            assertEquals(0, first.submissions + second.submissions)
+            advanceTimeBy(301)
+            runCurrent()
+            assertEquals(2, reads.size)
+        }
+    }
+
+    @Test fun reattachDoesNotReuseActivityAcrossScopesOrAnotherAdmission() = runTest {
+        val owner = CanonicalViewerFixtures.owner.copy(sessionId = "history")
+        val admission = SharedAdmissionReference("activity-original", 7)
+        val event = SharedAdmissionEvent(1, SharedAdmissionEventKind.Claimed, 100)
+        val alternatives = listOf(
+            Triple(owner.copy(target = owner.target.copy(actor = "other owner")), admission, SharedAdmissionActivityVersion.V1),
+            Triple(owner.copy(sessionId = "other chat"), admission, SharedAdmissionActivityVersion.V1),
+            Triple(owner.copy(instanceId = "other instance"), admission, SharedAdmissionActivityVersion.V1),
+            Triple(owner.copy(authorityEpoch = owner.authorityEpoch + 1), admission, SharedAdmissionActivityVersion.V1),
+            Triple(owner, admission.copy(id = "different run"), SharedAdmissionActivityVersion.V1),
+            Triple(owner, admission.copy(sequence = 8), SharedAdmissionActivityVersion.V1),
+            Triple(owner, admission, SharedAdmissionActivityVersion.V2)
+        )
+        for ((nextOwner, nextAdmission, nextVersion) in alternatives) {
+            fun linkFor(target: CanonicalFeedOwner, version: SharedAdmissionActivityVersion) = Link().apply {
+                val snapshot = CanonicalSessionSnapshot(target, target.sessionId, target.sessionId, "activity-sub",
+                    CanonicalViewerFixtures.cursor, 2, 3, false, 2, true)
+                attachment = CanonicalGatewayChannel.Attachment(snapshot, CanonicalViewerFixtures.delivery())
+                sharedChatAvailable = true
+                admissionActivityVersion = version
+            }
+            val first = linkFor(owner, SharedAdmissionActivityVersion.V1).apply {
+                readActivity = { ref, after ->
+                    assertEquals(admission, ref)
+                    assertEquals(0L, after)
+                    SharedAdmissionActivity(SharedPromptStatus.Started, listOf(event))
+                }
+            }
+            val second = linkFor(nextOwner, nextVersion).apply {
+                latestAdmissionActivityAvailable = true
+                latest = { nextAdmission }
+                readActivity = { ref, after ->
+                    assertEquals(nextAdmission, ref)
+                    assertEquals(0L, after)
+                    SharedAdmissionActivity(SharedPromptStatus.Terminal, emptyList(), nextVersion)
+                }
+            }
+            val chat = SharedChatController(this, { _, _ -> })
+            try {
+                chat.attach(first) { true }
+                chat.start()
+                chat.apply(listOf(admissionUpdate(owner, CanonicalViewerFixtures.cursor.sequence + 1, admission)))
+                runCurrent()
+                assertEquals(listOf(event), chat.state.value.activity?.events)
+                chat.close(retainActivity = true)
+                chat.attach(second) { true }
+                chat.start()
+                runCurrent()
+                assertEquals(nextAdmission, chat.state.value.activity?.admission)
+                assertEquals(emptyList<SharedAdmissionEvent>(), chat.state.value.activity?.events)
+                assertEquals(0, first.submissions + second.submissions)
+            } finally {
+                chat.close()
+                first.close()
+                second.close()
+            }
+        }
+    }
+
     @Test fun idleContinuationOnOlderGatewayKeepsTheChatUsableWithoutLatestRequest() = runTest {
         val link = Link().apply {
             sharedChatAvailable = true

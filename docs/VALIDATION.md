@@ -56,6 +56,24 @@ one prompt submission. Wire evidence SHA-256
 Android rendering, independent worker heartbeat and deployment to
 the live Pi remain open.
 
+## 13 December 2026 - Resume the exact Android activity cursor
+
+An explicit Continue in Hermes reconnect can retain the previous
+journal cursor when the authenticated account, profile, runtime,
+session, admission and journal protocol all match. The first new
+read asks for the tail after that cursor. A new chat, changed scope
+or unsupported protocol starts with an empty activity view. The
+cursor stays in memory through repeated backgrounding of the
+suspended viewer and is cleared when that view is closed.
+
+The exact slice passed 115 focused JVM cases, debug lint and four
+offline Android 17 Compose cases. The reconnect fixture observed
+tool activity on the first attachment, reconnected from a nonzero
+cursor and displayed the missing tool and terminal events without a
+second phone submission. The device used a fixture Hermes repository.
+Validation SHA-256
+a52d056904cf21234a1a99cbc2cadbcb9432609b0b91f56c39c756493b4011ad.
+
 ## 13 December 2026 - Android rediscovers settled activity
 
 When Continue in Hermes reopens an idle live conversation, the app

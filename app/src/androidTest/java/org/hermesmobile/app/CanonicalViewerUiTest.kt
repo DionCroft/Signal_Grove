@@ -120,10 +120,6 @@ class CanonicalViewerUiTest {
                 ), SharedAdmissionActivityVersion.V2)
             }
             if (journalV2) {
-                if (!discoverV2) {
-                    assertEquals(SharedAdmissionReference("fixture-admission", 1), admission)
-                    return SharedAdmissionActivity(SharedPromptStatus.Terminal, emptyList(), SharedAdmissionActivityVersion.V2)
-                }
                 assertEquals(v2Admission, admission)
                 journalReads += admission to after
                 val version = SharedAdmissionActivityVersion.V2
@@ -133,6 +129,7 @@ class CanonicalViewerUiTest {
                     v2ToolEvent(258, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.SearchFiles)
                 ), version)
                 assertEquals(258L, after)
+                if (!discoverV2) return SharedAdmissionActivity(SharedPromptStatus.Started, emptyList(), version)
                 v2ToolsReturn.await()
                 return SharedAdmissionActivity(SharedPromptStatus.Terminal, listOf(
                     v2ToolEvent(259, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
@@ -146,17 +143,23 @@ class CanonicalViewerUiTest {
             return SharedAdmissionActivity(SharedPromptStatus.Started, events)
         }
         override val scheduledInboxAvailable get() = scheduledInbox != null
-        override suspend fun pendingPrompt() = prompt.takeIf { sent.isNotEmpty() && !discoverV2 }
+        private val phonePrompt get() = if (journalV2)
+            SharedChatPending(prompt.key, v2Admission.id, v2Admission.sequence) else prompt
+        override suspend fun pendingPrompt() = phonePrompt.takeIf { sent.isNotEmpty() && !discoverV2 }
         override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt {
             beforeLocalClaim?.await()
             onClaimed()
             beforeServerReceipt?.await()
             sent += text
-            return SharedPromptReceipt("fixture-admission", 1, SharedPromptStatus.Queued, null)
+            val pending = phonePrompt
+            return SharedPromptReceipt(checkNotNull(pending.admissionId), checkNotNull(pending.sequence), SharedPromptStatus.Queued, null)
         }
         override suspend fun checkPrompt(pending: SharedChatPending): SharedPromptReceipt {
-            assertSame(prompt, pending)
-            return SharedPromptReceipt("fixture-admission", 1, SharedPromptStatus.Terminal, "completed", "Same conversation reply")
+            assertEquals(phonePrompt.key, pending.key)
+            assertEquals(phonePrompt.admissionId, pending.admissionId)
+            assertEquals(phonePrompt.sequence, pending.sequence)
+            return SharedPromptReceipt(checkNotNull(pending.admissionId), checkNotNull(pending.sequence),
+                SharedPromptStatus.Terminal, "completed", "Same conversation reply")
         }
         override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean {
             assertEquals(3L, approval.generation)
@@ -520,10 +523,23 @@ class CanonicalViewerUiTest {
         compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
         compose.onNodeWithTag("shared-chat-draft").performTextInput("Send this fixture once")
         compose.onNodeWithTag("shared-chat-send").performClick()
-        compose.waitUntil(5000) { viewer.sharedChat.state.value.reply == "Same conversation reply" }
+        compose.waitUntil(5000) {
+            viewer.sharedChat.state.value.activity?.cursor == 258L &&
+                viewer.sharedChat.state.value.reply == "Same conversation reply"
+        }
+        val initialStep = "read_file · Started reading a file"
+        compose.onNodeWithTag("canonical-viewer-list").performScrollToNode(hasText(initialStep, substring = true))
+        compose.onNodeWithText(initialStep, substring = true).assertIsDisplayed()
         val first = repo.link
         compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
         compose.waitUntil(5000) { !guard.active.value && first.closes == 1 }
+        val readsBeforeReconnect = journalReads.size
+        assertEquals(v2Admission to 0L, journalReads.first())
+        assertTrue(journalReads.drop(1).all { it == (v2Admission to 258L) })
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+        compose.waitForIdle()
         compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
         scroll("canonical-viewer-list", "canonical-reconnect").performClick()
         compose.waitUntil(5000) { viewer.state.value.review != null }
@@ -544,7 +560,9 @@ class CanonicalViewerUiTest {
         assertEquals(2, repo.adoptions)
         assertTrue(first !== repo.link)
         assertEquals(listOf("Send this fixture once"), sent)
-        assertEquals(listOf(v2Admission to 0L, v2Admission to 258L), journalReads)
+        assertEquals(listOf(v2Admission to 258L), journalReads.drop(readsBeforeReconnect))
+        assertEquals(listOf(256L, 257L, 258L, 259L, 260L, 384L),
+            viewer.sharedChat.state.value.activity?.events?.map { it.sequence })
     }
 
     @Test fun continueExistingChatAndApproveOrDenyIndividually() {

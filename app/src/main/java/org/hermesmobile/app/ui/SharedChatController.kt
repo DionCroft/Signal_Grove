@@ -19,6 +19,7 @@ private const val MaxAutomaticTerminalActivityPages = 4
 private const val MaxFinalObservedActivityReads = 2
 
 private data class FinalObservedActivityReads(val admission: SharedAdmissionReference, val count: Int = 0)
+private class RetainedChatActivity(val owner: CanonicalFeedOwner, val view: SharedChatActivityView)
 
 internal data class SharedChatActivityView(
     val admission: SharedAdmissionReference,
@@ -68,6 +69,7 @@ internal class SharedChatController(
     private var action: Job? = null
     private var poll: Job? = null
     private var activityRead: Job? = null
+    private var retainedActivity: RetainedChatActivity? = null
     private var canDiscoverLatest = false
     private var liveObservedAdmission: SharedAdmissionReference? = null
     private var finalObservedReads: FinalObservedActivityReads? = null
@@ -76,14 +78,19 @@ internal class SharedChatController(
     private var approvalOnly: SharedApproval? = null
 
     suspend fun attach(link: CanonicalViewerLink, notice: CanonicalApprovalNotice? = null, current: () -> Boolean) {
-        close()
+        if (attached != null) close()
+        val snapshot = link.attachment.snapshot
+        val activityVersion = link.admissionActivityVersion
+        retainedActivity = retainedActivity?.takeIf {
+            notice == null && link.sharedChatAvailable && activityVersion == it.view.version &&
+                snapshot.owner == it.owner && snapshot.requestedSessionId == snapshot.owner.sessionId
+        }
         if (!link.sharedChatAvailable) {
             if (notice != null) throw CanonicalNotSupported()
             return
         }
         val pending = if (notice == null) link.pendingPrompt() else null
         if (!current()) return
-        val snapshot = link.attachment.snapshot
         val approvals = snapshot.approvalRows.mapNotNull {
             SharedChatProtocol.approval(it as? JsonObject ?: throw GatewayProtocolException())
         }
@@ -104,7 +111,7 @@ internal class SharedChatController(
             },
             timing = pending?.createdAt?.let { SharedChatTiming(it) }
         )
-        if (notice == null && link.admissionActivityVersion != null) {
+        if (notice == null && activityVersion != null) {
             val admission = if (pending != null) pending.activityReference()
             else if (snapshot.reportedRunning) SharedChatProtocol.activeAdmission(
                 snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration
@@ -112,6 +119,7 @@ internal class SharedChatController(
             if (pending == null) liveObservedAdmission = admission
             showActivity(link, admission, originatedHere = pending != null)
         }
+        if (!canDiscoverLatest) retainedActivity = null
     }
 
     fun start() {
@@ -146,6 +154,7 @@ internal class SharedChatController(
                 // This optional read leaves the ordinary conversation and active receipt flow available.
             } finally {
                 if (stillAttached()) {
+                    retainedActivity = null
                     activityRead = null
                     val latest = state.value
                     if (isActive && latest.pending == null) {
@@ -228,9 +237,21 @@ internal class SharedChatController(
     ): SharedChatActivityView? {
         val version = link.admissionActivityVersion ?: return null
         if (admission == null || state.value.activity?.let { it.admission == admission && it.version == version } == true) return null
-        return SharedChatActivityView(admission, originatedHere, version, status).also {
-            state.value = state.value.copy(activity = it)
-        }
+        val retained = retainedActivity?.view
+        retainedActivity = null
+        val activity = if (retained != null && retained.admission == admission && retained.version == version) {
+            retained.copy(
+                originatedHere = originatedHere,
+                status = status ?: retained.status,
+                checkedAt = null,
+                reading = false,
+                unavailable = false,
+                terminalPagesRead = 0,
+                needsTerminalDrain = false
+            )
+        } else SharedChatActivityView(admission, originatedHere, version, status)
+        state.value = state.value.copy(activity = activity)
+        return activity
     }
 
     /** Called after the attached viewer's gateway heartbeat. This is a read cadence, not worker liveness. */
@@ -383,7 +404,10 @@ internal class SharedChatController(
     private fun run(uncertain: Words, sending: Boolean = false, block: suspend (CanonicalViewerLink) -> Unit) {
         val link = attached ?: return
         if (!ready || !current(link) || state.value.busy) return
-        if (sending) canDiscoverLatest = false
+        if (sending) {
+            canDiscoverLatest = false
+            retainedActivity = null
+        }
         state.value = state.value.copy(
             busy = true, status = if (sending) SharedSendWords.Preparing else null,
             timing = if (sending) SharedChatTiming(now()) else state.value.timing,
@@ -454,7 +478,16 @@ internal class SharedChatController(
         }
     }
 
-    fun hold() {
+    fun hold(retainActivity: Boolean = false) {
+        val before = state.value
+        val owner = attached?.attachment?.snapshot?.owner
+        if (!retainActivity) {
+            retainedActivity = null
+        } else if (owner != null) {
+            retainedActivity = before.activity
+                ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
+                ?.let { RetainedChatActivity(owner, it) }
+        }
         ready = false
         approvalOnly = null
         attached = null
@@ -466,14 +499,17 @@ internal class SharedChatController(
         canDiscoverLatest = false
         liveObservedAdmission = null
         finalObservedReads = null
-        val before = state.value
         state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
             activity = before.activity?.copy(reading = false))
     }
 
-    fun close() {
-        hold()
+    fun discardRetainedActivity() {
+        retainedActivity = null
+    }
+
+    fun close(retainActivity: Boolean = false) {
+        hold(retainActivity)
         state.value = SharedChatState()
     }
 }

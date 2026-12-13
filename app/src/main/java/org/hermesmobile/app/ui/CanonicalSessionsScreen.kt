@@ -38,7 +38,7 @@ import java.util.Date
     var workspaceEdit by remember(s.sessionId,s.workspaceObservedAt) {mutableStateOf(false)}
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     DisposableEffect(controller,lifecycle) {
-        val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_STOP) controller.close()}
+        val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_STOP) controller.suspendForReconnect()}
         lifecycle.addObserver(observer)
         onDispose {lifecycle.removeObserver(observer);controller.close()}
     }
@@ -82,7 +82,7 @@ import java.util.Date
                 (s.phase == CanonicalViewerPhase.Inventory && s.review == null)
             if (continuing && selection != null && approval == null && canReviewAgain) {
                 item {
-                    TextButton({ controller.loadSelection(selection, continueChat = true) },
+                    TextButton({ controller.reconnect(selection) },
                         enabled = available && !pending,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-reconnect")) {
                         Text(label(Words.ViewerReconnect))
