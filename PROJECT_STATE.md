@@ -104,6 +104,12 @@ private URL is prefilled and the key field is ready for owner entry.
 
 ## Private delivery across reconnect · 13 December 2026
 
+The Android 8 app posted one generic alert for a real scheduled
+Hermes message while the guest was PIN locked. The exact intent
+opened that note after unlock, and preview kept it unread.
+Android notification permission is enabled on Xiaomi trial 128.
+
+
 The Android 8 app used private HTTPS against isolated native Hermes to
 recover the original reply and one approved scheduled note without
 resubmitting. A separate native test resumed a partially downloaded

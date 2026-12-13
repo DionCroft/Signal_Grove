@@ -309,6 +309,36 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Scheduled inbox alert behind a PIN
+
+An Android 8 (API 26) guest ran the actual Signal Grove debug APK
+from application source 0e1afc3324207c37c0b02f7143a74cf7a1944508.
+It used real PKCE, private HTTPS, Room and the production foreground
+inbox monitor against isolated native Hermes. After secure keyguard
+was confirmed, one approved stock scheduler occurrence persisted
+one note with Piper WAV and PNG in the original conversation.
+
+Android posted one alert. Its private and public notification text
+both read “New scheduled message.” Neither version offered an
+action. The public version contained no content intent. The test
+invoked the actual registered immutable content intent through
+Android's API while locked. It verified that the preview stayed
+hidden until PIN unlock, then displayed the exact native note.
+Preview preserved one unread item and kept the shared composer
+closed. Native and Android receipts matched the original session
+and delivery, and a second timer scan did not replay. This checks
+intent routing on the emulator. The SystemUI tap and owner
+Wi-Fi and mobile-data paths still need Xiaomi verification.
+
+Android evidence SHA-256
+2d027ae6c5b53b5761ad17fdc7748c7d1000d64c6dd2b833048336a04e4a4ee4.
+Native scheduled media evidence SHA-256
+5c518b581709c3ee916bdbbab34b2b073afa934c4bdb4dabb98b488c386121cb.
+
+The isolated Xiaomi trial 128 was granted Android notification
+permission for its requested alert tests. Its owner sign-ins
+remain pending.
+
 ## 13 December 2026 - Android inbox recovery over private HTTPS
 
 The Android 8 (API 26) emulator ran the actual Signal Grove debug APK
