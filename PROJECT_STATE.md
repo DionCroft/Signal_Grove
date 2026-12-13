@@ -118,6 +118,22 @@ Developer Options already allowed USB debugging and installation.
 The trial's Server screen now has the verified private HTTPS address
 prefilled. The API key and management sign-in still need owner entry.
 
+## Windows runtime and exact trial coverage · 13 December 2026
+
+The standard hosted matrix for trial 130 covers the full exact
+inventory. Android 8 passed 1,330 tests and Android 17 passed 1,331
+on its original build. The later worker activity update has separate
+Android and native integration evidence.
+
+A compatible Windows candidate passed the isolated real worker
+rehearsal from its materialized source. The existing Pi process and
+dispatcher route were checked by read-only hashes. Preserve the live
+timeout helper and explicit Windows Python route during the rebase.
+The full live-profile provider check and controlled deployment are
+still open. Complete the Xiaomi API key and Hermes management
+sign-in for live chat, workspace and locked-screen approval
+acceptance. [Validation](docs/VALIDATION.md#13-december-2026---rehearse-a-compatible-windows-worker-runtime).
+
 ## Private delivery across reconnect · 13 December 2026
 
 An open saved-chat review now stays with its first verified Hermes

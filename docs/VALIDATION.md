@@ -1,5 +1,39 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Complete hosted standard coverage for Xiaomi trial 130
+
+The exact trial source e0dfe3f23494a0558d822c65827dc0a92c715eab passed
+1,330 of 1,330 Android 8 cases and 1,331 of 1,331 Android 17 cases.
+Each pair of device shards used the exact app and test APKs from the
+hosted build. Independent verification matched all four archive
+digests, raw instrumentation cases and inventories to the combined
+coverage report. External model checks and physical acceptance remain
+separate. [Hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49089148751).
+
+Independent standard coverage receipt SHA-256
+53cf91277c5edf667919852ad8f82a973b314d91b94d8cd9520ff78c8cf0b073.
+
+## 13 December 2026 - Rehearse a compatible Windows worker runtime
+
+The isolated x64 Windows rehearsal loaded the managed gateway and
+worker from the materialized source tree. File-backed provenance
+confirmed the exact source in both processes. The worker reported
+over its actual control channel, crossed the stale threshold at
+61.011 seconds on the fixture clock, and reappeared on the same
+admission. The original conversation received the one terminal
+reply, and the sample cleared after completion. There was one durable
+admission and one worker execution. The fixture provider was local.
+All owned fixture processes exited and the dedicated port closed.
+
+Windows rehearsal receipt SHA-256
+bb2779b0ef0dec3cfb5fab06f3be14ab0c4ad6d5ee92c3ae2b1bfc9aa7711ed8.
+
+The live Pi comparison used read-only source hashes bound to one
+active process. Five of the apparent post-maintenance differences
+were stock files that still need the reviewed prerequisite stack.
+The private timeout behavior and Windows route also need to survive
+the rebase. The compatible Windows and Pi candidates remain staged.
+
 ## 13 December 2026 - Show activity reported by the enrolled worker
 
 Signal Grove requests the delegated health projection only from a
