@@ -117,6 +117,7 @@ class CanonicalAttachmentWireTest {
                                 mode.startsWith("paged-") -> listOf("session-list-cursor-v1")
                                 mode == "admission-journal" -> listOf("admission-activity-v1")
                                 mode == "admission-journal-v2" -> listOf("admission-activity-v1", "admission-activity-v2")
+                                mode == "admission-latest" -> listOf("admission-activity-v2", "admission-activity-latest-v1")
                                 else -> emptyList()
                             }
                             reply(if (extra.isEmpty()) description else JsonObject(description + (
@@ -182,6 +183,17 @@ class CanonicalAttachmentWireTest {
                                 put("truncated",gap || mode=="truncated");put("snapshot_required",gap || mode=="truncated");put("count",events.size)
                             })
                         }
+                        SharedChatProtocol.LatestActivity -> reply(buildJsonObject {
+                            put("receipt", buildJsonObject {
+                                put("admission_id", "admission-1")
+                                put("ref", buildJsonObject { put("profile_id", "/fixture/home"); put("session_id", "history") })
+                                put("authority_epoch", 6)
+                                put("sequence", 1)
+                                put("status", "terminal")
+                                put("execution_generation", 2)
+                                put("outcome", "completed")
+                            })
+                        })
                         SharedChatProtocol.Submit, SharedChatProtocol.Receipt -> {
                             val lookup = q["method"] == JsonPrimitive(SharedChatProtocol.Receipt)
                             if (!lookup && submitError != null) {
@@ -215,7 +227,7 @@ class CanonicalAttachmentWireTest {
                                             put("recorded_at_ms", 1_700_000_000_000L)
                                         })
                                     })
-                                } else if (lookup && mode == "admission-journal-v2" &&
+                                } else if (lookup && mode in setOf("admission-journal-v2", "admission-latest") &&
                                     q.getValue("params").jsonObject["activity_v2_after"]?.jsonPrimitive?.long == 128L) {
                                     put("activity_v2", buildJsonArray { add(buildJsonObject {
                                         put("event_id", "admission-1:2")
@@ -282,6 +294,39 @@ class CanonicalAttachmentWireTest {
     private fun Fixture.listCursors(): List<String?> =
         calls.filter { it["method"] == JsonPrimitive("session.list") }
             .map { it.getValue("params").jsonObject["cursor"]?.jsonPrimitive?.content }
+
+    @Test fun attachedLatestActivitySendsOnlyTheConversationAndKeepsRecoveryReadOnly() = runBlocking {
+        Fixture("admission-latest").use { fixture ->
+            fixture.connect().use { channel ->
+                assertTrue(channel.latestAdmissionActivityAvailable)
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                val reference = channel.readLatestAdmissionActivity(snapshot)
+                assertEquals(SharedAdmissionReference("admission-1", 1), reference)
+                val page = channel.readAdmissionActivity(snapshot, checkNotNull(reference), 128)
+                assertEquals(SharedAdmissionActivityVersion.V2, page.version)
+                assertEquals(SharedPromptStatus.Terminal, page.status)
+                val latest = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.LatestActivity) }
+                assertEquals(buildJsonObject { put("session_id", "history") }, latest["params"])
+                val read = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) }
+                assertEquals(buildJsonObject {
+                    put("session_id", "history")
+                    put("admission_id", "admission-1")
+                    put("activity_v2_after", 128L)
+                }, read["params"])
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
+            }
+        }
+        Fixture("admission-journal-v2").use { fixture ->
+            fixture.connect().use { channel ->
+                assertFalse(channel.latestAdmissionActivityAvailable)
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                assertTrue(runCatching { channel.readLatestAdmissionActivity(snapshot) }.exceptionOrNull() is CanonicalNotSupported)
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.LatestActivity) })
+            }
+        }
+    }
 
     @Test fun admissionJournalUsesOnlyItsOptedInReadAndLeavesLegacyReceiptUnchanged() = runBlocking {
         val expected = SharedAdmissionReference("admission-1", 1)

@@ -53,6 +53,44 @@ class SharedAdmissionActivityTest {
         SharedAdmissionActivityVersion.V2
     )
 
+    @Test fun latestAcceptsOnlyTerminalReceiptEvidenceForTheExactChatAndProfile() {
+        fun latest(row: JsonElement) = SharedChatProtocol.latestAdmissionActivity(
+            owner, buildJsonObject { put("receipt", row) }
+        )
+        val row = JsonObject(pending().filterKeys { it !in setOf("input_id", "text", "steering") } + mapOf(
+            "status" to JsonPrimitive("terminal"), "outcome" to JsonPrimitive("completed")
+        ))
+        assertNull(latest(JsonNull))
+        assertEquals(admission, latest(row))
+        assertEquals(admission, latest(JsonObject(row + ("authority_epoch" to JsonPrimitive(owner.authorityEpoch - 1)))))
+        for (bad in listOf(
+            pending(),
+            JsonObject(row + ("result" to JsonNull)),
+            JsonObject(row + ("text" to JsonPrimitive("unexpected private prompt"))),
+            JsonObject(row - "execution_generation"),
+            JsonObject(row + ("ref" to JsonObject(row.getValue("ref").jsonObject +
+                ("actor" to JsonPrimitive("unexpected actor text"))))),
+            JsonObject(row + ("result" to buildJsonObject { put("final_response", "private fixture reply") })),
+            JsonObject(row + ("authority_epoch" to JsonPrimitive(owner.authorityEpoch + 1))),
+            JsonObject(row + ("ref" to buildJsonObject {
+                put("session_id", "other-chat")
+                put("profile_id", owner.profileId)
+            })),
+            JsonObject(row + ("ref" to buildJsonObject {
+                put("session_id", owner.sessionId)
+                put("profile_id", "other-profile")
+            })),
+            JsonPrimitive("bogus-row"),
+        )) {
+            assertTrue(runCatching { latest(bad) }.isFailure)
+        }
+        assertTrue(runCatching { SharedChatProtocol.latestAdmissionActivity(owner, buildJsonObject {}) }.isFailure)
+        assertTrue(runCatching { SharedChatProtocol.latestAdmissionActivity(owner, buildJsonObject {
+            put("receipt", JsonNull)
+            put("reply", "unexpected content")
+        }) }.isFailure)
+    }
+
     @Test fun followsSparseV2SequenceAndCorrelatesAStepAcrossPages() {
         val first = parseV2(0, v2Phase(1, "admitted"), v2Phase(2), v2Tool(257))
         val second = parseV2(257, v2Tool(258, "tool_completed"), v2Phase(3, "terminal"))

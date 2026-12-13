@@ -30,6 +30,24 @@ used a deterministic loopback model. Wire result SHA-256
 6123d4273c3644b23742ab4574c846bef90858d4229fd6148ea1ca2848e8feac.
 Live Pi and authenticated Xiaomi acceptance remain open.
 
+## 13 December 2026 - Android rediscovers settled activity
+
+When Continue in Hermes reopens an idle live conversation, the app
+can discover the latest completed request if the gateway advertises
+the new capability. The existing cursor reader then retrieves its
+ordered journal. Phone sends and verified active requests still come
+first. If the conversation loses its verified scope during the lookup,
+the result is discarded. Older gateways skip the lookup.
+
+The exact patch passed 113 focused JVM cases and debug lint. Three
+Compose cases passed with signed debug APKs on an offline Android 17
+emulator using a fixture repository. The cases covered recovery of an
+earlier file-read event without any phone send, active-run resumption
+and individual approval actions. A separate loopback WebSocket test
+verified the attached read shape and compatibility behavior. Evidence
+SHA-256 720137fcfb87874cd19a1f5bbe4ba2b99e987b17232b3b9a1279cb8a16395935.
+Live Pi deployment and authenticated physical replay remain open.
+
 ## 13 December 2026 - Android reads durable admission activity
 
 Continue in Hermes now reads the owner's timestamped v1 activity

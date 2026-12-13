@@ -25,24 +25,26 @@ internal class CanonicalSessionConnection(
 ) : CanonicalViewerLink {
     override fun observations(): Flow<CanonicalFeedDelivery> = channel.observations()
     override suspend fun heartbeat() {channel.heartbeat();verifyScope()}
-    private suspend fun <T> readWorker(block: suspend (CanonicalSessionSnapshot) -> T): T {
+    private suspend fun <T> withVerifiedScope(block: suspend (CanonicalSessionSnapshot) -> T): T {
         verifyScope()
         val result = block(attachment.snapshot)
         verifyScope()
         return result
     }
 
-    override suspend fun describeWorker() = readWorker { channel.describeWorker(it) }
+    override suspend fun describeWorker() = withVerifiedScope { channel.describeWorker(it) }
     override suspend fun prepareWorker(project: AttachedWorkerProject) =
-        readWorker { channel.prepareWorker(it, project) }
+        withVerifiedScope { channel.prepareWorker(it, project) }
     override suspend fun listWorker(binding: AttachedWorkerBinding, entry: AttachedWorkerEntry?) =
-        readWorker { channel.listWorker(it, binding, entry) }
+        withVerifiedScope { channel.listWorker(it, binding, entry) }
     override suspend fun previewWorker(binding: AttachedWorkerBinding, entry: AttachedWorkerEntry) =
-        readWorker { channel.previewWorker(it, binding, entry) }
+        withVerifiedScope { channel.previewWorker(it, binding, entry) }
 
     private val sharedChat = SharedChatOperations(dao, channel, attachment.snapshot, verifyScope)
     override val sharedChatAvailable get() = sharedChat.available
     override val admissionActivityVersion get() = channel.admissionActivityVersion.takeIf { sharedChatAvailable }
+    override val latestAdmissionActivityAvailable get() = sharedChatAvailable && channel.latestAdmissionActivityAvailable
+    override suspend fun readLatestAdmissionActivity() = withVerifiedScope { channel.readLatestAdmissionActivity(it) }
     override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
         channel.readAdmissionActivity(attachment.snapshot, admission, after)
     override suspend fun pendingPrompt() = sharedChat.pending()
@@ -51,7 +53,7 @@ internal class CanonicalSessionConnection(
     override suspend fun recoverPrompt(pending: SharedChatPending) = sharedChat.recover(pending)
     override suspend fun reviewUnknownPrompt(pending: SharedChatPending) = sharedChat.reviewUnknown(pending)
     override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean =
-        readWorker { channel.answerApproval(it, approval, choice) }
+        withVerifiedScope { channel.answerApproval(it, approval, choice) }
 
     override fun close() = channel.close()
     override fun toString() = "CanonicalSessionConnection(redacted)"

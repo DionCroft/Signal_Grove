@@ -154,7 +154,9 @@ The native overlay can now rediscover the latest owned terminal
 activity after a viewer returns. The isolated native test closed
 the viewer before settlement, reopened the authority and recovered
 the original receipt's missing event without another submission.
-Android application discovery is being validated separately.
+Android now discovers that same receipt when opening an idle live
+view and reads its recorded events. The exact patch passed 113 JVM
+cases, debug lint and three offline Android 17 Compose checks.
 
 The shared-chat activity card now acknowledges local receipt, shows
 elapsed time while awaiting Hermes confirmation, and reports a
@@ -185,8 +187,8 @@ Android negotiates the v2 tool journal and shows the exact read
 and search tool names with start and return descriptions. An attached
 viewer refreshes the same admission automatically and drains a bounded
 terminal page sequence, without resubmitting. The integrated change
-passed 107 focused JVM cases. Next preserve discoveries after
-reopen and confirm independent worker heartbeat.
+passed 107 focused JVM cases. Independent worker heartbeat and
+authenticated physical replay are still open.
 
 The exact application code also passed four offline Android 17
 Compose checks, including tool-name display and an explicit reattach

@@ -59,6 +59,8 @@ class CanonicalViewerUiTest {
     private var sharedMode = false
     private var journalMode = false
     private var journalV2 = false
+    private var settledActivityOnReconnect = false
+    private var latestActivityReads = 0
     private val v2Admission = SharedAdmissionReference("observed-v2-admission", 8)
     private val v2ToolsReturn = CompletableDeferred<Unit>()
     private val journalReads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
@@ -88,14 +90,35 @@ class CanonicalViewerUiTest {
             SharedAdmissionToolStep(if (tool == SharedAdmissionTool.ReadFile) "a".repeat(32) else "b".repeat(32),
                 "visible-tool-$sequence", tool))
 
-    private inner class Link(private val discoverV2: Boolean = false):CanonicalViewerLink {
+    private inner class Link(
+        private val discoverV2: Boolean = false,
+        override val latestAdmissionActivityAvailable: Boolean = false
+    ):CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
         override val admissionActivityVersion get() = when {
-            journalV2 -> SharedAdmissionActivityVersion.V2
+            journalV2 || latestAdmissionActivityAvailable -> SharedAdmissionActivityVersion.V2
             journalMode -> SharedAdmissionActivityVersion.V1
             else -> null
         }
+        override suspend fun readLatestAdmissionActivity(): SharedAdmissionReference {
+            check(latestAdmissionActivityAvailable)
+            latestActivityReads++
+            return v2Admission
+        }
+
         override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
+            if (latestAdmissionActivityAvailable) {
+                assertEquals(v2Admission, admission)
+                assertEquals(0L, after)
+                journalReads += admission to after
+                val execution = SharedAdmissionExecution(3, 3)
+                return SharedAdmissionActivity(SharedPromptStatus.Terminal, listOf(
+                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 1_700_000_000_000L, execution),
+                    v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile),
+                    v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
+                    SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 1_700_000_000_500L, execution)
+                ), SharedAdmissionActivityVersion.V2)
+            }
             if (journalV2) {
                 if (!discoverV2) {
                     assertEquals(SharedAdmissionReference("fixture-admission", 1), admission)
@@ -206,6 +229,7 @@ class CanonicalViewerUiTest {
         override suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,previous:CanonicalReplayCheckpoint?,requireHeartbeat:Boolean):CanonicalViewerLink {
             adoptions++;this.requireHeartbeat=requireHeartbeat;review.consume(review.expected);adoptError?.let {throw it}
             if (journalV2 && link.closes == 1) link = Link(discoverV2 = true)
+            if (settledActivityOnReconnect && link.closes == 1) link = Link(latestAdmissionActivityAvailable = true)
             return link
         }
         override suspend fun changeWorkspace(review:CanonicalWorkspaceReview,api:ManagementClient,tokens:ManagementTokens):CanonicalWorkspaceAcknowledgement {
@@ -456,6 +480,35 @@ class CanonicalViewerUiTest {
         assertEquals(listOf("Single phone prompt"), sent)
         assertEquals(listOf(observed to 0L, observed to 1L), journalReads)
         assertEquals(1, viewer.sharedChat.state.value.activity?.events?.size)
+    }
+
+    @Test fun idleReconnectShowsSettledToolActivityWithoutSendingAMessage() {
+        sharedMode = true
+        settledActivityOnReconnect = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+        assertNull(viewer.sharedChat.state.value.activity)
+        assertEquals(0, latestActivityReads)
+
+        val previous = repo.link
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.CREATED }
+        compose.waitUntil(5000) { !guard.active.value && previous.closes == 1 }
+        compose.runOnUiThread { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+        scroll("canonical-viewer-list", "canonical-reconnect").performClick()
+        compose.waitUntil(5000) { viewer.state.value.review != null }
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.checkedAt != null }
+
+        scroll("canonical-viewer-list", "shared-chat-observed-activity")
+        compose.onNodeWithText(SharedActivityWords.ReceiptFinal.en).assertIsDisplayed()
+        compose.onNodeWithText("read_file · File read step returned", substring = true).assertIsDisplayed()
+        assertEquals(listOf(v2Admission to 0L), journalReads)
+        assertEquals(1, latestActivityReads)
+        assertEquals(2, repo.adoptions)
+        assertTrue(sent.isEmpty())
     }
 
     @Test fun reconnectReadsExactV2ToolActivityWithoutSendingThePhonePromptAgain() {
