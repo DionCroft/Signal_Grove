@@ -1,0 +1,30 @@
+{
+  "agent/chat_completion_helpers.py": {
+    "candidate_sha256": "360866fd283cdc6c91585975e0b5911d26b9151bc098bc174fab154b7ce3ad55",
+    "preimage_sha256": "320c791a898ae426ef414753849874513b3f26087788f823d77f0cfc1c8d0c7e"
+  },
+  "apps/shared/src/gateway-contract.generated.ts": {
+    "candidate_sha256": "524fe518f7d9a1db72b889d25d4ff5b3e00f7073c71058c017a944ffa1e1e087",
+    "preimage_sha256": "643ee0266e710638a16345b607905f80acfc1d329894ba0065310c2e98d6daf8"
+  },
+  "apps/shared/src/gateway-contract.openrpc.json": {
+    "candidate_sha256": "1610c01df2d1fedf9dc9b4971bd362f37822bd3590b723f87d79807c0d247b27",
+    "preimage_sha256": "eaf1b98802b0ddb06f5eb459ed65758e433c07e308d3469eb439b18fbc8d282c"
+  },
+  "gateway/run_turn_runner.py": {
+    "candidate_sha256": "bc64a2a8bcdbb77758d186ae9750a95dae6e6d71aa4589bec18fdb8a1b1a2110",
+    "preimage_sha256": "a3f13ca802639ae5e4df801415a5e30afab713c3ae432ea25330a1bda55db74b"
+  },
+  "gateway/session_authority.py": {
+    "candidate_sha256": "61514d468cfc27c260f89412bfb3c930b9fc3182b6fc21171f84877e84dc41aa",
+    "preimage_sha256": "3aa2f222b305d0db7e76969650dbfb58c71b84c84c29f3656c2a2ab30d09ee26"
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "1e2d4af68b3602fa703b3d12eda5acde7183bddca04072cef249db6b666bb7b2",
+    "preimage_sha256": "f9d65eb53caf24f1103689af4548d2a9050f19eb869888e9f01411f970c36b3b"
+  },
+  "tui_gateway/contracts/canonical.py": {
+    "candidate_sha256": "789bbb34737abdf8d584572c56e8b76472558d08f53d53d9254483945de8385d",
+    "preimage_sha256": "4f0084c38cdb9824d4a1aa9e962bfb232dcffcdf9f066244747200b07b5a5b39"
+  }
+}

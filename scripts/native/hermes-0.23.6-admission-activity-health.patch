@@ -1,0 +1,521 @@
+diff --git a/agent/chat_completion_helpers.py b/agent/chat_completion_helpers.py
+index aa4aa28..b01f8fc 100644
+--- a/agent/chat_completion_helpers.py
++++ b/agent/chat_completion_helpers.py
+@@ -2625,6 +2625,9 @@ class _StreamingCall(StreamingWaitMonitor):
+         self.agent = agent
+         self.api_kwargs = api_kwargs
+         self.on_first_delta = on_first_delta
++        # Snapshot the turn's sink before starting or retrying the request. A delayed
++        # old stream must never see the next turn's sink on a reused gateway agent.
++        self._provider_output_observer = getattr(agent, "_gateway_provider_output_observer", None)
+         self.worker = None  # request thread; None in inline mode
+         self.result = {"response": None, "error": None, "partial_tool_names": []}
+         self.clients = _RequestClientRegistry(agent)
+@@ -2740,6 +2743,10 @@ class _StreamingCall(StreamingWaitMonitor):
+             self._quiet(self.on_first_delta)
+ 
+     def _emit_text(self, text: str) -> None:
++        # Accepted provider text. Delimiters, reasoning, tool arguments, and
++        # nonstreaming replay never count as this independent observation.
++        if self._provider_output_observer is not None and isinstance(text, str) and text.strip():
++            self._quiet(self._provider_output_observer)
+         self._fire_first_delta()
+         self.agent._fire_stream_delta(text)
+         self.deltas_were_sent["yes"] = True
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index 3b1afc4..7f0a8e9 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4925,6 +4925,25 @@ export interface QueuedAdmissionStatus {
+   authority_epoch: number
+   execution_generation: number | null
+ }
++export interface PromptActivityHealthParams {
++  session_id: string
++  admission_id: string
++}
++export interface PromptActivityHealthResult {
++  sample: PromptActivityHealthSample | null
++}
++export interface PromptActivityHealthSample {
++  admission_id: string
++  sequence: number
++  ref: CanonicalSessionRef
++  authority_epoch: number
++  execution_generation: number
++  source: 'provider_output' | 'worker_control'
++  observation: number
++  observed_at_ms: number
++  age_ms: number
++  recovered_at_ms: number | null
++}
+ export interface PromptCancelParams {
+   session_id: string
+   admission_id: string
+@@ -7417,6 +7436,8 @@ export interface CanonicalRpcMethods {
+   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
+   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
++  /** Read the latest verified observation for this owned active admission. Model output and control-channel responsiveness are separate sources. Returns a bounded age from the server monotonic clock, not a journal event. */
++  'prompt.activity.health': { params: PromptActivityHealthParams; result: PromptActivityHealthResult }
+   /** Discover the newest owned terminal queue receipt with activity in an attached session. Returns no prompt, transcript, or result. */
+   'prompt.activity.latest': { params: PromptLatestActivityParams; result: PromptLatestActivityResult }
+   /** Discover the oldest owned queued request with an admission event in an attached session. Returns no prompt, transcript, or result. */
+@@ -7504,6 +7525,7 @@ export const CANONICAL_RPC_METHODS = [
+   'inbox.read',
+   'kanban.run',
+   'profiles.list',
++  'prompt.activity.health',
+   'prompt.activity.latest',
+   'prompt.activity.waiting',
+   'prompt.cancel',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index a0c349e..d909875 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -34488,6 +34488,114 @@
+         "title": "ProjectsUpdateParams",
+         "type": "object"
+       },
++      "PromptActivityHealthParams": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "admission_id": {
++            "title": "Admission Id",
++            "type": "string"
++          }
++        },
++        "required": [
++          "session_id",
++          "admission_id"
++        ],
++        "title": "PromptActivityHealthParams",
++        "type": "object"
++      },
++      "PromptActivityHealthResult": {
++        "additionalProperties": false,
++        "properties": {
++          "sample": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/PromptActivityHealthSample"
++              },
++              {
++                "type": "null"
++              }
++            ]
++          }
++        },
++        "required": [
++          "sample"
++        ],
++        "title": "PromptActivityHealthResult",
++        "type": "object"
++      },
++      "PromptActivityHealthSample": {
++        "additionalProperties": false,
++        "properties": {
++          "admission_id": {
++            "title": "Admission Id",
++            "type": "string"
++          },
++          "sequence": {
++            "title": "Sequence",
++            "type": "integer"
++          },
++          "ref": {
++            "$ref": "#/components/schemas/CanonicalSessionRef"
++          },
++          "authority_epoch": {
++            "title": "Authority Epoch",
++            "type": "integer"
++          },
++          "execution_generation": {
++            "title": "Execution Generation",
++            "type": "integer"
++          },
++          "source": {
++            "enum": [
++              "provider_output",
++              "worker_control"
++            ],
++            "title": "Source",
++            "type": "string"
++          },
++          "observation": {
++            "title": "Observation",
++            "type": "integer"
++          },
++          "observed_at_ms": {
++            "title": "Observed At Ms",
++            "type": "integer"
++          },
++          "age_ms": {
++            "title": "Age Ms",
++            "type": "integer"
++          },
++          "recovered_at_ms": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Recovered At Ms"
++          }
++        },
++        "required": [
++          "admission_id",
++          "sequence",
++          "ref",
++          "authority_epoch",
++          "execution_generation",
++          "source",
++          "observation",
++          "observed_at_ms",
++          "age_ms",
++          "recovered_at_ms"
++        ],
++        "title": "PromptActivityHealthSample",
++        "type": "object"
++      },
+       "PromptAdmissionActivity": {
+         "additionalProperties": false,
+         "properties": {
+@@ -52374,6 +52482,24 @@
+         }
+       }
+     },
++    {
++      "name": "prompt.activity.health",
++      "summary": "Read the latest verified observation for this owned active admission. Model output and control-channel responsiveness are separate sources. Returns a bounded age from the server monotonic clock, not a journal event.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/PromptActivityHealthParams"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/PromptActivityHealthResult"
++        }
++      }
++    },
+     {
+       "name": "prompt.activity.latest",
+       "summary": "Discover the newest owned terminal queue receipt with activity in an attached session. Returns no prompt, transcript, or result.",
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+index 9ec87ee..9448d38 100644
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -539,6 +539,38 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
+         agent.request_overrides = overrides
+         agent._gateway_turn_request_overrides = turn_overrides
+ 
++    def _bind_provider_output_observer(self, agent):
++        """Allow one metadata-only observation per ten seconds of accepted provider output."""
++        if self._approval_owner is None:
++            return None
++        authority, session_id, generation = self._approval_owner
++        last_reported = None
++
++        def observe():
++            nonlocal last_reported
++            live = authority.sessions.get(session_id)
++            if live is None:
++                return
++            with live.event_stream.lock:
++                sampled_at = time.monotonic()
++                if last_reported is not None and sampled_at - last_reported < 10:
++                    return
++                adopted = authority.adopted.get(session_id)
++                if (authority.sessions.get(session_id) is not live
++                        or authority.executing.get(session_id) != generation or adopted is None
++                        or adopted[0] != generation or adopted[1] is not agent):
++                    return
++                stamp = live.event_stream.execution
++                if (stamp.get('authority_epoch') != authority.epoch
++                        or stamp.get('execution_generation') != generation or not stamp.get('admission_id')):
++                    return
++                # The receiver only updates bounded in-memory metadata under this
++                # same re-entrant lock. No I/O takes place on the provider thread.
++                last_reported = sampled_at
++                authority.note_admission_progress(session_id, generation, 'provider_output')
++
++        return observe
++
+     def _wire_turn_agent_callbacks(self, agent, turn_route, reasoning_config,
+                                    stream_delta_cb, interim_assistant_cb, want_interim_messages):
+         """Per-message state (callbacks, reasoning, voice route) — never baked into the cached agent."""
+@@ -561,6 +593,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
+             agent.tool_complete_callback = self.combined_tool_complete_callback
+         agent.step_callback = ctx._step_callback_sync if (ctx._hooks_ref.loaded_hooks or self._approval_owner is not None) else None
+         agent.stream_delta_callback = stream_delta_cb
++        agent._gateway_provider_output_observer = self._bind_provider_output_observer(agent)
+         agent.interim_assistant_callback = interim_assistant_cb if want_interim_messages else None
+         from gateway.run_turn_progress import local_viewer_turn
+         agent.status_callback, agent.notice_callback = ctx._status_callback_sync, (
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 5129ec9..a90300e 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
+ from functools import partial
+ import sqlite3
+ import threading
++from time import monotonic_ns, time_ns
+ from types import SimpleNamespace
+ import uuid
+ 
+@@ -29,6 +30,9 @@ from persistence.authority.admissions import GateRefusal
+ from persistence.authority.vocabulary import STEERING
+ from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, CorruptStoreError, StoreReplaced
+ 
++_ACTIVITY_STALE_MS = 60_000
++_ACTIVITY_MAX_AGE_MS = 86_400_000
++
+ # Capped backoff for a claim refused by transient storage (writer lock, full disk).
+ _CLAIM_RETRY_MIN_S, _CLAIM_RETRY_MAX_S = 0.25, 5.0
+ # Longest a settled turn's adapter may hold its adopted crash marker before the follower is claimed.
+@@ -53,6 +57,31 @@ def admission_row(record):
+     return row
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class _ModelOutputObservation:
++    admission_id: str
++    epoch: int
++    generation: int
++    ordinal: int
++    sampled_ms: int
++    observed_at_ms: int
++    recovered_at_ms: int | None = None
++
++
++@dataclass(frozen=True, slots=True)
++class AdmissionHealthSample:
++    admission_id: str
++    sequence: int
++    ref: SessionRef
++    authority_epoch: int
++    execution_generation: int
++    source: str
++    observation: int
++    observed_at_ms: int
++    age_ms: int
++    recovered_at_ms: int | None
++
++
+ @dataclass
+ class LiveSession:
+     source: object
+@@ -61,6 +90,7 @@ class LiveSession:
+     subscribers: dict = field(default_factory=dict)
+     event_stream: SessionEvents = field(default_factory=SessionEvents)
+     controls: PendingControls = field(init=False)
++    model_output: _ModelOutputObservation | None = None
+     # The messaging ingress tells the platform user once per pause episode (unknown head,
+     # preflight refusal), not per message; the drain clears it when the FIFO moves again.
+     pause_notified: bool = False
+@@ -881,6 +911,38 @@ class SessionAuthority:
+         receipt, _ = self._visible_receipt(actor, ref, record)
+         return receipt if receipt.status == 'queued' else None
+ 
++    async def activity_health(self, actor, ref, admission_id):
++        # This read is only usable by an attached viewer. Do not restore a retired session.
++        live = self.sessions.get(ref.session_id)
++        if live is None:
++            raise AuthorityRefusal('not_found')
++        self.authorize(actor, ref, 'session:submit')
++        store = authority_persistence(self)
++
++        def read_current():
++            record = store.admissions.get(admission_id=admission_id)
++            return record, store.runtime.current_epoch()
++
++        record, store_epoch = await asyncio.to_thread(read_current)
++        display = record.payload.get('display_v1') if record is not None else None
++        if (record is None or record.target_session_id != ref.session_id
++                or record.principal_id != actor.subject or record.intent != 'queue'
++                or (isinstance(display, dict) and display.get('kind') == 'hidden')):
++            raise AuthorityRefusal('not_found')
++        if record.status != 'started' or record.owner_epoch != store_epoch or store_epoch != self.epoch:
++            return None
++        with live.event_stream.lock:
++            if self._activity_claim(ref.session_id, live, record.generation) != admission_id:
++                return None
++            observed = live.model_output
++            if (observed is None or observed.admission_id != admission_id
++                    or observed.epoch != store_epoch or observed.generation != record.generation):
++                return None
++            age_ms = (monotonic_ns() // 1_000_000) - observed.sampled_ms
++            return AdmissionHealthSample(admission_id, record.seq, ref, store_epoch, record.generation,
++                                         'provider_output', observed.ordinal, observed.observed_at_ms,
++                                         min(_ACTIVITY_MAX_AGE_MS, max(0, age_ms)), observed.recovered_at_ms)
++
+     async def receipt_with_activity(self, actor, ref, admission_id, *, input_id, after, include_tools=False):
+         self.authorize(actor, ref, 'session:submit')
+         store = authority_persistence(self)
+@@ -1163,6 +1225,41 @@ class SessionAuthority:
+         if handle.execution_generation != generation or handle.execution_state != "running":
+             raise AuthorityRefusal("stale_generation")
+ 
++    def _activity_claim(self, session_id, live, generation):
++        """Return the exact executing admission while the caller holds its event-stream lock."""
++        adopted = self.adopted.get(session_id)
++        stamp = live.event_stream.execution
++        if (self.sessions.get(session_id) is live and not self.retiring and stamp.get('authority_epoch') == self.epoch
++                and stamp.get('execution_generation') == generation
++                and self.executing.get(session_id) == generation and adopted is not None and adopted[0] == generation):
++            return stamp.get('admission_id')
++        return None
++
++    def note_admission_progress(self, session_id, generation, source):
++        """Record actual output for the adopted in-process turn. The caller fences the agent identity."""
++        if source != 'provider_output':
++            return
++        live = self.sessions.get(session_id)
++        if live is None:
++            return
++        with live.event_stream.lock:
++            admission_id = self._activity_claim(session_id, live, generation)
++            if admission_id is None:
++                return
++            previous = live.model_output
++            if previous is None or (previous.admission_id, previous.epoch, previous.generation) != (
++                    admission_id, self.epoch, generation):
++                previous = None
++            sampled_ms = monotonic_ns() // 1_000_000
++            gap_ms = sampled_ms - previous.sampled_ms if previous is not None else None
++            observed_at_ms = time_ns() // 1_000_000
++            recovered_at_ms = previous.recovered_at_ms if previous is not None else None
++            if gap_ms is not None and gap_ms >= _ACTIVITY_STALE_MS:
++                recovered_at_ms = observed_at_ms
++            live.model_output = _ModelOutputObservation(
++                admission_id, self.epoch, generation, previous.ordinal + 1 if previous is not None else 1,
++                sampled_ms, observed_at_ms, recovered_at_ms)
++
+     def publish_execution(self, session_id, generation, event_type, payload):
+         """Worker callbacks never outlive their exact running claim."""
+         live = self.sessions.get(session_id)
+@@ -1328,6 +1425,7 @@ class SessionAuthority:
+         retirement's join) ever sees a committed claim that no execution stamp names."""
+         if row:  # None or False (the head changed under the write) claimed nothing
+             with live.event_stream.lock:
++                live.model_output = None
+                 live.event_stream.execution = {
+                     'authority_epoch': self.epoch, 'execution_generation': row['generation'],
+                     'admission_id': row['admission_id']}
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index 6e7a144..b2137aa 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -114,7 +114,8 @@ def _log_storage_failure(profile, method, session_id, exc: sqlite3.Error | Persi
+ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
+ _LATEST_ACTIVITY = 'prompt.activity.latest'
+ _WAITING_ACTIVITY = 'prompt.activity.waiting'
+-_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY}
++_ACTIVITY_HEALTH = 'prompt.activity.health'
++_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -277,7 +278,7 @@ class AuthorityConnection:
+                     'session.resume': self.resume, 'session.detach': self.detach,
+                     'prompt.submit': self.submit,
+                     'prompt.receipt': self.receipt, _LATEST_ACTIVITY: self.latest_activity,
+-                    _WAITING_ACTIVITY: self.waiting_activity,
++                    _WAITING_ACTIVITY: self.waiting_activity, _ACTIVITY_HEALTH: self.activity_health,
+                     'prompt.cancel': self.cancel,
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+@@ -619,6 +620,7 @@ class AuthorityConnection:
+                 'authority_epoch': self.authority.epoch,
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2',
+                                  'admission-activity-latest-v1', 'admission-activity-waiting-v1',
++                                 'admission-activity-health-v1',
+                                  'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+@@ -974,21 +976,27 @@ class AuthorityConnection:
+         return result
+ 
+     async def latest_activity(self, ref, params):
+-        return await self._attached_activity(ref, self.authority.latest_activity_receipt)
++        return await self._attached_activity(ref, 'receipt', self.authority.latest_activity_receipt)
+ 
+     async def waiting_activity(self, ref, params):
+-        return await self._attached_activity(ref, self.authority.waiting_activity_receipt)
++        return await self._attached_activity(ref, 'receipt', self.authority.waiting_activity_receipt)
+ 
+-    async def _attached_activity(self, ref, read):
++    async def activity_health(self, ref, params):
++        admission_id = params.get('admission_id')
++        if not isinstance(admission_id, str) or not 0 < len(admission_id) <= 128:
++            raise AuthorityRefusal('invalid_params', field='admission_id')
++        return await self._attached_activity(ref, 'sample', self.authority.activity_health, admission_id)
++
++    async def _attached_activity(self, ref, result_key, read, *args):
+         if not isinstance(ref.session_id, str) or not ref.session_id:
+             raise AuthorityRefusal('invalid_params', field='session_id')
+         subscription = self.subscriptions.get(ref.session_id)
+         if subscription is None:
+             raise AuthorityRefusal('not_found')
+-        receipt = await read(self.actor, ref)
++        value = await read(self.actor, ref, *args)
+         if self.subscriptions.get(ref.session_id) is not subscription:
+             raise AuthorityRefusal('not_found')
+-        return {'receipt': asdict(receipt) if receipt is not None else None}
++        return {result_key: asdict(value) if value is not None else None}
+ 
+     async def receipt(self, ref, params):
+         include_tools = 'activity_v2_after' in params
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+index c54b018..cc04a32 100644
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -116,6 +116,34 @@ canonical_method("prompt.activity.waiting", params=PromptLatestActivityParams, r
+                      "Returns no prompt, transcript, or result.")
+ 
+ 
++class PromptActivityHealthParams(Params):
++    session_id: str
++    admission_id: str
++
++
++class PromptActivityHealthSample(Result):
++    admission_id: str
++    sequence: int
++    ref: CanonicalSessionRef
++    authority_epoch: int
++    execution_generation: int
++    source: Literal["provider_output", "worker_control"]
++    observation: int
++    observed_at_ms: int
++    age_ms: int
++    recovered_at_ms: int | None
++
++
++class PromptActivityHealthResult(Result):
++    sample: PromptActivityHealthSample | None
++
++
++canonical_method("prompt.activity.health", params=PromptActivityHealthParams, result=PromptActivityHealthResult,
++                 doc="Read the latest verified observation for this owned active admission. "
++                     "Model output and control-channel responsiveness are separate sources. "
++                     "Returns a bounded age from the server monotonic clock, not a journal event.")
++
++
+ class PromptCancelParams(Params):
+     session_id: str
+     admission_id: str

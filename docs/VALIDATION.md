@@ -30,6 +30,33 @@ used a deterministic loopback model. Wire result SHA-256
 6123d4273c3644b23742ab4574c846bef90858d4229fd6148ea1ca2848e8feac.
 Live Pi and authenticated Xiaomi acceptance remain open.
 
+## 13 December 2026 - Observe model output on the original request
+
+The [native health overlay](../scripts/native/hermes-0.23.6-admission-activity-health.patch)
+adds `prompt.activity.health` for an attached owner and exact running
+admission. The observation comes from nonblank streaming text consumed
+by the adopted agent. It carries the original claim, an observation
+number, timestamps and a bounded monotonic age. It contains no output
+text. Watchdog frames, tool activity and gateway pings do not renew it.
+The sample is in memory for the live claim and stays separate from
+the durable activity journal.
+
+Apply it after the waiting overlay. Verify the
+[preimages](../scripts/native/hermes-0.23.6-admission-activity-health.preimages.json)
+and the generated protocol mirrors. The combined focused harness
+passed 22 tests, including the [scoped read](../scripts/native/hermes_0236_admission_health_fixture.py)
+and [adopted producer](../scripts/native/hermes_0236_provider_output_fixture.py).
+
+An isolated authenticated Hermes listener recorded real streaming text,
+then reported the same sample after 60.240 seconds of provider silence
+while gateway pings kept succeeding. A newly authenticated viewer saw
+the same observation. Streaming resumed on the original admission and
+the run finished with one reply and one submission. The listener used
+a synthetic local model and the built-in file reader over a fixture.
+Wire evidence SHA-256
+8dd63f9c0694e5733ffcedb944e9a74846eea7d58aed6251e871b3ac349bff06.
+Managed-worker and live Pi acceptance are separate gates.
+
 ## 13 December 2026 - Discover a request waiting for Hermes
 
 The [waiting activity overlay](../scripts/native/hermes-0.23.6-admission-activity-waiting.patch)
