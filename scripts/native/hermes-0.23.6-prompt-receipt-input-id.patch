@@ -1,0 +1,156 @@
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -844,12 +844,19 @@
+             logging.getLogger(__name__).exception(
+                 'Releasing refused attachments of request %s failed', request.request_id)
+ 
+-    async def receipt(self, actor, ref, admission_id):
++    async def receipt(self, actor, ref, admission_id=None, *, input_id=None):
+         self.authorize(actor, ref, 'session:submit')
+         # Off the owner loop like the cancel and claim paths: Kanban workers poll this route, and
+         # the synchronous read was caught in watchdog stacks stalling every session (#145022).
+         store = authority_persistence(self)
+-        row = admission_row(await asyncio.to_thread(store.admissions.get, admission_id=admission_id))
++        if input_id is None:
++            record = await asyncio.to_thread(store.admissions.get, admission_id=admission_id)
++        else:
++            # A lost submit acknowledgment leaves the viewer with only its own stable input ID.
++            # Read the same exact principal/session/request key that submit uses to deduplicate.
++            record = await asyncio.to_thread(store.admissions.find, principal_id=actor.subject,
++                                             session_id=ref.session_id, request_id=input_id)
++        row = admission_row(record)
+         if row is None or row['target_session_id'] != ref.session_id:
+             raise AuthorityRefusal('not_found')
+         from gateway.owner_identity import same_owner
+@@ -863,7 +870,7 @@
+         with live.event_stream.lock:
+             # Read after the row: a terminal row whose completion is not yet published reads as
+             # its claim, so a receipt poller never replays events that lack the completion frame.
+-            row = live.settling.get(admission_id, row)
++            row = live.settling.get(row['admission_id'], row)
+         return self._receipt(row)
+ 
+     async def cancel_queued(self, actor, ref, admission_id):
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -964,7 +964,19 @@
+         return result
+ 
+     async def receipt(self, ref, params):
+-        receipt = await self.authority.receipt(self.actor, ref, params.get('admission_id'))
++        if 'input_id' in params:
++            input_id = params['input_id']
++            if 'admission_id' in params or not isinstance(input_id, str) or not 0 < len(input_id) <= 1024:
++                raise AuthorityRefusal('invalid_params', field='input_id')
++            try:
++                input_id.encode('utf-8')
++            except UnicodeEncodeError as exc:
++                raise AuthorityRefusal('invalid_params', field='input_id') from exc
++            receipt = await self.authority.receipt(self.actor, ref, input_id=input_id)
++        elif 'admission_id' in params:
++            receipt = await self.authority.receipt(self.actor, ref, params['admission_id'])
++        else:
++            raise AuthorityRefusal('invalid_params', field='admission_id')
+         out = asdict(receipt)
+         if params.get('include_result') is True and receipt.status == 'terminal':
+             # The exact structured result the turn committed with settlement (`finish_result`):
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -44,7 +44,8 @@
+ 
+ class PromptReceiptParams(Params):
+     session_id: str
+-    admission_id: str
++    admission_id: str | None = None
++    input_id: str | None = None
+     include_result: bool | None = None
+ 
+ 
+@@ -57,7 +58,8 @@
+ 
+ 
+ canonical_method("prompt.receipt", params=PromptReceiptParams, result=PromptReceiptResult,
+-                 doc="Current receipt of one admission the caller submitted (or controls).")
++                 doc="Current receipt by admission_id, or by the caller's own input_id in this session. "
++                     "Supply exactly one.")
+ 
+ 
+ class PromptCancelParams(Params):
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4856,7 +4856,8 @@
+ }
+ export interface PromptReceiptParams {
+   session_id: string
+-  admission_id: string
++  admission_id?: string | null
++  input_id?: string | null
+   include_result?: boolean | null
+ }
+ /** ``result`` / ``usage``: the structured turn result committed at settlement, only with ``include_result`` on a terminal admission that saved one. */
+@@ -7369,7 +7370,7 @@
+   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
+   /** Retire a queued admission; a started one is interrupted in the same call. */
+   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
+-  /** Current receipt of one admission the caller submitted (or controls). */
++  /** Current receipt by admission_id, or by the caller's own input_id in this session. Supply exactly one. */
+   'prompt.receipt': { params: PromptReceiptParams; result: PromptReceiptResult }
+   /** Cancel a still-queued admission and admit the edited prompt as a new admission at the back of the FIFO, in one write bound to the replaced admission. Refusals: admission_started, admission_conflict (the submission_id replaced another admission), queue_full, unsupported_control, not_found. */
+   'prompt.replace_queued': { params: CanonicalReplaceQueuedParams; result: AdmissionStatus }
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -34613,8 +34613,28 @@
+             "type": "string"
+           },
+           "admission_id": {
+-            "title": "Admission Id",
+-            "type": "string"
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Admission Id"
++          },
++          "input_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Input Id"
+           },
+           "include_result": {
+             "anyOf": [
+@@ -34630,8 +34650,7 @@
+           }
+         },
+         "required": [
+-          "session_id",
+-          "admission_id"
++          "session_id"
+         ],
+         "title": "PromptReceiptParams",
+         "type": "object"
+@@ -52028,7 +52047,7 @@
+     },
+     {
+       "name": "prompt.receipt",
+-      "summary": "Current receipt of one admission the caller submitted (or controls).",
++      "summary": "Current receipt by admission_id, or by the caller's own input_id in this session. Supply exactly one.",
+       "params": [
+         {
+           "name": "params",

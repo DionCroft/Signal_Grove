@@ -1,5 +1,40 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Durable native receipt lookup by input ID
+
+The [Hermes candidate patch](../scripts/native/hermes-0.23.6-prompt-receipt-input-id.patch)
+adds an exact input-ID selector to native `prompt.receipt`. The
+existing admission-ID selector still works. Lookup uses the caller's
+authenticated principal and original conversation in the current
+profile's SQLite store. It performs no submit or dispatcher poll.
+
+Three [native regression cases](../scripts/native/hermes_0236_prompt_receipt_selector_fixture.py)
+passed against canonical dispatch and the real SQLite admission
+store. They recovered the same queued, claimed and terminal receipt
+after an acknowledgment was lost, and recovered it after an owner
+epoch change. An interrupted claim stayed unknown through recovery
+without running again. The route refused cross-owner, cross-profile
+and cross-chat access, missing submit capability and invalid
+selector combinations.
+
+The patch targets the reviewed maintained candidate over Hermes
+commit `a6d60eda2aa6d0bf59189a79647ca8e35600a141`. These are the
+required SHA-256 preimages.
+
+| File | SHA-256 |
+| --- | --- |
+| `gateway/session_authority.py` | `cd11f99da0e62b4ea128a855a646f69544e83ee3be8b138e4988e2d59b419c40` |
+| `gateway/session_controls.py` | `9e93c65b5732da7f1fc14cb46b5a033f5427b20411651da2725bf3a54836f148` |
+| `tui_gateway/contracts/canonical.py` | `c2d3d9abced56163cf331cae0845e36b1707a63cea2fd23c77eb56e5d351271b` |
+| `apps/shared/src/gateway-contract.generated.ts` | `aa0600feb05ad6224597fed9b856a87434e7c7a79d6a01b88f27a9c340067477` |
+| `apps/shared/src/gateway-contract.openrpc.json` | `3705d091d210a080a98735bc55d27aaba12ff7597da7f4377bd98006fc318022` |
+
+The tests used an in-process owner connection and a synthetic
+response. On a matching isolated Hermes checkout they can be run
+with the checkout's Python and pytest after applying the patch.
+Worker adoption and heartbeat, durable ordered activity history,
+Android integration, and live Pi validation remain open.
+
 ## 13 December 2026 - Scheduled pictures and Piper voice notes
 
 The exact staged ARM64 runtime ran two stock timer scans. One
