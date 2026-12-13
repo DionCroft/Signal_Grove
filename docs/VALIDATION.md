@@ -1,5 +1,24 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Recover a transient activity journal read
+
+After a transient transport failure, the next successful heartbeat of
+the verified connection can retry one journal read for the same
+admission and cursor. It keeps the already recorded events. If that
+retry fails, a manual check remains available. Authorization, protocol,
+scope and other unclassified failures continue to require manual
+review. The retry never resubmits the original prompt.
+
+The 131 focused JVM checks passed. Three regressions covered a missing
+terminal event from a retained cursor, a transient failure while opening
+the first terminal page after reconnect, and the single retry limit.
+The recovery retained the admission and appended the terminal event
+once. The JVM fixtures establish client recovery behavior. Real Pi and
+Xiaomi acceptance remains separate.
+
+Focused test receipt SHA-256
+`ccf836789323c25e1099d23b06fe2301e3cf827b57b7f8b87a56daf694f54a13`.
+
 ## 13 December 2026 - Verify the signed Xiaomi trial and private routes
 
 The exact `e610f20` private trial (`1.1.0-beta.19.p0.8`, code 131)

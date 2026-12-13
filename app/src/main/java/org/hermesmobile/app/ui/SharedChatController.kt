@@ -1,6 +1,8 @@
 package org.hermesmobile.app.ui
 
 import android.os.SystemClock
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
@@ -60,7 +62,8 @@ internal data class SharedChatActivityView(
     val needsTerminalDrain: Boolean = false,
     val healthEvidence: SharedChatHealthView? = null,
     val recordedTiming: SharedChatTiming? = null,
-    val completedReply: Boolean = false
+    val completedReply: Boolean = false,
+    val retryAfterHeartbeat: Boolean = false
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
     val health get() = healthEvidence?.takeIf { it.reported }
@@ -328,6 +331,10 @@ internal class SharedChatController(
     /** Called after the attached viewer's gateway heartbeat. This is a read cadence, not worker liveness. */
     fun refreshActivityAfterHeartbeat() {
         val activity = state.value.activity
+        if (activity != null && activity.retryAfterHeartbeat) {
+            checkActivity(activity)
+            return
+        }
         if (activity == null || (activity.status == SharedPromptStatus.Terminal && !activity.needsTerminalDrain)) {
             discoverActivity(SharedPromptStatus.Queued)
             return
@@ -346,8 +353,9 @@ internal class SharedChatController(
         if (!ready || !current(link) || approvalOnly != null ||
             stateBefore.busy || stateBefore.checking || stateBefore.activity !== expected || activityReadInFlight
         ) return
-        val working = if (expected.version == version) expected.copy(reading = true, unavailable = false)
-            else SharedChatActivityView(expected.admission, expected.originatedHere, version, reading = true)
+        val working = if (expected.version == version) {
+            expected.copy(reading = true, unavailable = false, retryAfterHeartbeat = false)
+        } else SharedChatActivityView(expected.admission, expected.originatedHere, version, reading = true)
         state.value = stateBefore.copy(activity = working)
         activityRead = scope.launch {
             fun publish(expected: SharedChatActivityView, activity: SharedChatActivityView): Boolean {
@@ -399,9 +407,16 @@ internal class SharedChatController(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                // The verified-scope HTTPS reads can fail independently of the attached WebSocket.
+                val transient = when (error) {
+                    is HermesHttpException -> error.code in setOf(502, 503, 504)
+                    is SocketException, is SocketTimeoutException -> true
+                    else -> false
+                }
                 publish(working, working.copy(reading = false, unavailable = true,
-                    healthEvidence = working.healthEvidence?.copy(reported = false)))
+                    healthEvidence = working.healthEvidence?.copy(reported = false),
+                    retryAfterHeartbeat = transient && !expected.unavailable && expected.version == version))
             } finally {
                 if (current(link)) {
                     activityRead = null

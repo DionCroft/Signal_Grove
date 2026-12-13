@@ -1,6 +1,9 @@
 package org.hermesmobile.app
 
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLHandshakeException
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -1031,6 +1034,149 @@ class CanonicalViewerControllerTest {
             assertEquals(listOf(0L, 1L), cursors)
             assertEquals(SharedPromptStatus.Terminal, viewer.sharedChat.state.value.activity?.status)
             assertEquals(0, link.submissions)
+        }
+    }
+
+    @Test fun healthyHeartbeatRecoversTheExactJournalTailAfterATransientReadFailure() = runTest {
+        exercise {
+            val link = repo.link
+            val admission = SharedAdmissionReference("existing-admission", 8)
+            val execution = SharedAdmissionExecution(f.owner.authorityEpoch, 3)
+            val events = listOf(
+                SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 40),
+                SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 50, execution),
+                SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 60, execution)
+            )
+            link.sharedChatAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            val reads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+            link.readActivity = { reference, after ->
+                reads += reference to after
+                when (reads.size) {
+                    1 -> SharedAdmissionActivity(SharedPromptStatus.Started, events.take(2),
+                        SharedAdmissionActivityVersion.V2, execution)
+                    2 -> throw HermesHttpException(503)
+                    else -> SharedAdmissionActivity(SharedPromptStatus.Terminal, listOf(events.last()),
+                        SharedAdmissionActivityVersion.V2)
+                }
+            }
+
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            viewer.sharedChat.apply(listOf(admissionUpdate(f.owner, f.cursor.sequence + 1, admission)))
+            runCurrent()
+            assertEquals(256L, viewer.sharedChat.state.value.activity?.cursor)
+
+            advanceTimeBy(101)
+            runCurrent()
+            val held = checkNotNull(viewer.sharedChat.state.value.activity)
+            assertTrue(held.unavailable)
+            assertEquals(events.take(2), held.events)
+
+            advanceTimeBy(401)
+            runCurrent()
+            val settled = checkNotNull(viewer.sharedChat.state.value.activity)
+            assertFalse(settled.unavailable)
+            assertEquals(SharedPromptStatus.Terminal, settled.status)
+            assertEquals(events, settled.events)
+            assertEquals(listOf(admission to 0L, admission to 256L, admission to 256L), reads)
+            assertEquals(1, repo.adoptions)
+            assertEquals(0, link.submissions)
+        }
+    }
+
+    @Test fun aTransientFailureCanRecoverTheFirstTerminalPageAfterReopen() = runTest {
+        exercise {
+            val link = repo.link
+            val admission = SharedAdmissionReference("settled-while-away", 7)
+            link.sharedChatAvailable = true
+            link.admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            link.latestAdmissionActivityAvailable = true
+            link.latest = { admission }
+            val reads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+            val terminal = SharedAdmissionEvent(128, SharedAdmissionEventKind.Terminal, 70)
+            link.readActivity = { reference, after ->
+                reads += reference to after
+                if (reads.size == 1) throw SocketTimeoutException()
+                SharedAdmissionActivity(SharedPromptStatus.Terminal, listOf(terminal), SharedAdmissionActivityVersion.V2)
+            }
+
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            val held = checkNotNull(viewer.sharedChat.state.value.activity)
+            assertTrue(held.unavailable)
+            assertTrue(held.events.isEmpty())
+            assertFalse(held.needsTerminalDrain)
+
+            advanceTimeBy(401)
+            runCurrent()
+            val settled = checkNotNull(viewer.sharedChat.state.value.activity)
+            assertFalse(settled.unavailable)
+            assertEquals(listOf(terminal), settled.events)
+            assertEquals(listOf(admission to 0L, admission to 0L), reads)
+            assertEquals(1, link.latestReads)
+            assertEquals(0, link.submissions)
+        }
+    }
+
+    @Test fun activityReadRetriesOnceAndKeepsOtherFailuresManual() = runTest {
+        val failures = listOf(
+            HermesHttpException(502) to true,
+            HermesHttpException(504) to true,
+            SocketException() to true,
+            IOException() to false,
+            HermesHttpException(401) to false,
+            HermesHttpException(403) to false,
+            HermesHttpException(429) to false,
+            HermesResponseTooLargeException() to false,
+            SSLHandshakeException("fixture trust failure") to false,
+            CanonicalScopeChanged() to false,
+            GatewayProtocolException() to false,
+            GatewayUnavailable() to false
+        )
+        for ((failure, retry) in failures) {
+            val link = Link().apply { sharedChatAvailable = true; admissionActivityVersion = SharedAdmissionActivityVersion.V1 }
+            val admission = SharedAdmissionReference("existing-admission", 8)
+            val reads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+            val terminal = SharedAdmissionEvent(1, SharedAdmissionEventKind.Terminal, 50)
+            var fail = true
+            link.readActivity = { reference, after ->
+                reads += reference to after
+                if (fail) throw failure
+                SharedAdmissionActivity(SharedPromptStatus.Terminal, listOf(terminal))
+            }
+            val chat = SharedChatController(this, { _, _ -> })
+            try {
+                chat.attach(link) { true }
+                chat.start()
+                chat.apply(listOf(admissionUpdate(CanonicalViewerFixtures.owner, CanonicalViewerFixtures.cursor.sequence + 1, admission)))
+                runCurrent()
+                assertTrue(checkNotNull(chat.state.value.activity).unavailable)
+                repeat(3) {
+                    chat.refreshActivityAfterHeartbeat()
+                    runCurrent()
+                }
+                val readsAfterHeartbeats = if (retry) 2 else 1
+                assertEquals(List(readsAfterHeartbeats) { admission to 0L }, reads)
+                assertTrue(checkNotNull(chat.state.value.activity).unavailable)
+
+                fail = false
+                chat.refreshActivityAfterHeartbeat()
+                runCurrent()
+                assertEquals(readsAfterHeartbeats, reads.size)
+                chat.checkActivity(checkNotNull(chat.state.value.activity))
+                runCurrent()
+                assertEquals(List(readsAfterHeartbeats + 1) { admission to 0L }, reads)
+                assertEquals(listOf(terminal), chat.state.value.activity?.events)
+                assertEquals(0, link.submissions)
+            } finally {
+                chat.close()
+                link.close()
+            }
         }
     }
 
