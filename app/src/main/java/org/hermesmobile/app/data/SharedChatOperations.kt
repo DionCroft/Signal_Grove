@@ -12,7 +12,8 @@ import org.hermesmobile.app.network.*
 internal class SharedChatPending(
     val key: String,
     val admissionId: String?,
-    val sequence: Long?
+    val sequence: Long?,
+    val createdAt: Long? = null
 ) {
     override fun toString() = "SharedChatPending(redacted)"
 }
@@ -40,12 +41,12 @@ internal class SharedChatOperations(
     suspend fun pending(): SharedChatPending? = active()?.let { row ->
         val accepted = if (row.state == "acknowledged") Json.parseToJsonElement(row.resultSummary).jsonObject else null
         SharedChatPending(row.key, accepted?.getValue("admission_id")?.jsonPrimitive?.content,
-            accepted?.getValue("sequence")?.jsonPrimitive?.long)
+            accepted?.getValue("sequence")?.jsonPrimitive?.long, row.createdAt)
     }
 
     private fun identity() = buildJsonObject { put("profile_id", owner.profileId) }.toString()
 
-    suspend fun send(text: String): SharedPromptReceipt? {
+    suspend fun send(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt? {
         require(available && SharedChatProtocol.validPrompt(text))
         verifyScope()
         val key = UUID.randomUUID().toString()
@@ -54,6 +55,8 @@ internal class SharedChatOperations(
         var attempted = false
         try {
             dao.claimSharedPrompt(row)
+            currentCoroutineContext().ensureActive()
+            onClaimed()
             currentCoroutineContext().ensureActive()
             attempted = true
             val receipt = channel.submitPrompt(snapshot, key, text)

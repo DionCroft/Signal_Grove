@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Native chat request activity card
+
+In Continue in Hermes, the activity card acknowledges the request
+on the phone immediately. After the existing Room submission claim
+it waits for confirmation from Hermes. The card shows elapsed time
+and warns after ten seconds without confirmation. The receipt
+distinguishes a queued request from a claimed request. Reopening
+restores its original send time and checks the existing receipt.
+Uncertain requests retain the same submission identity.
+
+The focused offline build passed all 57 JVM canonical viewer cases
+and compiled the Android Compose and Room tests. The new Android
+tests cover the visible card, the durable local claim before the
+wire request, and the send time after reopening. Device execution,
+worker heartbeat, tool stages, and cross-device activity history
+remain open.
+
 ## 13 December 2026 - Durable native receipt lookup by input ID
 
 The [Hermes candidate patch](../scripts/native/hermes-0.23.6-prompt-receipt-input-id.patch)

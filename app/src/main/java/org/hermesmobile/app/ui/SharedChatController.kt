@@ -6,24 +6,35 @@ import kotlinx.serialization.json.JsonObject
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 
+internal data class SharedChatTiming(val startedAt: Long, val endedAt: Long? = null) {
+    fun elapsedAt(now: Long): Long = ((endedAt ?: now) - startedAt).coerceAtLeast(0)
+
+    fun finish(now: Long): SharedChatTiming = if (endedAt == null) copy(endedAt = now) else this
+}
+
 internal data class SharedChatState(
     val available: Boolean = false,
     val draft: String = "",
     val pending: SharedChatPending? = null,
-    val status: Words? = null,
+    val status: LocalizedText? = null,
     val reply: String = "",
     val replyTruncated: Boolean = false,
     val approvals: List<SharedApproval> = emptyList(),
     val busy: Boolean = false,
-    val checking: Boolean = false
+    val checking: Boolean = false,
+    val timing: SharedChatTiming? = null
 ) {
+    fun confirmationDelayed(now: Long): Boolean =
+        status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
+
     override fun toString() = "SharedChatState(redacted)"
 }
 
 internal class SharedChatController(
     private val scope: CoroutineScope,
     private val guard: (Any, Boolean) -> Unit,
-    private val pollDelay: Long = 2_500
+    private val pollDelay: Long = 2_500,
+    private val now: () -> Long = System::currentTimeMillis
 ) {
     val state = MutableStateFlow(SharedChatState())
     private var attached: CanonicalViewerLink? = null
@@ -53,8 +64,13 @@ internal class SharedChatController(
         isCurrent = current
         approvalOnly = exact
         ready = false
-        state.value = SharedChatState(available = true, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
-            status = if (pending?.admissionId == null && pending != null) Words.SharedPromptUnknown else null)
+        state.value = SharedChatState(
+            available = true, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
+            status = pending?.let {
+                if (it.admissionId == null) Words.SharedPromptUnknown else SharedSendWords.AcceptedEarlier
+            },
+            timing = pending?.createdAt?.let { SharedChatTiming(it) }
+        )
     }
 
     fun start() {
@@ -95,13 +111,17 @@ internal class SharedChatController(
     fun send() {
         val before = state.value
         if (approvalOnly != null || before.pending != null || !SharedChatProtocol.validPrompt(before.draft)) return
-        run(Words.SharedPromptUnknown) { link ->
-            val receipt = link.sendPrompt(before.draft)
+        run(Words.SharedPromptUnknown, sending = true) { link ->
+            val receipt = link.sendPrompt(before.draft) {
+                if (current(link)) state.value = state.value.copy(status = SharedSendWords.AwaitingConfirmation)
+            }
             if (!current(link)) return@run
             val pending = link.pendingPrompt()
             if (!current(link)) return@run
+            val timing = state.value.timing
             state.value = state.value.copy(draft = "", pending = pending, reply = "", replyTruncated = false,
-                status = if (receipt == null) Words.SharedVoiceStopped else status(receipt))
+                status = if (receipt == null) Words.SharedVoiceStopped else status(receipt),
+                timing = if (receipt == null || receipt.status == SharedPromptStatus.Terminal) timing?.finish(now()) else timing)
             if (pending != null) watch(link, pending)
         }
     }
@@ -133,9 +153,12 @@ internal class SharedChatController(
         if (!current(link)) return
         val pending = link.pendingPrompt()
         if (!current(link)) return
+        val timing = state.value.timing
         state.value = state.value.copy(
             pending = pending, draft = "", status = receipt?.let(::status) ?: fallback,
-            reply = receipt?.reply.orEmpty(), replyTruncated = receipt?.replyTruncated == true
+            reply = receipt?.reply.orEmpty(), replyTruncated = receipt?.replyTruncated == true,
+            timing = if (receipt?.status == SharedPromptStatus.Terminal || (pending == null && fallback == null))
+                timing?.finish(now()) else timing
         )
         if (pending?.admissionId != null && receipt?.status != SharedPromptStatus.Unknown) watch(link, pending)
     }
@@ -154,10 +177,13 @@ internal class SharedChatController(
 
     private fun current(link: CanonicalViewerLink) = attached === link && isCurrent?.invoke() == true
 
-    private fun run(uncertain: Words, block: suspend (CanonicalViewerLink) -> Unit) {
+    private fun run(uncertain: Words, sending: Boolean = false, block: suspend (CanonicalViewerLink) -> Unit) {
         val link = attached ?: return
         if (!ready || !current(link) || state.value.busy) return
-        state.value = state.value.copy(busy = true, status = null)
+        state.value = state.value.copy(
+            busy = true, status = if (sending) SharedSendWords.Preparing else null,
+            timing = if (sending) SharedChatTiming(now()) else state.value.timing
+        )
         val owner = Any()
         guard(owner, true)
         action = scope.launch {
@@ -172,6 +198,7 @@ internal class SharedChatController(
                     if (current(link)) state.value = state.value.copy(
                         pending = pending,
                         draft = if (pending?.admissionId == null && pending != null) "" else state.value.draft,
+                        timing = if (sending && pending == null) state.value.timing?.finish(now()) else state.value.timing,
                         status = when (e) {
                             is SharedChatRefused -> if (e.runtimeDraining) Words.SharedChatMaintenance else Words.SharedChatRefused
                             is ManagementOutcomePending -> Words.ManagementOutcomePending
@@ -196,8 +223,10 @@ internal class SharedChatController(
                         finally { if (current(link)) state.value = state.value.copy(checking = false) }
                         if (!current(link)) break
                         val done = receipt.status == SharedPromptStatus.Terminal
+                        val timing = state.value.timing
                         state.value = state.value.copy(pending = if (done) null else pending,
-                            status = status(receipt), reply = receipt.reply, replyTruncated = receipt.replyTruncated)
+                            status = status(receipt), reply = receipt.reply, replyTruncated = receipt.replyTruncated,
+                            timing = if (done) timing?.finish(now()) else timing)
                         if (done || receipt.status == SharedPromptStatus.Unknown) break
                     }
                     delay(pollDelay)

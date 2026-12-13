@@ -794,9 +794,17 @@ class CanonicalSessionAttachmentContractTest {
                         CanonicalReplayCursor("fixture-ring", 0)
                     )
                     repo.adopt(inventory.review(session), api, tokens, checkpoint).use { viewer ->
-                        val failure = runCatching { viewer.sendPrompt("Fixture maintenance draft") }.exceptionOrNull()
+                        var claimed: ManagementOperation? = null
+                        val failure = runCatching {
+                            viewer.sendPrompt("Fixture maintenance draft") {
+                                assertEquals(0, fixture.promptSubmissions.get())
+                                claimed = dao.pendingSharedPrompts(home, session).single()
+                                assertEquals("sending", claimed?.state)
+                            }
+                        }.exceptionOrNull()
                         assertTrue(failure is SharedChatRefused && failure.runtimeDraining)
                         val row = checkNotNull(dao.managementOperation(fixture.refusedSubmission.await()))
+                        assertEquals(claimed?.key, row.key)
                         assertEquals("refused", row.state)
                         assertEquals("", row.resultSummary)
                         assertNull(viewer.pendingPrompt())
@@ -858,6 +866,7 @@ class CanonicalSessionAttachmentContractTest {
                             assertEquals(checkpoint.owner, viewer.attachment.snapshot.owner)
                             val pending = checkNotNull(viewer.pendingPrompt())
                             assertEquals(operation.key, pending.key)
+                            assertEquals(operation.createdAt, pending.createdAt)
                             assertNull(pending.admissionId)
                             assertNull(pending.sequence)
                             assertEquals(1, fixture.replays.get())

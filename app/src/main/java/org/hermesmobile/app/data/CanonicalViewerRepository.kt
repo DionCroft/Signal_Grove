@@ -13,7 +13,7 @@ internal interface CanonicalViewerLink:Closeable {
     val sharedChatAvailable: Boolean get() = false
     val scheduledInboxAvailable: Boolean get() = false
     suspend fun pendingPrompt(): SharedChatPending? = null
-    suspend fun sendPrompt(text: String): SharedPromptReceipt? = throw CanonicalNotSupported()
+    suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt? = throw CanonicalNotSupported()
     suspend fun checkPrompt(pending: SharedChatPending): SharedPromptReceipt = throw CanonicalNotSupported()
     suspend fun recoverPrompt(pending: SharedChatPending): SharedPromptReceipt? = throw CanonicalNotSupported()
     suspend fun reviewUnknownPrompt(pending: SharedChatPending): SharedPromptReceipt? = throw CanonicalNotSupported()

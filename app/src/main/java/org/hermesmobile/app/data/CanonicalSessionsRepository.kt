@@ -43,7 +43,7 @@ internal class CanonicalSessionConnection(
     private val sharedChat = SharedChatOperations(dao, channel, attachment.snapshot, verifyScope)
     override val sharedChatAvailable get() = sharedChat.available
     override suspend fun pendingPrompt() = sharedChat.pending()
-    override suspend fun sendPrompt(text: String) = sharedChat.send(text)
+    override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit) = sharedChat.send(text, onClaimed)
     override suspend fun checkPrompt(pending: SharedChatPending) = sharedChat.observe(pending)
     override suspend fun recoverPrompt(pending: SharedChatPending) = sharedChat.recover(pending)
     override suspend fun reviewUnknownPrompt(pending: SharedChatPending) = sharedChat.reviewUnknown(pending)

@@ -60,13 +60,18 @@ class CanonicalViewerUiTest {
     private var scheduledInbox: CanonicalInboxDao? = null
     private val prompt = SharedChatPending("fixture-submission", "fixture-admission", 1)
     private val sent = mutableListOf<String>()
+    private var beforeLocalClaim: CompletableDeferred<Unit>? = null
+    private var beforeServerReceipt: CompletableDeferred<Unit>? = null
     private val decisions = mutableListOf<Pair<String, String>>()
 
     private inner class Link:CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
         override val scheduledInboxAvailable get() = scheduledInbox != null
         override suspend fun pendingPrompt() = prompt.takeIf { sent.isNotEmpty() }
-        override suspend fun sendPrompt(text: String): SharedPromptReceipt {
+        override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt {
+            beforeLocalClaim?.await()
+            onClaimed()
+            beforeServerReceipt?.await()
             sent += text
             return SharedPromptReceipt("fixture-admission", 1, SharedPromptStatus.Queued, null)
         }
@@ -296,6 +301,36 @@ class CanonicalViewerUiTest {
         compose.waitUntil(5000) {viewer.state.value.phase==CanonicalViewerPhase.Following}
         scroll("canonical-viewer-list","canonical-following").assertIsDisplayed()
     }
+    @Test fun sendShowsPhoneAcknowledgementAndAwaitingHermesBeforeReadingTheReply() {
+        val allowClaim = CompletableDeferred<Unit>().also { beforeLocalClaim = it }
+        val allowReceipt = CompletableDeferred<Unit>().also { beforeServerReceipt = it }
+        sharedMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+        compose.onNodeWithTag("shared-chat-draft").performTextInput("Send one fixture message")
+        compose.onNodeWithTag("shared-chat-send").performClick()
+
+        val list = "canonical-viewer-list"
+        val status = "shared-chat-status"
+        scroll(list, "shared-chat-request-activity").assertIsDisplayed()
+        scroll(list, status).assertTextEquals(SharedSendWords.Preparing.en)
+        scroll(list, "shared-chat-elapsed").assertIsDisplayed()
+        compose.onNodeWithTag("shared-chat-send").assertIsNotEnabled()
+        assertTrue(sent.isEmpty())
+
+        allowClaim.complete(Unit)
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.status == SharedSendWords.AwaitingConfirmation }
+        scroll(list, status).assertTextEquals(SharedSendWords.AwaitingConfirmation.en)
+        assertTrue(sent.isEmpty())
+
+        allowReceipt.complete(Unit)
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.reply == "Same conversation reply" }
+        scroll(list, status).assertTextEquals(Words.SharedPromptCompleted.en)
+        assertEquals(listOf("Send one fixture message"), sent)
+    }
+
     @Test fun continueExistingChatAndApproveOrDenyIndividually() {
         sharedMode = true
         render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))

@@ -10,9 +10,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.text.NumberFormat
+import kotlinx.coroutines.delay
 import org.hermesmobile.app.data.Conversation
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
@@ -57,18 +62,50 @@ import org.hermesmobile.app.network.SharedChatProtocol
         })
 }
 
+@Composable
+private fun SharedChatElapsed(s: SharedChatState, timing: SharedChatTiming) {
+    var now by remember(timing) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(timing) {
+        if (timing.endedAt == null) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1_000)
+            }
+        }
+    }
+    val seconds = NumberFormat.getIntegerInstance().format(timing.elapsedAt(now) / 1_000)
+    Text(label(SharedSendWords.Elapsed).replace("{seconds}", seconds), Modifier.testTag("shared-chat-elapsed"),
+        style = MaterialTheme.typography.labelMedium)
+    if (s.confirmationDelayed(now)) {
+        Text(label(SharedSendWords.ConfirmationDelayed), Modifier.testTag("shared-chat-awaiting-slow")
+            .semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+@Composable
+private fun SharedChatRequestFeedback(s: SharedChatState) {
+    if (s.busy) QuietProgress()
+    s.status?.let {
+        Text(label(it), Modifier.testTag("shared-chat-status").semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    s.timing?.let { SharedChatElapsed(s, it) }
+}
+
 @Composable internal fun SharedChatStatus(
     s: SharedChatState, controller: SharedChatController, showApprovalIdentity: Boolean = false
 ) {
     var review by remember { mutableStateOf<SharedApproval?>(null) }
     var unknownReview by remember(s.pending) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (s.busy) QuietProgress()
-        s.status?.let { Text(label(it), Modifier.testTag("shared-chat-status")) }
+        if (s.timing != null) {
+            HermesCard(Modifier.testTag("shared-chat-request-activity")) { SharedChatRequestFeedback(s) }
+        } else {
+            SharedChatRequestFeedback(s)
+        }
         if (s.reply.isNotBlank()) SelectionContainer { Text(s.reply, Modifier.testTag("shared-chat-reply")) }
         if (s.replyTruncated) Text(label(Words.ViewerPreviewLimited))
         s.pending?.takeIf { s.available }?.let { pending ->
-            if (pending.admissionId == null || s.status in setOf(Words.SharedPromptUnknown, Words.SharedReceiptUnavailable)) {
+            if (pending.admissionId == null || s.status == Words.SharedPromptUnknown || s.status == Words.SharedReceiptUnavailable) {
                 TextButton({ controller.checkPending(pending) }, enabled = !s.busy && !s.checking) {
                     Text(label(Words.SharedCheckOriginalMessage))
                 }

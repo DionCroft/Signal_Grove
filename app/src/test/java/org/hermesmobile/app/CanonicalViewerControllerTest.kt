@@ -28,12 +28,15 @@ class CanonicalViewerControllerTest {
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
         var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
         var submissions = 0
+        var beforeClaim: suspend () -> Unit = {}
         var submit: suspend (String) -> SharedPromptReceipt? = { error("Unexpected prompt submission") }
         override suspend fun pendingPrompt() = pending
         override suspend fun recoverPrompt(pending: SharedChatPending) = recover(pending)
         override suspend fun checkPrompt(pending: SharedChatPending) = readReceipt(pending)
-        override suspend fun sendPrompt(text: String): SharedPromptReceipt? {
+        override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt? {
             submissions++
+            beforeClaim()
+            onClaimed()
             return submit(text)
         }
         val decisions = mutableListOf<Pair<SharedApproval, String>>()
@@ -158,6 +161,61 @@ class CanonicalViewerControllerTest {
         repo.link.sharedChatAvailable = true
     }
 
+    @Test fun phoneSendShowsLocalStatusBeforeClaimThenWaitsForTheExactHermesReceipt() = runTest {
+        val allowClaim = CompletableDeferred<Unit>()
+        val allowReceipt = CompletableDeferred<Unit>()
+        val allowClaimedStatus = CompletableDeferred<Unit>()
+        val accepted = SharedChatPending("original-submission", "original-admission", 7, createdAt = 1_500)
+        val link = Link().apply {
+            sharedChatAvailable = true
+            beforeClaim = { allowClaim.await() }
+            submit = {
+                allowReceipt.await()
+                pending = accepted
+                SharedPromptReceipt("original-admission", 7, SharedPromptStatus.Queued, null)
+            }
+            readReceipt = {
+                assertSame(accepted, it)
+                allowClaimedStatus.await()
+                SharedPromptReceipt("original-admission", 7, SharedPromptStatus.Started, null)
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> }, now = { 1_500 + currentTime })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.edit("One fixture message")
+            chat.send()
+            assertEquals(SharedSendWords.Preparing, chat.state.value.status)
+            assertEquals(0, link.submissions)
+            runCurrent()
+            assertEquals(SharedSendWords.Preparing, chat.state.value.status)
+            assertFalse(chat.state.value.confirmationDelayed(11_500))
+
+            allowClaim.complete(Unit)
+            runCurrent()
+            assertEquals(SharedSendWords.AwaitingConfirmation, chat.state.value.status)
+            assertFalse(chat.state.value.confirmationDelayed(11_499))
+            assertTrue(chat.state.value.confirmationDelayed(11_500))
+            assertEquals(10_000L, chat.state.value.timing?.elapsedAt(11_500))
+            assertNull(chat.state.value.pending)
+
+            chat.send()
+            allowReceipt.complete(Unit)
+            runCurrent()
+            assertEquals(Words.SharedPromptQueued, chat.state.value.status)
+            assertFalse(chat.state.value.confirmationDelayed(12_000))
+            assertSame(accepted, chat.state.value.pending)
+            allowClaimedStatus.complete(Unit)
+            runCurrent()
+            assertEquals(Words.SharedPromptStarted, chat.state.value.status)
+            assertEquals(1, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
     @Test fun maintenanceKeepsTheDraftWhileALostResponseKeepsTheOriginalSubmissionPending() = runTest {
         val maintenance = Json.parseToJsonElement("""
             {"code":4001,"message":"runtime_draining","data":{"reason":"runtime_draining"}}
@@ -202,7 +260,7 @@ class CanonicalViewerControllerTest {
 
     @Test fun reconnectRecoversAnUnknownSubmissionWithoutSendingAgain() = runTest {
         val link = Link().apply { sharedChatAvailable = true }
-        val pending = SharedChatPending("original-submission", null, null)
+        val pending = SharedChatPending("original-submission", null, null, createdAt = 123_456)
         link.pending = pending
         var receiptReads = 0
         link.recover = { requested ->
@@ -218,6 +276,8 @@ class CanonicalViewerControllerTest {
             runCurrent()
             assertEquals(1, receiptReads)
             assertEquals(Words.SharedPromptCompleted, chat.state.value.status)
+            assertEquals(123_456L, chat.state.value.timing?.startedAt)
+            assertNotNull(chat.state.value.timing?.endedAt)
             assertEquals("Recovered reply", chat.state.value.reply)
             assertNull(chat.state.value.pending)
             assertEquals(0, link.submissions)

@@ -87,6 +87,21 @@ data remain open before the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 
+## Private request activity
+
+The shared-chat activity card now acknowledges local receipt, shows
+elapsed time while awaiting Hermes confirmation, and reports a
+queued or claimed request from the existing receipt. The initial
+Android slice passed 57 focused JVM cases. The Hermes candidate
+adds an authenticated exact-input receipt lookup that passed three
+SQLite recovery and isolation cases.
+
+Next wire the canonical viewer to an owner-scoped durable event
+history. Keep gateway and worker heartbeat signals distinct.
+Verify one real long read, a stall before the first tool call,
+and replay on a second device through final text and the configured
+voice delivery without resubmitting the request.
+
 ## 27 November product and release audit
 
 Hosted standard coverage passed at app source 1719943, with 1,281 cases on
