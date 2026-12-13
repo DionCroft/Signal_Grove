@@ -101,6 +101,9 @@ a saved Hermes connection before its live acceptance. Trial 128
 passed offline lint and assembly with trial 127's package and signer.
 Trial 128 is installed on the Xiaomi in place of trial 127. The
 private URL is prefilled and the key field is ready for owner entry.
+The Xiaomi's validated Tailscale Wi-Fi path reached the protected
+API and the same-origin management sign-in page with the phone's
+standard HTTPS checks. The trial still needs both owner sign-ins.
 
 ## Private delivery across reconnect · 13 December 2026
 

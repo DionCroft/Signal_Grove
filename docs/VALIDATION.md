@@ -309,6 +309,25 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Private HTTPS reachability on Xiaomi
+
+The Xiaomi's active validated Tailscale VPN reported Wi-Fi and an
+Android UID range that included both the USB shell and Signal Grove
+trial 128. Mobile data was off. With its built-in HTTPS client and
+standard certificate checks, the phone reached the protected
+API and received HTTP 401 without credentials. The private
+management endpoint returned HTTP 302 to its own sign-in page,
+which returned HTTP 200. A pinned-address diagnostic and the
+ordinary hostname path both passed after earlier shell timeouts.
+No radio, DNS or VPN settings were changed.
+
+This is credential-free reachability from the phone shell. Live
+app sign-in, same-chat submission, notification taps, and mobile
+data still require physical acceptance.
+
+Normal-route evidence SHA-256
+b1af446f462303b2f395bc53faa07e2fbd77e901deea35a50fbfc3883a290c96.
+
 ## 13 December 2026 - Scheduled inbox alert behind a PIN
 
 An Android 8 (API 26) guest ran the actual Signal Grove debug APK
