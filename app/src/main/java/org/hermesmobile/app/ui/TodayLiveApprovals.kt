@@ -1,5 +1,7 @@
 package org.hermesmobile.app.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +22,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import org.hermesmobile.app.data.CanonicalApprovalInbox
 import org.hermesmobile.app.background.ApprovalAlertOpen
+import org.hermesmobile.app.background.mayPresentPrivateNotification
 import org.hermesmobile.app.network.CanonicalNotSupported
 import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
@@ -49,14 +52,19 @@ internal fun TodayLiveApprovals(
         !connected -> Words.TodayRefreshOffline
         else -> management.todayApprovalBlockReason(scope)
     }
-    var lookup by remember(scope, managementGeneration) { mutableStateOf<ApprovalCheck?>(null) }
+    val activity = LocalActivity.current as? ComponentActivity
+    val mayOpenAlert = { activity?.mayPresentPrivateNotification(activity.lifecycle) == true }
+    var lookup by remember(scope, managementGeneration, approvalAlert) { mutableStateOf<ApprovalCheck?>(null) }
     var request by remember(scope, managementGeneration) { mutableLongStateOf(0L) }
     var loading by remember(scope, managementGeneration, generation) { mutableStateOf(false) }
     var showList by remember(scope, managementGeneration) { mutableStateOf(false) }
     var selection by remember(scope, managementGeneration, generation) { mutableStateOf<CanonicalViewerSelection?>(null) }
+    var alertSelection by remember(approvalAlert, scope, managementGeneration, generation) {
+        mutableStateOf<CanonicalViewerSelection?>(null)
+    }
 
     LaunchedEffect(scope, managementGeneration, generation, reason, request, approvalAlert) {
-        if (reason != null) return@LaunchedEffect
+        if (reason != null || !mayOpenAlert()) return@LaunchedEffect
         val previous = lookup
         val time = System.currentTimeMillis()
         if (previous != null && previous.generation == generation && previous.request == request && previous.alert == approvalAlert &&
@@ -88,7 +96,12 @@ internal fun TodayLiveApprovals(
         cached.generation == generation && cached.request == request && cached.alert == approvalAlert &&
         currentTime - cached.observedAt in 0..120_000L
 
-    LaunchedEffect(reason) { if (reason != null) selection = null }
+    LaunchedEffect(reason) {
+        if (reason != null) {
+            selection = null
+            alertSelection = null
+        }
+    }
     LaunchedEffect(approvalAlert) {
         if (approvalAlert != null) {
             selection = null
@@ -98,7 +111,13 @@ internal fun TodayLiveApprovals(
 
     val alert = approvalAlert?.key
     val matchingNotice = if (fresh && alert != null) inbox?.notices?.singleOrNull(alert::matches) else null
-    if (alert != null) {
+    val selectedAlert = alertSelection?.takeIf { reason == null }
+    if (selectedAlert != null) {
+        CanonicalSessionsDialog(management.canonicalViewer, available = true, pending = false,
+            selection = selectedAlert, continuing = true, approvalMayPresent = mayOpenAlert) {
+            if (mayOpenAlert()) approvalHandled()
+        }
+    } else if (alert != null) {
         val status = reason ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {
             !fresh -> Words.TodayChecking
             matchingNotice == null && inbox?.incomplete == true -> Words.TodayApprovalPartial
@@ -111,12 +130,12 @@ internal fun TodayLiveApprovals(
             text = { Text(label(status), Modifier.testTag("approval-alert-status")) },
             confirmButton = {
                 TextButton({
+                    if (!mayOpenAlert()) return@TextButton
                     val notice = matchingNotice?.forAlert(alert.generation)
                     if (notice != null && vm.profileScope.value == scope &&
                         vm.todayConnectionGeneration.value == generation &&
                         vm.connectionStatus.value == "connected") {
-                        selection = management.reviewTodayApproval(scope, notice)
-                        if (selection != null) approvalHandled()
+                        alertSelection = management.reviewTodayApproval(scope, notice)
                     } else if (reason == Words.ManagementVerify) {
                         management.refreshSharedChatAccess(scope)
                     } else request++
@@ -184,9 +203,9 @@ internal fun TodayLiveApprovals(
         confirmButton = { TextButton({ showList = false }) { Text(label(Words.Close)) } }
     )
 
-    selection?.takeIf { reason == null }?.let { selected ->
+    selection?.takeIf { reason == null && approvalAlert == null }?.let { selected ->
         CanonicalSessionsDialog(management.canonicalViewer, available = true, pending = false, selection = selected,
-            continuing = true) {
+            continuing = true, approvalMayPresent = mayOpenAlert) {
             selection = null
             request++
         }

@@ -48,7 +48,7 @@ class TodayLiveApprovalUiTest {
     private val vm get() = ViewModelProvider(compose.activity)[HermesViewModel::class.java]
     private val management get() = ViewModelProvider(compose.activity)[ManagementViewModel::class.java]
 
-    private class GatewayFixture : AutoCloseable {
+    internal class GatewayFixture : AutoCloseable {
         val server = MockWebServer()
         val online = AtomicBoolean(true)
         val requestId = AtomicReference("desktop-request")
@@ -222,15 +222,21 @@ class TodayLiveApprovalUiTest {
                     compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
-                fixture.holdNextPending.set(true)
                 compose.onNodeWithTag("approval-alert-action").assertIsEnabled().performClick()
                 compose.waitUntil(15_000) {
                     management.canonicalViewer.state.value.review?.approval?.row?.sessionId == "desktop"
                 }
 
-                // Leave the ordinary refresh awaiting a reply. A second tap must use its own lookup.
-                compose.waitUntil(15_000) { fixture.pendingHeld.get() }
+                // Retapping retires the open review and starts a distinct lookup. Hold that read
+                // so the next tap has to cancel it and check the exact request again.
+                val pendingBeforeHold = fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") }
+                fixture.holdNextPending.set(true)
+                posted.notification.contentIntent.send()
+                compose.waitUntil(15_000) {
+                    fixture.pendingHeld.get() && management.canonicalViewer.state.value.review == null
+                }
                 val pendingBeforeRetap = fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") }
+                assertEquals(pendingBeforeHold + 1, pendingBeforeRetap)
                 fixture.requestId.set("replacement-request")
                 posted.notification.contentIntent.send()
                 compose.waitUntil(15_000) {

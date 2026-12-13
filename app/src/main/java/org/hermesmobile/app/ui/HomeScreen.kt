@@ -17,7 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.hermesmobile.app.background.ApprovalAlertOpen
 
 @Composable internal fun HomeScreen(vm: HermesViewModel, management: ManagementViewModel, approvalAlert: ApprovalAlertOpen? = null,
-    approvalHandled: () -> Unit = {}, go: (String)->Unit) {
+    approvalHandled: () -> Unit = {}, approvalControlsVisible: Boolean = false, go: (String)->Unit) {
     val allConversations by vm.conversations.collectAsStateWithLifecycle()
     val conversations=allConversations.filterNot {it.hidden}
     val tasks by vm.tasks.collectAsStateWithLifecycle()
@@ -41,7 +41,7 @@ import org.hermesmobile.app.background.ApprovalAlertOpen
             }
             }
         }
-        TodayOverview(vm, management, tasks, go, approvalAlert, approvalHandled)
+        TodayOverview(vm, management, tasks, go, approvalAlert, approvalHandled, approvalControlsVisible)
         HermesCard {
             TextButton({modelOverview=true},Modifier.testTag("home-model-status")) {Text(label(Words.ModelStatus))}
             ModelStatusOverview(vm,compact=true,onOpen={modelOverview=true},onChoose={modelPicker=true})

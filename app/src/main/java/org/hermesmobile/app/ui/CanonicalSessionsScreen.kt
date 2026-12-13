@@ -30,7 +30,7 @@ import java.util.Date
 
 @Composable internal fun CanonicalSessionsDialog(
     controller:CanonicalViewerController,available:Boolean,pending:Boolean,selection:CanonicalViewerSelection?=null,
-    continuing: Boolean = false, close:()->Unit
+    continuing: Boolean = false, approvalMayPresent: () -> Boolean = { true }, close:()->Unit
 ) {
     val s by controller.state.collectAsStateWithLifecycle()
     val shared by controller.sharedChat.state.collectAsStateWithLifecycle()
@@ -42,7 +42,10 @@ import java.util.Date
         lifecycle.addObserver(observer)
         onDispose {lifecycle.removeObserver(observer);controller.close()}
     }
-    LaunchedEffect(controller,selection) {if(selection==null) controller.load(CanonicalSessionScope.Live) else controller.loadSelection(selection, continuing)}
+    LaunchedEffect(controller, selection) {
+        if (selection == null) controller.load(CanonicalSessionScope.Live)
+        else if (approvalMayPresent()) controller.loadSelection(selection, continuing)
+    }
     val approval = selection?.approval
     val projectContinuation = continuing && approval == null && selection?.sourceProject != null
     val playbackRoutes = remember(controller) { ApprovalNetworkChanges() }
@@ -163,7 +166,9 @@ import java.util.Date
                     }
                 }
                 if (continuing) {
-                    item(key = "shared-status") { SharedChatStatus(shared, controller.sharedChat, approval != null) }
+                    item(key = "shared-status") {
+                        SharedChatStatus(shared, controller.sharedChat, approval != null, approvalMayPresent)
+                    }
                     if (shared.activity?.completedReply == true && controller.reviewReplyVoice() != null) {
                         item(key = "reply-voice") {
                             TextButton(
@@ -414,7 +419,7 @@ import java.util.Date
             },
             confirmButton = {
                 TextButton(
-                    { controller.approve(review, fresh) },
+                    { if (approvalMayPresent()) controller.approve(review, fresh) },
                     enabled = consent && !pending && controller.reviewCurrent(review),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("canonical-open-confirm")
                 ) {

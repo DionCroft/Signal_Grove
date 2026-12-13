@@ -1,5 +1,28 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Open private approval notifications after unlock
+
+Signal Grove holds the opaque approval notification route while Android
+reports the keyguard or the app's user as locked. The exact lookup and
+review become available after unlock while the Activity is resumed.
+Relocking disposes the private review. Returning to it performs fresh
+discovery and requires a new review action before either decision.
+The live action checks access again before opening or responding.
+[Android keyguard state](https://developer.android.com/reference/android/app/KeyguardManager).
+
+Six checks passed on each Android 8 and Android 17 disposable emulator.
+The lock-screen fixture posted a real generic notification and sent its
+protected intent to a resumed Activity under a Swipe keyguard. With
+a local Hermes fixture, it checked the exact route, no approval reads
+before unlock or while relocked, and no automatic decision. The
+scheduled-message lock-screen check and four existing approval flows
+also passed. This verifies Android behavior with fixtures. Signed
+Xiaomi acceptance still needs the authenticated production connection.
+
+The cumulative build passed 1,436 JVM tests and debug and release
+lint. The two device receipts combined have SHA-256
+`7b9923e52239c3581fb28701f217f03265cfb9c216bc93469d0726963ee9b5e3`.
+
 ## 13 December 2026 - Recover a transient activity journal read
 
 After a transient transport failure, the next successful heartbeat of

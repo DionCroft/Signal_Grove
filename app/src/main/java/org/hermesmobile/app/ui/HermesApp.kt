@@ -38,7 +38,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     vm: HermesViewModel, requestedRoute: String? = null, handled: () -> Unit = {},
     sharedImages: org.hermesmobile.app.data.SharedImages? = null, shareHandled: () -> Unit = {},
     approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {},
-    scheduledAlert: ScheduledInboxAlertOpen? = null, scheduledAlertVisible: Boolean = false,
+    scheduledAlert: ScheduledInboxAlertOpen? = null, privateNotificationsVisible: Boolean = false,
     scheduledAlertMayPresent: () -> Boolean = { false }, scheduledAlertHandled: (ScheduledInboxAlertOpen) -> Unit = {}
 ) {
     val brand=stringResource(R.string.app_name)
@@ -80,7 +80,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
         if (approvalAlert != null && navigationReady && current != "Home") go("Home")
     }
     sharedImages?.let {ImageShareReview(vm,it,shareHandled) {go("Chat")}}
-    if (scheduledAlertVisible && approvalAlert == null) {
+    if (privateNotificationsVisible && approvalAlert == null) {
         ScheduledInboxAlertHost(vm, management, scheduledAlert, scheduledAlertMayPresent, scheduledAlertHandled)
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelPaper(MaterialTheme.colorScheme.onBackground)) {
@@ -135,7 +135,9 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
                     if(error!=null) ErrorBanner(error.orEmpty(),vm::dismissError)
                     if(busy && current!="Chat") TextButton({go("Chat")},Modifier.fillMaxWidth()) { Text(label(Words.Running)) }
                     NavHost(nav,"Home",Modifier.fillMaxSize(),enterTransition={if(reduced) EnterTransition.None else fadeIn(tween(180))+slideInHorizontally(tween(220)) {it/24}},exitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))},popEnterTransition={if(reduced) EnterTransition.None else fadeIn(tween(160))},popExitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))+slideOutHorizontally(tween(180)) {it/24}}) {
-                        composable("Home") { HomeScreen(vm, management, approvalAlert, approvalHandled) { go(it) } }
+                        composable("Home") {
+                            HomeScreen(vm, management, approvalAlert, approvalHandled, privateNotificationsVisible) { go(it) }
+                        }
                         composable("Chat") { ChatScreen(vm, management) }
                         composable("Tasks") { TasksScreen(vm) }
                         composable("Automation") { JobsScreen(vm) }

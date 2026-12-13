@@ -1,6 +1,5 @@
 package org.hermesmobile.app
 
-import android.app.KeyguardManager
 import android.os.Bundle
 import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.hermesmobile.app.background.ApprovalAlert
 import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.background.ApprovalAlertOpen
+import org.hermesmobile.app.background.mayPresentPrivateNotification
 import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.background.ScheduledInboxAlertOpen
@@ -38,11 +38,11 @@ class MainActivity : ComponentActivity() {
     private val notebookToken = mutableStateOf<String?>(null)
     private val approvalAlert = mutableStateOf<ApprovalAlertOpen?>(null)
     private val scheduledInboxAlert = mutableStateOf<ScheduledInboxAlertOpen?>(null)
-    private val scheduledInboxVisible = mutableStateOf(false)
+    private val privateNotificationVisible = mutableStateOf(false)
 
     companion object {
         private const val PENDING_SCHEDULED_INBOX_ALERT = "pending_scheduled_inbox_alert"
-        private const val SCHEDULED_INBOX_VISIBILITY_CHECK_MILLIS = 250L
+        private const val PRIVATE_NOTIFICATION_VISIBILITY_CHECK_MILLIS = 250L
 
         internal const val NOTEBOOK_HANDOFF_TOKEN = "notebook_handoff_token"
     }
@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
             scheduledInboxAlert.value = hint
             destination.value = null
             launcherRouting?.cancel()
-            checkScheduledInboxVisibility()
+            checkPrivateNotificationVisibility()
             openHermes()
             return
         }
@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
             approvalAlert.value = hint
             destination.value = null
             launcherRouting?.cancel()
+            checkPrivateNotificationVisibility()
             openHermes()
             return
         }
@@ -106,19 +107,19 @@ class MainActivity : ComponentActivity() {
         }
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> checkScheduledInboxVisibility()
-                Lifecycle.Event.ON_PAUSE -> scheduledInboxVisible.value = false
+                Lifecycle.Event.ON_RESUME -> checkPrivateNotificationVisibility()
+                Lifecycle.Event.ON_PAUSE -> privateNotificationVisible.value = false
                 else -> Unit
             }
         })
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                snapshotFlow { scheduledInboxAlert.value }.collectLatest { pending ->
-                    if (pending == null) return@collectLatest
+                snapshotFlow { approvalAlert.value != null || scheduledInboxAlert.value != null }.collectLatest { pending ->
+                    if (!pending) return@collectLatest
                     // Keyguard can change while this activity stays resumed and focused.
-                    while (scheduledInboxAlert.value === pending) {
-                        checkScheduledInboxVisibility()
-                        delay(SCHEDULED_INBOX_VISIBILITY_CHECK_MILLIS)
+                    while (true) {
+                        checkPrivateNotificationVisibility()
+                        delay(PRIVATE_NOTIFICATION_VISIBILITY_CHECK_MILLIS)
                     }
                 }
             }
@@ -133,7 +134,8 @@ class MainActivity : ComponentActivity() {
         }
         if (incomingScheduled == null) destination.value=(if(savedInstanceState?.containsKey("requested_destination")==true) savedInstanceState.getString("requested_destination") else intent.getStringExtra("destination"))?.takeIf {it in setOf("Tasks","Chat")}
         WindowCompat.enableEdgeToEdge(window)
-        if (scheduledInboxAlert.value == null && savedInstanceState?.getBoolean("hermes_opened") != true && intent.isLauncherEntry()) {
+        if (approvalAlert.value == null && scheduledInboxAlert.value == null &&
+            savedInstanceState?.getBoolean("hermes_opened") != true && intent.isLauncherEntry()) {
             routeLauncher()
         } else {
             openHermes()
@@ -142,17 +144,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        checkScheduledInboxVisibility()
+        checkPrivateNotificationVisibility()
     }
 
-    private fun scheduledInboxMayPresent(): Boolean {
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
-        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
-        return !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
-    }
-
-    private fun checkScheduledInboxVisibility() {
-        scheduledInboxVisible.value = scheduledInboxMayPresent()
+    private fun checkPrivateNotificationVisibility() {
+        privateNotificationVisible.value = mayPresentPrivateNotification(lifecycle)
     }
 
     private fun Intent.isLauncherEntry(): Boolean =
@@ -200,7 +196,7 @@ class MainActivity : ComponentActivity() {
             val activeJob by vm.jobBusy.collectAsStateWithLifecycle()
             val transfer by vm.notebookHandoffDraft.collectAsStateWithLifecycle()
             val intake = notebookToken.value
-            val openedApproval = approvalAlert.value
+            val openedApproval = approvalAlert.value.takeIf { privateNotificationVisible.value }
             LaunchedEffect(intake) {
                 if (intake != null) {
                     vm.receiveNotebookHandoff(intake)
@@ -212,10 +208,12 @@ class MainActivity : ComponentActivity() {
                     HermesApp(vm,destination.value,handled={destination.value=null},sharedImages=sharedImages.value,
                         shareHandled={shareConsumed=true;sharedImages.value=null},
                         approvalAlert = openedApproval, approvalHandled = {
-                            if (approvalAlert.value === openedApproval) approvalAlert.value = null
+                            if (approvalAlert.value === openedApproval && mayPresentPrivateNotification(lifecycle)) {
+                                approvalAlert.value = null
+                            }
                         },
-                        scheduledAlert = scheduledInboxAlert.value, scheduledAlertVisible = scheduledInboxVisible.value,
-                        scheduledAlertMayPresent = ::scheduledInboxMayPresent,
+                        scheduledAlert = scheduledInboxAlert.value, privateNotificationsVisible = privateNotificationVisible.value,
+                        scheduledAlertMayPresent = { mayPresentPrivateNotification(lifecycle) },
                         scheduledAlertHandled = { hint ->
                             if (scheduledInboxAlert.value === hint) scheduledInboxAlert.value = null
                         })

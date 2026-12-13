@@ -318,9 +318,10 @@ class ExplicitExternalModelGatesTest(unittest.TestCase):
         manifest=device_ci.external_model_gate_manifest()
         self.assertEqual('not_run',manifest['status']);self.assertTrue(manifest['separate_acceptance_required']);self.assertFalse(manifest['automatic_model_download'])
         self.assertEqual(9, len(manifest['gates']))
-        self.assertEqual(20, sum(len(g['methods']) for g in manifest['gates']))
+        self.assertEqual(21, sum(len(g['methods']) for g in manifest['gates']))
         lockscreen, = [gate for gate in manifest['gates'] if gate['class_name'] == LOCKSCREEN_GATE]
-        self.assertEqual(['scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt'], lockscreen['methods'])
+        self.assertEqual(['scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt',
+                          'approvalNotificationWaitsForUnlockBeforeReadingOrOpeningItsReview'], lockscreen['methods'])
         self.assertIn('explicit scheduledInboxLockscreenFixture=true fixture flag', lockscreen['requires'])
         for gate in manifest['gates']:
             self.assertEqual('not_run',gate['status']);self.assertTrue(gate['requires']);self.assertNotIn('LocalNativeBoundaryTest',gate['class_name']);self.assertTrue(gate['methods'])

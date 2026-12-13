@@ -249,7 +249,8 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
 }
 
 @Composable internal fun SharedChatStatus(
-    s: SharedChatState, controller: SharedChatController, showApprovalIdentity: Boolean = false
+    s: SharedChatState, controller: SharedChatController, showApprovalIdentity: Boolean = false,
+    approvalMayPresent: () -> Boolean = { true }
 ) {
     var review by remember { mutableStateOf<SharedApproval?>(null) }
     var unknownReview by remember(s.pending) { mutableStateOf(false) }
@@ -288,7 +289,7 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 }, dismissButton = { TextButton({ unknownReview = false }) { Text(label(Words.Cancel)) } })
         }
         for (approval in s.approvals) {
-            TextButton({ review = approval }, enabled = !s.busy, modifier = Modifier.heightIn(min = 48.dp)
+            TextButton({ if (approvalMayPresent()) review = approval }, enabled = !s.busy, modifier = Modifier.heightIn(min = 48.dp)
                 .testTag("shared-chat-approval-" + approval.id)) {
                 Text(label(Words.SharedApprovalReview) + " · " + approval.description.ifBlank { approval.command }.take(80),
                     maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -313,13 +314,23 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 }
             },
             confirmButton = {
-                if ("once" in approval.choices) TextButton({ review = null; controller.decide(approval, "once") },
+                if ("once" in approval.choices) TextButton({
+                    if (approvalMayPresent()) {
+                        review = null
+                        controller.decide(approval, "once")
+                    }
+                },
                     enabled = !s.busy, modifier = Modifier.testTag("shared-approval-once")) { Text(label(Words.AllowOnce)) }
             },
             dismissButton = {
                 Row {
                     TextButton({ review = null }) { Text(label(Words.Cancel)) }
-                    if ("deny" in approval.choices) TextButton({ review = null; controller.decide(approval, "deny") },
+                    if ("deny" in approval.choices) TextButton({
+                        if (approvalMayPresent()) {
+                            review = null
+                            controller.decide(approval, "deny")
+                        }
+                    },
                         enabled = !s.busy, modifier = Modifier.testTag("shared-approval-deny")) { Text(label(Words.Deny)) }
                 }
             })
