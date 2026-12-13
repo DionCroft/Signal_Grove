@@ -48,6 +48,23 @@ The v2 result SHA-256 is
 The hold-before-read checkpoint SHA-256 is
 30135c3549afc876e2e06fd6f130c90383ae78e3cc333ede9d9db76795df283a.
 
+A separate network-isolated ARM64 run matched all fourteen Python
+preimages and exercised the v2 writer in the staged Pi runtime. The
+synthetic tool step retained its identity and order through reopen.
+The cursor returned the matching completion and terminal events, and
+the foreign principal saw no tool evidence. The v2 ARM64 SQLite
+result SHA-256 is
+77a81452ced4d8a5f672c77e63620893025d81cdae1b43c05f8a066b02470c29.
+
+The worker-source audit confirmed that a provider-wait timer and a
+quiet-tool timer emit the same activity frame. The receiving gateway
+uses it for its watchdog. The existing worker control reader does
+not have a run-bound health check. A future stale or recovered state
+needs a verified worker response bound to the active reservation and
+generation. Tool and provider milestones require their own confirmed
+events. Worker-source characterization SHA-256 is
+5f7e6e4f0324364c4e43a2b30ddbbb1b66fdcae3cf9dbe548a400fe423669e03.
+
 ## 13 December 2026 - Durable native admission activity
 
 The [activity journal patch](../scripts/native/hermes-0.23.6-admission-activity.patch)
