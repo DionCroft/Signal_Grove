@@ -20,6 +20,36 @@ receipt SHA-256 is `8cd9e5ae9ac0e077f7a5ff572518ceb7252d7f17b40e80846e347b5518b7
 producer and physical Allow once and Deny over Wi-Fi and mobile data
 remain open.
 
+## 13 December 2026 - Native Hermes approval rehearsal
+
+The exact staged Hermes gateway and session dispatcher were exercised in
+an isolated Windows home with a deterministic loopback model and a stock
+owner ticket. Two app-shaped queue submissions in the same native chat
+produced two durable admissions and two human approval requests. Allow once
+executed the terminal tool once and wrote one disposable marker line. Deny
+returned the blocked tool result and created no marker. Fresh authenticated
+connections recovered the original receipts and one settlement per request.
+The prompts were never resubmitted.
+
+The same native gateway rehearsal passed under smart mode with a
+fixture-only hook that requested explicit human approval for the exact
+tool arguments. Allow once wrote one marker line. Deny wrote none.
+Reconnecting recovered the same settlement and receipt for each request.
+A focused stock-gate check also confirmed that wrong and duplicate
+decisions settled zero requests, the guardian received no calls, and
+the configuration matched its original bytes.
+
+The live Pi matched the reviewed native queue source. The exact original
+chat had zero unfinished admissions and zero pending approvals. Its native
+profile reported smart approval mode. The configured Spark model endpoint
+refused the read-only inventory connection. Spark showed the corresponding
+model service inactive and a different registered model service active.
+The Pi and Spark configuration were preserved. Physical locked-screen
+delivery and decisions over Wi-Fi and mobile data remain open.
+
+Sanitized validation receipt SHA-256
+`091418806ddad523d8db47b73762d051d491f04f029bcfb25c3eabb95b832531`.
+
 ## 13 December 2026 - Restore hosted Android policy preflight
 
 The `38ef80b` hosted run stopped at two policy assertions that expected

@@ -26,6 +26,15 @@ lock-screen approval. The Pi approval lookup returned zero pending
 requests in that chat. The signed Xiaomi trial reached authenticated
 monitoring. A reviewed live request producer is required.
 [Physical chat and approval preflight](docs/VALIDATION.md#13-december-2026---original-hermes-reply-on-xiaomi-trial-132).
+
+The isolated native approval rehearsal proved one actual tool effect
+after Allow once, no effect after Deny, and receipt recovery after
+reconnect in the same chat. The live default profile uses smart approval
+mode. Its configured Spark endpoint refused the connection while a
+different registered model was active. Verify the intended model route
+and review a bounded request before the live locked-screen check.
+[Native approval rehearsal](docs/VALIDATION.md#13-december-2026---native-hermes-approval-rehearsal).
+
 Generic scheduled alerts and unlock handling have separate emulator coverage.
 The Android 8 HTTPS probe also recovered a scheduled MP4 and link after
 an actual test-route outage, played the clip, and confirmed no duplicate.
