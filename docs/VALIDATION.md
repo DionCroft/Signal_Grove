@@ -1,5 +1,35 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Recover a settled native run after reconnect
+
+The [latest activity patch](../scripts/native/hermes-0.23.6-admission-activity-latest.patch)
+adds an opt-in read for an already attached conversation. It selects
+the highest admission sequence among the caller's own visible queue
+rows with matching terminal journal evidence. It returns one standard
+receipt or null. The response contains only receipt metadata. A
+committed row that is still behind the publication fence returns null.
+Unattached, cross-session and caller-selected profile requests cannot
+use the read to route or adopt a conversation.
+
+Apply the v2 tool activity overlay first. Verify the
+[latest preimages](../scripts/native/hermes-0.23.6-admission-activity-latest.preimages.json)
+before applying this one. The Python contracts, TypeScript and OpenRPC
+mirrors rerendered and the strict patch replay matched all eight
+postimages. The [focused fixture](../scripts/native/hermes_0236_admission_latest_activity_fixture.py)
+and existing journal checks passed 11 cases covering exact owner and
+session scope, a nullable-generation cancellation, the publication
+fence and detach during the read.
+
+In the authenticated loopback runtime, a viewer saw one real fixture
+file-read run and disconnected before settlement. A freshly
+authenticated viewer opened the original conversation after a third
+authority epoch began. It found the same terminal admission and read
+just the missing terminal event from the earlier cursor. There was
+one submission, one file read and one final reply. The stock runtime
+used a deterministic loopback model. Wire result SHA-256
+6123d4273c3644b23742ab4574c846bef90858d4229fd6148ea1ca2848e8feac.
+Live Pi and authenticated Xiaomi acceptance remain open.
+
 ## 13 December 2026 - Android reads durable admission activity
 
 Continue in Hermes now reads the owner's timestamped v1 activity

@@ -1,0 +1,375 @@
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index 85a0285..e34f33e 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4898,6 +4898,21 @@ export interface PromptToolActivity {
+   execution_generation: number
+   recorded_at_ms: number
+ }
++export interface PromptLatestActivityParams {
++  session_id: string
++}
++export interface PromptLatestActivityResult {
++  receipt: TerminalAdmissionStatus | null
++}
++export interface TerminalAdmissionStatus {
++  admission_id: string
++  ref: CanonicalSessionRef
++  sequence: number
++  status: 'terminal'
++  outcome: string | null
++  authority_epoch: number
++  execution_generation: number | null
++}
+ export interface PromptCancelParams {
+   session_id: string
+   admission_id: string
+@@ -7390,6 +7405,8 @@ export interface CanonicalRpcMethods {
+   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
+   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
++  /** Discover the newest owned terminal queue receipt with activity in an attached session. Returns no prompt, transcript, or result. */
++  'prompt.activity.latest': { params: PromptLatestActivityParams; result: PromptLatestActivityResult }
+   /** Retire a queued admission; a started one is interrupted in the same call. */
+   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
+   /** Current receipt by admission_id, or by the caller's own input_id in this session. Supply exactly one. */
+@@ -7473,6 +7490,7 @@ export const CANONICAL_RPC_METHODS = [
+   'inbox.read',
+   'kanban.run',
+   'profiles.list',
++  'prompt.activity.latest',
+   'prompt.cancel',
+   'prompt.receipt',
+   'prompt.replace_queued',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index 491dd09..0398bf3 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -34664,6 +34664,40 @@
+         "title": "PromptCancelParams",
+         "type": "object"
+       },
++      "PromptLatestActivityParams": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          }
++        },
++        "required": [
++          "session_id"
++        ],
++        "title": "PromptLatestActivityParams",
++        "type": "object"
++      },
++      "PromptLatestActivityResult": {
++        "additionalProperties": false,
++        "properties": {
++          "receipt": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/TerminalAdmissionStatus"
++              },
++              {
++                "type": "null"
++              }
++            ]
++          }
++        },
++        "required": [
++          "receipt"
++        ],
++        "title": "PromptLatestActivityResult",
++        "type": "object"
++      },
+       "PromptReceiptParams": {
+         "additionalProperties": false,
+         "properties": {
+@@ -47448,6 +47482,64 @@
+         "title": "TaskIdResult",
+         "type": "object"
+       },
++      "TerminalAdmissionStatus": {
++        "additionalProperties": false,
++        "properties": {
++          "admission_id": {
++            "title": "Admission Id",
++            "type": "string"
++          },
++          "ref": {
++            "$ref": "#/components/schemas/CanonicalSessionRef"
++          },
++          "sequence": {
++            "title": "Sequence",
++            "type": "integer"
++          },
++          "status": {
++            "const": "terminal",
++            "title": "Status",
++            "type": "string"
++          },
++          "outcome": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Outcome"
++          },
++          "authority_epoch": {
++            "title": "Authority Epoch",
++            "type": "integer"
++          },
++          "execution_generation": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Execution Generation"
++          }
++        },
++        "required": [
++          "admission_id",
++          "ref",
++          "sequence",
++          "status",
++          "outcome",
++          "authority_epoch",
++          "execution_generation"
++        ],
++        "title": "TerminalAdmissionStatus",
++        "type": "object"
++      },
+       "TerminalClosePayload": {
+         "additionalProperties": false,
+         "properties": {
+@@ -52204,6 +52296,24 @@
+         }
+       }
+     },
++    {
++      "name": "prompt.activity.latest",
++      "summary": "Discover the newest owned terminal queue receipt with activity in an attached session. Returns no prompt, transcript, or result.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/PromptLatestActivityParams"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/PromptLatestActivityResult"
++        }
++      }
++    },
+     {
+       "name": "prompt.cancel",
+       "summary": "Retire a queued admission; a started one is interrupted in the same call.",
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index f02cf14..c22477e 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -859,6 +859,18 @@ class SessionAuthority:
+         receipt, _ = self._visible_receipt(actor, ref, record)
+         return receipt
+ 
++    async def latest_activity_receipt(self, actor, ref):
++        self.authorize(actor, ref, 'session:submit')
++        store = authority_persistence(self)
++        record = await asyncio.to_thread(store.admissions.latest_terminal_activity,
++                                         principal_id=actor.subject, session_id=ref.session_id)
++        # A new attachment can disappear before the store returns. Do not restore it for this read.
++        if record is None or ref.session_id not in self.sessions:
++            return None
++        receipt, _ = self._visible_receipt(actor, ref, record)
++        # In-flight settlement returns its previous, nonterminal state until publication completes.
++        return receipt if receipt.status == 'terminal' else None
++
+     async def receipt_with_activity(self, actor, ref, admission_id, *, input_id, after, include_tools=False):
+         self.authorize(actor, ref, 'session:submit')
+         store = authority_persistence(self)
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index c848c1c..5b304d5 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -112,6 +112,7 @@ def _log_storage_failure(profile, method, session_id, exc: sqlite3.Error | Persi
+ 
+ # ``session.detach end_reason``: a short snake_case label, stored verbatim as ``sessions.end_reason``.
+ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
++_LATEST_ACTIVITY = 'prompt.activity.latest'
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -273,7 +274,8 @@ class AuthorityConnection:
+                     'setup.status': self.setup_status, 'setup.runtime_check': self.setup_runtime_check,
+                     'session.resume': self.resume, 'session.detach': self.detach,
+                     'prompt.submit': self.submit,
+-                    'prompt.receipt': self.receipt, 'prompt.cancel': self.cancel,
++                    'prompt.receipt': self.receipt, _LATEST_ACTIVITY: self.latest_activity,
++                    'prompt.cancel': self.cancel,
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+                     'approval.respond': self.respond, 'clarify.respond': self.respond_clarify}
+@@ -353,7 +355,8 @@ class AuthorityConnection:
+             _log_refusal(getattr(self.actor, 'profile_id', None), method, exc)
+             return {'jsonrpc': '2.0', 'id': rid, 'error': {
+                 'code': 4001, 'message': exc.reason, 'data': _refusal_data(exc)}}
+-        profile = params.get('profile')
++        # The attached-only read never routes a caller-selected profile.
++        profile = None if method == _LATEST_ACTIVITY else params.get('profile')
+         if isinstance(profile, str) and profile:
+             try:
+                 routed = self._sibling_for(profile)
+@@ -386,7 +389,9 @@ class AuthorityConnection:
+         original_params = dict(params)
+         contract = contract or METHODS.get(method)
+         authority = self.authority
+-        if (isinstance(ref.session_id, str) and ref.session_id and not getattr(authority, 'retiring', False)
++        # Latest activity is read-only and must never adopt an unattached session.
++        if (method != _LATEST_ACTIVITY and isinstance(ref.session_id, str) and ref.session_id
++                and not getattr(authority, 'retiring', False)
+                 and ref.profile_id == getattr(authority, 'profile_id', None)
+                 and ref.session_id not in getattr(authority, 'sessions', {ref.session_id: None})):
+             # A first read of a session recovery never restored: its compression catch-up (#140060)
+@@ -609,7 +614,8 @@ class AuthorityConnection:
+         from gateway.session_stored_reads import DELIVERY_IDENTITY_CAPABILITY
+         return {'instance_id': self.authority.instance_id, 'profile_id': self.authority.profile_id,
+                 'authority_epoch': self.authority.epoch,
+-                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2', 'local-cli-create-v1', 'acp-editor-policy-v1',
++                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2',
++                                 'admission-activity-latest-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+                                  DELIVERY_IDENTITY_CAPABILITY, INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+@@ -963,6 +969,17 @@ class AuthorityConnection:
+             await self.resume(SessionRef(ref.profile_id, child), {})
+         return result
+ 
++    async def latest_activity(self, ref, params):
++        if not isinstance(ref.session_id, str) or not ref.session_id:
++            raise AuthorityRefusal('invalid_params', field='session_id')
++        subscription = self.subscriptions.get(ref.session_id)
++        if subscription is None:
++            raise AuthorityRefusal('not_found')
++        receipt = await self.authority.latest_activity_receipt(self.actor, ref)
++        if self.subscriptions.get(ref.session_id) is not subscription:
++            raise AuthorityRefusal('not_found')
++        return {'receipt': asdict(receipt) if receipt is not None else None}
++
+     async def receipt(self, ref, params):
+         include_tools = 'activity_v2_after' in params
+         cursor_key = 'activity_v2_after' if include_tools else 'activity_after'
+diff --git a/persistence/authority/admissions.py b/persistence/authority/admissions.py
+index a9035cc..4099952 100644
+--- a/persistence/authority/admissions.py
++++ b/persistence/authority/admissions.py
+@@ -365,6 +365,10 @@ class AdmissionRepository(Protocol):
+         """Record a trusted local callback while its exact current claim owns the conversation."""
+         ...
+ 
++    def latest_terminal_activity(self, *, principal_id: str, session_id: str) -> AdmissionRecord | None:
++        """Newest owned, visible queued admission with a recorded terminal activity event."""
++        ...
++
+     def activity_snapshot_v2(self, *, principal_id: str, session_id: str, admission_id: str | None,
+                              request_id: str | None, after: int) -> tuple[
+                                  AdmissionRecord | None, list[AdmissionActivityEntry | AdmissionToolActivityEntry]]:
+diff --git a/persistence/sqlite/authority/_admission_tool_activity.py b/persistence/sqlite/authority/_admission_tool_activity.py
+index a34103e..bfeda7a 100644
+--- a/persistence/sqlite/authority/_admission_tool_activity.py
++++ b/persistence/sqlite/authority/_admission_tool_activity.py
+@@ -44,6 +44,28 @@ def record_tool_activity(holder, *, session_id, admission_id, epoch, generation,
+     holder._execute_write(write, patience_s=holder._ACTIVITY_WRITE_PATIENCE_S)
+ 
+ 
++def latest_terminal_activity(holder, *, principal_id, session_id):
++    """Lookup and terminal evidence use one snapshot and the exact receipt owner."""
++    with holder._read_ctx() as conn:
++        return conn.execute(
++            """SELECT a.* FROM session_admissions a
++                WHERE a.target_session_id=? AND a.principal_id=?
++                  AND a.status='terminal' AND a.intent='queue'
++                  AND CASE WHEN json_valid(a.payload_json)
++                           THEN json_type(a.payload_json)='object'
++                             AND json_extract(a.payload_json, '$.display_v1.kind') IS NOT 'hidden'
++                           ELSE 0 END
++                  AND EXISTS (
++                      SELECT 1 FROM session_admission_activity e
++                       WHERE e.admission_id=a.admission_id AND e.target_session_id=a.target_session_id
++                         AND e.kind='terminal' AND e.authority_epoch IS a.owner_epoch
++                         AND e.execution_generation IS a.generation
++                  )
++                ORDER BY a.seq DESC LIMIT 1""",
++            (session_id, principal_id),
++        ).fetchone()
++
++
+ def activity_snapshot_v2(holder, *, principal_id, session_id, admission_id, request_id, after):
+     """A shared chronology in one read snapshot, without changing v1 sequences or old writers."""
+     if request_id is None:
+diff --git a/persistence/sqlite/authority/admissions.py b/persistence/sqlite/authority/admissions.py
+index 5d7208d..7c83683 100644
+--- a/persistence/sqlite/authority/admissions.py
++++ b/persistence/sqlite/authority/admissions.py
+@@ -32,7 +32,9 @@ from persistence.core.errors import PermanentStoreError
+ from .._backend import SQLiteStore, register_repository
+ from . import _admission_media as media
+ from ._admission_activity import activity_snapshot
+-from ._admission_tool_activity import activity_snapshot_v2, record_tool_activity
++from ._admission_tool_activity import (
++    activity_snapshot_v2, latest_terminal_activity, record_tool_activity,
++)
+ from . import _admission_owner as owner
+ from . import _admission_store as store
+ from ._runtime import refused, retry_terminal_admission
+@@ -172,6 +174,11 @@ class SQLiteAdmissionRepository:
+             record_tool_activity(self._store.holder(), session_id=session_id, admission_id=admission_id,
+                                  epoch=epoch, generation=generation, step_id=step_id, kind=kind, tool=tool)
+ 
++    def latest_terminal_activity(self, *, principal_id: str, session_id: str) -> AdmissionRecord | None:
++        with refused():
++            row = latest_terminal_activity(self._store.holder(), principal_id=principal_id, session_id=session_id)
++            return _record(store._row(row))
++
+     def activity_snapshot_v2(self, *, principal_id: str, session_id: str, admission_id: str | None,
+                             request_id: str | None, after: int) -> tuple[
+                                 AdmissionRecord | None, list[AdmissionActivityEntry | AdmissionToolActivityEntry]]:
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+index 056240f..7397a1d 100644
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -86,6 +86,23 @@ canonical_method("prompt.receipt", params=PromptReceiptParams, result=PromptRece
+                      "Supply exactly one.")
+ 
+ 
++class PromptLatestActivityParams(Params):
++    session_id: str
++
++
++class TerminalAdmissionStatus(AdmissionStatus):
++    status: Literal["terminal"]
++
++
++class PromptLatestActivityResult(Result):
++    receipt: TerminalAdmissionStatus | None
++
++
++canonical_method("prompt.activity.latest", params=PromptLatestActivityParams, result=PromptLatestActivityResult,
++                 doc="Discover the newest owned terminal queue receipt with activity in an attached session. "
++                     "Returns no prompt, transcript, or result.")
++
++
+ class PromptCancelParams(Params):
+     session_id: str
+     admission_id: str

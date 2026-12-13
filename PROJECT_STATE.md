@@ -150,6 +150,12 @@ physical acceptance are the next production gates.
 
 ## Private request activity
 
+The native overlay can now rediscover the latest owned terminal
+activity after a viewer returns. The isolated native test closed
+the viewer before settlement, reopened the authority and recovered
+the original receipt's missing event without another submission.
+Android application discovery is being validated separately.
+
 The shared-chat activity card now acknowledges local receipt, shows
 elapsed time while awaiting Hermes confirmation, and reports a
 queued or claimed request from the existing receipt. The initial
