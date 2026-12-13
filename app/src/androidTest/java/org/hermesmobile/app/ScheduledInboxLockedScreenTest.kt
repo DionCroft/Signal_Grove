@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.view.WindowManager
@@ -23,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,6 +40,7 @@ import org.hermesmobile.app.background.ScheduledInboxAlertOpen
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxPage
+import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.CanonicalTranscriptMessage
 import org.hermesmobile.app.data.CanonicalTranscriptPage
 import org.hermesmobile.app.data.HermesDatabase
@@ -398,6 +401,139 @@ class ScheduledInboxLockedScreenTest {
         }
     }
 
+    @Test fun scheduledSystemUiTapKeepsExactUnreadAlertAvailableForRetap() {
+        val activity = compose.activity
+        val app = activity.application as HermesApplication
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val previousChannel = manager.getNotificationChannel(BackgroundChecks.CHANNEL)
+        val vm = ViewModelProvider(activity)[HermesViewModel::class.java]
+        compose.waitUntil(10_000) { !vm.connecting.value && vm.connectionStatus.value == "demo" }
+        val previous = runBlocking { app.preferences.flow.first() }
+        val enabled = previous.copy(notifications = true, monitorRuns = false, chinese = false, pinyin = false)
+        val database = Room.inMemoryDatabaseBuilder(app, HermesDatabase::class.java).build()
+        val inbox = database.canonicalInbox()
+        val repository = CanonicalSessionsRepository(database.dao(), CompletableDeferred(Unit), inbox) { ids ->
+            ScheduledInboxAlert.withdraw(app, ids)
+        }
+        val target = ManagementTarget("a".repeat(64), "https://fixture.test/dashboard/", "default", "fixture · owner")
+        val first = CanonicalFeedOwner(target, "b".repeat(64), "/fixture/profile", "fixture-runtime", "retap-first", 1)
+        val second = first.copy(sessionId = "retap-second")
+        val firstId = "c".repeat(64)
+        val secondId = "d".repeat(64)
+        val received = CopyOnWriteArrayList<ScheduledInboxAlertKey>()
+        val observer = Consumer<Intent> { intent ->
+            ScheduledInboxAlert.read(intent)?.let { received += it.key }
+        }
+        val deliveredKeys = mutableListOf<ScheduledInboxAlertKey>()
+        val automation = instrumentation.uiAutomation
+        check(InstrumentationRegistry.getArguments().getString("scheduledInboxShadeDriver") == "true") {
+            "Run with a driver that inspects and taps the exact SystemUI alert row."
+        }
+
+        fun observe(step: String, condition: () -> Boolean) {
+            try {
+                awaitDevice(condition)
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                val active = automation.rootInActiveWindow?.packageName
+                throw AssertionError(
+                    "$step: foreground=$active posted=${manager.activeNotifications.count { row ->
+                        deliveredKeys.any { it.notificationTag == row.tag }
+                    }} intents=${received.size}",
+                    timeout
+                )
+            }
+        }
+
+        suspend fun post(owner: CanonicalFeedOwner, deliveryId: String): ScheduledInboxAlertKey {
+            val quiet = CanonicalInboxPage("baseline", 0, emptyList())
+            val start = checkNotNull(inbox.applyPage(owner, null, null, quiet))
+            val baseline = checkNotNull(inbox.applyPage(owner, start, "baseline", quiet))
+            val consent = checkNotNull(inbox.subscribe(owner, baseline, null))
+            checkNotNull(inbox.applyPage(owner, baseline, "baseline",
+                CanonicalInboxPage("arrival", 1, listOf(deliveryId)), consent))
+            val notice = inbox.pendingAlerts(owner).single()
+            val key = checkNotNull(ScheduledInboxAlertKey.parse(notice.noticeId))
+            deliveredKeys += key
+            assertTrue(ScheduledInboxAlert.post(app, key) { inbox.isCurrentAlert(owner, notice) })
+            assertTrue(inbox.markAlertPosted(owner, notice))
+            return key
+        }
+
+        fun recordedNotices() = manager.activeNotifications.mapNotNull { notice ->
+            deliveredKeys.singleOrNull { it.notificationTag == notice.tag }
+        }.toSet()
+
+        fun tapFromSystemUi(expected: ScheduledInboxAlertKey, opens: Int) {
+            assertFalse(keyguard.isKeyguardLocked || keyguard.isDeviceLocked)
+            // The private rows have identical text. Only touch when the expected row is the sole
+            // outstanding fixture notification, then verify the actual Activity intent key.
+            assertEquals(setOf(expected), recordedNotices())
+            shell("cmd statusbar expand-notifications")
+            observe("SystemUI shade before tap $opens") {
+                automation.rootInActiveWindow?.packageName?.toString() == "com.android.systemui"
+            }
+            // The private row can be visible without a matching accessibility text node.
+            // An external test driver verifies the notification on screen before sending the actual gesture.
+            instrumentation.sendStatus(2, Bundle().apply { putString("sg_systemui_retap", opens.toString()) })
+            observe("Activity intent after SystemUI tap $opens") { received.size >= opens }
+            assertEquals(opens, received.size)
+            assertEquals(expected, received.last())
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("scheduled-inbox-alert-unavailable").fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("scheduled-inbox-alert-unavailable")
+                .assertTextEquals(ScheduledInboxAlertWords.SignIn.localized(enabled))
+            compose.onNodeWithText(Words.Close.localized(enabled)).performClick()
+            compose.onNodeWithTag("scheduled-inbox-alert").assertDoesNotExist()
+        }
+
+        try {
+            compose.runOnUiThread { activity.addOnNewIntentListener(observer) }
+            val firstKey = runBlocking {
+                app.preferences.patchUserSettings(enabled, previous)
+                app.preferences.connection(demoValue = false)
+                post(first, firstId)
+            }
+            observe("first notification posted") { recordedNotices() == setOf(firstKey) }
+            tapFromSystemUi(firstKey, 1)
+            assertEquals(setOf(firstKey), recordedNotices())
+            assertEquals(1, runBlocking { inbox.unreadCount(first).first() })
+            tapFromSystemUi(firstKey, 2)
+
+            val secondKey = runBlocking { post(second, secondId) }
+            assertNotEquals(firstKey, secondKey)
+            observe("both notifications posted") { recordedNotices() == setOf(firstKey, secondKey) }
+            runBlocking {
+                assertEquals(1, inbox.unreadCount(first).first())
+                assertEquals(1, inbox.unreadCount(second).first())
+                assertEquals(0, repository.markScheduledDeliverySeen(first, firstId))
+            }
+            observe("only second notification after exact read") { recordedNotices() == setOf(secondKey) }
+            tapFromSystemUi(secondKey, 3)
+            assertEquals(setOf(secondKey), recordedNotices())
+            assertEquals(listOf(firstKey, firstKey, secondKey), received.toList())
+            runBlocking {
+                assertEquals(0, inbox.unreadCount(first).first())
+                assertEquals(1, inbox.unreadCount(second).first())
+            }
+        } finally {
+            try {
+                shell("cmd statusbar collapse")
+                instrumentation.runOnMainSync { activity.removeOnNewIntentListener(observer) }
+            } finally {
+                deliveredKeys.forEach { ScheduledInboxAlert.cancel(app, it) }
+                runBlocking {
+                    app.preferences.connection(demoValue = previous.demo)
+                    app.preferences.patchUserSettings(previous, enabled)
+                }
+                if (previousChannel == null) manager.deleteNotificationChannel(BackgroundChecks.CHANNEL)
+                else manager.createNotificationChannel(previousChannel)
+                database.close()
+            }
+        }
+    }
+
     private fun resumed(activity: MainActivity): Boolean {
         var resumed = false
         instrumentation.runOnMainSync { resumed = activity.lifecycle.currentState == Lifecycle.State.RESUMED }
@@ -415,8 +551,7 @@ class ScheduledInboxLockedScreenTest {
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
     }
 
-    private fun shell(command: String) {
+    private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
-            .use { it.readBytes() }
-    }
+            .use { it.readBytes().toString(Charsets.UTF_8) }
 }

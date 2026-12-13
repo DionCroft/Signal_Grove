@@ -133,7 +133,8 @@ internal object ScheduledInboxAlert {
                 .setLocalOnly(true)
 
             val public = generic().setVisibility(NotificationCompat.VISIBILITY_PUBLIC).build()
-            val alert = generic().setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+            // Opening the read-only preview does not mark this delivery read.
+            val alert = generic().setContentIntent(open).setAutoCancel(false).setOnlyAlertOnce(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build()
 
             publication.withLock {

@@ -68,9 +68,11 @@ EXTERNAL_MODEL_GATES = {
     },
     'org.hermesmobile.app.ScheduledInboxLockedScreenTest': {
         'methods': ('scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt',
-                    'approvalNotificationWaitsForUnlockBeforeReadingOrOpeningItsReview'),
+                    'approvalNotificationWaitsForUnlockBeforeReadingOrOpeningItsReview',
+                    'scheduledSystemUiTapKeepsExactUnreadAlertAvailableForRetap'),
         'requires': ('explicit scheduledInboxLockscreenFixture=true fixture flag', 'disposable unlocked AVD with a Swipe keyguard and no credential',
-                     'notification permission pre-granted on API 33+'),
+                     'notification permission pre-granted on API 33+',
+                     'driver that reviews and taps the exact generic SystemUI shade row'),
     },
 }
 

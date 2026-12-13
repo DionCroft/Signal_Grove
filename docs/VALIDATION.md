@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Reopen a scheduled alert while its message is unread
+
+Signal Grove keeps the generic scheduled notification available when
+the Android notification shade opens its read-only preview. Marking the
+exact delivery read withdraws its alert. Users can
+still dismiss the notification through Android.
+
+On disposable Android 8 and 17 guests, an actual SystemUI tap opened
+the first exact unread alert twice through a sign-in-required preview.
+After both chats had pending alerts, marking the first message read
+removed only its notification. The second alert remained unread and
+opened its own exact route. Existing lock-screen and notification
+withdrawal checks also passed. This fixture verifies Android behavior
+with synthetic inbox data. Live Xiaomi acceptance remains open.
+
+The separate shade fixture requires an unlocked test device with
+notification permission and a clean shade. Run the retap method with
+both `scheduledInboxLockscreenFixture=true` and
+`scheduledInboxShadeDriver=true`. For each numbered
+`sg_systemui_retap` marker, verify the generic alert is the only
+Signal Grove row, then tap it once. The instrumentation checks the
+exact route and unread state before it advances. The standard hosted
+suite records this fixture as a separate device gate.
+
+[Android notification click behavior](https://developer.android.com/reference/android/app/Notification.Builder#setAutoCancel(boolean)).
+
 ## 13 December 2026 - Keep scheduled delivery in its intended conversation
 
 The maintained Hermes 0.23.6 composition ran one approved fixture job

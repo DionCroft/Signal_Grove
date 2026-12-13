@@ -202,6 +202,11 @@ attempt produced no matching admission. The pre-existing failed
 row is separate. The gateway-only rollout and authenticated
 physical acceptance are the next production gates.
 
+Scheduled alerts now remain available after a preview tap while the
+message is unread. Android 8 and 17 SystemUI tests reopened the exact
+alert and verified that reading it retired only that chat's alert.
+[Validation](docs/VALIDATION.md#13-december-2026---reopen-a-scheduled-alert-while-its-message-is-unread).
+
 ## Private request activity
 
 The attached activity card now shows the last confirmed model output

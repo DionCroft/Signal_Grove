@@ -98,6 +98,8 @@ class ScheduledInboxNotificationTest {
                 }
                 assertNull(publicNotice.contentIntent)
                 assertTrue(privateNotice.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+                assertEquals(0, privateNotice.flags and Notification.FLAG_AUTO_CANCEL)
+                assertEquals(0, privateNotice.flags and Notification.FLAG_ONGOING_EVENT)
 
                 val route = Intent(app, MainActivity::class.java).setAction(ScheduledInboxAlert.Action)
                     .setData(Uri.parse(ScheduledInboxAlert.uri(key)))
