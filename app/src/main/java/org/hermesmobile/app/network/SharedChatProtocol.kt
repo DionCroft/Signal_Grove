@@ -72,8 +72,21 @@ internal data class SharedAdmissionEvent(
 internal data class SharedAdmissionActivity(
     val status: SharedPromptStatus,
     val events: List<SharedAdmissionEvent>,
-    val version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1
+    val version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1,
+    val execution: SharedAdmissionExecution? = null
 )
+
+internal enum class SharedAdmissionHealthSource { ProviderOutput, WorkerControl }
+
+internal data class SharedAdmissionHealth(
+    val source: SharedAdmissionHealthSource,
+    val observation: Long,
+    val observedAtMs: Long,
+    val ageMs: Long,
+    val recoveredAtMs: Long?
+) {
+    override fun toString() = "SharedAdmissionHealth(redacted)"
+}
 
 internal data class SharedPromptReference(val admissionId: String, val sequence: Long?) {
     override fun toString() = "SharedPromptReference(redacted)"
@@ -111,6 +124,9 @@ internal object SharedChatProtocol {
     const val LatestActivityCapability = "admission-activity-latest-v1"
     const val WaitingActivity = "prompt.activity.waiting"
     const val WaitingActivityCapability = "admission-activity-waiting-v1"
+    const val ActivityHealth = "prompt.activity.health"
+    const val ActivityHealthCapability = "admission-activity-health-v1"
+    const val MaxActivityHealthAgeMs = 86_400_000L
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
     const val AdmissionActivityLimit = 25
@@ -124,7 +140,11 @@ internal object SharedChatProtocol {
     private val discoveredReceiptFields = setOf(
         "admission_id", "ref", "sequence", "authority_epoch", "execution_generation", "status", "outcome"
     )
-    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, Respond, PendingApproval)
+    private val healthFields = setOf(
+        "admission_id", "sequence", "ref", "authority_epoch", "execution_generation",
+        "source", "observation", "observed_at_ms", "age_ms", "recovered_at_ms"
+    )
+    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, Respond, PendingApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
 
@@ -189,6 +209,36 @@ internal object SharedChatProtocol {
         return SharedAdmissionReference(found.id, found.sequence)
     }
 
+    fun admissionHealth(
+        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, claim: SharedAdmissionExecution, result: JsonObject
+    ): SharedAdmissionHealth? {
+        require(result.keys == setOf("sample"))
+        val value = result.getValue("sample")
+        if (value == JsonNull) return null
+        val sample = value as? JsonObject ?: throw GatewayProtocolException()
+        require(sample.keys == healthFields)
+        val ref = sample["ref"] as? JsonObject ?: throw GatewayProtocolException()
+        require(ref.keys == setOf("session_id", "profile_id"))
+        require(ref["session_id"] == JsonPrimitive(owner.sessionId) && ref["profile_id"] == JsonPrimitive(owner.profileId))
+        require(identifier(sample["admission_id"]) == expected.id && number(sample["sequence"]) == expected.sequence)
+        val epoch = number(sample["authority_epoch"])
+        val generation = number(sample["execution_generation"])
+        require(epoch > 0 && generation > 0 && epoch == owner.authorityEpoch &&
+            claim == SharedAdmissionExecution(epoch, generation))
+        val source = when (sample["source"]) {
+            JsonPrimitive("provider_output") -> SharedAdmissionHealthSource.ProviderOutput
+            JsonPrimitive("worker_control") -> SharedAdmissionHealthSource.WorkerControl
+            else -> throw GatewayProtocolException()
+        }
+        val observation = number(sample["observation"])
+        val observedAtMs = number(sample["observed_at_ms"])
+        val ageMs = number(sample["age_ms"])
+        val recoveredAtMs = sample.getValue("recovered_at_ms").takeUnless { it == JsonNull }?.let(::number)
+        require(observation > 0 && observedAtMs > 0 && ageMs <= MaxActivityHealthAgeMs &&
+            recoveredAtMs != 0L)
+        return SharedAdmissionHealth(source, observation, observedAtMs, ageMs, recoveredAtMs)
+    }
+
     fun admissionActivity(
         owner: CanonicalFeedOwner, expected: SharedAdmissionReference, after: Long, result: JsonObject,
         version: SharedAdmissionActivityVersion = SharedAdmissionActivityVersion.V1
@@ -230,7 +280,10 @@ internal object SharedChatProtocol {
             }
         }
         if (v2) verifyToolActivity(events, after)
-        return SharedAdmissionActivity(receipt.status, events, version)
+        val execution = if (receipt.status == SharedPromptStatus.Started &&
+            result["execution_generation"] != JsonNull && v2
+        ) SharedAdmissionExecution(number(result["authority_epoch"]), number(result["execution_generation"])) else null
+        return SharedAdmissionActivity(receipt.status, events, version, execution)
     }
 
     private fun parseToolActivity(

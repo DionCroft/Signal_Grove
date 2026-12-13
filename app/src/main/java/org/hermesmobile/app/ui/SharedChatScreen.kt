@@ -1,5 +1,6 @@
 package org.hermesmobile.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -22,6 +23,7 @@ import java.util.Date
 import kotlinx.coroutines.delay
 import org.hermesmobile.app.data.Conversation
 import org.hermesmobile.app.network.SharedAdmissionEventKind
+import org.hermesmobile.app.network.SharedAdmissionHealthSource
 import org.hermesmobile.app.network.SharedAdmissionTool
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
@@ -169,6 +171,7 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
         Text(toolId?.let { "$it · $description" } ?: description,
             Modifier.testTag("shared-chat-activity-stage"), style = MaterialTheme.typography.labelMedium)
     }
+    activity.health?.let { SharedChatRunHealth(it, time) }
     activity.checkedAt?.let {
         Text(label(SharedActivityWords.LastChecked).replace("{time}", time.format(Date(it))),
             Modifier.testTag("shared-chat-activity-checked"), style = MaterialTheme.typography.labelMedium)
@@ -181,6 +184,33 @@ private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedCha
             enabled = !s.busy && !s.checking && !activity.reading) {
             Text(label(if (activity.reading) SharedActivityWords.Checking else SharedActivityWords.Check))
         }
+    }
+}
+
+@Composable
+private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) {
+    var stale by remember(health) { mutableStateOf(health.freshForMs(SystemClock.elapsedRealtime()) == 0L) }
+    LaunchedEffect(health) {
+        delay(health.freshForMs(SystemClock.elapsedRealtime()))
+        stale = true
+    }
+    val sample = health.sample
+    val message = when (sample.source) {
+        SharedAdmissionHealthSource.ProviderOutput ->
+            if (stale) SharedActivityWords.ProviderQuiet else SharedActivityWords.ProviderOutput
+        SharedAdmissionHealthSource.WorkerControl ->
+            if (stale) SharedActivityWords.WorkerHeartbeatLate else SharedActivityWords.WorkerResponsive
+    }
+    Text(label(message).replace("{time}", time.format(Date(sample.observedAtMs))),
+        Modifier.testTag("shared-chat-run-health").semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.labelMedium)
+    if (!stale) sample.recoveredAtMs?.let { recovered ->
+        val recovery = when (sample.source) {
+            SharedAdmissionHealthSource.ProviderOutput -> SharedActivityWords.ProviderResumed
+            SharedAdmissionHealthSource.WorkerControl -> SharedActivityWords.WorkerRecovered
+        }
+        Text(label(recovery).replace("{time}", time.format(Date(recovered))),
+            Modifier.testTag("shared-chat-run-recovered"), style = MaterialTheme.typography.labelMedium)
     }
 }
 

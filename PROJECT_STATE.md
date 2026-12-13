@@ -150,12 +150,21 @@ physical acceptance are the next production gates.
 
 ## Private request activity
 
+The attached activity card now shows the last confirmed model output
+or managed-child response and reports when that signal recovers.
+The state ages from a server monotonic sample. Isolated native runs
+verified a real provider pause and a separate managed worker control
+pause, with one original reply in each case. The exact Android slice
+passed six offline cases on each of Android 8 and Android 17.
+External Windows worker reporting and live Pi and Xiaomi acceptance
+remain open.
+
 The shared chat can now discover a queued request from another device
 and follow the original receipt through claim and completion. A
 reviewed reconnect to the same authenticated run resumes after the
 last event already seen. Isolated native and offline Android checks
-passed. Live Pi activation, authenticated Xiaomi acceptance and
-independent worker heartbeat are still open.
+passed. Live Pi activation and authenticated Xiaomi acceptance
+remain open.
 
 The native overlay can now rediscover the latest owned terminal
 activity after a viewer returns. The isolated native test closed

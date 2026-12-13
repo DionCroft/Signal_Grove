@@ -64,6 +64,7 @@ class CanonicalViewerUiTest {
     private var waitingActivityMode = false
     private var waitingActivityReads = 0
     private var waitingSettled = false
+    private var claimedHealth: SharedAdmissionHealth? = null
     private val v2Admission = SharedAdmissionReference("observed-v2-admission", 8)
     private val v2ToolsReturn = CompletableDeferred<Unit>()
     private val journalReads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
@@ -99,6 +100,14 @@ class CanonicalViewerUiTest {
     ):CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
         override val latestWaitingActivityAvailable get() = waitingActivityMode
+        override val admissionHealthAvailable get() = claimedHealth != null
+        override suspend fun readAdmissionHealth(
+            admission: SharedAdmissionReference, claim: SharedAdmissionExecution
+        ): SharedAdmissionHealth? {
+            assertEquals(v2Admission, admission)
+            assertEquals(SharedAdmissionExecution(3, 3), claim)
+            return claimedHealth
+        }
         override val admissionActivityVersion get() = when {
             journalV2 || latestAdmissionActivityAvailable || waitingActivityMode -> SharedAdmissionActivityVersion.V2
             journalMode -> SharedAdmissionActivityVersion.V1
@@ -129,11 +138,16 @@ class CanonicalViewerUiTest {
                     v2ToolEvent(257, SharedAdmissionEventKind.ToolStarted, SharedAdmissionTool.ReadFile),
                     v2ToolEvent(258, SharedAdmissionEventKind.ToolCompleted, SharedAdmissionTool.ReadFile),
                     SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 1_700_000_000_500L, execution)
-                ) else listOf(accepted)
-                return SharedAdmissionActivity(
-                    if (waitingSettled) SharedPromptStatus.Terminal else SharedPromptStatus.Queued,
-                    events.filter { it.sequence > after }, SharedAdmissionActivityVersion.V2
-                )
+                ) else if (claimedHealth != null) listOf(accepted,
+                    SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 1_700_000_000_001L, execution))
+                else listOf(accepted)
+                val status = when {
+                    waitingSettled -> SharedPromptStatus.Terminal
+                    claimedHealth != null -> SharedPromptStatus.Started
+                    else -> SharedPromptStatus.Queued
+                }
+                return SharedAdmissionActivity(status, events.filter { it.sequence > after },
+                    SharedAdmissionActivityVersion.V2, execution.takeIf { status == SharedPromptStatus.Started })
             }
             if (latestAdmissionActivityAvailable) {
                 assertEquals(v2Admission, admission)
@@ -571,6 +585,39 @@ class CanonicalViewerUiTest {
         assertEquals(1, waitingActivityReads)
         assertTrue(sent.isEmpty())
     }
+
+    private fun checkRunHealth(source: SharedAdmissionHealthSource, delayLabel: String, recoveryLabel: String) {
+        sharedMode = true
+        waitingActivityMode = true
+        val initial = SharedAdmissionHealth(source, 1, 1_700_000_000_000L, 60_000, null)
+        claimedHealth = initial
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.health?.sample == initial }
+
+        scroll("canonical-viewer-list", "shared-chat-observed-activity")
+        compose.onNodeWithTag("shared-chat-run-health").assertTextContains(delayLabel, substring = true)
+        assertTrue(sent.isEmpty())
+
+        val recovered = initial.copy(observation = 2, observedAtMs = 1_700_000_001_000L,
+            ageMs = 0, recoveredAtMs = 1_700_000_001_000L)
+        compose.runOnUiThread {
+            claimedHealth = recovered
+            viewer.sharedChat.refreshActivityAfterHeartbeat()
+        }
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.health?.sample == recovered }
+        scroll("canonical-viewer-list", "shared-chat-observed-activity")
+        compose.onNodeWithTag("shared-chat-run-recovered").assertTextContains(recoveryLabel, substring = true)
+        assertEquals(listOf(v2Admission to 0L, v2Admission to 256L), journalReads)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun providerQuietAndRecoveryUseModelOutputWording() =
+        checkRunHealth(SharedAdmissionHealthSource.ProviderOutput, "No recent model output", "Model output resumed")
+
+    @Test fun delayedAndRecoveredWorkerHeartbeatKeepsTheExactActivityCursor() =
+        checkRunHealth(SharedAdmissionHealthSource.WorkerControl, "Worker heartbeat delayed", "Worker responding again")
 
     @Test fun reconnectReadsExactV2ToolActivityWithoutSendingThePhonePromptAgain() {
         sharedMode = true

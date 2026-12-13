@@ -128,6 +128,46 @@ class SharedAdmissionActivityTest {
         }) }.isFailure)
     }
 
+    @Test fun healthAcceptsOnlyClosedEvidenceForTheExactActiveClaim() {
+        val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        fun read(sample: JsonElement) = SharedChatProtocol.admissionHealth(owner, admission, claim,
+            buildJsonObject { put("sample", sample) })
+        val fields = setOf("admission_id", "sequence", "ref", "authority_epoch", "execution_generation")
+        val sample = JsonObject(pending().filterKeys { it in fields } + mapOf(
+            "source" to JsonPrimitive("provider_output"),
+            "observation" to JsonPrimitive(2),
+            "observed_at_ms" to JsonPrimitive(2000),
+            "age_ms" to JsonPrimitive(5),
+            "recovered_at_ms" to JsonNull
+        ))
+        assertNull(read(JsonNull))
+        assertEquals(SharedAdmissionHealth(SharedAdmissionHealthSource.ProviderOutput, 2, 2000, 5, null), read(sample))
+        assertEquals(SharedAdmissionHealth(SharedAdmissionHealthSource.WorkerControl, 2, 2000, 5, 2000),
+            read(JsonObject(sample + mapOf("source" to JsonPrimitive("worker_control"),
+                "recovered_at_ms" to JsonPrimitive(2000)))))
+        val wrongFields = listOf(
+            "admission_id" to JsonPrimitive("different-run"),
+            "sequence" to JsonPrimitive(8),
+            "authority_epoch" to JsonPrimitive(owner.authorityEpoch - 1),
+            "execution_generation" to JsonPrimitive(4),
+            "source" to JsonPrimitive("gateway_ping"),
+            "observation" to JsonPrimitive(0),
+            "observation" to JsonPrimitive("2"),
+            "age_ms" to JsonPrimitive(-1),
+            "age_ms" to JsonPrimitive(86_400_001),
+            "observed_at_ms" to JsonPrimitive(0),
+            "recovered_at_ms" to JsonPrimitive(0),
+            "reply" to JsonPrimitive("unexpected reply text"),
+            "ref" to JsonObject(sample.getValue("ref").jsonObject + ("session_id" to JsonPrimitive("other-chat"))),
+            "ref" to JsonObject(sample.getValue("ref").jsonObject + ("profile_id" to JsonPrimitive("other-profile"))),
+            "ref" to JsonObject(sample.getValue("ref").jsonObject + ("actor" to JsonPrimitive("unexpected actor")))
+        )
+        for (wrong in wrongFields) assertTrue(runCatching { read(JsonObject(sample + wrong)) }.isFailure)
+        assertTrue(runCatching { read(JsonObject(sample - "recovered_at_ms")) }.isFailure)
+        assertTrue(runCatching { SharedChatProtocol.admissionHealth(owner, admission, claim,
+            buildJsonObject { put("sample", JsonNull); put("extra", "unexpected") }) }.isFailure)
+    }
+
     @Test fun followsSparseV2SequenceAndCorrelatesAStepAcrossPages() {
         val first = parseV2(0, v2Phase(1, "admitted"), v2Phase(2), v2Tool(257))
         val second = parseV2(257, v2Tool(258, "tool_completed"), v2Phase(3, "terminal"))

@@ -121,6 +121,8 @@ class CanonicalAttachmentWireTest {
                                 mode == "admission-waiting" || mode == "admission-waiting-empty" ->
                                     listOf("admission-activity-v2", "admission-activity-waiting-v1")
                                 mode == "admission-waiting-without-journal" -> listOf("admission-activity-waiting-v1")
+                                mode == "admission-health" -> listOf("admission-activity-v2", "admission-activity-health-v1")
+                                mode == "admission-health-v1-only" -> listOf("admission-activity-v1", "admission-activity-health-v1")
                                 else -> emptyList()
                             }
                             reply(if (extra.isEmpty()) description else JsonObject(description + (
@@ -195,6 +197,20 @@ class CanonicalAttachmentWireTest {
                                 put("status", "terminal")
                                 put("execution_generation", 2)
                                 put("outcome", "completed")
+                            })
+                        })
+                        SharedChatProtocol.ActivityHealth -> reply(buildJsonObject {
+                            put("sample", buildJsonObject {
+                                put("admission_id", "admission-1")
+                                put("sequence", 1)
+                                put("ref", buildJsonObject { put("profile_id", "/fixture/home"); put("session_id", "history") })
+                                put("authority_epoch", 7)
+                                put("execution_generation", 1)
+                                put("source", "worker_control")
+                                put("observation", 4)
+                                put("observed_at_ms", 1_700_000_000_000L)
+                                put("age_ms", 12_000)
+                                put("recovered_at_ms", JsonNull)
                             })
                         })
                         SharedChatProtocol.WaitingActivity -> reply(buildJsonObject {
@@ -396,6 +412,36 @@ class CanonicalAttachmentWireTest {
                     assertTrue(runCatching { channel.readLatestWaitingActivity(snapshot) }.exceptionOrNull() is
                         CanonicalNotSupported)
                     assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.WaitingActivity) })
+                }
+            }
+        }
+    }
+
+    @Test fun attachedHealthOnlyReadsTheExactAdmissionOnTheOptedInV2Gateway() = runBlocking {
+        val admission = SharedAdmissionReference("admission-1", 1)
+        val claim = SharedAdmissionExecution(7, 1)
+        for (mode in listOf("admission-health", "admission-journal-v2", "admission-health-v1-only")) {
+            Fixture(mode).use { fixture ->
+                fixture.connect().use { channel ->
+                    val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                        beforeSend = {}, acknowledged = {}).snapshot
+                    val hasHealth = mode == "admission-health"
+                    assertEquals(hasHealth, channel.admissionHealthAvailable)
+                    if (hasHealth) {
+                        val sample = channel.readAdmissionHealth(snapshot, admission, claim)
+                        assertEquals(SharedAdmissionHealth(SharedAdmissionHealthSource.WorkerControl, 4,
+                            1_700_000_000_000L, 12_000, null), sample)
+                        val read = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.ActivityHealth) }
+                        assertEquals(buildJsonObject {
+                            put("session_id", "history")
+                            put("admission_id", admission.id)
+                        }, read["params"])
+                    } else {
+                        assertTrue(runCatching { channel.readAdmissionHealth(snapshot, admission, claim) }.exceptionOrNull()
+                            is CanonicalNotSupported)
+                        assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.ActivityHealth) })
+                    }
+                    assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
                 }
             }
         }

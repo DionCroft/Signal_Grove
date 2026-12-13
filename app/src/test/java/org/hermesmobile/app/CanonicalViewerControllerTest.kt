@@ -25,6 +25,11 @@ class CanonicalViewerControllerTest {
         override var sharedChatAvailable = false
         override var admissionActivityVersion: SharedAdmissionActivityVersion? = null
         override var latestAdmissionActivityAvailable = false
+        override var admissionHealthAvailable = false
+        var readHealth: suspend (SharedAdmissionReference, SharedAdmissionExecution) -> SharedAdmissionHealth? =
+            { _, _ -> error("Unexpected admission health read") }
+        override suspend fun readAdmissionHealth(admission: SharedAdmissionReference, claim: SharedAdmissionExecution) =
+            readHealth(admission, claim)
         override var latestWaitingActivityAvailable = false
         var waitingReads = 0
         var waiting: suspend () -> SharedAdmissionReference? = { error("Unexpected waiting activity read") }
@@ -795,6 +800,127 @@ class CanonicalViewerControllerTest {
             assertEquals(SharedPromptStatus.Started, chat.state.value.activity?.status)
             assertNull(chat.state.value.pending)
             assertEquals(0, link.latestReads)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun exactClaimHealthIsOptionalAndDoesNotAffectTheJournalCursor() = runTest {
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            admissionHealthAvailable = true
+        }
+        val admission = SharedAdmissionReference("existing-health", 8)
+        val owner = link.attachment.snapshot.owner
+        val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        val admitted = SharedAdmissionEvent(128, SharedAdmissionEventKind.Admitted, 50)
+        val claimed = SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 60, claim)
+        val cursors = mutableListOf<Long>()
+        val healthClaims = mutableListOf<SharedAdmissionExecution>()
+        var phase = 0
+        var elapsed = 10_000L
+        var wall = 1_000_000L
+        link.readActivity = { ref, after ->
+            assertEquals(admission, ref)
+            cursors += after
+            when (phase) {
+                0 -> SharedAdmissionActivity(SharedPromptStatus.Queued, listOf(admitted), SharedAdmissionActivityVersion.V2)
+                1 -> SharedAdmissionActivity(SharedPromptStatus.Started, listOf(claimed), SharedAdmissionActivityVersion.V2,
+                    claim.copy(generation = 4))
+                6 -> SharedAdmissionActivity(SharedPromptStatus.Terminal,
+                    listOf(SharedAdmissionEvent(384, SharedAdmissionEventKind.Terminal, 90)), SharedAdmissionActivityVersion.V2)
+                else -> SharedAdmissionActivity(SharedPromptStatus.Started, emptyList(), SharedAdmissionActivityVersion.V2, claim)
+            }
+        }
+        val initial = SharedAdmissionHealth(SharedAdmissionHealthSource.WorkerControl, 1, 1_000, 30_000, null)
+        link.readHealth = { ref, execution ->
+            assertEquals(admission, ref)
+            healthClaims += execution
+            when (phase) {
+                2 -> initial
+                3 -> initial.copy(ageMs = 0)
+                4 -> initial.copy(observation = 2, observedAtMs = 1_001, ageMs = 0, recoveredAtMs = 1_001)
+                else -> throw IOException("optional health unavailable")
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> }, now = { wall }, elapsedNow = { elapsed })
+        val next = link.attachment.snapshot.cursor.sequence + 1
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.apply(listOf(admissionUpdate(owner, next, admission)))
+            runCurrent()
+            assertNull(chat.state.value.activity?.health)
+            assertTrue(healthClaims.isEmpty())
+
+            for (step in 1..6) {
+                phase = step
+                if (step == 3) {
+                    elapsed += 30_000
+                    wall -= 500_000
+                }
+                chat.refreshActivityAfterHeartbeat()
+                runCurrent()
+                val view = checkNotNull(chat.state.value.activity)
+                assertFalse(view.unavailable)
+                when (step) {
+                    2 -> assertEquals(30_000L, view.health?.freshForMs(elapsed))
+                    3 -> assertEquals(0L, view.health?.freshForMs(elapsed))
+                    4 -> {
+                        assertEquals(60_000L, view.health?.freshForMs(elapsed))
+                        assertEquals(1_001L, view.health?.sample?.recoveredAtMs)
+                    }
+                    else -> assertNull(view.health)
+                }
+            }
+            assertEquals(listOf(0L, 128L, 256L, 256L, 256L, 256L, 256L), cursors)
+            assertEquals(List(4) { claim }, healthClaims)
+            assertEquals(384L, chat.state.value.activity?.cursor)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun suspensionDuringAHealthReadKeepsOnlyTheJournal() = runTest {
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityVersion = SharedAdmissionActivityVersion.V2
+            admissionHealthAvailable = true
+        }
+        val admission = SharedAdmissionReference("existing-health", 8)
+        val owner = link.attachment.snapshot.owner
+        val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        var blocked = false
+        link.readActivity = { _, after ->
+            val rows = if (after == 0L) listOf(SharedAdmissionEvent(256, SharedAdmissionEventKind.Claimed, 60, claim))
+                else emptyList()
+            SharedAdmissionActivity(SharedPromptStatus.Started, rows, SharedAdmissionActivityVersion.V2, claim)
+        }
+        link.readHealth = { _, _ ->
+            if (blocked) awaitCancellation()
+            SharedAdmissionHealth(SharedAdmissionHealthSource.ProviderOutput, 1, 1_000, 0, null)
+        }
+        val chat = SharedChatController(this, { _, _ -> }, elapsedNow = { 10 })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.apply(listOf(admissionUpdate(owner, link.attachment.snapshot.cursor.sequence + 1, admission)))
+            runCurrent()
+            assertNotNull(chat.state.value.activity?.health)
+            blocked = true
+            chat.refreshActivityAfterHeartbeat()
+            runCurrent()
+            assertTrue(chat.activityReadInFlight)
+            chat.hold(retainActivity = true)
+            runCurrent()
+            assertNull(chat.state.value.activity?.health)
+            assertEquals(256L, chat.state.value.activity?.cursor)
+            assertFalse(chat.activityReadInFlight)
             assertEquals(0, link.submissions)
         } finally {
             chat.close()

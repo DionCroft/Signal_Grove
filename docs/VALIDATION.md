@@ -151,6 +151,25 @@ a synthetic Hermes repository. The native loopback result above
 covers deployment-independent Hermes behavior. Validation SHA-256
 2fe5eb8f91d0ed2bc95121f379fb3d05fb61a3478f6439485eecd960aad1e7ae.
 
+## 13 December 2026 - Android distinguishes model output and worker heartbeat
+
+The attached viewer reads health only after a verified v2 journal
+page confirms the exact running claim. It shields the ordered journal
+and its cursor from a failed optional health read. The current view
+shows the last confirmed observation and can age it through the
+60-second freshness limit using device monotonic time. A resumed
+model output and a recovered managed child use different labels.
+Changing the verified scope, closing the view or settling the run
+retires its health indicator.
+
+The exact Android source passed 124 focused JVM cases and debug lint.
+Six UI cases passed on each of offline Android 8 and Android 17 with
+the same signed debug APKs. The UI fixtures exercised model silence,
+worker heartbeat delay, recovery, cursor retention and completion.
+Native producer and owner-wire validation are recorded above.
+Combined Android validation SHA-256
+b956bfa2361b7b9e34572926db0bf75e3f2403200eabc3a7d5358a894222339a.
+
 ## 13 December 2026 - Android rediscovers settled activity
 
 When Continue in Hermes reopens an idle live conversation, the app

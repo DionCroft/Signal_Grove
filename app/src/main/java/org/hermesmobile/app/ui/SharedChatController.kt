@@ -1,5 +1,6 @@
 package org.hermesmobile.app.ui
 
+import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +22,29 @@ private const val MaxFinalObservedActivityReads = 2
 private data class FinalObservedActivityReads(val admission: SharedAdmissionReference, val count: Int = 0)
 private class RetainedChatActivity(val owner: CanonicalFeedOwner, val view: SharedChatActivityView)
 
+internal data class SharedChatHealthView(
+    val claim: SharedAdmissionExecution,
+    val sample: SharedAdmissionHealth,
+    val checkedAtElapsedMs: Long
+) {
+    private fun ageAt(elapsedMs: Long): Long =
+        sample.ageMs + (elapsedMs - checkedAtElapsedMs).coerceIn(0, SharedChatProtocol.MaxActivityHealthAgeMs)
+
+    fun freshForMs(elapsedMs: Long): Long = (60_000L - ageAt(elapsedMs)).coerceAtLeast(0)
+
+    fun updated(next: SharedAdmissionHealth, receiptElapsedMs: Long): SharedChatHealthView? {
+        if (next.source != sample.source || next.observation < sample.observation) return null
+        if (next.observation == sample.observation) {
+            if (next.observedAtMs != sample.observedAtMs || next.recoveredAtMs != sample.recoveredAtMs) return null
+            val age = maxOf(next.ageMs, ageAt(receiptElapsedMs)).coerceAtMost(SharedChatProtocol.MaxActivityHealthAgeMs)
+            return copy(sample = next.copy(ageMs = age), checkedAtElapsedMs = receiptElapsedMs)
+        }
+        return copy(sample = next, checkedAtElapsedMs = receiptElapsedMs)
+    }
+
+    override fun toString() = "SharedChatHealthView(redacted)"
+}
+
 internal data class SharedChatActivityView(
     val admission: SharedAdmissionReference,
     val originatedHere: Boolean,
@@ -31,7 +55,8 @@ internal data class SharedChatActivityView(
     val reading: Boolean = false,
     val unavailable: Boolean = false,
     val terminalPagesRead: Int = 0,
-    val needsTerminalDrain: Boolean = false
+    val needsTerminalDrain: Boolean = false,
+    val health: SharedChatHealthView? = null
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
 
@@ -61,7 +86,8 @@ internal class SharedChatController(
     private val scope: CoroutineScope,
     private val guard: (Any, Boolean) -> Unit,
     private val pollDelay: Long = 2_500,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val elapsedNow: () -> Long = SystemClock::elapsedRealtime
 ) {
     val state = MutableStateFlow(SharedChatState())
     private var attached: CanonicalViewerLink? = null
@@ -309,8 +335,10 @@ internal class SharedChatController(
             else SharedChatActivityView(expected.admission, expected.originatedHere, version, reading = true)
         state.value = stateBefore.copy(activity = working)
         activityRead = scope.launch {
-            fun publish(activity: SharedChatActivityView) {
-                if (current(link) && state.value.activity === working) state.value = state.value.copy(activity = activity)
+            fun publish(expected: SharedChatActivityView, activity: SharedChatActivityView): Boolean {
+                if (!current(link) || state.value.activity !== expected) return false
+                state.value = state.value.copy(activity = activity)
+                return true
             }
             try {
                 val page = link.readAdmissionActivity(working.admission, working.cursor)
@@ -332,7 +360,12 @@ internal class SharedChatController(
                 }
                 val terminalPages = if (page.status == SharedPromptStatus.Terminal)
                     (working.terminalPagesRead + 1).coerceAtMost(MaxAutomaticTerminalActivityPages) else 0
-                publish(working.copy(
+                val claim = page.execution?.takeIf {
+                    page.status == SharedPromptStatus.Started && link.admissionHealthAvailable &&
+                        it.epoch == link.attachment.snapshot.owner.authorityEpoch && (it.generation ?: 0) > 0 &&
+                        events.lastOrNull { event -> event.kind == SharedAdmissionEventKind.Claimed }?.execution == it
+                }
+                val observed = working.copy(
                     status = page.status,
                     events = events.takeLast(limit),
                     checkedAt = now(),
@@ -340,12 +373,17 @@ internal class SharedChatController(
                     terminalPagesRead = terminalPages,
                     needsTerminalDrain = terminalPages in 1 until MaxAutomaticTerminalActivityPages &&
                         page.events.size == SharedChatProtocol.AdmissionActivityLimit &&
-                        page.events.none { it.kind == SharedAdmissionEventKind.Terminal }
-                ))
+                        page.events.none { it.kind == SharedAdmissionEventKind.Terminal },
+                    health = working.health?.takeIf { it.claim == claim }
+                )
+                if (publish(working, observed) && claim != null) {
+                    val health = readHealth(link, observed, claim)
+                    publish(observed, observed.copy(health = health))
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                publish(working.copy(reading = false, unavailable = true))
+                publish(working, working.copy(reading = false, unavailable = true, health = null))
             } finally {
                 if (current(link)) {
                     activityRead = null
@@ -356,6 +394,22 @@ internal class SharedChatController(
                 }
             }
         }
+    }
+
+    private suspend fun readHealth(
+        link: CanonicalViewerLink, activity: SharedChatActivityView, claim: SharedAdmissionExecution
+    ): SharedChatHealthView? {
+        val sample = try {
+            link.readAdmissionHealth(activity.admission, claim)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // No active evidence from this optional read. The verified journal is already available.
+            null
+        } ?: return null
+        val elapsed = elapsedNow()
+        val previous = activity.health
+        return if (previous == null) SharedChatHealthView(claim, sample, elapsed) else previous.updated(sample, elapsed)
     }
 
     fun edit(text: String) {
@@ -520,7 +574,7 @@ internal class SharedChatController(
         } else if (owner != null) {
             retainedActivity = before.activity
                 ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
-                ?.let { RetainedChatActivity(owner, it) }
+                ?.let { RetainedChatActivity(owner, it.copy(health = null)) }
         }
         ready = false
         approvalOnly = null
@@ -537,7 +591,7 @@ internal class SharedChatController(
         finalObservedReads = null
         state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
-            activity = before.activity?.copy(reading = false))
+            activity = before.activity?.copy(reading = false, health = null))
     }
 
     fun discardRetainedActivity() {
