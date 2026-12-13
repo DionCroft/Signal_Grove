@@ -17,12 +17,15 @@ in-app voice acceptance and the remaining live audit checks are open.
 
 ## P0 private messaging · 12 December 2026
 
-The Pi dispatcher repair is live. The original chat opens on the
-Xiaomi. A successful phone prompt and reply in that conversation
-still need confirmation. The Android 8 debug app completed one
-synthetic same-chat follow-up over HTTPS against an isolated native
-Hermes listener and verified the original receipt and transcript.
-Compact review and older-chat lookup passed on Android 8 and 17.
+The Pi dispatcher repair is live. Signed Xiaomi trial 132 sent one
+prompt from the verified default profile and displayed one matching
+reply in the original Hermes conversation. The live Pi recorded one
+completed native receipt and one completed dispatcher job. Earlier
+messages were preserved. The next live check is a harmless
+lock-screen approval. The Pi approval lookup returned zero pending
+requests in that chat. The signed Xiaomi trial reached authenticated
+monitoring. A reviewed live request producer is required.
+[Physical chat and approval preflight](docs/VALIDATION.md#13-december-2026---original-hermes-reply-on-xiaomi-trial-132).
 Generic scheduled alerts and unlock handling have separate emulator coverage.
 The Android 8 HTTPS probe also recovered a scheduled MP4 and link after
 an actual test-route outage, played the clip, and confirmed no duplicate.
@@ -155,8 +158,9 @@ short approved p239 render to confirm format and timing.
 Xiaomi trial 132 upgraded from 131 with the original private-trial
 signer and includes the unlock-before-review fix. Trial 131 reached the
 private API and management sign-in over Wi-Fi and mobile data using its
-own app identity. The API key and management sign-in are still needed
-on trial 132 before the original conversation, approval and media tests.
+own app identity. Trial 132 subsequently completed API and
+management sign-in and verified its original-chat reply. Physical
+approval and media acceptance remain open.
 [Trial 132 validation](docs/VALIDATION.md#13-december-2026---upgrade-the-xiaomi-to-signed-trial-132).
 
 ## Private delivery across reconnect · 13 December 2026

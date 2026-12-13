@@ -1,5 +1,42 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Original Hermes reply on Xiaomi trial 132
+
+The signed private trial used the saved API connection and the verified
+default management profile. The phone opened the exact existing native
+session and submitted one marked prompt. Signal Grove displayed the
+matching reply. The live Pi recorded one new user message, one new
+assistant message, one completed dispatcher job and one completed
+native receipt for that session. The earlier transcript was preserved.
+The regular Chat history displayed the same reply after closing the
+live view. The sanitized acceptance receipt SHA-256 is
+`28833e9b8ab985e3fb74a88032fe6622eadedc05be9475ce4fa0f08d7ee2c130`.
+
+A fresh authenticated Pi check still found one matching reply. The
+original chat's approval lookup succeeded and returned zero pending
+requests. The Xiaomi trial reached **Checking for Hermes approvals**,
+and Android confirmed the running foreground service. The readiness
+receipt SHA-256 is `8cd9e5ae9ac0e077f7a5ff572518ceb7252d7f17b40e80846e347b5518b7a635`. A reviewed live request
+producer and physical Allow once and Deny over Wi-Fi and mobile data
+remain open.
+
+## 13 December 2026 - Restore hosted Android policy preflight
+
+The `38ef80b` hosted run stopped at two policy assertions that expected
+20 external gate methods. Its Android device jobs were skipped. The
+same assertions also failed against `c09ff5c`, whose inventory has 22
+methods across nine externally prepared classes. The two policy checks
+now match those totals. The test that verifies each named exclusion
+and each class's expected fixture remains in place.
+
+All 68 focused cases passed. Windows discovery passed 989 of 1,263
+policy cases, with 274 Linux-only cases skipped. The exact `e808aca`
+hosted Linux policy step passed all 1,263 cases with zero skips.
+The complete Android 8 and 17 device suites remain open. The Windows
+and hosted policy receipt SHA-256 values are `8bca98476f9c1d72e3feafb2ad0a0e917954a7db46be3924ffc79fb29ec12be9` and
+`840d37c09284426a693fb7202eae6bba080d45402cf4e5122660cc9b4b22291a`.
+[Earlier hosted failure](https://github.com/DionCroft/Signal_Grove/actions/runs/49111042549) · [New hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49144379212).
+
 ## 13 December 2026 - Isolate the Kanban and relay UI fixtures
 
 The earlier `e610f20` hosted Android 8 shards each recorded one
