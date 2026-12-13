@@ -38,8 +38,10 @@ remains part of the Xiaomi test.
 The isolated native client recovered two scheduled arrivals in order
 after a single outage. Repeating its cursor returned the same delivery
 IDs. Signed trial 127 installed beside the existing debug packages
-and cold-launched on an offline Android 17 emulator. It is verified
-in the Xiaomi's Downloads for the normal installer and owner sign-in.
+and cold-launched on an offline Android 17 emulator. The Xiaomi
+then accepted the USB upgrade to trial 127 with the same installed
+app identity and the exact signed APK digest. USB navigation worked
+with the developer settings already enabled.
 The live Webapp reached its same-origin HTTPS sign-in page and
 refused an unsigned identity request.
 
@@ -78,10 +80,10 @@ authenticated connection recovered the same media and receipt after
 storage reopen. The exact ARM64 candidate also passed a scheduled
 PNG and local Piper WAV rehearsal. The signed trial rendered the
 PNG, played the WAV, and passed the retention controls on an offline
-Android 17 emulator. Restore backup working space and verify a current
-backup before the live switch. The Xiaomi trial awaits installer
-confirmation and private acceptance over Wi-Fi and mobile data
-before the stable release gates.
+Android 17 emulator. The Pi backup volume regained working space.
+Verify the running scheduled backup before the live switch. Private
+sign-in and acceptance on the upgraded Xiaomi over Wi-Fi and mobile
+data remain open before the stable release gates.
 
 [Validation](docs/VALIDATION.md#12-december-2026---isolated-stock-scheduler-and-approved-clip).
 

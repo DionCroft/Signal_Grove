@@ -92,7 +92,9 @@ owned synthetic process. A native systemd syntax check passed for a
 private copy of the current unit and its two drop-ins plus the proposed
 runtime reference. Readback confirmed the live files and service
 invocation stayed in place. Live cutover and a current backup remain
-pending. The backup volume is below the configured working-space floor.
+pending. At that rehearsal the backup volume was below its
+configured working-space floor. The next read-only check found
+sufficient space and an advancing scheduled backup.
 
 ## 12 December 2026 - Xiaomi private messaging trial 127
 
@@ -111,8 +113,15 @@ The emulator had no default network before or after launch.
 The live private Webapp returned 302 to a sign-in page on the same
 HTTPS origin. The sign-in page returned 200 and the unsigned identity
 endpoint returned 401. TLS verification passed and Funnel was
-disabled. Xiaomi installer confirmation, private sign-in and live
-end-to-end acceptance remain open.
+disabled.
+
+On 13 December, the Xiaomi's three USB developer controls were
+already enabled. An injected tap moved from Developer options to
+Additional settings, and the original page was restored. A normal
+USB upgrade moved the isolated trial from 126 to 127, kept the app's
+installed identity, and matched the complete APK SHA-256 above.
+The trial launched and opened its connection settings. Private
+sign-in and live end-to-end acceptance remain open.
 
 ## 12 December 2026 - Verified session lists show unread messages
 
