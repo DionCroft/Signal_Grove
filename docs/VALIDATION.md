@@ -309,6 +309,16 @@ pending. At that rehearsal the backup volume was below its
 configured working-space floor. The next read-only check found
 sufficient space and an advancing scheduled backup.
 
+## 13 December 2026 - Private Xiaomi preview 128
+
+A local preview of the tested Android source assembled with version
+code 128 and version name 1.1.0-beta.19.p0.5. Offline lint and APK
+assembly passed. Package, signer and all four native ABIs matched
+trial 127. The artifact SHA-256 is
+7c32b58d9db25b855505d56859af01533dda6926d8191958cfcad70156426adf.
+The preview is ready for the protected in-place trial upgrade once
+the current phone setup is complete. Its live acceptance remains open.
+
 ## 13 December 2026 - Live Pi preflight and controlled-stop rehearsal
 
 The live gateway matched the five reviewed old admission modules.

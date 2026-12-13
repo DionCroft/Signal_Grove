@@ -97,7 +97,10 @@ intake and preserved the original native receipt across reopen.
 Production still requires the verified scheduled backup, explicit
 approval of the controlled downtime and exact rollout, and receipt
 reconciliation between stop and start. The Xiaomi trial still needs
-a saved Hermes connection before its live acceptance.
+a saved Hermes connection before its live acceptance. Trial 128
+passed offline lint and assembly with trial 127's package and signer.
+Trial 127 is installed, with version 128 staged locally for the
+next in-place upgrade.
 
 ## Private request activity
 
