@@ -91,6 +91,24 @@ physical approval decisions are separate acceptance checks.
 Combined sanitized receipt SHA-256
 `8479237bee81b4abcbb7daabc0bebaef246b834e284a7816e56b9904343d4902`.
 
+### Fixed approval effect with a second check after the decision
+
+The exact dedicated stdout-only handler passed with the stock native
+approval queue in isolation. One Allow once produced one process and
+one marker. The duplicate, Deny, expired plan, and revoked plan produced
+no extra effect. Wrong arguments or tool produced zero requests.
+Reconnect recovered six original receipts in the same conversation.
+The native fixture made the tool directly visible in its isolated catalog.
+
+The same final handler and storage code passed isolated Linux checks on
+the Pi. They verified the private lock and claim, replaced plan identity,
+read-only SQLite fences with and without WAL, the fixed stdout result,
+and cleanup. The live profile and original chat both use automatic tool
+discovery, and the original chat has an explicit toolset. Live catalog
+routing and the physical phone decisions remain open.
+
+Combined receipt SHA-256 `f8a86eccc19a3c63c2325d84181a34dd7e646e3bc31c0de39b021b7c8cf76c44`.
+
 ## 13 December 2026 - Restore hosted Android policy preflight
 
 The `38ef80b` hosted run stopped at two policy assertions that expected
@@ -113,6 +131,18 @@ tests and zero debug or release lint errors. Both debug APK signatures
 verified. Android 8 and 17 device results and the original-key release
 APK have separate gates. Build receipt SHA-256
 `0a2ae92d2a08972b1efceed670a92c7f60b6b74417345444ca012ab390a500b7`.
+
+The hosted Android 8 shard 0 ran 633 tests with one failure.
+PhoneDraftRoutingTest timed out after the edited draft's Confirm action
+while waiting for LocalAiActivity. The exact hosted APKs passed that
+method on a fresh offline Android 8 emulator. They also passed the
+two-test cohort with the same immediate predecessor. These focused runs
+leave the cause of the hosted failure open.
+[Hosted Android 8 result](https://github.com/DionCroft/Signal_Grove/actions/runs/49144379212/job/151184629764).
+
+The separate workspace evidence verifier passed 13 fixture checks. It
+binds the signed trial, exact conversation, scoped read and Windows worker
+receipt. Live workspace activation and attribution are still pending.
 
 ## 13 December 2026 - Isolate the Kanban and relay UI fixtures
 

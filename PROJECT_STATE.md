@@ -35,8 +35,10 @@ authenticated to the model inventory of the running Spark profile.
 The isolated native turn used a single-request model override while
 keeping the chat's original model lock. An isolated native guard now
 matches the current durable admission and allows one reviewed effect.
-Live Linux storage, active hook provenance and the locked-screen phone
-checks are still open.
+A dedicated fixed action passed native approval and isolated Pi storage
+checks. The original test chat uses an explicit toolset and automatic
+tool discovery. Validate a scoped live request producer before the
+locked-screen phone checks.
 [Native approval rehearsal](docs/VALIDATION.md#13-december-2026---native-hermes-approval-rehearsal).
 
 Generic scheduled alerts and unlock handling have separate emulator coverage.
