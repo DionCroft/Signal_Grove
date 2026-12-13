@@ -93,12 +93,14 @@ The shared-chat activity card now acknowledges local receipt, shows
 elapsed time while awaiting Hermes confirmation, and reports a
 queued or claimed request from the existing receipt. The initial
 Android slice passed 57 focused JVM cases and three offline Android
-17 instrumentation cases. The Hermes candidate
-adds an authenticated exact-input receipt lookup that passed three
-SQLite recovery and isolation cases.
+17 instrumentation cases. The Hermes candidate adds an authenticated
+exact-input receipt lookup and a timestamped admission journal. Seven
+native cases verified consistent paged reads, reopen and isolation.
+The previous writer passed the compatibility rehearsal and can
+leave gaps in recorded activity.
 
-Next wire the canonical viewer to an owner-scoped durable event
-history. Keep gateway and worker heartbeat signals distinct.
+Next wire the canonical viewer to the verified owner-scoped journal.
+Keep gateway and worker heartbeat signals distinct.
 Verify one real long read, a stall before the first tool call,
 and replay on a second device through final text and the configured
 voice delivery without resubmitting the request.

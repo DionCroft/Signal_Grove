@@ -1,5 +1,37 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Durable native admission activity
+
+The [activity journal patch](../scripts/native/hermes-0.23.6-admission-activity.patch)
+extends the exact input-ID receipt candidate. Gateways that advertise
+`admission-activity-v1` accept an optional activity cursor on
+`prompt.receipt`. The cursor is local to the exact owner, conversation
+and admission. Each entry pairs a stable ordinal and event ID with the
+server-recorded timestamp. Native admitted, claimed, unknown and
+terminal transitions are recorded in the same transaction as the
+admission write. A single SQLite read returns the receipt and ordered
+activity page. The normal settlement fence holds terminal evidence
+until completion is published.
+
+Seven [focused native cases](../scripts/native/hermes_0236_admission_activity_fixture.py)
+passed with real SQLite. They covered two readers, reopen, cursor
+replay, isolation, transaction rollback, clock rollback, the terminal
+fence, and a FIFO claim forced between the read and serialization.
+A [separate four-process fixture](../scripts/native/hermes_0236_admission_old_writer_fixture.py)
+started on the old schema, added the journal, settled the admission
+with the previous writer, and reopened it with the candidate. The
+current receipt and original recorded event survived. Older writers
+can leave gaps in the journal.
+
+Apply the earlier receipt patch first and verify the
+[server preimages](../scripts/native/hermes-0.23.6-admission-activity.preimages.json).
+The TypeScript and OpenRPC preimages are
+`b7f6947f6f499619fe2abad1d58ade6f3e8c4e2e46d2b7e7787e92034681b720`
+and `e1812aa2809df52bfa82d4a489851a1fd0f3e0c985d982ba2d831fe745f23c55`
+respectively. Coverage is for normal queued admissions. Steering,
+worker heartbeat, detailed tool activity, Android event integration
+and live Pi acceptance remain open.
+
 ## 13 December 2026 - Native chat request activity card
 
 In Continue in Hermes, the activity card acknowledges the request

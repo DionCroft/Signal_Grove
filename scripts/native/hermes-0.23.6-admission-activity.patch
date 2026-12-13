@@ -1,0 +1,512 @@
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -856,6 +856,22 @@
+             # Read the same exact principal/session/request key that submit uses to deduplicate.
+             record = await asyncio.to_thread(store.admissions.find, principal_id=actor.subject,
+                                              session_id=ref.session_id, request_id=input_id)
++        receipt, _ = self._visible_receipt(actor, ref, record)
++        return receipt
++
++    async def receipt_with_activity(self, actor, ref, admission_id, *, input_id, after):
++        self.authorize(actor, ref, 'session:submit')
++        store = authority_persistence(self)
++        record, entries = await asyncio.to_thread(
++            store.admissions.activity_snapshot, principal_id=actor.subject, session_id=ref.session_id,
++            admission_id=admission_id, request_id=input_id, after=after)
++        if record is None and admission_id is not None:
++            # The original by-ID read can also address retained terminal tombstones. Their
++            # retired journal has no entries, and the original permission checks still apply.
++            return await self.receipt(actor, ref, admission_id), []
++        return self._visible_receipt(actor, ref, record, entries)
++
++    def _visible_receipt(self, actor, ref, record, entries=None):
+         row = admission_row(record)
+         if row is None or row['target_session_id'] != ref.session_id:
+             raise AuthorityRefusal('not_found')
+@@ -868,10 +884,14 @@
+         if live is None:
+             raise AuthorityRefusal('not_found')
+         with live.event_stream.lock:
+-            # Read after the row: a terminal row whose completion is not yet published reads as
+-            # its claim, so a receipt poller never replays events that lack the completion frame.
+-            row = live.settling.get(row['admission_id'], row)
+-        return self._receipt(row)
++            # A terminal write is visible to SQLite before the owner publishes its completion.
++            # Keep both the receipt and its activity behind that same publication fence.
++            settling = live.settling.get(row['admission_id'])
++            if settling is not None:
++                row = settling
++                if entries is not None:
++                    entries = [entry for entry in entries if entry.kind != 'terminal']
++        return self._receipt(row), entries
+ 
+     async def cancel_queued(self, actor, ref, admission_id):
+         before = await self.receipt(actor, ref, admission_id)
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -609,7 +609,7 @@
+         from gateway.session_stored_reads import DELIVERY_IDENTITY_CAPABILITY
+         return {'instance_id': self.authority.instance_id, 'profile_id': self.authority.profile_id,
+                 'authority_epoch': self.authority.epoch,
+-                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
++                'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+                                  DELIVERY_IDENTITY_CAPABILITY, INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+@@ -964,20 +964,30 @@
+         return result
+ 
+     async def receipt(self, ref, params):
++        after = params.get('activity_after')
++        if 'activity_after' in params and (type(after) is not int or not 0 <= after < 2**63):
++            raise AuthorityRefusal('invalid_params', field='activity_after')
++        admission_id = params.get('admission_id')
++        input_id = params.get('input_id')
+         if 'input_id' in params:
+-            input_id = params['input_id']
+             if 'admission_id' in params or not isinstance(input_id, str) or not 0 < len(input_id) <= 1024:
+                 raise AuthorityRefusal('invalid_params', field='input_id')
+             try:
+                 input_id.encode('utf-8')
+             except UnicodeEncodeError as exc:
+                 raise AuthorityRefusal('invalid_params', field='input_id') from exc
++        elif 'admission_id' not in params:
++            raise AuthorityRefusal('invalid_params', field='admission_id')
++        if after is not None:
++            receipt, entries = await self.authority.receipt_with_activity(
++                self.actor, ref, admission_id, input_id=input_id, after=after)
++        elif input_id is not None:
+             receipt = await self.authority.receipt(self.actor, ref, input_id=input_id)
+-        elif 'admission_id' in params:
+-            receipt = await self.authority.receipt(self.actor, ref, params['admission_id'])
+         else:
+-            raise AuthorityRefusal('invalid_params', field='admission_id')
++            receipt = await self.authority.receipt(self.actor, ref, admission_id)
+         out = asdict(receipt)
++        if after is not None:
++            out['activity'] = [asdict(entry) for entry in entries]
+         if params.get('include_result') is True and receipt.status == 'terminal':
+             # The exact structured result the turn committed with settlement (`finish_result`):
+             # a finite viewer reads its ledger (tokens, cost, model, exit reason) from here, the same
+diff --git a/persistence/authority/admissions.py b/persistence/authority/admissions.py
+--- a/persistence/authority/admissions.py
++++ b/persistence/authority/admissions.py
+@@ -112,6 +112,18 @@
+ 
+ 
+ @dataclass(frozen=True, slots=True)
++class AdmissionActivityEntry:
++    """Recorded durable admission transition. The sequence is local to its admission."""
++
++    event_id: str
++    sequence: int
++    kind: Literal['admitted', 'claimed', 'unknown', 'terminal']
++    authority_epoch: int | None
++    execution_generation: int | None
++    recorded_at_ms: int
++
++
++@dataclass(frozen=True, slots=True)
+ class ClaimedAdmission(AdmissionRecord):
+     """The row ``claim`` started: ``transcript_mark`` is the highest ``messages.id`` at the claim, ``queued_owner_epoch`` the ``owner_epoch`` the row held while queued, which ``return_claim`` restores."""
+ 
+@@ -331,6 +343,11 @@
+ 
+     # Reads
+ 
++    def activity_snapshot(self, *, principal_id: str, session_id: str, admission_id: str | None,
++                          request_id: str | None, after: int) -> tuple[AdmissionRecord | None, list[AdmissionActivityEntry]]:
++        """One live admission and its exact owner's recorded transitions in one snapshot."""
++        ...
++
+     def find(self, *, principal_id: str, session_id: str, request_id: str) -> AdmissionRecord | None:
+         """The live row at its exact (principal, target, request) identity."""
+         ...
+diff --git a/persistence/sqlite/_schema_ddl.py b/persistence/sqlite/_schema_ddl.py
+--- a/persistence/sqlite/_schema_ddl.py
++++ b/persistence/sqlite/_schema_ddl.py
+@@ -286,6 +286,17 @@
+ );
+ CREATE INDEX IF NOT EXISTS session_admissions_pending
+     ON session_admissions(target_session_id, status, seq);
++CREATE TABLE IF NOT EXISTS session_admission_activity (
++    admission_id TEXT NOT NULL REFERENCES session_admissions(admission_id) ON DELETE CASCADE,
++    sequence INTEGER NOT NULL CHECK (sequence > 0),
++    target_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
++    kind TEXT NOT NULL CHECK (kind IN ('admitted','claimed','unknown','terminal')),
++    authority_epoch INTEGER,
++    execution_generation INTEGER,
++    recorded_at_ms INTEGER NOT NULL,
++    PRIMARY KEY (admission_id, sequence)
++) WITHOUT ROWID;
++CREATE INDEX IF NOT EXISTS session_admission_activity_target ON session_admission_activity(target_session_id);
+ CREATE TABLE IF NOT EXISTS completion_note_media (
+     delivery_id TEXT NOT NULL CHECK (length(delivery_id) = 64),
+     attachment_id TEXT NOT NULL CHECK (length(attachment_id) = 64),
+diff --git a/persistence/sqlite/admin/_recovery.py b/persistence/sqlite/admin/_recovery.py
+--- a/persistence/sqlite/admin/_recovery.py
++++ b/persistence/sqlite/admin/_recovery.py
+@@ -46,7 +46,8 @@
+ # silently. Activation under exclusive ownership creates a fresh runtime epoch;
+ # ordinary full backup/restore instead preserves the complete ledger for startup
+ # reconciliation (started -> unknown; never blindly replay started work).
+-_RUNTIME_TABLES = ("runtime_epoch", "session_admissions", "worker_executions", "worker_receipts")
++_RUNTIME_TABLES = ("runtime_epoch", "session_admissions", "worker_executions", "worker_receipts",
++                   "session_admission_activity")
+ _INVENTORY_TABLES = (*_CANONICAL_TABLES, "state_meta", *_TOPIC_TABLES, *_AUXILIARY_TABLES, *_RUNTIME_TABLES)
+ 
+ # Derived-index / optional-schema markers: a fresh destination regenerates these, never copies them.
+diff --git a/persistence/sqlite/authority/_admission_activity.py b/persistence/sqlite/authority/_admission_activity.py
+new file mode 100644
+--- /dev/null
++++ b/persistence/sqlite/authority/_admission_activity.py
+@@ -0,0 +1,58 @@
++"""Evidence of queue lifecycle writes, in the admission's own SQLite transaction."""
++from time import time_ns
++
++from persistence.authority.admissions import AdmissionActivityEntry
++
++
++def append_activity(conn, admission_id, kind):
++    conn.execute(
++        """INSERT INTO session_admission_activity(
++               admission_id, sequence, target_session_id, kind, authority_epoch, execution_generation, recorded_at_ms)
++           SELECT a.admission_id,
++                  COALESCE((SELECT MAX(sequence) FROM session_admission_activity
++                            WHERE admission_id=a.admission_id), 0) + 1,
++                  a.target_session_id, ?, a.owner_epoch, a.generation, ?
++             FROM session_admissions a
++            WHERE a.admission_id=? AND a.intent='queue'
++              AND (?='admitted' OR EXISTS (
++                    SELECT 1 FROM session_admission_activity
++                     WHERE admission_id=a.admission_id AND target_session_id=a.target_session_id
++                       AND kind='admitted'))""",
++        (kind, time_ns() // 1_000_000, admission_id, kind),
++    )
++
++
++def activity_snapshot(holder, *, principal_id, session_id, admission_id, request_id, after):
++    """Read the live receipt and its visible page in a single SQLite snapshot."""
++    if request_id is None:
++        selector, identity = 'a.admission_id=?', (admission_id,)
++    else:
++        selector, identity = 'a.principal_id=? AND a.request_id=?', (principal_id, request_id)
++    with holder._read_ctx() as conn:
++        rows = conn.execute(
++            f"""SELECT a.*, e.sequence AS event_sequence, e.kind AS event_kind,
++                      e.authority_epoch AS event_epoch, e.execution_generation AS event_generation,
++                      e.recorded_at_ms AS event_recorded_at_ms
++                 FROM session_admissions a
++                 LEFT JOIN session_admission_activity e
++                   ON e.admission_id=a.admission_id AND e.target_session_id=a.target_session_id
++                      AND a.principal_id=? AND e.sequence>?
++                WHERE a.target_session_id=? AND {selector}
++                ORDER BY e.sequence LIMIT 25""",
++            (principal_id, after, session_id, *identity),
++        ).fetchall()
++    if not rows:
++        return None, []
++    admission_id = rows[0]['admission_id']
++    entries = [
++        AdmissionActivityEntry(
++            event_id=f"{admission_id}:{row['event_sequence']}",
++            sequence=row['event_sequence'],
++            kind=row['event_kind'],
++            authority_epoch=row['event_epoch'],
++            execution_generation=row['event_generation'],
++            recorded_at_ms=row['event_recorded_at_ms'],
++        )
++        for row in rows if row['event_sequence'] is not None
++    ]
++    return rows[0], entries
+diff --git a/persistence/sqlite/authority/_admission_owner.py b/persistence/sqlite/authority/_admission_owner.py
+--- a/persistence/sqlite/authority/_admission_owner.py
++++ b/persistence/sqlite/authority/_admission_owner.py
+@@ -14,6 +14,7 @@
+ from session_rules.api_payloads import compacted_api_payload
+ from session_rules.automation import folded_payload
+ 
++from ._admission_activity import append_activity
+ from ._runtime import (
+     ADMISSION_PREFIX,
+     RESULT_PREFIX,
+@@ -215,6 +216,7 @@
+         if current['status'] != 'started':
+             raise AuthorityRefusal('stale_generation')
+         conn.execute("UPDATE session_admissions SET status='unknown' WHERE admission_id=?", (admission_id,))
++        append_activity(conn, admission_id, 'unknown')
+         # A steer it carried is never replayed: interrupted if delivered, else queued again.
+         settle_steer_transfers(conn, epoch=epoch, generation=generation,
+                                transfers=transfers, outcome='unknown')
+diff --git a/persistence/sqlite/authority/_admission_store.py b/persistence/sqlite/authority/_admission_store.py
+--- a/persistence/sqlite/authority/_admission_store.py
++++ b/persistence/sqlite/authority/_admission_store.py
+@@ -17,6 +17,7 @@
+ from persistence.authority.admissions import raise_gate
+ from persistence.core.errors import AuthorityRefusal
+ 
++from ._admission_activity import append_activity
+ from ._admission_owner import authorize_admission, close_discarded_turn
+ from ._runtime import (
+     _CANCEL_QUEUED,
+@@ -104,6 +105,7 @@
+             target_session_id,lineage_json,payload_json,payload_digest,intent,status,owner_epoch)
+             VALUES(?,?,?,?,?,?,?,?,'queued',?)''',
+             (admission_id, request_id, principal_id, session_id, json.dumps([session_id]), stored_payload, digest, intent, epoch))
++        append_activity(conn, admission_id, 'admitted')
+         return _row(_admission(conn, admission_id)), True
+     return holder._execute_write(write)
+ 
+@@ -181,6 +183,7 @@
+         changed = conn.execute("UPDATE session_admissions SET status='started',owner_epoch=?,generation=? WHERE admission_id=? AND status='queued'", (epoch, generation, row['admission_id']))
+         if changed.rowcount != 1:
+             raise AuthorityRefusal('stale_generation')
++        append_activity(conn, row['admission_id'], 'claimed')
+         claimed = _row(_admission(conn, row['admission_id']))
+         # The transcript high-water mark at the claim (``messages.id`` is AUTOINCREMENT across every
+         # session): a row above it on this conversation was written by this turn, so settlement can
+@@ -246,6 +249,7 @@
+                          'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                          (RESULT_PREFIX + admission_id, _sqlite_text(encoded)))
+         conn.execute("UPDATE session_admissions SET status='terminal',outcome=? WHERE admission_id=?", (outcome, admission_id))
++        append_activity(conn, admission_id, 'terminal')
+         settle_steer_transfers(conn, epoch=epoch, generation=generation, transfers=_transfers, outcome=outcome)
+         conn.execute('UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=?', (row['target_session_id'],))
+         return _row(_admission(conn, admission_id))
+@@ -263,6 +267,7 @@
+             raise AuthorityRefusal('stale_generation')
+         if row['status'] == 'queued':
+             conn.execute(_CANCEL_QUEUED, (admission_id,))
++            append_activity(conn, admission_id, 'terminal')
+         return _row(_admission(conn, admission_id))
+     return holder._execute_write(write)
+ 
+@@ -384,7 +389,15 @@
+         # A steer handed to a lost claim may or may not have reached its agent: never replayed.
+         conn.execute("UPDATE session_admissions SET outcome='interrupted' WHERE status='terminal' AND outcome=? "
+                      "AND owner_epoch!=?", (STEERING, epoch))
+-        return conn.execute("UPDATE session_admissions SET status='unknown' WHERE status='started' AND owner_epoch!=?", (epoch,)).rowcount
++        tracked = conn.execute(
++            """SELECT a.admission_id FROM session_admissions a JOIN session_admission_activity e
++                 ON e.admission_id=a.admission_id AND e.sequence=1 AND e.target_session_id=a.target_session_id
++                WHERE a.status='started' AND a.owner_epoch!=?""", (epoch,)).fetchall()
++        changed = conn.execute(
++            "UPDATE session_admissions SET status='unknown' WHERE status='started' AND owner_epoch!=?", (epoch,)).rowcount
++        for (admission_id,) in tracked:
++            append_activity(conn, admission_id, 'unknown')
++        return changed
+     return holder._execute_write(write)
+ 
+ 
+@@ -437,6 +450,7 @@
+         _retire_admission_workers(conn, row, row['owner_epoch'])
+         conn.execute("UPDATE session_admissions SET status='terminal',outcome=? WHERE admission_id=?",
+                      (outcome, admission_id))
++        append_activity(conn, admission_id, 'terminal')
+         conn.execute('UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=?', (row['target_session_id'],))
+         return _row(_admission(conn, admission_id))
+     return holder._execute_write(write)
+diff --git a/persistence/sqlite/authority/admissions.py b/persistence/sqlite/authority/admissions.py
+--- a/persistence/sqlite/authority/admissions.py
++++ b/persistence/sqlite/authority/admissions.py
+@@ -10,6 +10,7 @@
+ 
+ from persistence.authority.admissions import (
+     ANY_HEAD,
++    AdmissionActivityEntry,
+     AdmissionRecord,
+     AdmissionResult,
+     AnyHead,
+@@ -27,6 +28,7 @@
+ 
+ from .._backend import SQLiteStore, register_repository
+ from . import _admission_media as media
++from ._admission_activity import activity_snapshot
+ from . import _admission_owner as owner
+ from . import _admission_store as store
+ from ._runtime import refused, retry_terminal_admission
+@@ -160,6 +162,13 @@
+ 
+     # Reads
+ 
++    def activity_snapshot(self, *, principal_id: str, session_id: str, admission_id: str | None,
++                          request_id: str | None, after: int) -> tuple[AdmissionRecord | None, list[AdmissionActivityEntry]]:
++        with refused():
++            row, entries = activity_snapshot(self._store.holder(), principal_id=principal_id, session_id=session_id,
++                                             admission_id=admission_id, request_id=request_id, after=after)
++            return _record(store._row(row)), entries
++
+     def find(self, *, principal_id: str, session_id: str, request_id: str) -> AdmissionRecord | None:
+         with refused():
+             return _record(store.find_session_admission(self._store.holder(), principal_id=principal_id,
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -47,6 +47,16 @@
+     admission_id: str | None = None
+     input_id: str | None = None
+     include_result: bool | None = None
++    activity_after: int | None = None  # Optional per-admission cursor. 0 starts at the first recorded entry.
++
++
++class PromptAdmissionActivity(Result):
++    event_id: str
++    sequence: int
++    kind: Literal["admitted", "claimed", "unknown", "terminal"]
++    authority_epoch: int | None
++    execution_generation: int | None
++    recorded_at_ms: int
+ 
+ 
+ class PromptReceiptResult(AdmissionStatus):
+@@ -55,6 +65,7 @@
+ 
+     result: JsonValue | None = None
+     usage: dict[str, JsonValue] | None = None
++    activity: list[PromptAdmissionActivity] | None = None
+ 
+ 
+ canonical_method("prompt.receipt", params=PromptReceiptParams, result=PromptReceiptResult,
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4859,6 +4859,7 @@
+   admission_id?: string | null
+   input_id?: string | null
+   include_result?: boolean | null
++  activity_after?: number | null
+ }
+ /** ``result`` / ``usage``: the structured turn result committed at settlement, only with ``include_result`` on a terminal admission that saved one. */
+ export interface PromptReceiptResult {
+@@ -4871,10 +4872,19 @@
+   execution_generation: number | null
+   result?: unknown | null
+   usage?: Record<string, unknown> | null
++  activity?: PromptAdmissionActivity[] | null
+ }
+ export interface CanonicalSessionRef {
+   profile_id: string
+   session_id: string
++}
++export interface PromptAdmissionActivity {
++  event_id: string
++  sequence: number
++  kind: 'admitted' | 'claimed' | 'unknown' | 'terminal'
++  authority_epoch: number | null
++  execution_generation: number | null
++  recorded_at_ms: number
+ }
+ export interface PromptCancelParams {
+   session_id: string
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -34488,6 +34488,65 @@
+         "title": "ProjectsUpdateParams",
+         "type": "object"
+       },
++      "PromptAdmissionActivity": {
++        "additionalProperties": false,
++        "properties": {
++          "event_id": {
++            "title": "Event Id",
++            "type": "string"
++          },
++          "sequence": {
++            "title": "Sequence",
++            "type": "integer"
++          },
++          "kind": {
++            "enum": [
++              "admitted",
++              "claimed",
++              "unknown",
++              "terminal"
++            ],
++            "title": "Kind",
++            "type": "string"
++          },
++          "authority_epoch": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Authority Epoch"
++          },
++          "execution_generation": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Execution Generation"
++          },
++          "recorded_at_ms": {
++            "title": "Recorded At Ms",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "event_id",
++          "sequence",
++          "kind",
++          "authority_epoch",
++          "execution_generation",
++          "recorded_at_ms"
++        ],
++        "title": "PromptAdmissionActivity",
++        "type": "object"
++      },
+       "PromptCacheWindow": {
+         "additionalProperties": false,
+         "description": "``agent.prompt_cache_clock.cache_window``: until when the session's cached prompt prefix is warm.\n``guaranteed_until``: the whole prefix is warm before it (a documented minimum or a proven tier);\n``estimated_until``: certainly gone after it; between the two it may still be warm. ``coverage``\nmaps each cached tier to its deadline. ``confidence`` is ``proven`` | ``declared`` | ``assumed`` |\n``unknown``; times are epoch seconds.",
+@@ -34647,6 +34706,18 @@
+             ],
+             "default": null,
+             "title": "Include Result"
++          },
++          "activity_after": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Activity After"
+           }
+         },
+         "required": [
+@@ -34728,6 +34799,21 @@
+             ],
+             "default": null,
+             "title": "Usage"
++          },
++          "activity": {
++            "anyOf": [
++              {
++                "items": {
++                  "$ref": "#/components/schemas/PromptAdmissionActivity"
++                },
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Activity"
+           }
+         },
+         "required": [
