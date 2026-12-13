@@ -1,5 +1,22 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Scheduled pictures and Piper voice notes
+
+The exact staged ARM64 runtime ran two stock timer scans. One
+occurrence rendered one PNG, synthesized one voice note locally
+with Piper on CPU, and admitted one delivery to the original test
+chat. The WAV contained 56,832 frames at 22,050 Hz. Two native
+PKCE-authenticated WebSockets retrieved the same media. Reopening
+the store preserved the original scheduler receipt, and a separate
+conversation was refused both attachments. The fixture recorded
+zero worker actions, external calls, or unexpected audit denials.
+
+Two offline Android 17 instrumentation cases on the exact signed
+trial 127 separately verified rendering the native PNG, completing
+playback of the Piper WAV, keeping each attachment in the encrypted
+cache, reopening the retained copy without a second range read, and
+removing it through the UI. The physical Xiaomi media test remains open.
+
 ## 12 December 2026 - Scheduled media replay on the ARM64 candidate
 
 The exact staged ARM64 environment loaded its locked editable source

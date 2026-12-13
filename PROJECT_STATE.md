@@ -75,7 +75,10 @@ candidate stop launcher passed its marker test, and native systemd
 accepted the staged unit syntax. The exact candidate also delivered
 one scheduled MP4 and link to the original fixture chat. A fresh
 authenticated connection recovered the same media and receipt after
-storage reopen. Restore backup working space and verify a current
+storage reopen. The exact ARM64 candidate also passed a scheduled
+PNG and local Piper WAV rehearsal. The signed trial rendered the
+PNG, played the WAV, and passed the retention controls on an offline
+Android 17 emulator. Restore backup working space and verify a current
 backup before the live switch. The Xiaomi trial awaits installer
 confirmation and private acceptance over Wi-Fi and mobile data
 before the stable release gates.
