@@ -16,11 +16,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.text.DateFormat
 import java.text.NumberFormat
+import java.util.Date
 import kotlinx.coroutines.delay
 import org.hermesmobile.app.data.Conversation
+import org.hermesmobile.app.network.SharedAdmissionEventKind
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
+import org.hermesmobile.app.network.SharedPromptStatus
 
 @Composable internal fun SharedChatEntry(
     chat: Conversation,
@@ -91,16 +95,64 @@ private fun SharedChatRequestFeedback(s: SharedChatState) {
     s.timing?.let { SharedChatElapsed(s, it) }
 }
 
+@Composable
+private fun SharedChatRecordedActivity(s: SharedChatState, controller: SharedChatController) {
+    val activity = s.activity ?: return
+    val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+    if (!activity.originatedHere) {
+        val observed = when (activity.status) {
+            SharedPromptStatus.Queued -> SharedActivityWords.ReceiptQueued
+            SharedPromptStatus.Started -> SharedActivityWords.ReceiptClaimed
+            SharedPromptStatus.Unknown -> SharedActivityWords.ReceiptUnknown
+            SharedPromptStatus.Terminal -> SharedActivityWords.ReceiptFinal
+            null -> null
+        }
+        if (observed != null) Text(label(observed))
+    }
+    for (event in activity.events.takeLast(4)) {
+        val stage = when (event.kind) {
+            SharedAdmissionEventKind.Admitted -> SharedActivityWords.Admitted
+            SharedAdmissionEventKind.Claimed -> SharedActivityWords.Claimed
+            SharedAdmissionEventKind.Unknown -> SharedActivityWords.Unknown
+            SharedAdmissionEventKind.Terminal -> SharedActivityWords.FinalRecorded
+        }
+        Text(label(stage).replace("{time}", time.format(Date(event.recordedAtMs))),
+            Modifier.testTag("shared-chat-activity-stage"), style = MaterialTheme.typography.labelMedium)
+    }
+    activity.checkedAt?.let {
+        Text(label(SharedActivityWords.LastChecked).replace("{time}", time.format(Date(it))),
+            Modifier.testTag("shared-chat-activity-checked"), style = MaterialTheme.typography.labelMedium)
+        if (activity.events.isEmpty() && !activity.unavailable) Text(label(SharedActivityWords.Empty))
+    }
+    if (activity.unavailable) Text(label(SharedActivityWords.Unavailable))
+    if (s.available) {
+        TextButton({ controller.checkActivity(activity) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("shared-chat-activity-check"),
+            enabled = !s.busy && !s.checking && !activity.reading) {
+            Text(label(if (activity.reading) SharedActivityWords.Checking else SharedActivityWords.Check))
+        }
+    }
+}
+
 @Composable internal fun SharedChatStatus(
     s: SharedChatState, controller: SharedChatController, showApprovalIdentity: Boolean = false
 ) {
     var review by remember { mutableStateOf<SharedApproval?>(null) }
     var unknownReview by remember(s.pending) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (s.timing != null) {
-            HermesCard(Modifier.testTag("shared-chat-request-activity")) { SharedChatRequestFeedback(s) }
+        val localActivity = s.activity?.originatedHere == true
+        if (s.timing != null || localActivity) {
+            HermesCard(Modifier.testTag("shared-chat-request-activity")) {
+                SharedChatRequestFeedback(s)
+                if (localActivity) SharedChatRecordedActivity(s, controller)
+            }
         } else {
             SharedChatRequestFeedback(s)
+        }
+        if (s.activity?.originatedHere == false) {
+            HermesCard(Modifier.testTag("shared-chat-observed-activity")) {
+                SharedChatRecordedActivity(s, controller)
+            }
         }
         if (s.reply.isNotBlank()) SelectionContainer { Text(s.reply, Modifier.testTag("shared-chat-reply")) }
         if (s.replyTruncated) Text(label(Words.ViewerPreviewLimited))

@@ -113,9 +113,14 @@ class CanonicalAttachmentWireTest {
                         "runtime.describe" -> {
                             val description = Json.parseToJsonElement("""{"instance_id":"instance","profile_id":"/fixture/home","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject
                             val features = description.getValue("capabilities").jsonArray
-                            reply(if (mode.startsWith("paged-")) JsonObject(description + (
-                                "capabilities" to JsonArray(features + JsonPrimitive("session-list-cursor-v1"))
-                            )) else description)
+                            val extra = when {
+                                mode.startsWith("paged-") -> "session-list-cursor-v1"
+                                mode == "admission-journal" -> SharedChatProtocol.AdmissionActivityCapability
+                                else -> null
+                            }
+                            reply(if (extra == null) description else JsonObject(description + (
+                                "capabilities" to JsonArray(features + JsonPrimitive(extra))
+                            )))
                         }
                         "session.list"->{
                             catalogs++
@@ -197,7 +202,19 @@ class CanonicalAttachmentWireTest {
                                 put("status", if (lookup) "terminal" else "queued")
                                 put("execution_generation", if (lookup) JsonPrimitive(2) else JsonNull)
                                 put("outcome", if (lookup) JsonPrimitive("completed") else JsonNull)
-                                if (lookup) put("result", buildJsonObject {
+                                val after = q.getValue("params").jsonObject["activity_after"]?.jsonPrimitive?.long
+                                if (lookup && after != null && mode == "admission-journal") {
+                                    put("activity", buildJsonArray {
+                                        if (after == 0L) add(buildJsonObject {
+                                            put("event_id", "admission-1:1")
+                                            put("sequence", 1)
+                                            put("kind", "admitted")
+                                            put("authority_epoch", 7)
+                                            put("execution_generation", JsonNull)
+                                            put("recorded_at_ms", 1_700_000_000_000L)
+                                        })
+                                    })
+                                } else if (lookup) put("result", buildJsonObject {
                                     put("final_response", "Fixture reply")
                                     put("reasoning", "private")
                                 })
@@ -254,6 +271,37 @@ class CanonicalAttachmentWireTest {
     private fun Fixture.listCursors(): List<String?> =
         calls.filter { it["method"] == JsonPrimitive("session.list") }
             .map { it.getValue("params").jsonObject["cursor"]?.jsonPrimitive?.content }
+
+    @Test fun admissionJournalUsesOnlyItsOptedInReadAndLeavesLegacyReceiptUnchanged() = runBlocking {
+        val expected = SharedAdmissionReference("admission-1", 1)
+        Fixture("admission-journal").use { fixture ->
+            fixture.connect().use { channel ->
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                val first = channel.readAdmissionActivity(snapshot, expected, 0)
+                assertEquals(SharedPromptStatus.Terminal, first.status)
+                assertEquals(listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Admitted, 1_700_000_000_000L)), first.events)
+                assertTrue(channel.readAdmissionActivity(snapshot, expected, 1).events.isEmpty())
+                val reads = fixture.calls.filter { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) }
+                assertEquals(listOf(0L, 1L), reads.map { it.getValue("params").jsonObject.getValue("activity_after").jsonPrimitive.long })
+                assertTrue(reads.all { call ->
+                    call.getValue("params").jsonObject.keys == setOf("session_id", "admission_id", "activity_after") &&
+                        call.getValue("params").jsonObject["admission_id"] == JsonPrimitive(expected.id)
+                })
+                assertTrue(fixture.calls.none { it["method"] == JsonPrimitive(SharedChatProtocol.Submit) })
+            }
+        }
+        Fixture().use { fixture ->
+            fixture.connect().use { channel ->
+                val snapshot = channel.resumeReviewed(channel.sessionInventory().review("history"),
+                    beforeSend = {}, acknowledged = {}).snapshot
+                assertTrue(runCatching { channel.readAdmissionActivity(snapshot, expected, 0) }.exceptionOrNull() is CanonicalNotSupported)
+                assertEquals("Fixture reply", channel.promptReceipt(snapshot, expected.id).reply)
+                val normal = fixture.calls.single { it["method"] == JsonPrimitive(SharedChatProtocol.Receipt) }.getValue("params").jsonObject
+                assertEquals(setOf("session_id", "admission_id", "include_result"), normal.keys)
+            }
+        }
+    }
 
     @Test fun olderExactConversationIsReviewedAndRecheckedFromTheFreshFirstPage() = runBlocking {
         Fixture("paged-move").use { fixture -> withTimeout(6_000) {

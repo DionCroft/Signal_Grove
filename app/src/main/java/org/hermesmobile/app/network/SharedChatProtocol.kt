@@ -39,6 +39,20 @@ internal class SharedPromptReceipt(
     override fun toString() = "SharedPromptReceipt(redacted)"
 }
 
+internal data class SharedAdmissionReference(val id: String, val sequence: Long) {
+    override fun toString() = "SharedAdmissionReference(redacted)"
+}
+
+internal enum class SharedAdmissionEventKind { Admitted, Claimed, Unknown, Terminal }
+
+internal data class SharedAdmissionEvent(
+    val sequence: Long, val kind: SharedAdmissionEventKind, val recordedAtMs: Long
+)
+
+internal data class SharedAdmissionActivity(
+    val status: SharedPromptStatus, val events: List<SharedAdmissionEvent>
+)
+
 internal data class SharedPromptReference(val admissionId: String, val sequence: Long?) {
     override fun toString() = "SharedPromptReference(redacted)"
 }
@@ -73,6 +87,8 @@ internal object SharedChatProtocol {
     const val Receipt = "prompt.receipt"
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
+    const val AdmissionActivityCapability = "admission-activity-v1"
+    const val AdmissionActivityLimit = 25
     val methods = setOf(Submit, Receipt, Respond, PendingApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
@@ -114,6 +130,50 @@ internal object SharedChatProtocol {
             reply.take(MaxReply).trimEnd { Character.isHighSurrogate(it) }, reply.length > MaxReply)
     }
 
+    fun admissionActivity(
+        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, after: Long, result: JsonObject
+    ): SharedAdmissionActivity {
+        require(after >= 0)
+        val receipt = receipt(owner, result, expected.id)
+        if (receipt.sequence != expected.sequence) throw CanonicalReviewChanged()
+        val rows = result["activity"] as? JsonArray ?: throw GatewayProtocolException()
+        require(rows.size <= AdmissionActivityLimit)
+        var ordinal = after
+        val events = rows.map { value ->
+            val row = value as? JsonObject ?: throw GatewayProtocolException()
+            val sequence = number(row["sequence"])
+            require(sequence > ordinal && row["event_id"] == JsonPrimitive("${expected.id}:$sequence"))
+            val epoch = row.getValue("authority_epoch").takeUnless { it == JsonNull }?.let(::number)
+            require(epoch == null || epoch <= owner.authorityEpoch)
+            row.getValue("execution_generation").takeUnless { it == JsonNull }?.let(::number)
+            val kind = when (row["kind"]) {
+                JsonPrimitive("admitted") -> SharedAdmissionEventKind.Admitted
+                JsonPrimitive("claimed") -> SharedAdmissionEventKind.Claimed
+                JsonPrimitive("unknown") -> SharedAdmissionEventKind.Unknown
+                JsonPrimitive("terminal") -> SharedAdmissionEventKind.Terminal
+                else -> throw GatewayProtocolException()
+            }
+            ordinal = sequence
+            SharedAdmissionEvent(sequence, kind, number(row["recorded_at_ms"]))
+        }
+        return SharedAdmissionActivity(receipt.status, events)
+    }
+
+    /** Pick only the exact running-generation admission, excluding provisional steering. */
+    fun activeAdmission(owner: CanonicalFeedOwner, rows: JsonArray, executionGeneration: Long): SharedAdmissionReference? {
+        if (rows.size > 256) return null
+        val row = rows.filterIsInstance<JsonObject>().filter {
+            it["status"] == JsonPrimitive("started") && it["steering"] == JsonPrimitive(false) &&
+                it["display_kind"] != JsonPrimitive("hidden") &&
+                it["authority_epoch"] == JsonPrimitive(owner.authorityEpoch) &&
+                it["execution_generation"] == JsonPrimitive(executionGeneration)
+        }.singleOrNull() ?: return null
+        return runCatching {
+            val receipt = receipt(owner, row)
+            SharedAdmissionReference(receipt.id, receipt.sequence)
+        }.getOrNull()
+    }
+
     /** Keep only correlation metadata from the snapshot; prompt bodies are not retained here. */
     fun pendingPromptMetadata(rows: JsonArray): JsonArray = buildJsonArray {
         for (value in rows) {
@@ -124,6 +184,9 @@ internal object SharedChatProtocol {
                 put("input_id", input)
                 (row["admission_id"] as? JsonPrimitive)?.let { put("admission_id", it) }
                 row["sequence"]?.let { put("sequence", it as? JsonPrimitive ?: JsonPrimitive("")) }
+                for (field in listOf("status", "outcome", "authority_epoch", "execution_generation", "steering", "display_kind")) {
+                    (row[field] as? JsonPrimitive)?.let { put(field, it) }
+                }
                 (row["ref"] as? JsonObject)?.let { ref ->
                     put("ref", buildJsonObject {
                         (ref["profile_id"] as? JsonPrimitive)?.let { put("profile_id", it) }

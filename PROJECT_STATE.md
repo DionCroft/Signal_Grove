@@ -109,7 +109,12 @@ Two authenticated loopback clients followed one admission across
 gateway reopen, saw one real native file read begin and finish, and
 recovered one final reply without resubmitting.
 
-Next wire the canonical viewer to the verified owner-scoped journal.
+Android now reads v1 admission events for local sends and for another
+client's verified active request. The separate observer passed 97 JVM
+cases and two Android 17 Compose checks. Its cursor is scoped to the
+open viewer, which can check for more events without sending again.
+
+Next render the v2 tool rows and preserve discoveries after reopen.
 Keep gateway and worker heartbeat signals distinct.
 Verify one real long read, a stall before the first tool call,
 and replay on a second device through final text and the configured

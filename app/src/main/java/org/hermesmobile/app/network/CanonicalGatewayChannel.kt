@@ -796,6 +796,20 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return SharedChatProtocol.receipt(expected.owner, sharedCall(expected, SharedChatProtocol.Receipt, params), id)
     }
 
+    internal suspend fun readAdmissionActivity(
+        expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference, after: Long
+    ): SharedAdmissionActivity {
+        if (SharedChatProtocol.AdmissionActivityCapability !in binding.capabilities) throw CanonicalNotSupported()
+        require(after >= 0)
+        val params = buildJsonObject {
+            put("session_id", expected.owner.sessionId)
+            put("admission_id", admission.id)
+            put("activity_after", after)
+        }
+        val result = sharedCall(expected, SharedChatProtocol.Receipt, params)
+        return SharedChatProtocol.admissionActivity(expected.owner, admission, after, result)
+    }
+
     internal suspend fun recoverPromptReceipt(
         expected: CanonicalSessionSnapshot,
         submissionId: String

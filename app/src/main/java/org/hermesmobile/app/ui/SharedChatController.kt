@@ -2,7 +2,10 @@ package org.hermesmobile.app.ui
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 
@@ -10,6 +13,20 @@ internal data class SharedChatTiming(val startedAt: Long, val endedAt: Long? = n
     fun elapsedAt(now: Long): Long = ((endedAt ?: now) - startedAt).coerceAtLeast(0)
 
     fun finish(now: Long): SharedChatTiming = if (endedAt == null) copy(endedAt = now) else this
+}
+
+internal data class SharedChatActivityView(
+    val admission: SharedAdmissionReference,
+    val originatedHere: Boolean,
+    val status: SharedPromptStatus? = null,
+    val events: List<SharedAdmissionEvent> = emptyList(),
+    val checkedAt: Long? = null,
+    val reading: Boolean = false,
+    val unavailable: Boolean = false
+) {
+    val cursor get() = events.lastOrNull()?.sequence ?: 0L
+
+    override fun toString() = "SharedChatActivityView(redacted)"
 }
 
 internal data class SharedChatState(
@@ -22,7 +39,8 @@ internal data class SharedChatState(
     val approvals: List<SharedApproval> = emptyList(),
     val busy: Boolean = false,
     val checking: Boolean = false,
-    val timing: SharedChatTiming? = null
+    val timing: SharedChatTiming? = null,
+    val activity: SharedChatActivityView? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -41,6 +59,7 @@ internal class SharedChatController(
     private var isCurrent: (() -> Boolean)? = null
     private var action: Job? = null
     private var poll: Job? = null
+    private var activityRead: Job? = null
     private var ready = false
     private var approvalOnly: SharedApproval? = null
 
@@ -71,11 +90,19 @@ internal class SharedChatController(
             },
             timing = pending?.createdAt?.let { SharedChatTiming(it) }
         )
+        if (notice == null && link.admissionActivityAvailable) {
+            val admission = if (pending != null) pending.activityReference()
+            else if (snapshot.reportedRunning) SharedChatProtocol.activeAdmission(
+                snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration
+            ) else null
+            showActivity(link, admission, originatedHere = pending != null)
+        }
     }
 
     fun start() {
         ready = true
-        state.value.pending?.let(::checkPending)
+        val pending = state.value.pending
+        if (pending != null) checkPending(pending) else state.value.activity?.let(::checkActivity)
     }
 
     fun apply(events: List<CanonicalFeedEvent>) {
@@ -85,6 +112,8 @@ internal class SharedChatController(
         val before = state.value.approvals
         var approvals = before
         val exact = approvalOnly
+        val owner = link.attachment.snapshot.owner
+        var discovered: SharedAdmissionReference? = null
         for (event in events) {
             if (event.sequence <= snapshotSequence) continue
             when (event.type) {
@@ -96,10 +125,74 @@ internal class SharedChatController(
                     }
                 }
                 "approval.settled" -> approvals = approvals.filterNot { SharedChatProtocol.settled(it, event.payload) }
+                "session.info" -> if (exact == null && link.admissionActivityAvailable) {
+                    val payload = event.payload
+                    if (payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
+                        payload["authority_epoch"] == JsonPrimitive(owner.authorityEpoch) &&
+                        payload["desktop_protocol"] == JsonPrimitive("hermes-gateway-v1")
+                    ) {
+                        val generation = (payload["execution_generation"] as? JsonPrimitive)
+                            ?.takeUnless { it.isString }?.longOrNull
+                        val pending = payload["pending"] as? JsonArray
+                        discovered = if (payload["running"] == JsonPrimitive(true) && generation != null && pending != null)
+                            SharedChatProtocol.activeAdmission(owner, pending, generation) else null
+                    }
+                }
             }
         }
         if (approvals != before) state.value = state.value.copy(approvals = approvals,
             status = if (exact != null && approvals.isEmpty()) Words.ManagementReviewChanged else state.value.status)
+        if (state.value.pending == null && !state.value.busy) {
+            showActivity(link, discovered, originatedHere = false)?.let(::checkActivity)
+        }
+    }
+
+    private fun SharedChatPending.activityReference(): SharedAdmissionReference? {
+        val id = admissionId ?: return null
+        val sequence = sequence ?: return null
+        return SharedAdmissionReference(id, sequence)
+    }
+
+    private fun showActivity(
+        link: CanonicalViewerLink, admission: SharedAdmissionReference?, originatedHere: Boolean
+    ): SharedChatActivityView? {
+        if (admission == null || !link.admissionActivityAvailable || state.value.activity?.admission == admission) return null
+        return SharedChatActivityView(admission, originatedHere).also { state.value = state.value.copy(activity = it) }
+    }
+
+    fun checkActivity(expected: SharedChatActivityView) {
+        val link = attached ?: return
+        val stateBefore = state.value
+        if (!ready || !current(link) || approvalOnly != null || !link.admissionActivityAvailable ||
+            stateBefore.busy || stateBefore.checking || stateBefore.activity !== expected || activityRead?.isActive == true
+        ) return
+        val working = expected.copy(reading = true, unavailable = false)
+        state.value = stateBefore.copy(activity = working)
+        activityRead = scope.launch {
+            fun publish(activity: SharedChatActivityView) {
+                if (current(link) && state.value.activity === working) state.value = state.value.copy(activity = activity)
+            }
+            try {
+                val page = link.readAdmissionActivity(working.admission, working.cursor)
+                publish(working.copy(
+                    status = page.status,
+                    events = (working.events + page.events).takeLast(40),
+                    checkedAt = now(),
+                    reading = false
+                ))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                publish(working.copy(reading = false, unavailable = true))
+            } finally {
+                if (current(link)) {
+                    activityRead = null
+                    state.value.activity?.takeIf {
+                        it.admission != working.admission && it.checkedAt == null && state.value.pending == null
+                    }?.let(::checkActivity)
+                }
+            }
+        }
     }
 
     fun edit(text: String) {
@@ -122,6 +215,7 @@ internal class SharedChatController(
             state.value = state.value.copy(draft = "", pending = pending, reply = "", replyTruncated = false,
                 status = if (receipt == null) Words.SharedVoiceStopped else status(receipt),
                 timing = if (receipt == null || receipt.status == SharedPromptStatus.Terminal) timing?.finish(now()) else timing)
+            if (receipt != null) showActivity(link, SharedAdmissionReference(receipt.id, receipt.sequence), originatedHere = true)
             if (pending != null) watch(link, pending)
         }
     }
@@ -160,6 +254,7 @@ internal class SharedChatController(
             timing = if (receipt?.status == SharedPromptStatus.Terminal || (pending == null && fallback == null))
                 timing?.finish(now()) else timing
         )
+        if (receipt != null) showActivity(link, SharedAdmissionReference(receipt.id, receipt.sequence), originatedHere = true)
         if (pending?.admissionId != null && receipt?.status != SharedPromptStatus.Unknown) watch(link, pending)
     }
 
@@ -182,7 +277,8 @@ internal class SharedChatController(
         if (!ready || !current(link) || state.value.busy) return
         state.value = state.value.copy(
             busy = true, status = if (sending) SharedSendWords.Preparing else null,
-            timing = if (sending) SharedChatTiming(now()) else state.value.timing
+            timing = if (sending) SharedChatTiming(now()) else state.value.timing,
+            activity = if (sending) null else state.value.activity
         )
         val owner = Any()
         guard(owner, true)
@@ -217,7 +313,7 @@ internal class SharedChatController(
         poll = scope.launch {
             try {
                 while (current(link)) {
-                    if (!state.value.busy) {
+                    if (!state.value.busy && activityRead?.isActive != true) {
                         state.value = state.value.copy(checking = true)
                         val receipt = try { link.checkPrompt(pending) }
                         finally { if (current(link)) state.value = state.value.copy(checking = false) }
@@ -256,9 +352,11 @@ internal class SharedChatController(
         isCurrent = null
         action?.cancel()
         poll?.cancel()
+        activityRead?.cancel()
         val before = state.value
         state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
-            status = if (before.busy) Words.SharedReceiptUnavailable else before.status)
+            status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
+            activity = before.activity?.copy(reading = false))
     }
 
     fun close() {

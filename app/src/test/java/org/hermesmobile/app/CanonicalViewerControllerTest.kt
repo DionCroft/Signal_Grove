@@ -23,6 +23,11 @@ class CanonicalViewerControllerTest {
         val events=Channel<CanonicalFeedDelivery>(Channel.UNLIMITED)
         var beats=0;var closes=0;var beat:suspend ()->Unit={}
         override var sharedChatAvailable = false
+        override var admissionActivityAvailable = false
+        var readActivity: suspend (SharedAdmissionReference, Long) -> SharedAdmissionActivity =
+            { _, _ -> error("Unexpected admission activity read") }
+        override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
+            readActivity(admission, after)
         override var scheduledInboxAvailable = false
         var pending: SharedChatPending? = null
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
@@ -159,6 +164,161 @@ class CanonicalViewerControllerTest {
             ).jsonArray)
         repo.link.attachment = CanonicalGatewayChannel.Attachment(snapshot, f.delivery())
         repo.link.sharedChatAvailable = true
+    }
+
+    private fun admissionUpdate(owner: CanonicalFeedOwner, sequence: Long, admission: SharedAdmissionReference) =
+        CanonicalFeedEvent.parse(buildJsonObject {
+            put("type", "session.info")
+            put("session_id", owner.sessionId)
+            put("seq", sequence)
+            put("replay_epoch", CanonicalViewerFixtures.cursor.epoch)
+            put("payload", buildJsonObject {
+                put("stored_session_id", owner.sessionId)
+                put("desktop_protocol", "hermes-gateway-v1")
+                put("authority_epoch", owner.authorityEpoch)
+                put("execution_generation", 3)
+                put("running", true)
+                put("pending", buildJsonArray {
+                    add(buildJsonObject {
+                        put("status", "started")
+                        put("outcome", JsonNull)
+                        put("admission_id", admission.id)
+                        put("input_id", "observed-fixture-input")
+                        put("sequence", admission.sequence)
+                        put("steering", false)
+                        put("authority_epoch", owner.authorityEpoch)
+                        put("execution_generation", 3)
+                        put("ref", buildJsonObject {
+                            put("session_id", owner.sessionId)
+                            put("profile_id", owner.profileId)
+                        })
+                    })
+                })
+            })
+        }, owner, CanonicalViewerFixtures.cursor, 65_536)
+
+    @Test fun followingDeviceDiscoversAnotherAdmissionAndReadsItsCursorWithoutSubmitting() = runTest {
+        val calls = mutableListOf<Pair<SharedAdmissionReference, Long>>()
+        val first = SharedAdmissionReference("first-fixture", 4)
+        val second = SharedAdmissionReference("second-fixture", 5)
+        val link = Link().apply {
+            sharedChatAvailable = true
+            admissionActivityAvailable = true
+            readActivity = { admission, after ->
+                calls += admission to after
+                val rows = if (after == 0L) listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Admitted, 50))
+                    else emptyList()
+                SharedAdmissionActivity(SharedPromptStatus.Started, rows)
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> }, now = { 1_500 + currentTime })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            assertNull(chat.state.value.activity)
+            val owner = link.attachment.snapshot.owner
+            val next = link.attachment.snapshot.cursor.sequence + 1
+            chat.apply(listOf(admissionUpdate(owner, next, first)))
+            runCurrent()
+            var visible = checkNotNull(chat.state.value.activity)
+            assertEquals(first, visible.admission)
+            assertFalse(visible.originatedHere)
+            assertEquals(1L, visible.cursor)
+            assertEquals(1_500L, visible.checkedAt)
+            assertEquals(listOf(first to 0L), calls)
+
+            chat.apply(listOf(admissionUpdate(owner, next + 1, first)))
+            runCurrent()
+            assertEquals(1, calls.size)
+            chat.checkActivity(visible)
+            chat.checkActivity(visible)
+            runCurrent()
+            visible = checkNotNull(chat.state.value.activity)
+            assertEquals(1L, visible.cursor)
+            assertEquals(1, visible.events.size)
+            chat.apply(listOf(admissionUpdate(owner, next + 2, second)))
+            runCurrent()
+            assertEquals(second, chat.state.value.activity?.admission)
+            assertEquals(listOf(first to 0L, first to 1L, second to 0L), calls)
+            assertNull(chat.state.value.pending)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun anotherDeviceCanReadTheExistingActiveAdmissionFromTheVerifiedAttach() = runTest {
+        val link = Link().apply { sharedChatAvailable = true; admissionActivityAvailable = true }
+        val before = link.attachment
+        val original = before.snapshot
+        val active = SharedAdmissionReference("existing-fixture", 9)
+        val projected = SharedChatProtocol.pendingPromptMetadata(
+            admissionUpdate(original.owner, original.cursor.sequence + 1, active).payload.getValue("pending").jsonArray
+        )
+        link.attachment = CanonicalGatewayChannel.Attachment(
+            CanonicalSessionSnapshot(original.owner, original.requestedSessionId, original.reportedStoredId,
+                original.subscriptionId, original.cursor, original.revision, 3, true, original.messageCount,
+                original.messagesOmitted, pendingPromptRows = projected), before.initial
+        )
+        var reads = 0
+        link.readActivity = { admission, after ->
+            assertEquals(active, admission)
+            assertEquals(0L, after)
+            reads++
+            SharedAdmissionActivity(SharedPromptStatus.Started, emptyList())
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            assertEquals(active, chat.state.value.activity?.admission)
+            assertEquals(0, reads)
+            chat.start()
+            runCurrent()
+            assertEquals(1, reads)
+            assertEquals(SharedPromptStatus.Started, chat.state.value.activity?.status)
+            assertNull(chat.state.value.pending)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
+    @Test fun legacyAndHeldViewersCannotReadNewAdmissionActivity() = runTest {
+        val link = Link().apply { sharedChatAvailable = true }
+        val admission = SharedAdmissionReference("fixture", 7)
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            val owner = link.attachment.snapshot.owner
+            val next = link.attachment.snapshot.cursor.sequence + 1
+            val update = admissionUpdate(owner, next, admission)
+            chat.attach(link) { true }
+            chat.start()
+            chat.apply(listOf(update))
+            assertNull(chat.state.value.activity)
+
+            val release = CompletableDeferred<Unit>()
+            link.admissionActivityAvailable = true
+            link.readActivity = { _, _ ->
+                withContext(NonCancellable) { release.await() }
+                SharedAdmissionActivity(SharedPromptStatus.Started, listOf(
+                    SharedAdmissionEvent(1, SharedAdmissionEventKind.Admitted, 50)
+                ))
+            }
+            chat.apply(listOf(update))
+            runCurrent()
+            assertTrue(checkNotNull(chat.state.value.activity).reading)
+            chat.hold()
+            release.complete(Unit)
+            runCurrent()
+            assertTrue(checkNotNull(chat.state.value.activity).events.isEmpty())
+            assertFalse(checkNotNull(chat.state.value.activity).reading)
+            assertEquals(0, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
     }
 
     @Test fun phoneSendShowsLocalStatusBeforeClaimThenWaitsForTheExactHermesReceipt() = runTest {

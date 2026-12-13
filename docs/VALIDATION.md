@@ -1,5 +1,29 @@
 # Current development validation — audit follow-up
 
+## 13 December 2026 - Android reads durable admission activity
+
+Continue in Hermes now reads the owner's timestamped v1 activity
+for an exact admission. The viewer can discover another client's
+confirmed active admission when it attaches or receives a live
+session update. Its card stays separate from the phone's own send
+status. A further Check reads after the displayed cursor. The read
+uses the existing authorized session channel and requests no prompt
+submission, transcript body or tool result. Servers without the
+capability keep their existing receipt requests.
+
+The exact application patch passed 97 focused JVM cases, including
+the native WebSocket cursor and no-submit assertions. Two Compose
+checks on a fresh offline Android 17 emulator passed with the sealed
+APKs. Opening and checking another client's activity retained the
+original phone send and did not create a new one. Emulator result
+SHA-256 is
+41dd56d9fec26ebe82057ae0c4523076cfaefca15bfc9856b71498f17d103983.
+
+This viewer currently reads v1 admission phases. The cursor lives in
+the open viewer. Automatic refresh and rediscovery after a run
+finishes away from the viewer remain open, along with v2 tool rows,
+live heartbeat, and physical interoperation.
+
 ## 13 December 2026 - Native read tools in the activity timeline
 
 The [tool journal patch](../scripts/native/hermes-0.23.6-admission-tool-activity.patch)

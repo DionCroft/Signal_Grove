@@ -57,6 +57,8 @@ class CanonicalViewerUiTest {
         override val lifecycle:Lifecycle get()=registry
     }
     private var sharedMode = false
+    private var journalMode = false
+    private val journalReads = mutableListOf<Pair<SharedAdmissionReference, Long>>()
     private var scheduledInbox: CanonicalInboxDao? = null
     private val prompt = SharedChatPending("fixture-submission", "fixture-admission", 1)
     private val sent = mutableListOf<String>()
@@ -66,6 +68,13 @@ class CanonicalViewerUiTest {
 
     private inner class Link:CanonicalViewerLink {
         override val sharedChatAvailable get() = sharedMode
+        override val admissionActivityAvailable get() = journalMode
+        override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
+            journalReads += admission to after
+            val events = if (after == 0L) listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Claimed, 1_700_000_000_000L))
+                else emptyList()
+            return SharedAdmissionActivity(SharedPromptStatus.Started, events)
+        }
         override val scheduledInboxAvailable get() = scheduledInbox != null
         override suspend fun pendingPrompt() = prompt.takeIf { sent.isNotEmpty() }
         override suspend fun sendPrompt(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt {
@@ -329,6 +338,49 @@ class CanonicalViewerUiTest {
         compose.waitUntil(5000) { viewer.sharedChat.state.value.reply == "Same conversation reply" }
         scroll(list, status).assertTextEquals(Words.SharedPromptCompleted.en)
         assertEquals(listOf("Send one fixture message"), sent)
+    }
+
+    @Test fun observedHermesActivityStaysSeparateFromAPreviousPhoneSend() {
+        sharedMode = true
+        journalMode = true
+        render(selection = CanonicalViewerSelection(target, home, 1, owner.sessionId))
+        consent()
+        compose.onNodeWithTag("canonical-open-confirm").performClick()
+        compose.waitUntil(5000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+        compose.onNodeWithTag("shared-chat-draft").performTextInput("Single phone prompt")
+        compose.onNodeWithTag("shared-chat-send").performClick()
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.reply == "Same conversation reply" }
+
+        val event = CanonicalFeedEvent.parse(buildJsonObject {
+            put("type", "session.info"); put("session_id", owner.sessionId)
+            put("replay_epoch", cursor.epoch); put("seq", 1)
+            put("payload", buildJsonObject {
+                put("stored_session_id", owner.sessionId); put("desktop_protocol", "hermes-gateway-v1")
+                put("running", true); put("authority_epoch", owner.authorityEpoch); put("execution_generation", 3)
+                put("pending", buildJsonArray { add(buildJsonObject {
+                    put("admission_id", "other-device-admission"); put("sequence", 8); put("status", "started")
+                    put("steering", false); put("outcome", JsonNull)
+                    put("execution_generation", 3); put("authority_epoch", owner.authorityEpoch)
+                    put("ref", buildJsonObject { put("profile_id", owner.profileId); put("session_id", owner.sessionId) })
+                }) })
+            })
+        }, owner, cursor, 65_536)
+        compose.runOnUiThread {
+            repo.expectedApplied = cursor.copy(sequence = 1)
+            check(repo.link.events.trySend(CanonicalFeedDelivery(
+                CanonicalFeedStatus(CanonicalFeedPhase.Following, repo.expectedApplied, null, 0), listOf(event)
+            )).isSuccess)
+        }
+        compose.waitUntil(5000) { viewer.sharedChat.state.value.activity?.checkedAt != null }
+        scroll("canonical-viewer-list", "shared-chat-observed-activity").assertIsDisplayed()
+        scroll("canonical-viewer-list", "shared-chat-activity-stage").assertIsDisplayed()
+        scroll("canonical-viewer-list", "shared-chat-activity-check").performClick()
+        compose.waitUntil(5000) { journalReads.size == 2 }
+        scroll("canonical-viewer-list", "shared-chat-request-activity").assertIsDisplayed()
+        val observed = SharedAdmissionReference("other-device-admission", 8)
+        assertEquals(listOf("Single phone prompt"), sent)
+        assertEquals(listOf(observed to 0L, observed to 1L), journalReads)
+        assertEquals(1, viewer.sharedChat.state.value.activity?.events?.size)
     }
 
     @Test fun continueExistingChatAndApproveOrDenyIndividually() {

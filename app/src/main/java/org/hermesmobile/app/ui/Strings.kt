@@ -2646,6 +2646,24 @@ internal enum class SharedSendWords(
     Elapsed("Elapsed since send · {seconds}s","发送后已用时 · {seconds} 秒","Fāsòng hòu yǐ yòngshí · {seconds} miǎo"),
 }
 
+internal enum class SharedActivityWords(
+    override val en: String, override val zh: String, override val pin: String
+) : LocalizedText {
+    Admitted("Accepted by Hermes · {time}","Hermes 已接收 · {time}","Hermes yǐ jiēshōu · {time}"),
+    Claimed("Picked up from the queue · {time}","已从队列中领取 · {time}","Yǐ cóng duìliè zhōng lǐngqǔ · {time}"),
+    Unknown("Outcome unconfirmed · {time}","结果未确认 · {time}","Jiéguǒ wèi quèrèn · {time}"),
+    FinalRecorded("Final state recorded · {time}","最终状态已记录 · {time}","Zuìzhōng zhuàngtài yǐ jìlù · {time}"),
+    ReceiptQueued("Hermes queued the message.","Hermes 已将消息排队。","Hermes yǐ jiāng xiāoxī páiduì."),
+    ReceiptClaimed("Hermes picked up the message from the queue.","Hermes 已从队列中领取此消息。","Hermes yǐ cóng duìliè zhōng lǐngqǔ cǐ xiāoxī."),
+    ReceiptUnknown("Hermes has not confirmed the outcome.","Hermes 尚未确认结果。","Hermes shàngwèi quèrèn jiéguǒ."),
+    ReceiptFinal("Hermes recorded the final state.","Hermes 已记录最终状态。","Hermes yǐ jìlù zuìzhōng zhuàngtài."),
+    LastChecked("Receipt checked · {time}","回执检查时间 · {time}","Huízhí jiǎnchá shíjiān · {time}"),
+    Empty("Hermes returned no recorded activity.","Hermes 未返回已记录的活动。","Hermes wèi fǎnhuí yǐ jìlù de huódòng."),
+    Unavailable("Recorded activity is unavailable.","无法获取已记录的活动。","Wúfǎ huòqǔ yǐ jìlù de huódòng."),
+    Checking("Checking recorded activity…","正在检查已记录的活动…","Zhèngzài jiǎnchá yǐ jìlù de huódòng…"),
+    Check("Check recorded activity","检查已记录的活动","Jiǎnchá yǐ jìlù de huódòng")
+}
+
 internal enum class ScheduledInboxWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
