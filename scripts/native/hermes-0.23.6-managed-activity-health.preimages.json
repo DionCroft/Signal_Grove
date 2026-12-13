@@ -1,0 +1,18 @@
+{
+  "agent/managed_worker.py": {
+    "candidate_sha256": "89e4a70c3bc3a0e1d05808d3a1830c37a50d9f23087c5eaa60aad2aa8a4b540c",
+    "preimage_sha256": "b4548384ead02ee526307728126bb99e8c11ce56a5b491297b3323a9017a126c"
+  },
+  "gateway/session_authority.py": {
+    "candidate_sha256": "1c114ee9ff528ef04f1824f8cbcf72b09d7304b8ef76abf92a5a4821f5bc9fdd",
+    "preimage_sha256": "61514d468cfc27c260f89412bfb3c930b9fc3182b6fc21171f84877e84dc41aa"
+  },
+  "gateway/session_managed_heartbeat.py": {
+    "candidate_sha256": "a66694f551353359d555b6ab581a759ec5b207c8ce5c9f7cc02a81ebc50fa4ac",
+    "preimage_sha256": null
+  },
+  "gateway/session_managed_worker.py": {
+    "candidate_sha256": "6b3579428cf084a03221797cf92ef9aa684c419a30b9ae754952b32daf94d328",
+    "preimage_sha256": "7c557481f5d6eab46087353d200435b7f1716463b43a8f95714e0ccd885288b8"
+  }
+}

@@ -1,0 +1,307 @@
+diff --git a/agent/managed_worker.py b/agent/managed_worker.py
+index 0245b34..fbcabb1 100644
+--- a/agent/managed_worker.py
++++ b/agent/managed_worker.py
+@@ -163,6 +163,18 @@ class WorkerChannel:
+ ACTIVITY_FRAME_SECONDS = 30
+ ACTIVITY_FRAME = {'type': 'activity'}
+ 
++CONTROL_HEARTBEAT = 'control_heartbeat_v1'
++CONTROL_PING = 'control_ping'
++CONTROL_PONG = 'control_pong'
++_CONTROL_NONCE = re.compile(r'[0-9a-f]{32}')
++
++
++def heartbeat_nonce(frame):
++    nonce = frame.get('nonce')
++    if set(frame) == {'type', 'nonce'} and isinstance(nonce, str) and _CONTROL_NONCE.fullmatch(nonce):
++        return nonce
++    return None
++
+ 
+ def activity_interval(wedge_timeout):
+     """Several frames inside one wedge window, so no gap between two of them reads as silence."""
+@@ -242,8 +254,9 @@ def _die_with_owner():
+ 
+ 
+ class WorkerControls:
+-    def __init__(self, channel, route, stream=None):
++    def __init__(self, channel, route, stream=None, *, control_heartbeat=False):
+         self.channel, self.route = channel, route
++        self.control_heartbeat = control_heartbeat
+         self.stream = stream if stream is not None else sys.stdin.buffer
+         self.agent = None
+         self.stopped = threading.Event()
+@@ -268,6 +281,13 @@ class WorkerControls:
+         try:
+             while True:
+                 frame = read_frame(self.stream)
++                if frame.get('type') == CONTROL_PING:
++                    nonce = heartbeat_nonce(frame)
++                    if self.control_heartbeat and nonce is not None and not self.stopped.is_set():
++                        # Optional diagnostics cannot stop a turn or extend the turn watchdog.
++                        with contextlib.suppress(OSError, ValueError):
++                            self.channel.send(CONTROL_PONG, nonce=nonce)
++                    continue
+                 if frame == {'type': 'stop'}:
+                     self.stop()
+                     continue
+@@ -433,7 +453,9 @@ def execute(frame, channel, controls_in=None):
+     os.environ['HERMES_GATEWAY_SESSION'] = '1'
+     from gateway.session_worker_construct import checkpoint_agent_kwargs, construct_kwargs, routing_agent_kwargs
+     construct = {'ephemeral_system_prompt': policy.skills_prompt, **construct_kwargs(frame)}
+-    controls = WorkerControls(channel, frame['route'], controls_in)
++    request = json.loads(frame['policy'].get('request_json') or '{}')
++    controls = WorkerControls(channel, frame['route'], controls_in,
++                              control_heartbeat=request.get(CONTROL_HEARTBEAT) is True)
+     register_gateway_notify(frame['route'], controls.approval)
+     agent = None
+     turn_done = threading.Event()  # ends forward_activity
+@@ -531,7 +553,8 @@ def hello():
+     import psutil
+     from hermes_cli.process_identity import worker_birth
+     me = psutil.Process()
+-    return {'pid': me.pid, 'birth': worker_birth(me), 'ancestors': [p.pid for p in me.parents()[:3]]}
++    return {'pid': me.pid, 'birth': worker_birth(me), 'ancestors': [p.pid for p in me.parents()[:3]],
++            CONTROL_HEARTBEAT: True}
+ 
+ 
+ def _claim_stdin_control():
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index a90300e..b42867b 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -934,6 +934,15 @@ class SessionAuthority:
+         with live.event_stream.lock:
+             if self._activity_claim(ref.session_id, live, record.generation) != admission_id:
+                 return None
++            from gateway.session_managed_worker import managed_worker_responsiveness
++            worker = managed_worker_responsiveness(self, session_id=ref.session_id, admission_id=admission_id,
++                                                   epoch=store_epoch, generation=record.generation)
++            if worker is not None:
++                if worker.observation == 0:
++                    return None
++                return AdmissionHealthSample(admission_id, record.seq, ref, store_epoch, record.generation,
++                                             'worker_control', worker.observation, worker.observed_at_ms,
++                                             min(_ACTIVITY_MAX_AGE_MS, worker.age_ms), worker.recovered_at_ms)
+             observed = live.model_output
+             if (observed is None or observed.admission_id != admission_id
+                     or observed.epoch != store_epoch or observed.generation != record.generation):
+diff --git a/gateway/session_managed_heartbeat.py b/gateway/session_managed_heartbeat.py
+new file mode 100644
+index 0000000..3dcc066
+--- /dev/null
++++ b/gateway/session_managed_heartbeat.py
+@@ -0,0 +1,75 @@
++"""Observe the adopted worker's control channel independently of its turn."""
++from dataclasses import dataclass
++import secrets
++from threading import Lock
++import time
++from typing import Literal
++
++from agent.managed_worker import CONTROL_PING, CONTROL_PONG, heartbeat_nonce
++
++
++HEARTBEAT_INTERVAL_S = 15
++HEARTBEAT_STALE_MS = 60_000
++
++
++@dataclass(frozen=True)
++class ManagedWorkerResponsiveness:
++    state: Literal['unobserved', 'responsive', 'stale']
++    observation: int
++    observed_at_ms: int | None
++    age_ms: int | None
++    stale_after_ms: int
++    recovered_at_ms: int | None
++
++
++class ManagedControlHeartbeat:
++    """An advisory challenge for one pipe and exact currently adopted admission."""
++
++    def __init__(self, admission_id, epoch, generation, *, monotonic=time.monotonic, clock_ns=time.time_ns):
++        self.scope = (admission_id, epoch, generation)
++        self._monotonic = monotonic
++        self._clock_ns = clock_ns
++        self._lock = Lock()
++        self._pending = None
++        self._last_challenge = None
++        self._last_ack = None
++        self._observed_at_ms = None
++        self._recovered_at_ms = None
++        self._observation = 0
++
++    def challenge(self):
++        with self._lock:
++            now = self._monotonic()
++            if self._last_challenge is not None and now - self._last_challenge < HEARTBEAT_INTERVAL_S:
++                return None
++            self._last_challenge = now
++            self._pending = secrets.token_hex(16)
++            return {'type': CONTROL_PING, 'nonce': self._pending}
++
++    def receive(self, frame):
++        nonce = heartbeat_nonce(frame) if frame.get('type') == CONTROL_PONG else None
++        if nonce is None:
++            return
++        with self._lock:
++            now = self._monotonic()
++            if self._pending != nonce or now - self._last_challenge >= HEARTBEAT_INTERVAL_S:
++                return
++            self._pending = None
++            observed = self._clock_ns() // 1_000_000
++            if self._last_ack is not None and self._age_ms(now) >= HEARTBEAT_STALE_MS:
++                self._recovered_at_ms = observed
++            self._last_ack = now
++            self._observed_at_ms = observed
++            self._observation += 1
++
++    def sample(self):
++        with self._lock:
++            if self._last_ack is None:
++                return ManagedWorkerResponsiveness('unobserved', 0, None, None, HEARTBEAT_STALE_MS, None)
++            age = self._age_ms(self._monotonic())
++            state = 'stale' if age >= HEARTBEAT_STALE_MS else 'responsive'
++            return ManagedWorkerResponsiveness(state, self._observation, self._observed_at_ms, age,
++                                               HEARTBEAT_STALE_MS, self._recovered_at_ms)
++
++    def _age_ms(self, now):
++        return max(0, int((now - self._last_ack) * 1000))
+diff --git a/gateway/session_managed_worker.py b/gateway/session_managed_worker.py
+index be13041..ded5e06 100644
+--- a/gateway/session_managed_worker.py
++++ b/gateway/session_managed_worker.py
+@@ -14,7 +14,10 @@ import subprocess
+ import sys
+ import time
+ 
+-from agent.managed_worker import ACTIVITY_FRAME, accept_result, activity_interval, encode_frame, read_frame
++from agent.managed_worker import (
++    ACTIVITY_FRAME, CONTROL_HEARTBEAT, CONTROL_PONG, accept_result, activity_interval, encode_frame, read_frame,
++)
++from gateway.session_managed_heartbeat import ManagedControlHeartbeat
+ from gateway.session_worker_reservation import owner_worker_subject, reserve_admission_worker
+ from persistence.core.errors import AuthorityRefusal
+ 
+@@ -60,7 +63,7 @@ def policy_if_managed(policy):
+     return policy
+ 
+ 
+-def _bootstrap(authority, ref, row, policy, scope, text=None):
++def _bootstrap(authority, ref, row, policy, scope, text=None, *, control_heartbeat=False):
+     from gateway.session_ingress import row_turn_author
+     from gateway.session_policy import route_launch_key
+     from gateway.session_policy_credentials import recover_config_secrets
+@@ -83,6 +86,9 @@ def _bootstrap(authority, ref, row, policy, scope, text=None):
+     # This owner consumes the worker's ACTIVITY_FRAME, often enough for its wedge timeout.
+     from gateway.run import _float_env
+     request['activity_frames_v1'] = {'interval': activity_interval(_float_env("HERMES_AGENT_TIMEOUT", 1800))}
++    request.pop(CONTROL_HEARTBEAT, None)
++    if control_heartbeat:
++        request[CONTROL_HEARTBEAT] = True
+     config = _worker_config(authority, policy)
+     hydrated = replace(policy, config_json=json.dumps(config), request_json=json.dumps(request),
+                        terminal_json=json.dumps(terminal), credential_ref=None, config_secret_ref=None)
+@@ -162,6 +168,7 @@ class ManagedWorker:
+         self.write_lock = threading.Lock()
+         self.commands = queue.Queue(maxsize=16)
+         self.closed = threading.Event()
++        self.control_heartbeat = None
+         # Owner-side activity clock: a turn with no frame past agent.gateway_timeout is wedged.
+         self.last_frame_at = time.monotonic()
+         # Latched the moment Stop is admitted, before any pipe write: the owner's read loop
+@@ -191,6 +198,14 @@ class ManagedWorker:
+                 try:
+                     frame = self.commands.get(timeout=.5)
+                 except queue.Empty:
++                    # The regular control queue always takes precedence; a diagnostic never
++                    # occupies a slot or changes worker ownership if its write fails.
++                    heartbeat = self.control_heartbeat
++                    if heartbeat is not None and not self.stop.is_set():
++                        frame = heartbeat.challenge()
++                        if frame is not None:
++                            with suppress(OSError, ValueError):
++                                self.send(frame)
+                     continue
+                 self.send(frame)
+         except (OSError, ValueError):
+@@ -219,6 +234,11 @@ class ManagedWorker:
+                 item = read_frame(self.process.stdout)
+             except (EOFError, ValueError, OSError, RecursionError) as exc:
+                 return exc  # EOF / invalid or oversized frame / closed pipe: the owner raises it
++            if item.get('type') == CONTROL_PONG:
++                heartbeat = self.control_heartbeat
++                if heartbeat is not None:
++                    heartbeat.receive(item)
++                continue
+             if item != ACTIVITY_FRAME:
+                 return item
+             self.last_frame_at = time.monotonic()
+@@ -339,6 +359,7 @@ class ManagedWorker:
+         (self.process.kill if kill else self.process.terminate)()
+ 
+     def close(self):
++        self.control_heartbeat = None
+         self.closed.set()
+         self._demand.release()  # a reader parked between frames exits; one mid-read ends at EOF
+         if self.process.poll() is None:
+@@ -367,6 +388,20 @@ class ManagedWorker:
+             self.process.stderr.close()
+ 
+ 
++def managed_worker_responsiveness(authority, *, session_id, admission_id, epoch, generation):
++    """Pure sample for a caller who has already authorized this exact started receipt."""
++    if (authority.retiring or authority.epoch != epoch
++            or authority.executing.get(session_id) != generation):
++        return None
++    worker = getattr(authority, '_managed_workers', {}).get(session_id)
++    if worker is None or worker.stop.is_set() or worker.closed.is_set():
++        return None
++    heartbeat = worker.control_heartbeat
++    if heartbeat is None or heartbeat.scope != (admission_id, epoch, generation):
++        return None
++    return heartbeat.sample()
++
++
+ def interrupt_managed(authority, actor, ref, generation):
+     worker = getattr(authority, '_managed_workers', {}).get(ref.session_id)
+     if worker is None:
+@@ -726,7 +761,9 @@ async def execute_managed(authority, ref, row, policy):
+                     worker_subject=owner_worker_subject()))
+         worker.worker = (scope['pid'], scope['birth'])
+         # The child reads nothing else until the exact reservation has committed.
+-        frame = await asyncio.to_thread(_bootstrap, authority, ref, row, policy, scope, text)
++        control_heartbeat = hello.get(CONTROL_HEARTBEAT) is True
++        frame = await asyncio.to_thread(_bootstrap, authority, ref, row, policy, scope, text,
++                                        control_heartbeat=control_heartbeat)
+         worker.secrets.extend(v for v in (frame['api_key'], scope['secret']) if isinstance(v, str) and v)
+         await asyncio.to_thread(worker.send, frame)
+         worker.writer.start()
+@@ -742,6 +779,10 @@ async def execute_managed(authority, ref, row, policy):
+                 raise AuthorityRefusal('managed_worker_failed')
+             kind = frame.get('type')
+             if kind == 'ready' and set(frame) == {'type', 'pid'} and frame['pid'] == scope['pid']:
++                if (control_heartbeat and worker.control_heartbeat is None and accepted is None
++                        and not worker.stop.is_set() and authority.epoch == scope['epoch']):
++                    worker.control_heartbeat = ManagedControlHeartbeat(
++                        row['admission_id'], scope['epoch'], scope['generation'])
+                 continue
+             if kind == 'delta' and set(frame) == {'type', 'text'} and isinstance(frame['text'], str):
+                 authority.publish_execution(ref.session_id, row['generation'], 'message.delta', {'text': frame['text']})
+@@ -749,6 +790,7 @@ async def execute_managed(authority, ref, row, policy):
+             if publish_worker_tool_event(authority, ref.session_id, row['generation'], frame):
+                 continue
+             if kind == 'result' and set(frame) == {'type', 'result'} and accepted is None:
++                worker.control_heartbeat = None
+                 try:
+                     accepted, usage = accept_result(frame['result'])
+                 except ValueError as exc:
+@@ -770,6 +812,7 @@ async def execute_managed(authority, ref, row, policy):
+                 return accepted['final_response']
+             raise AuthorityRefusal('invalid_worker_frame')
+     except (Exception, asyncio.CancelledError) as exc:
++        worker.control_heartbeat = None
+         import logging
+         from storage_user_copy import error_type_name
+         reason = exc.reason if isinstance(exc, AuthorityRefusal) else error_type_name(exc)

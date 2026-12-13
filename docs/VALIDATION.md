@@ -30,6 +30,36 @@ used a deterministic loopback model. Wire result SHA-256
 6123d4273c3644b23742ab4574c846bef90858d4229fd6148ea1ca2848e8feac.
 Live Pi and authenticated Xiaomi acceptance remain open.
 
+## 13 December 2026 - Read a managed worker heartbeat on its active request
+
+The [managed health overlay](../scripts/native/hermes-0.23.6-managed-activity-health.patch)
+samples the control pipe of the independently reserved and adopted
+child. It sends a scoped challenge after the verified ready frame.
+An accepted response updates the health sample without changing the
+durable journal, normal watchdog, prompt or approval state. The
+optional wire protocol negotiates with the child. The authenticated
+chat read exposes a sample only for its exact owned active admission.
+
+Apply after the native model-output overlay using the
+[managed preimages](../scripts/native/hermes-0.23.6-managed-activity-health.preimages.json).
+The four-file overlay passed strict replay and 25 focused checks,
+including the [managed transport](../scripts/native/hermes_0236_managed_control_heartbeat_fixture.py)
+and [attached health read](../scripts/native/hermes_0236_managed_health_wire_fixture.py).
+Both mixed owner and child generations also produced one original
+reply after reattach while the optional heartbeat stayed absent.
+
+In a separate Windows loopback runtime, a real managed child answered
+the control challenge while its local fixture provider was held.
+Withholding the next actual reply and advancing the test monotonic
+clock made the same sample stale at 61 seconds. A newly attached
+owner observed it and the next real reply recovered the exact run.
+The fixture finished once with one worker, one admission and one
+final reply. An unattached reader was refused and settlement retired
+the sample. Paired wire evidence SHA-256
+8a613a19e46d140e4db5d52cd7c1013057465011665bc062e0e00d38eb0f08ad.
+The managed path is separate from the installed external Windows
+project worker. Live Pi deployment and physical acceptance remain open.
+
 ## 13 December 2026 - Observe model output on the original request
 
 The [native health overlay](../scripts/native/hermes-0.23.6-admission-activity-health.patch)
