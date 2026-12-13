@@ -97,7 +97,9 @@ Android slice passed 57 focused JVM cases and three offline Android
 exact-input receipt lookup and a timestamped admission journal. Seven
 native cases verified consistent paged reads, reopen and isolation.
 The previous writer passed the compatibility rehearsal and can
-leave gaps in recorded activity.
+leave gaps in recorded activity. The sealed Pi ARM64 candidate passed
+an independent five-process SQLite check for cursor recovery, recorded
+timestamps and older-writer compatibility. Live activation remains open.
 
 Next wire the canonical viewer to the verified owner-scoped journal.
 Keep gateway and worker heartbeat signals distinct.

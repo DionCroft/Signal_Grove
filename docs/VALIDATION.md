@@ -23,6 +23,15 @@ with the previous writer, and reopened it with the candidate. The
 current receipt and original recorded event survived. Older writers
 can leave gaps in the journal.
 
+An independent Pi ARM64 run verified all ten Python preimages on the
+sealed runtime, then overlaid the reviewed receipt and journal source
+inside a network-isolated, 32 MiB RAM filesystem. Five Python processes
+created a legacy admission, added the journal, settled with the older
+writer, then verified both a new admitted/claimed/terminal sequence and
+cursor continuation after reopen. The old terminal receipt and the
+original activity timestamp survived. Result SHA-256 `71d448dc0ba9d29bdd2741fb801c1ff6547c06c4d7d729f4d0b7a398eb709024`.
+Native WebSocket and physical phone acceptance remain open.
+
 Apply the earlier receipt patch first and verify the
 [server preimages](../scripts/native/hermes-0.23.6-admission-activity.preimages.json).
 The TypeScript and OpenRPC preimages are
