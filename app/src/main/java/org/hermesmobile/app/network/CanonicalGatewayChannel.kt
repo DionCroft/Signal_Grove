@@ -27,6 +27,20 @@ internal class CanonicalTicketProfileMismatch : CanonicalScopeChanged()
 internal class CanonicalProfileTransportUnavailable : Exception("Profile-bound live transport is unavailable.")
 internal class CanonicalNotSupported : Exception("Canonical session transport is unavailable.")
 
+/** Only the exact owner refusal for a correlated resume can terminate that opening.
+ * A lost reply, a generic 4001, or an error from replay leaves the existing guards intact. */
+internal class CanonicalOpenInUse private constructor() : GatewayRpcException(4001) {
+    companion object {
+        private const val reason = "runtime_coordination_required"
+        fun parse(method: String, error: JsonObject): CanonicalOpenInUse? {
+            if (method != "session.resume" || error.keys != setOf("code", "message", "data") ||
+                error["code"] != JsonPrimitive(4001) || error["message"] != JsonPrimitive(reason) ||
+                error["data"] != buildJsonObject { put("reason", reason) }) return null
+            return CanonicalOpenInUse()
+        }
+    }
+}
+
 /** Runtime identity only. Features are protocol support, never actor grants or execution state. */
 internal class CanonicalRuntimeBinding(
     val target: ManagementTarget,
@@ -248,7 +262,11 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                         return
                     }
                 }
-                val refusal = if(!handshake && pending?.workspace==true) CanonicalWorkspaceRefused.parse(code,error) ?: GatewayRpcException(code) else GatewayRpcException(code)
+                val refusal = when {
+                    handshake || current == null -> null
+                    current.workspace -> CanonicalWorkspaceRefused.parse(code, error)
+                    else -> CanonicalOpenInUse.parse(current.method, error)
+                } ?: GatewayRpcException(code)
                 waiter.completeExceptionally(refusal)
                 throw refusal
             }

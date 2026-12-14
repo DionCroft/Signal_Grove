@@ -24,6 +24,28 @@ class CanonicalViewerStorageTest {
         return ManagementOperation(key,target.resourceScope,target.apiScope,target.url,target.profile,target.actor,
             CanonicalResumeAction.Id,"history",inventory.review("history").summary(),"confirmed",snapshot.receiptSummary(),created,home)
     }
+    @Test fun declinedOpeningReleasesOnlyItsOwnGuardAndNeverAdvancesHistory() = runBlocking {
+        val database = db()
+        try {
+            val dao = database.dao()
+            val first = receipt("busy").copy(state = "sending", resultSummary = "")
+            val second = first.copy(key = "other", target = "other-chat")
+            dao.claimManagementOperation(first)
+            assertTrue(runCatching { dao.claimManagementOperation(second) }.exceptionOrNull() is ManagementOutcomePending)
+            dao.finishManagementOperation(first.key, "refused", "")
+            dao.claimManagementOperation(second)
+            dao.finishManagementOperation(second.key, "unknown", "")
+            dao.finishManagementOperation(first.key, "unknown", "")
+            assertEquals("refused", dao.managementOperation(first.key)?.state)
+            assertEquals(second.key, dao.unresolvedManagementOperations(target.resourceScope, target.url, home).single().key)
+            assertNull(CanonicalSessionsRepository(dao, CompletableDeferred(Unit)).lastApplied(target, home, "history"))
+            assertTrue(runCatching { dao.claimManagementOperation(first.copy(key = "retry")) }
+                .exceptionOrNull() is ManagementOutcomePending)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test fun appliedCursorSurvivesANewRepositoryAndNeverStoresTranscriptText()=runBlocking {
         val database=db()
         try {

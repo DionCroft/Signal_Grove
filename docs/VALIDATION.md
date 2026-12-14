@@ -4,7 +4,24 @@
 
 [Trial guide](HERMES_MESSENGER_BETA19.md) · Android 17 · version code 133 · `org.hermesmobile.app.messenger`
 
-The development-signed APK was built from `d336d49636b80114faf6105f3cf8dd9db8cecdf2`.
+### Desktop conflict handling
+
+The follow-up APK (SHA-256 `ef2b14d916014c84a2cbfb49c7a73b7fab6d9ac0f0c67e91b8919d111463f189`) adds a specific notice for a desktop session that Hermes cannot take over. Only an exact, correlated `session.resume` coordination refusal records a declined opening. Lost replies, ambiguous errors and unknown operations keep their review safeguards. An operator still has to release the chat at its source. This change does not transfer ownership, close another client or retry a prompt.
+
+The build passed 1,454 JVM tests, lint with zero errors and 63 warnings, and nine Android 17 emulator tests covering Messenger and receipt storage. A simulated gateway exercised the refusal and malformed responses. This follow-up was kept separate from the live phone session. The desktop handoff below was verified on the preceding APK.
+
+### Continuing an existing Hermes chat
+
+The signed Messenger update from `97f567a9e1315a7fca0db49db8655681c387da5c` installed over the earlier trial on the Xiaomi. SHA-256 `262080476c792302cb036f48c1152f7da3b933dacd84380339afa273acc2e591`. The existing private sign-in and account were retained. The updated build passed 1,452 JVM tests, all three Messenger UI tests on Android 17 and lint with zero errors and 63 warnings.
+
+- **Local recovery.** A previous uncertain session opening blocked other conversations on the same profile. A local review matched the earlier opening and required separate consent. The selected conversation then presented its own review. No prompt was sent by either review.
+- **CLI history.** The previous live position failed verification after Hermes acknowledged opening. Starting from the current snapshot restored the composer. A first test turn produced one clarification because the dispatcher interpreted the wording as a request for a tool. It was recorded as a failed admission. A distinct follow-up completed with one new user row, one assistant row, one dispatch and one matching gateway receipt. The ten prior rows were unchanged. The answer on the phone matched the server after reopening, with no duplicate. The response included an earlier test value omitted from the follow-up, but also included unrelated text and failed the short-answer check.
+- **Desktop handoff.** The selected desktop chat was present in stored history but unavailable for a live opening while Desktop held its active session lease. Exiting Desktop released that lease. Messenger opened the same session under the same owner with **Live in Hermes**, an editable composer and Send. The stored history fingerprint was unchanged. No prompt was sent to the owner's personal chat.
+- **Earlier build runs.** A lost-stream emulator test timed out once, then passed alone. Overlapping reruns interrupted the synthetic fixture, so those results were discarded. Two clean sequential suites passed before the final snapshot change and its separate three-test run.
+
+### Earlier private trial
+
+The earlier development-signed APK was built from `d336d49636b80114faf6105f3cf8dd9db8cecdf2`.
 Its SHA-256 is `7cdd6e4ea7adf37e09810c4905e8f4bdcbeec9781ce4d51d67c17569194bf983`.
 The verified installer is distributed privately. The experiment has no public release or in-app update channel.
 

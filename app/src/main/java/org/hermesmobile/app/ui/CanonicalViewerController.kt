@@ -107,6 +107,12 @@ internal data class CanonicalScheduledInboxRead(
     override fun toString() = "CanonicalScheduledInboxRead(redacted)"
 }
 
+internal object ChatInUse : LocalizedText {
+    override val en = "Hermes couldn’t take over this chat. Save any draft and close the chat on the other device, then reconnect here. Keep the chat history."
+    override val zh = "Hermes 无法接管此对话。请保存草稿，在另一台设备上关闭此对话，然后在这里重新连接。请保留对话记录。"
+    override val pin = "Hermes wúfǎ jiēguǎn cǐ duìhuà. Qǐng bǎocún cǎogǎo, zài lìng yī tái shèbèi shàng guānbì cǐ duìhuà, ránhòu zài zhèlǐ chóngxīn liánjiē. Qǐng bǎoliú duìhuà jìlù."
+}
+
 internal data class CanonicalViewerState(
     val phase:CanonicalViewerPhase=CanonicalViewerPhase.Closed,
     val scope:CanonicalSessionScope=CanonicalSessionScope.Live,
@@ -115,7 +121,7 @@ internal data class CanonicalViewerState(
     val title:String="",val sessionId:String="",val receiptKey:String="",
     val cursor:CanonicalReplayCursor?=null,val observed:Long=0,
     val lastSyncedAt: Long? = null,
-    val activities:List<CanonicalActivity> = emptyList(),val heartbeatAt:Long?=null,val error:Words?=null,
+    val activities:List<CanonicalActivity> = emptyList(),val heartbeatAt:Long?=null,val error:LocalizedText?=null,
     val workspace:CanonicalWorkspaceDirectory?=null,val workspaceObservedAt:Long?=null,
     val workspaceSnapshot:CanonicalSessionSnapshot?=null,val workspaceChanging:Boolean=false,val workspaceNotice:Words?=null,
     val hermesContext: HermesContextRead? = null,
@@ -164,11 +170,12 @@ internal class CanonicalViewerController(
             throw CancellationException("Viewer scope changed.")
         }
     }
-    private fun error(error:Throwable):Words=when(error) {
+    private fun error(error:Throwable):LocalizedText=when(error) {
         is CanonicalReviewChanged,is CanonicalScopeChanged,is CanonicalApprovalUsed->Words.ManagementReviewChanged
         is CanonicalProfileTransportUnavailable->Words.ViewerProfileTransportUnavailable
         is CanonicalNotSupported->Words.ViewerUnsupported
         is ManagementOutcomePending->Words.ManagementOutcomePending
+        is CanonicalOpenInUse->ChatInUse
         is CanonicalAdoptionAcknowledged->Words.ViewerAdoptionKnown
         is HermesHttpException->if(error.code==401) Words.ManagementExpired else Words.ViewerHeld
         else->Words.ViewerHeld

@@ -152,6 +152,12 @@ class CanonicalAttachmentWireTest {
                             })})})
                         }
                         "session.resume"->{
+                            if (mode == "resume-lease" && submitError != null) {
+                                ws.send(buildJsonObject {
+                                    put("jsonrpc", "2.0"); put("id", q.getValue("id")); put("error", submitError)
+                                }.toString())
+                                return
+                            }
                             if(mode=="resume-drop") {ws.close(1000,"fixture-drop");return}
                             if(mode=="host-empty") ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","session_id":"","payload":{}}}""")
                             if(mode=="foreign") ws.send(event(2,"foreign").toString())
@@ -613,6 +619,37 @@ class CanonicalAttachmentWireTest {
                 assertTrue(runCatching { inventory.review("history") }.exceptionOrNull() is CanonicalReviewChanged)
             }
         } }
+    }
+
+    @Test fun onlyCorrelatedDesktopLeaseRefusalStopsTheOpeningWithoutReplay() = runBlocking {
+        val reason = "runtime_coordination_required"
+        val error = buildJsonObject {
+            put("code", 4001); put("message", reason); putJsonObject("data") { put("reason", reason) }
+        }
+        for (method in listOf("session.events.since", "session.list", "prompt.submit", "session.mutate"))
+            assertNull(CanonicalOpenInUse.parse(method, error))
+        val invalid = listOf(
+            JsonObject(error + ("message" to JsonPrimitive("session_busy"))),
+            JsonObject(error + ("code" to JsonPrimitive(4002))),
+            JsonObject(error + ("data" to buildJsonObject { put("reason", reason); put("admitted", true) })),
+            JsonObject(error - "data")
+        )
+        for (payload in invalid + error) Fixture("resume-lease", payload).use { fixture ->
+            fixture.connect().use { channel ->
+                val review = channel.sessionInventory().review("history")
+                var claims = 0
+                var acknowledgements = 0
+                val problem = runCatching {
+                    channel.resumeReviewed(review, null, beforeSend = { claims++ }, acknowledged = { acknowledgements++ })
+                }.exceptionOrNull()
+                assertTrue(problem is GatewayRpcException)
+                assertEquals(payload == error, problem is CanonicalOpenInUse)
+                assertEquals(1, claims)
+                assertEquals(0, acknowledgements)
+                assertEquals(listOf("runtime.describe", "session.list", "session.list", "session.resume"),
+                    fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+            }
+        }
     }
 
     private fun success(mode:String,scope:CanonicalSessionScope=CanonicalSessionScope.Stored)=runBlocking {

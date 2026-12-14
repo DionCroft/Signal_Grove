@@ -1864,6 +1864,17 @@ class CanonicalViewerControllerTest {
         assertEquals(1,repo.cursorReads);assertSame(repo.savedPrevious,repo.previous)
         assertEquals(CanonicalReplayCheckpoint(f.owner,f.cursor),repo.saves.single())
     }}
+    @Test fun desktopLeaseRefusalRequiresManualReopeningWithoutASecondAdoption() = runTest { exercise {
+        val reason = "runtime_coordination_required"
+        repo.adoptError = checkNotNull(CanonicalOpenInUse.parse("session.resume", buildJsonObject {
+            put("code", 4001); put("message", reason); putJsonObject("data") { put("reason", reason) }
+        }))
+        opened(true)
+        assertEquals(ChatInUse, viewer.state.value.error)
+        assertEquals(CanonicalViewerPhase.Held, viewer.state.value.phase)
+        assertEquals(1, repo.adoptions)
+        assertNull(viewer.state.value.review)
+    } }
     @Test fun explicitlyFreshOpeningDoesNotReadOrReuseAnOlderCursor()=runTest {exercise {
         repo.savedPrevious=CanonicalReplayCheckpoint(f.owner,f.cursor);opened(true)
         assertEquals(0,repo.cursorReads);assertNull(repo.previous);assertEquals(CanonicalViewerPhase.Following,viewer.state.value.phase)

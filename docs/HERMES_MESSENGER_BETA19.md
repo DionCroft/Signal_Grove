@@ -40,6 +40,21 @@ Use the signed experimental APK supplied by the maintainer. Check the SHA-256 ag
 4. For a fresh thread, tap **New chat**. Send a short text and wait for its reply. After a disconnect, return to the thread and refresh. Use **Check delivery** if offered. An unknown result means the original message might have arrived. Inspect the original conversation before writing another message. Reviewing an unknown result does not send a message. On a VPN, the phone can show Wi-Fi and a connected VPN before it can actually reach Hermes. If reconnect stalls, open the VPN app, confirm the private connection, then return to Messenger and refresh.
 5. Drafts stay in Messenger's encrypted app storage, separated by account and conversation. Imported message history is in the app-private database. The Hermes server processes messages. This trial makes no end-to-end encryption claim. Do not enter private credentials into chat or include them in diagnostics.
 
+### Continue a chat started in Hermes
+
+1. On the device where you started the chat, let any turn finish and save any unsent draft. Older Desktop sessions can have an exclusive writer even when they look idle. Close that chat on Desktop to release it. If Desktop keeps it open, exit Desktop normally after saving work. Keep the history.
+2. In **Signal Grove Messenger → Conversations**, select the existing chat. Search by title or session ID. **Load more** adds older results to the search.
+3. Check the title, session, Webapp address and profile. Scroll inside the confirmation panel if necessary. Tap **Open and reconnect this chat while I stay here**.
+4. Wait for **Live in Hermes** and the message box. Type a follow-up there. **New chat** starts a separate conversation. If you are paging through history, tap **Latest messages** to return to the composer.
+
+A deliberate open loads the latest saved conversation and follows new activity. Older live events can be skipped. Automatic reconnects within that view try to pick up at the last verified event. After an unverified attachment, check Hermes first, then use **Reconnect** to review a fresh opening.
+
+**If Hermes couldn’t take over the chat**, wait for work to finish and close the chat in the app holding it. Tap **Reconnect** in Messenger, check the identity again and open the same conversation. You can still open other available chats while Desktop holds this one.
+
+**If an earlier opening needs review**, look at the session ID on the card. It can refer to a different chat on the same profile. Check that session in Hermes first. Once you know what happened, tap **Review uncertainty**, check the server, profile and chat, acknowledge the inspection and tap **Confirm**. This records your review locally. It never reopens the previous chat, sends a prompt or marks a message delivered. Review your selected chat separately to open it.
+
+**If a message has an unknown outcome**, use **Check delivery** and inspect the original history before considering another send. Opening a chat and delivering a message have separate receipts.
+
 ### Build and test
 
 Pass `-PsignalGroveMessenger=true` to Gradle for the isolated package. Use a separate output directory and the same private development signing key across upgrades. Run `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lint`. Omitting the property builds the regular app.

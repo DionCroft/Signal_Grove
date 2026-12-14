@@ -445,7 +445,11 @@ import java.util.Date
     Column(Modifier.fillMaxWidth().testTag("canonical-receipt-"+receipt.key),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceChange else Words.ViewerOpen));Text(receipt.target)
         val workspace=receipt.action==CanonicalWorkspaceAction.Id
-        Text(label(if(workspace && receipt.state=="confirmed") Words.ManagementAcknowledged else managementStateWord(receipt.state)))
+        Text(label(when {
+            !workspace && receipt.action == CanonicalResumeAction.Id && receipt.state == "refused" -> ChatInUse
+            workspace && receipt.state == "confirmed" -> Words.ManagementAcknowledged
+            else -> managementStateWord(receipt.state)
+        }))
         if(workspace) {
             Text(label(Words.WorkspaceRequestId))
             SelectionContainer {Text(receipt.key,Modifier.testTag("workspace-receipt-request-id"))}
