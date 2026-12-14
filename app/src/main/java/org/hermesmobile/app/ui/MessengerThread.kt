@@ -78,6 +78,8 @@ internal fun MessengerThread(
             else -> {
                 val draft = rememberMessengerDraft(messengerDraftKey(scope, selected))
                 val inProgress = !canSendMessengerApi(chat, selected, scope)
+                val verifiedKey by vm.messengerHistoryKey.collectAsStateWithLifecycle()
+                val verified = selected.isEmpty() || selected == verifiedKey
                 // Never resume an unacknowledged POST. The only automatic check is a GET by known run ID.
                 LaunchedEffect(selected, network, chat?.runId, inProgress, busy, connected) {
                     if (!connected || busy || selected.isBlank()) return@LaunchedEffect
@@ -86,9 +88,10 @@ internal fun MessengerThread(
                             vm.checkMessengerReceipt(selected)?.join()
                             delay(3_000)
                         }
-                    } else if (network.generation > 0 && !inProgress) {
+                    } else if (!inProgress && (network.generation > 0 || !verified)) {
                         vm.historyLoading.first { !it }
-                        if (selected == vm.selected.value) vm.refreshHistory()
+                        if (selected == vm.selected.value && (network.generation > 0 ||
+                            vm.messengerHistoryKey.value != selected)) vm.refreshHistory()
                     }
                 }
                 MessageTimeline(stored, selected)
@@ -97,11 +100,12 @@ internal fun MessengerThread(
                     busy && (run == null || run == "idle" || run in RunStates.terminal) -> MessengerWords.Sending
                     run == "submitting" && !busy && chat.runId.isBlank() -> Words.SharedPromptUnknown
                     run == "unknown" -> Words.SharedPromptUnknown
+                    !verified && !historyLoading && !inProgress && connected -> Words.HistoryChanged
                     run != null && run != "idle" -> statusWord(run)
                     else -> null
                 }
                 if (notice != null) ThreadNotice(label(notice))
-                val enabled = connected && !checking && !busy && !historyLoading && !inProgress
+                val enabled = connected && verified && !checking && !busy && !historyLoading && !inProgress
                 MessageComposer(draft, canEdit = !busy, canSend = enabled) { text ->
                     vm.sendMessengerText(text, scope, selected) { draft.clearIfMatches(text) }
                 }

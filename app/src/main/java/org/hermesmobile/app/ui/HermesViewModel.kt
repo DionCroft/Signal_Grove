@@ -148,10 +148,24 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
     val sessionsLoading=MutableStateFlow(false)
     val sessionsHasMore=MutableStateFlow(false)
     val historyLoading=MutableStateFlow(false)
+    private val messenger = org.hermesmobile.app.BuildConfig.MESSENGER
+    private val verifiedHistoryKey = MutableStateFlow("")
+    internal val messengerHistoryKey = verifiedHistoryKey.asStateFlow()
+
+    private suspend fun readThreadHistory(operation: ConnectionContext, chat: Conversation, generation: Long) {
+        sessionRepo.importMessages(operation.client, chat, exactSession = messenger)
+        if (messenger && currentHistoryRead(operation, chat.key, generation) &&
+            (chat.status == "idle" || chat.status in RunStates.terminal)) verifiedHistoryKey.value = chat.key
+    }
     // A key can be selected again while an older read is still in flight.
     private var historyReadGeneration=0L
     private fun invalidateHistoryRead() {historyReadGeneration++;historyLoading.value=false}
-    private fun beginHistoryRead():Long {error.value=null;historyLoading.value=true;return ++historyReadGeneration}
+    private fun beginHistoryRead():Long {
+        error.value = null
+        verifiedHistoryKey.value = ""
+        historyLoading.value = true
+        return ++historyReadGeneration
+    }
     private fun currentHistoryRead(operation:ConnectionContext,key:String,generation:Long)=
         generation==historyReadGeneration && current(operation) && selected.value==key
     private var sessionsOffset=0
@@ -365,7 +379,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         if(key.isBlank() || scope.value=="demo" || capabilities.value?.sessions!=true) return null
         val generation=beginHistoryRead()
         return viewModelScope.launch {try {
-            dao.conversation(key)?.takeIf {it.scope==operation.partition}?.let {sessionRepo.importMessages(operation.client,it)}
+            dao.conversation(key)?.takeIf {it.scope==operation.partition}?.let {readThreadHistory(operation, it, generation)}
         } catch(e: CancellationException) {throw e}
         catch(e: Exception) {if(currentHistoryRead(operation,key,generation)) error.value=historyReadError(e,preferences.value)}
         finally {if(currentHistoryRead(operation,key,generation)) historyLoading.value=false} }
@@ -537,7 +551,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
             val c=dao.conversation(key)?.takeIf {it.scope==operation.partition} ?: return@launch
             if(!currentHistoryRead(operation,key,generation)) return@launch
             runStatus.value=c.status
-            if(capabilities.value?.sessions == true && c.scope != "demo") try {sessionRepo.importMessages(operation.client,c)}
+            if(capabilities.value?.sessions == true && c.scope != "demo") try {readThreadHistory(operation, c, generation)}
             catch(e:CancellationException) {throw e}
             catch(e:Exception) {if(currentHistoryRead(operation,key,generation)) error.value=historyReadError(e,preferences.value)}
             if(currentHistoryRead(operation,key,generation) && c.runId.isNotBlank() && c.status !in terminal) reconcile(c,operation=operation)
@@ -594,6 +608,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
     internal fun sendMessengerText(text: String, expectedScope: String, expectedKey: String, stored: () -> Unit) {
         if (scope.value != expectedScope || selected.value != expectedKey || preferences.value.demo ||
             connectionStatus.value != "connected" || historyLoading.value) return
+        if (expectedKey.isNotBlank() && verifiedHistoryKey.value != expectedKey) return
         submit(text, afterStored = stored)
     }
 
@@ -661,6 +676,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                     c=Conversation("${operation.partition}:${remote.id}",operation.partition,remote.id,remote.title,
                         channelKey=if(capabilities.value?.features?.text("session_key_header")=="X-Hermes-Session-Key") "mobile_${UUID.randomUUID()}" else "",detailsJson=SessionOrigin.retain("",remote.source))
                     dao.save(c); selected.value=c.key
+                    if (messenger) verifiedHistoryKey.value = c.key
                     if(pictures!=null) imageDraft.value=pictures.copy(conversation=c.key)
                 }
                 val key=UUID.randomUUID().toString()
@@ -755,6 +771,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                         c=c.copy(runId=update.runId)
                     }
                     telemetry=RunTelemetry.merge(telemetry,update.telemetry)
+                    if (messenger) requireMessengerEcho(c.remoteId, update.sessionId)
                     if(update.sessionId.isNotBlank()) c=c.copy(remoteId=update.sessionId)
                     text+=update.delta;update.finalText?.let {text=it}
                     val status=update.status?.takeUnless {c.transport!="compat" && it in RunStates.responseEnded}
@@ -841,6 +858,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
             currentCoroutineContext().ensureActive()
             if(!current(operation)) return null
             require(j.text("run_id").ifBlank {c.runId}==c.runId) {"The server returned a different run identity."}
+            if (messenger) requireMessengerEcho(c.remoteId, j.text("session_id"))
             val fresh=dao.applyRunSnapshot(c,j) ?: return null
             interactionsRepo.synchronize(fresh,j,resetUnknown)
             if(current(operation) && selected.value==c.key) runStatus.value=fresh.status

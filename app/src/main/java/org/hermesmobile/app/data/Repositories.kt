@@ -15,10 +15,12 @@ class HermesSessionRepository(val dao: HermesDao,private val images:ImageMedia?=
         }
         return page
     }
-    suspend fun importMessages(api: HermesApiClient, session: Conversation) {
+    suspend fun importMessages(api: HermesApiClient, session: Conversation, exactSession: Boolean = false) {
         if(session.transport=="compat") return
         if(session.status !in (RunStates.terminal+"idle")) return
         val history=api.history(session.remoteId)
+        if (exactSession && history.sessionId != session.remoteId)
+            throw org.hermesmobile.app.network.HistoryReadChanged()
         val rows=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {history.rows.mapIndexed { index,m ->
             val refs=m.images.map {source -> (images ?: error("Image history storage is unavailable.")).importSource(session.scope,session.key,source)}
             ChatMessage("remote_${session.key}_${m.id.ifBlank { index.toString() }}",session.key,m.role,m.content,

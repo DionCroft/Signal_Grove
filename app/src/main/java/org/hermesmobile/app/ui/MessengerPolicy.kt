@@ -44,6 +44,12 @@ internal fun canSendMessengerApi(chat: Conversation?, selected: String, scope: S
     else chat != null && chat.key == selected && chat.scope == scope && !SessionOrigin.readOnly(chat) &&
         (chat.status == "idle" || chat.status in RunStates.terminal)
 
+/** Missing legacy echoes are allowed only for an already targeted request. Never switch sessions. */
+internal fun requireMessengerEcho(expectedSession: String, returnedSession: String) {
+    if (returnedSession.isNotBlank() && returnedSession != expectedSession)
+        throw org.hermesmobile.app.network.HistoryReadChanged()
+}
+
 internal class MessengerBubble(val fromPhone: Boolean, val text: String, val time: Long?, val truncated: Boolean = false) {
     override fun toString() = "MessengerBubble(redacted)"
 }

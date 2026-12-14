@@ -88,6 +88,10 @@ class MessengerUiTest {
         val sessionsCreated = CopyOnWriteArrayList<String>()
         val submitted = CopyOnWriteArrayList<Pair<String, String>>()
         val reads = AtomicInteger()
+        @Volatile var redirect = false
+        override suspend fun history(id: String) = if (redirect) {
+            org.hermesmobile.app.data.MessageHistory("different", listOf(RemoteMessage("assistant", "Wrong conversation", 4)))
+        } else super.history(id)
         private val history = CopyOnWriteArrayList<RemoteMessage>()
         override suspend fun capabilities() = HermesCapabilities(features = buildJsonObject {
             put("session_resources", true)
@@ -145,8 +149,9 @@ class MessengerUiTest {
             runBlocking { app.preferences.connection(urlValue = config.url, demoValue = false, httpValue = false) }
             ActivityScenario.launch(MessengerActivity::class.java).use { scenario ->
                 ready("messenger-new")
+                lateinit var vm: HermesViewModel
                 scenario.onActivity { activity ->
-                    val vm = ViewModelProvider(activity)[HermesViewModel::class.java]
+                    vm = ViewModelProvider(activity)[HermesViewModel::class.java]
                     check(vm.profileScope.value == config.scope && !vm.connecting.value)
                     // Swap only the disposable loopback client. Exercise the real VM, DAO and UI
                     // without a cleartext exception, test credentials on a server or a production hook.
@@ -179,6 +184,20 @@ class MessengerUiTest {
                 val chat = runBlocking { dao.conversations(config.scope).first().single() }
                 assertEquals("completed", chat.status)
                 assertEquals("fixture_2", chat.runId)
+                compose.waitUntil(10_000) { vm.messengerHistoryKey.value == chat.key && !vm.historyLoading.value }
+                api.redirect = true
+                ready("messenger-check-chat").performClick()
+                compose.waitUntil(10_000) {
+                    vm.messengerHistoryKey.value.isBlank() && !vm.historyLoading.value && vm.error.value != null
+                }
+                ready("messenger-compose").performTextReplacement("Keep this unsent")
+                checkDraft("Keep this unsent")
+                compose.onNodeWithText("Wrong conversation").assertDoesNotExist()
+                api.redirect = false
+                ready("messenger-check-chat").performClick()
+                ready("messenger-send").assertIsEnabled()
+                ready("messenger-compose").performTextClearance()
+                assertEquals(2, api.submitted.size)
                 assertEquals(listOf("Question 1", "Answer 1", "Question 2", "Answer 2"),
                     runBlocking { dao.messages(chat.key).first().map { it.content } })
             }

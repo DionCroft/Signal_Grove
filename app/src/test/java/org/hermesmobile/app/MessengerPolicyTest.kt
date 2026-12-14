@@ -32,6 +32,14 @@ class MessengerPolicyTest {
         assertFalse(canContinueShared(chat("unknown", "unknown")))
     }
 
+    @Test fun sessionEchoCannotRedirectAnExistingConversation() {
+        requireMessengerEcho("first", "first")
+        requireMessengerEcho("first", "")
+        assertThrows(org.hermesmobile.app.network.HistoryReadChanged::class.java) {
+            requireMessengerEcho("first", "second")
+        }
+    }
+
     @Test fun draftBindingsAreUnambiguousAndSeparatedByAuthority() {
         val a = CanonicalViewerSelection(target, "home", 1, "chat")
         fun key(s: CanonicalViewerSelection) = messengerDraftKey(s.target.apiScope, s.sessionId, s)
