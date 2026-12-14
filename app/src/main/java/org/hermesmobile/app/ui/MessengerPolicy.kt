@@ -77,6 +77,22 @@ internal fun storedBubbles(selected: String, messages: List<ChatMessage>) = mess
     MessengerBubble(message.role == "user", message.content, message.timestamp.takeIf { it >= 1_000_000_000_000L }, incoming = incoming)
 }
 
+/**
+ * The receipt's final_response has no row ID or display override. A transcript, including an
+ * intentionally empty page, is authoritative. Never append old receipt text after a newer
+ * delivery, or compare text to decide whether two distinct replies are the same message.
+ */
+internal fun messengerReplyRows(
+    stored: List<MessengerBubble>, read: CanonicalTranscriptRead, live: SharedChatState, following: Boolean
+): List<MessengerBubble> {
+    if (!following) return stored
+    read.page?.let { return liveBubbles(it) }
+    if (read.problem != Words.ViewerTranscriptUnsupported || read.reading || read.older ||
+        !live.available || live.busy || live.pending != null || live.terminalAdmission == null ||
+        live.status != Words.SharedPromptCompleted || live.reply.isBlank()) return stored
+    return stored + MessengerBubble(false, live.reply, live.timing?.endedAt, live.replyTruncated)
+}
+
 internal fun liveBubbles(page: CanonicalTranscriptPage) = page.messages.map { message ->
     MessengerBubble(message.role == TranscriptRole.User, message.text, message.timestampMillis, message.truncated, messengerLiveIncoming(message),
         message.takeIf { it.role == TranscriptRole.Activity && it.deliveryId != null })

@@ -3,6 +3,8 @@ package org.hermesmobile.app
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.hermesmobile.app.network.MessengerFileProtocol
+import org.hermesmobile.app.network.PrivateUpload
 import org.hermesmobile.app.ui.MessengerFilePolicy
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,6 +41,42 @@ class MessengerFileReviewTest {
         assertTrue(file.closed)
         assertTrue(file.bytes.all { it == 0.toByte() })
         assertEquals("the private project\n", String(sample))
+    }
+
+    @Test fun reviewedNamesFitTheGatewayUtf8LimitAndPreserveTheExtension() {
+        val cjk = "中".repeat(58)
+        val accents = "é".repeat(85)
+        val sample = "ok".toByteArray()
+        val exact = cjk + "ab.txt"
+        assertEquals(180, exact.toByteArray(Charsets.UTF_8).size)
+        assertFalse(MessengerFileProtocol.valid(listOf(PrivateUpload(cjk + "中.txt", "text/plain", sample))))
+        val cases = listOf(
+            exact to exact,
+            cjk + "中.txt" to cjk + ".txt",
+            cjk + "ab后续.txt" to exact,
+            cjk + " .后续.txt" to cjk + ".txt",
+            accents + "é.KICAD_PCB" to accents + ".kicad_pcb",
+            "x".repeat(97) + ".txt" to "x".repeat(96) + ".txt"
+        )
+        for ((raw, expected) in cases) {
+            read(raw, "text/plain", sample).use { file ->
+                assertEquals(expected, file.name)
+                assertTrue(file.name.toByteArray(Charsets.UTF_8).size <= 180)
+                assertTrue(MessengerFileProtocol.valid(listOf(PrivateUpload(file.name, file.mime, file.bytes))))
+            }
+        }
+    }
+
+    @Test fun byteClampingMustNotAllowIndistinguishableFilesIntoTheSameReview() {
+        val prefix = "中".repeat(58)
+        fun item(tail: String) = read(prefix + tail, "text/plain", "sample".toByteArray())
+        item("甲.txt").use { first ->
+            item("乙.TXT").use { collision ->
+                assertEquals(first.name, collision.name)
+                assertFalse(policy.distinctNames(listOf(first, collision)))
+            }
+            item("A.txt").use { other -> assertTrue(policy.distinctNames(listOf(first, other))) }
+        }
     }
 
     @Test fun rejectInvalidUtf8MislabelledDocumentsAndExecutableFormats() {

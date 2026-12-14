@@ -1896,6 +1896,57 @@ class CanonicalViewerControllerTest {
         assertEquals(CanonicalViewerPhase.Closed,viewer.state.value.phase);assertEquals(Words.ManagementReviewChanged,viewer.state.value.error)
         assertEquals(1,repo.link.beats);assertEquals(1,repo.link.closes);assertEquals(1,repo.adoptions)
     }}
+    @Test fun messengerTerminalReceiptQueuesAFreshReadWithoutResendingOrChangingOwner() = runTest { exercise {
+        val gate = CompletableDeferred<Unit>().also { gates.add(it) }
+        val selection = CanonicalViewerSelection(f.target, f.home, 1, "history")
+        val admission = SharedAdmissionReference("terminal", 7)
+        // This positive case needs an exact attachment. The default fixture resolves to another session.
+        val owner = f.owner.copy(sessionId = selection.sessionId)
+        val snapshot = CanonicalSessionSnapshot(owner, "history", "reported-history", "subscription",
+            f.cursor, 2, 3, false, 2, true)
+        repo.link.attachment = CanonicalGatewayChannel.Attachment(snapshot, f.delivery())
+        repo.link.sharedChatAvailable = true
+        repo.link.submit = {
+            SharedPromptReceipt(admission.id, admission.sequence, SharedPromptStatus.Terminal, "completed", "Answer")
+        }
+        repo.transcriptReader = { cursor ->
+            val text = when {
+                cursor != null -> "Earlier"
+                repo.transcriptCursors.size == 1 -> { gate.await(); "Before" }
+                else -> "Answer"
+            }
+            CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(TranscriptRole.Assistant, text, false)),
+                if (cursor == null) "older" else null, false)
+        }
+        viewer.loadSelection(selection, continueChat = true)
+        runCurrent()
+        viewer.approve(checkNotNull(viewer.state.value.review), false)
+        runCurrent()
+        assertTrue(viewer.state.value.transcript.reading)
+        viewer.sharedChat.edit("Question")
+        viewer.sharedChat.send()
+        runCurrent()
+        assertEquals(admission, viewer.sharedChat.state.value.terminalAdmission)
+        repeat(2) { viewer.refreshMessengerReceipt(selection, admission) }
+        assertEquals(1, repo.transcriptCursors.size)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, repo.transcriptCursors.size)
+        assertEquals("Answer", viewer.state.value.transcript.page?.messages?.single()?.text)
+        viewer.refreshMessengerReceipt(selection.copy(sessionId = "different"), admission)
+        viewer.refreshMessengerReceipt(selection.copy(contextGeneration = 2), admission)
+        viewer.refreshMessengerReceipt(selection, admission.copy(id = "different"))
+        runCurrent()
+        assertEquals(2, repo.transcriptCursors.size)
+        viewer.readTranscript(older = true)
+        runCurrent()
+        viewer.refreshMessengerReceipt(selection, admission)
+        runCurrent()
+        assertEquals(listOf(null, null, "older"), repo.transcriptCursors)
+        assertEquals("Earlier", viewer.state.value.transcript.page?.messages?.single()?.text)
+        assertEquals(1, repo.link.submissions)
+    } }
+
     @Test fun liveReplyRefreshesLatestSavedMessagesWhileEarlierPageKeepsItsPlace() = runTest { exercise {
         var reply = "Saved reply"
         repo.transcriptReader = { cursor ->

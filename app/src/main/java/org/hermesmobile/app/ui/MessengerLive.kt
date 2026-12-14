@@ -124,8 +124,13 @@ internal fun ColumnScope.MessengerSharedThread(
         LaunchedEffect(live.status, following, live.busy, live.pending?.admissionId) {
             if (!following || live.busy) return@LaunchedEffect
             draft.reconcileClaim()
-            if (live.status == Words.SharedPromptCompleted || live.status == Words.SharedPromptEnded)
-                controller.readTranscript()
+        }
+        LaunchedEffect(live.terminalAdmission, following) {
+            val admission = live.terminalAdmission ?: return@LaunchedEffect
+            if (following) {
+                sentText = null
+                controller.refreshMessengerReceipt(selected, admission)
+            }
         }
         // A receipt read can replace the pending object and temporarily clear its status.
         // Neither event should reset the retry budget or keep checking a different submission.
@@ -145,18 +150,12 @@ internal fun ColumnScope.MessengerSharedThread(
         }
 
         val page = read.page.takeIf { following }
-        val visible = if (page == null) stored else liveBubbles(page)
+        val visible = messengerReplyRows(stored, read, live, following)
         val text = sentText
         // A pending send is a local projection, never a second entry in the saved transcript.
         val echo = text != null && !read.older && (live.busy || live.pending != null) &&
             visible.none { it.fromPhone && it.text == text && (it.time == null || it.time >= sentAt - 3_000) }
-        val reply = live.reply.takeIf { it.isNotBlank() && following && !read.older &&
-            visible.lastOrNull()?.let { row -> !row.fromPhone && row.text == it } != true }
-        val bubbles = when {
-            echo -> visible + MessengerBubble(true, checkNotNull(text), sentAt)
-            reply != null -> visible + MessengerBubble(false, reply, live.timing?.endedAt, live.replyTruncated)
-            else -> visible
-        }
+        val bubbles = if (echo) visible + MessengerBubble(true, checkNotNull(text), sentAt) else visible
         MessengerMediaHost(controller, selected) {
             MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
                 ({ controller.readTranscript(older = true) }) else null,

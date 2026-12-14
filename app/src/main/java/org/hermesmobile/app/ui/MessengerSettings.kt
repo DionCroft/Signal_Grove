@@ -83,6 +83,7 @@ internal fun MessengerSettings(vm: HermesViewModel, management: ManagementViewMo
                     ApiConnectionFields(vm, preferences.url, configured, busy) { editing = false }
                 } else {
                     Text(preferences.url, style = MaterialTheme.typography.bodyMedium)
+                    if (!connected || account.error == Words.ManagementInterrupted) MessengerRouteHelp(vm, !busy)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(vm::refresh, Modifier.testTag("messenger-reconnect"), enabled = !busy) {
                             Text(label(ConnectionWords.Reconnect))

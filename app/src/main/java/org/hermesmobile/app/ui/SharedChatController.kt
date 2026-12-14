@@ -93,13 +93,18 @@ internal data class SharedChatState(
     val timing: SharedChatTiming? = null,
     val activity: SharedChatActivityView? = null,
     val supportsFiles: Boolean = false,
-    val uploadPercent: Int? = null
+    val uploadPercent: Int? = null,
+    // A receipt identifies the operation. It does not identify a display row in the transcript.
+    val terminalAdmission: SharedAdmissionReference? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
 
     override fun toString() = "SharedChatState(redacted)"
 }
+
+private fun SharedPromptReceipt.terminalReference() =
+    if (status == SharedPromptStatus.Terminal) SharedAdmissionReference(id, sequence) else null
 
 internal class SharedChatController(
     private val scope: CoroutineScope,
@@ -498,6 +503,7 @@ internal class SharedChatController(
             if (!current(link)) return@run
             val timing = state.value.timing
             state.value = state.value.copy(draft = "", pending = pending, reply = "", replyTruncated = false,
+                terminalAdmission = receipt?.terminalReference(),
                 status = if (receipt == null) Words.SharedVoiceStopped else status(receipt),
                 timing = if (receipt == null || receipt.status == SharedPromptStatus.Terminal) timing?.finish(now()) else timing)
             if (receipt != null) showActivity(link, SharedAdmissionReference(receipt.id, receipt.sequence), originatedHere = true)
@@ -535,6 +541,7 @@ internal class SharedChatController(
         val timing = state.value.timing
         state.value = state.value.copy(
             pending = pending, draft = "", status = receipt?.let(::status) ?: fallback,
+            terminalAdmission = receipt?.terminalReference(),
             reply = receipt?.reply.orEmpty(), replyTruncated = receipt?.replyTruncated == true,
             timing = if (receipt?.status == SharedPromptStatus.Terminal || (pending == null && fallback == null))
                 timing?.finish(now()) else timing
@@ -567,6 +574,7 @@ internal class SharedChatController(
         }
         state.value = state.value.copy(
             busy = true, status = if (sending) SharedSendWords.Preparing else null,
+            terminalAdmission = if (sending) null else state.value.terminalAdmission,
             timing = if (sending) SharedChatTiming(now()) else state.value.timing,
             activity = if (sending) null else state.value.activity
         )
@@ -612,6 +620,7 @@ internal class SharedChatController(
                         val timing = state.value.timing
                         state.value = state.value.copy(pending = if (done) null else pending,
                             status = status(receipt), reply = receipt.reply, replyTruncated = receipt.replyTruncated,
+                            terminalAdmission = receipt.terminalReference(),
                             timing = if (done) timing?.finish(now()) else timing)
                         if (done || receipt.status == SharedPromptStatus.Unknown) break
                     }

@@ -222,6 +222,7 @@ private fun MessengerConversations(
             }
         }
         error?.let { ErrorBanner(it, vm::dismissError) }
+        if (configured && connection == Words.Offline) MessengerRouteHelp(vm, enabled && !loading)
         if (!configured) {
             Button(settings, Modifier.align(Alignment.CenterHorizontally).padding(top = 24.dp)) {
                 Text(label(MessengerWords.Setup))

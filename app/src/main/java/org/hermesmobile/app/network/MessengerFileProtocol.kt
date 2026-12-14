@@ -23,6 +23,7 @@ internal object MessengerFileProtocol {
     const val Submit = "prompt.files.submit"
     val methods = setOf(Write, Submit)
     const val Chunk = 96 * 1024
+    const val MaxNameBytes = 180
     private const val MiB = 1024 * 1024
     private const val Hex = "0123456789abcdef"
 
@@ -36,7 +37,7 @@ internal object MessengerFileProtocol {
     fun valid(files: List<PrivateUpload>) = files.size in 1..3 &&
         files.sumOf { it.bytes.size.toLong() } <= 24L * MiB && files.all { file ->
             file.bytes.size in 1..(if (file.mime.startsWith("image/")) 8 else 16) * MiB &&
-                file.name.isNotBlank() && file.name.toByteArray().size <= 180 &&
+                file.name.isNotBlank() && file.name.toByteArray(Charsets.UTF_8).size <= MaxNameBytes &&
                 file.name !in setOf(".", "..") && file.name.none { it.isISOControl() || it in "/\\:" } &&
                 file.mime.matches(Regex("[a-z0-9.+-]+/[a-z0-9.+-]{1,100}"))
         }

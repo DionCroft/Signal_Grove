@@ -47,6 +47,17 @@ class MessengerUiTest {
             app.credentials.profiles().none { it.hasCredential }) { "Use an unconfigured Messenger install." }
     }
 
+    @Test fun privateRouteShortcutOnlyOpensTheLauncher() {
+        val intent = org.hermesmobile.app.ui.messengerRouteIntent()
+        assertEquals(android.content.Intent.ACTION_MAIN, intent.action)
+        assertEquals("com.tailscale.ipn", intent.`package`)
+        assertEquals(setOf(android.content.Intent.CATEGORY_LAUNCHER), intent.categories)
+        assertNull(intent.data)
+        assertNull(intent.extras)
+        assertNull(intent.clipData)
+        assertEquals(0, intent.flags)
+    }
+
     private fun ready(tag: String): SemanticsNodeInteraction {
         val enabled = hasTestTag(tag) and isEnabled()
         compose.waitUntil(15_000) { compose.onAllNodes(enabled).fetchSemanticsNodes().size == 1 }

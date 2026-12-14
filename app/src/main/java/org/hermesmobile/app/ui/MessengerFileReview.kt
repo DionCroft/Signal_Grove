@@ -33,6 +33,7 @@ import java.io.InterruptedIOException
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.*
+import org.hermesmobile.app.network.MessengerFileProtocol
 
 /** The caller owns the bytes only after the last explicit review. Never log a file name or URI. */
 internal class MessengerReviewedFile internal constructor(
@@ -86,12 +87,23 @@ internal object MessengerFilePolicy {
         val leaf = raw.substringAfterLast('/').substringAfterLast('\\').trim()
         val suffix = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
         require(suffix in types || suffix in plain)
-        val base = leaf.substringBeforeLast('.').take(96).map {
+        val sanitized = leaf.substringBeforeLast('.').take(96).map {
             if (it.isLetterOrDigit() || it in "_- .()") it else '_'
         }.joinToString("").trim('.', ' ')
+        // Review exactly the name sent to Hermes. Leave room for the extension and
+        // count whole sanitized characters, since a single letter can use several bytes.
+        val extension = "." + suffix
+        var remaining = MessengerFileProtocol.MaxNameBytes - extension.toByteArray(Charsets.UTF_8).size
+        val base = sanitized.takeWhile {
+            remaining -= it.toString().toByteArray(Charsets.UTF_8).size
+            remaining >= 0
+        }.trimEnd('.', ' ')
         require(base.isNotBlank())
-        return base + "." + suffix
+        return base + extension
     }
+
+    fun distinctNames(files: List<MessengerReviewedFile>) =
+        files.distinctBy { it.name.lowercase(Locale.ROOT) }.size == files.size
 
     fun isText(mime: String) = mime.startsWith("text/") || mime == "application/json"
 
@@ -448,7 +460,7 @@ private fun FileReviewDialog(
                 for (uri in uris) {
                     staged += loadPending(context, uri, share, staged.sumOf { it.file.size })
                 }
-                require(staged.distinctBy { it.file.name.lowercase(Locale.ROOT) }.size == staged.size)
+                require(MessengerFilePolicy.distinctNames(staged.map { it.file }))
             }
             ensureActive()
             if (!done) {

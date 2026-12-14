@@ -74,6 +74,7 @@ internal fun MessengerThread(
         if (search != null) ThreadSearch(search.orEmpty(), { search = it }, { search = null })
         if (historyLoading || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { ErrorBanner(it, vm::dismissError) }
+        if (connection == Words.Offline) MessengerRouteHelp(vm, !busy && !checking && !historyLoading)
         when {
             !known -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (checking || historyLoading || busy) CircularProgressIndicator() else Text(label(Words.SharedChatUnavailable))

@@ -431,6 +431,18 @@ internal class CanonicalViewerController(
         val end=clean.offsetByCodePoints(0,minOf(512,clean.codePointCount(0,clean.length)))
         return CanonicalActivity(event.sequence,kind,clean.substring(0,end),end<clean.length)
     }
+    /** A completed receipt can arrive while a pre-completion GET is still in flight. Coalesce one fresh read. */
+    fun refreshMessengerReceipt(selection: CanonicalViewerSelection, admission: SharedAdmissionReference) {
+        val access = acceptedContext ?: return
+        val view = state.value
+        if (!continuing || approvalNotice != null || view.phase != CanonicalViewerPhase.Following ||
+            view.sessionId != selection.sessionId || access.target != selection.target || access.home != selection.home ||
+            access.generation != selection.contextGeneration || !current(generation, access) ||
+            sharedChat.state.value.terminalAdmission != admission || view.transcript.older ||
+            view.transcript.problem == Words.ViewerTranscriptUnsupported) return
+        if (view.transcript.reading) transcriptRefreshQueued = true else readTranscript()
+    }
+
     fun readTranscript(older: Boolean = false) {
         val access = acceptedContext ?: return
         val link = connection ?: return
