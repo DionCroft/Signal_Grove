@@ -22,6 +22,16 @@ Before advancing other P0 work, verify a test conversation for **each** project 
 6. For a supported shared chat, choose a file, photo or recording and review the actual destination and selected items. Sending needs a separate action. Until the server advertises the upload capability, use supported text or links. A new API chat has a different attachment path for images and reviewed text. Do not assume it accepts binary uploads.
 7. **Alerts and approvals** controls monitoring. Enable Android notifications, choose the relevant chat and explicitly start each intended monitor. Check health after a restart. Muting and quiet hours apply on this phone. An alert never authorizes an operation. Review the exact pending request after unlock.
 
+## Ask for another answer
+
+In Messenger 137, tap **Regenerate reply** under a saved text message you sent. Read the full follow-up, then choose **Ask again** to send it or **Cancel** to leave the chat unchanged. The button works in writable API conversations and live shared chats, including search results from the latest loaded page.
+
+Hermes receives a new text message in the current conversation. It quotes the earlier question and asks for a fresh answer in the original language. The old reply stays in history. No files accompany the new prompt. Hermes can still invoke tools. Review any active goal and use **Check delivery** first if earlier work might still be running.
+
+If the button is absent, finish your draft or attachment review, return to the latest page, and check for a pending request or approval. A chat opened during execution may need reopening after completion. Commands, incomplete previews and messages with attachments are excluded.
+
+A model timeout means the requested model was unavailable to the dispatcher. Verify the serving profile is registered for the requested task before asking again. A generic dispatcher error alone cannot establish the cause or whether earlier work ran.
+
 ## Progress and evidence
 
 These percentages are engineering estimates of implementation coverage. The eight areas have equal weight in the approximate **60% P0 implementation** estimate. They are independent of release acceptance. Physical verification still requires every row in the checklist below.

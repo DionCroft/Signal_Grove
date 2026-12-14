@@ -1,5 +1,9 @@
 # Evidence navigation
 
+## 14 December 2026 · Messenger 137
+
+[Reply regeneration, dispatcher notices and device results](docs/VALIDATION.md#reviewed-reply-regeneration)
+
 ## 14 December 2026 · Worker availability
 
 [Direct phone connectivity, in-memory inference and simulated outages](docs/VALIDATION.md#worker-availability) · [Remaining acceptance cases](docs/PRIVATE_MESSAGING_P0.md#worker-independent-messaging)

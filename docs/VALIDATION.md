@@ -1,5 +1,17 @@
 # Current development validation — audit follow-up
 
+## Reviewed reply regeneration
+
+**14 December 2026 · private Messenger 137** · [Use the button](PRIVATE_MESSAGING_P0.md#ask-for-another-answer)
+
+App source `89c8c266ea11`. The private APK SHA-256 is `3f71552835f06f40dbd7f60abaa5fe6956521a377b4bd9e81d0adc3f56821637`.
+
+- 1,507 JVM tests passed. Debug lint finished with zero errors and 63 warnings. Both debug APKs built with strict dependency verification. The credential scan passed.
+- Android 8 and 17 each passed 18 tests on the final build. Android 17 twice timed out waiting for an ordinary fixture reply during concurrent build checks, once on each candidate. The four UI cases passed separately. Two consecutive full runs passed after compilation and lint finished. The parallel timeout remains unexplained.
+- The disposable API conversation test checks cancel, search, one confirmed follow-up with a new request key, lost stream recovery, reopening and retention of all six rows. A shared gateway fixture checks that duplicate taps and a missing receipt produce only one submission.
+- The Xiaomi retained the app identity and recovered its original live chat and sign-in after foregrounding the VPN. The new error explanations were visible. The phone displayed the quoted question and safety warning. Cancel kept both original requests terminal. A read-only server check found no new submission. Live generation in a personal conversation was deliberately excluded.
+- The dispatcher recorded a generic runtime failure on one attempt and a research model timeout on another. An authenticated check found a serving variant outside the dispatcher's registered models. Neither attempt produced a worker receipt. No server deployment, model switch or automatic retry was performed.
+
 ## Worker availability
 
 **14 December 2026 · Messenger 136 · partial** — [P0 requirement](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)

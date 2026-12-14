@@ -2,7 +2,7 @@
 
 ## 14 December 2026 · Private messaging P0
 
-Messenger 136 is installed and reconnected to the original chat on the Xiaomi. [Validation](docs/VALIDATION.md#private-messaging-expansion) covers both Android versions, the physical shortcut check and the isolated Pi result.
+Messenger 137 is installed on the Xiaomi. [Regeneration checks](docs/VALIDATION.md#reviewed-reply-regeneration) cover the existing conversation, both Android versions and a lost stream. [Earlier results](docs/VALIDATION.md#private-messaging-expansion) cover the original private messaging expansion. A specialist missing from the dispatcher registry can still block research even when a different model is serving.
 
 The private Messenger experiment extends the original text trial with reviewed attachments, inbox and approval controls, read receipts, activity and reconnect recovery. The server extension has passed isolated Windows and ARM64 checks. The deployed gateway has no new capabilities. [P0 estimates, product limits and physical checklist](docs/PRIVATE_MESSAGING_P0.md).
 

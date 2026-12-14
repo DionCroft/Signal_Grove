@@ -1,6 +1,10 @@
 # Signal Grove handover
 
-## 14 December 2026 · Messenger 136
+## 14 December 2026 · Messenger 137
+
+[Reviewed reply regeneration](docs/VALIDATION.md#reviewed-reply-regeneration) uses a fresh text follow-up in the same conversation. Never use it to resolve an unknown execution. The next server check is to compare the active inference profile with the dispatcher's supported research profiles. No model was switched or registered during diagnosis.
+
+## Earlier checkpoint · Messenger 136
 
 Keep the current Xiaomi installation, original chat and authenticated profile. The branch is `experimental/hermes-messenger`. Only the private app uses the Messenger build flag. Do not overwrite the full app, install a differently signed package, discard an unknown receipt or send a message to test a personal chat.
 
