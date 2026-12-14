@@ -91,7 +91,9 @@ internal data class SharedChatState(
     val busy: Boolean = false,
     val checking: Boolean = false,
     val timing: SharedChatTiming? = null,
-    val activity: SharedChatActivityView? = null
+    val activity: SharedChatActivityView? = null,
+    val supportsFiles: Boolean = false,
+    val uploadPercent: Int? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -153,7 +155,7 @@ internal class SharedChatController(
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isNotEmpty()
         waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
-            available = true, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
+            available = true, supportsFiles = notice == null && link.privateFilesAvailable, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
             status = pending?.let {
                 if (it.admissionId == null) Words.SharedPromptUnknown else SharedSendWords.AcceptedEarlier
             },
@@ -454,14 +456,43 @@ internal class SharedChatController(
 
     fun send() = sendTracked(null)
 
-    internal fun sendTracked(onClaimed: (suspend (String) -> Unit)?) {
+    internal fun cancelUpload() {
+        if (state.value.uploadPercent != null) action?.cancel()
+    }
+
+    internal fun sendTracked(onClaimed: (suspend (String) -> Unit)?) = sendWithFiles(emptyList(), onClaimed)
+
+    internal fun sendWithFiles(files: List<PrivateUpload>, onClaimed: (suspend (String) -> Unit)?) {
         val before = state.value
-        if (approvalOnly != null || before.pending != null || !SharedChatProtocol.validPrompt(before.draft)) return
-        run(Words.SharedPromptUnknown, sending = true) { link ->
-            val receipt = link.sendPrompt(before.draft) {
+        val hasFiles = files.isNotEmpty()
+        if (approvalOnly != null || before.pending != null || before.busy ||
+            (hasFiles && (!before.supportsFiles || !MessengerFileProtocol.valid(files) || before.approvals.isNotEmpty())) ||
+            !(SharedChatProtocol.validPrompt(before.draft) || hasFiles && before.draft.isEmpty())) {
+            files.forEach(PrivateUpload::close)
+            return
+        }
+        run(Words.SharedPromptUnknown, sending = true, cleanup = { files.forEach(PrivateUpload::close) }) { link ->
+            val staged = if (!hasFiles) null else try {
+                val uploaded = link.stageFiles(files) { done, total ->
+                    if (current(link)) state.value = state.value.copy(uploadPercent = (100L * done / total).toInt(),
+                        status = TransferWords.Upload)
+                }
+                currentCoroutineContext().ensureActive()
+                if (!current(link) || state.value.approvals.isNotEmpty()) throw CanonicalReviewChanged()
+                state.value = state.value.copy(uploadPercent = null, status = SharedSendWords.Preparing)
+                uploaded
+            } catch (failure: Exception) {
+                if (current(link)) state.value = state.value.copy(uploadPercent = null,
+                    status = TransferWords.Stopped, timing = state.value.timing?.finish(now()))
+                if (failure is CancellationException) throw failure
+                return@run
+            } finally { files.forEach(PrivateUpload::close) }
+            val claimed: suspend () -> Unit = {
                 if (onClaimed != null) onClaimed(checkNotNull(link.pendingPrompt()).key)
                 if (current(link)) state.value = state.value.copy(status = SharedSendWords.AwaitingConfirmation)
             }
+            val receipt = if (staged == null) link.sendPrompt(before.draft, claimed)
+                else link.sendFiles(before.draft, staged, claimed)
             if (!current(link)) return@run
             val pending = link.pendingPrompt()
             if (!current(link)) return@run
@@ -526,9 +557,10 @@ internal class SharedChatController(
 
     private fun current(link: CanonicalViewerLink) = attached === link && isCurrent?.invoke() == true
 
-    private fun run(uncertain: Words, sending: Boolean = false, block: suspend (CanonicalViewerLink) -> Unit) {
-        val link = attached ?: return
-        if (!ready || !current(link) || state.value.busy) return
+    private fun run(uncertain: Words, sending: Boolean = false, cleanup: () -> Unit = {},
+                    block: suspend (CanonicalViewerLink) -> Unit) {
+        val link = attached ?: return cleanup()
+        if (!ready || !current(link) || state.value.busy) return cleanup()
         if (sending) {
             canDiscoverLatest = false
             retainedActivity = null
@@ -562,7 +594,7 @@ internal class SharedChatController(
             } finally {
                 if (current(link)) state.value = state.value.copy(busy = false)
             }
-        }.also { it.invokeOnCompletion { guard(owner, false) } }
+        }.also { it.invokeOnCompletion { cleanup(); guard(owner, false) } }
     }
 
     private fun watch(link: CanonicalViewerLink, pending: SharedChatPending) {
@@ -627,7 +659,7 @@ internal class SharedChatController(
         waitingDiscoveryDue = false
         liveObservedAdmission = null
         finalObservedReads = null
-        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
+        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(), uploadPercent = null, supportsFiles = false,
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
             activity = before.activity?.copy(reading = false, healthEvidence = null))
     }

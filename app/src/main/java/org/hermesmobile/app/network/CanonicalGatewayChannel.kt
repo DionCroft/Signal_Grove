@@ -315,8 +315,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     }
 
     private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
-        val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods
-        require(method in setOf("session.list", "session.stats", "session.transcript", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
+        val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods || method in MessengerFileProtocol.methods
+        require(method in setOf("session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
             ) || method in CanonicalCompletionMedia.RangeMethods ||
@@ -725,6 +725,14 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     ): CanonicalTranscriptPage =
         readTranscriptPage(expected, cursor, TranscriptOrder.Latest, requestMedia, requestPlayableMedia, requestPictures)
 
+    internal suspend fun markDeliveryRead(expected: CanonicalFeedOwner, delivery: CanonicalDeliveryRead) {
+        val current = requireUnattachedOwner(expected)
+        if (!delivery.availableOn(current, expected)) throw CanonicalReviewChanged()
+        val receipt = call("session.delivery.read", delivery.request())
+        if (binding !== current) throw CanonicalScopeChanged()
+        delivery.requireAcknowledgement(receipt)
+    }
+
     internal suspend fun readScheduledDeliveries(expected: CanonicalFeedOwner, cursor: String?): CanonicalTranscriptPage =
         readTranscriptPage(expected, cursor, TranscriptOrder.Oldest)
 
@@ -735,12 +743,18 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val current = requireUnattachedOwner(expected)
         if ("session-transcript-v1" !in current.capabilities) throw CanonicalNotSupported()
         val withDeliveryIdentity = CanonicalTranscriptPage.DeliveryCapability in current.capabilities
+        val withPrivateNotes = withDeliveryIdentity && current.target.url.startsWith("https://") &&
+            CanonicalTranscriptPage.PrivateNotesCapability in current.capabilities
         val withMedia = requestMedia && order == TranscriptOrder.Latest &&
             CanonicalTranscriptImage.Capability in current.capabilities
         val withPlayableMedia = requestPlayableMedia && order == TranscriptOrder.Latest && withDeliveryIdentity &&
             CanonicalCompletionMedia.Capability in current.capabilities
         val withPictures = requestPictures && order == TranscriptOrder.Latest && withDeliveryIdentity &&
             CanonicalCompletionMedia.PictureCapability in current.capabilities
+        // Only a foreground Messenger media review can opt into document metadata. Inbox sync stays text-only.
+        val withDocuments = org.hermesmobile.app.BuildConfig.MESSENGER && requestPlayableMedia &&
+            order == TranscriptOrder.Latest && withDeliveryIdentity && current.target.url.startsWith("https://") &&
+            CanonicalCompletionMedia.DocumentCapability in current.capabilities
         if (order == TranscriptOrder.Oldest && !withDeliveryIdentity) throw CanonicalNotSupported()
         val result = call("session.transcript", buildJsonObject {
             put("session_id", expected.sessionId)
@@ -748,15 +762,18 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             put("limit", CanonicalTranscriptPage.Limit)
             put("inline_images", false)
             if (withDeliveryIdentity) put("include_delivery_identity", true)
+            if (withPrivateNotes) put("include_private_notes", true)
             if (withMedia) put("include_media", true)
             if (withPlayableMedia) put(CanonicalCompletionMedia.IncludeParameter, true)
             if (withPictures) put(CanonicalCompletionMedia.IncludePictures, true)
+            if (withDocuments) put(CanonicalCompletionMedia.IncludeDocuments, true)
             if (cursor != null) put("cursor", cursor)
         })
         if (binding !== current) throw CanonicalScopeChanged()
         return CanonicalTranscriptPage.parse(
             result, expected.sessionId, cursor, withDeliveryIdentity, order, withMedia,
-            playableMediaOwner = expected.takeIf { withPlayableMedia }, pictureOwner = expected.takeIf { withPictures }
+            playableMediaOwner = expected.takeIf { withPlayableMedia }, pictureOwner = expected.takeIf { withPictures },
+            privateNoteOwner = expected.takeIf { withPrivateNotes }, documentOwner = expected.takeIf { withDocuments }
         )
     }
 
@@ -764,6 +781,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         owner: CanonicalFeedOwner, request: CanonicalCompletionMediaRead
     ): JsonObject {
         val current = requireUnattachedOwner(owner)
+        if (request.method == CanonicalCompletionMedia.ReadDocument &&
+            (!org.hermesmobile.app.BuildConfig.MESSENGER || !current.target.url.startsWith("https://"))
+        ) throw CanonicalNotSupported()
         if (request.method !in CanonicalCompletionMedia.RangeMethods || !request.belongsTo(owner)) {
             throw CanonicalReviewChanged()
         }
@@ -830,6 +850,23 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             throw CanonicalReviewChanged()
         }
         return sharedCall(expected, request.method, request.params())
+    }
+
+    internal val privateFilesAvailable get() = verified?.let {
+        it.target.url.startsWith("https://") && MessengerFileProtocol.Capability in it.capabilities
+    } == true
+
+    internal suspend fun writeFilePart(expected: CanonicalSessionSnapshot, params: JsonObject): JsonObject {
+        if (!privateFilesAvailable) throw CanonicalNotSupported()
+        return sharedCall(expected, MessengerFileProtocol.Write, params)
+    }
+
+    internal suspend fun submitFiles(expected: CanonicalSessionSnapshot, id: String, text: String, batch: UploadedBatch): SharedPromptReceipt? {
+        if (!privateFilesAvailable) throw CanonicalNotSupported()
+        val result = sharedCall(expected, MessengerFileProtocol.Submit,
+            MessengerFileProtocol.submit(expected.owner.sessionId, id, text, batch))
+        if (SharedChatProtocol.voiceStopped(result)) return null
+        return SharedChatProtocol.receipt(expected.owner, result)
     }
 
     internal suspend fun submitPrompt(expected: CanonicalSessionSnapshot, id: String, text: String): SharedPromptReceipt? {

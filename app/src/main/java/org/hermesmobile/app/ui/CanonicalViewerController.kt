@@ -667,10 +667,10 @@ internal class CanonicalViewerController(
             inbox.status?.caughtUp != true || page.messages.none { it === message } ||
             deliveryId in inbox.markedRead
         ) return
-        runScheduledInbox(ScheduledInboxWords.MarkFailed) { owner, _, inbox ->
+        runScheduledInbox(ScheduledInboxWords.MarkFailed) { owner, access, inbox ->
             // A queued tap must still identify the card that is displayed when the write begins.
             if (state.value.transcript.page !== page || state.value.transcript.reading) return@runScheduledInbox inbox
-            val unread = repository.markScheduledDeliverySeen(owner, deliveryId)
+            val unread = repository.markScheduledDeliverySeen(owner, message, access.api, access.tokens)
             inbox.copy(refreshedStatus = checkNotNull(inbox.status).copy(unread = unread),
                 markedRead = inbox.markedRead + deliveryId)
         }

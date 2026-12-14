@@ -102,7 +102,7 @@ internal class ApprovalMonitorService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, Words.ApprovalMonitorTitle.localized(language),
             NotificationManager.IMPORTANCE_LOW).apply { lockscreenVisibility = Notification.VISIBILITY_PRIVATE })
-        val open = PendingIntent.getActivity(this, SERVICE_ID, Intent(this, MainActivity::class.java)
+        val open = PendingIntent.getActivity(this, SERVICE_ID, Intent(this, privateNotificationActivity())
             .putExtra("destination", "Home").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 0, Intent(this, ApprovalMonitorService::class.java).setAction(STOP),

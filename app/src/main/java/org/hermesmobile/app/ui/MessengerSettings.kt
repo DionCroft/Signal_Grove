@@ -96,7 +96,19 @@ internal fun MessengerSettings(vm: HermesViewModel, management: ManagementViewMo
             }
             if (configured && !editing && account.apiScope == scope) {
                 WebappAccess(management, account, busy)
+                MessengerAlertSettings(vm)
+                RetainedCompletionMediaSettings()
                 if (connected && account.signedIn && account.identity != null && account.profile.isNotBlank()) {
+                    var schedule by remember(scope, account.url, account.profile, account.identity) { mutableStateOf(false) }
+                    OutlinedButton({ schedule = true; management.loadHostCron() },
+                        Modifier.fillMaxWidth().testTag("messenger-host-cron"), enabled = !busy) {
+                        Text(label(Words.HostCron))
+                    }
+                    if (schedule) HostCronDialog(management, account) {
+                        management.cancel()
+                        management.closeHostCronDetail()
+                        schedule = false
+                    }
                     Button(onDone, Modifier.fillMaxWidth().testTag("messenger-settings-done"), enabled = !busy) {
                         Text(label(ConnectionWords.Conversations))
                     }

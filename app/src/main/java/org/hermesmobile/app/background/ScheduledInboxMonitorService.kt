@@ -134,7 +134,7 @@ internal class ScheduledInboxMonitorService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(Channel, ScheduledInboxWords.MonitorTitle.localized(language),
             NotificationManager.IMPORTANCE_LOW).apply { lockscreenVisibility = Notification.VISIBILITY_PRIVATE })
-        val open = PendingIntent.getActivity(this, ServiceId, Intent(this, MainActivity::class.java)
+        val open = PendingIntent.getActivity(this, ServiceId, Intent(this, privateNotificationActivity())
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val stopIntent = Intent(this, ScheduledInboxMonitorService::class.java).setAction(Stop)
             .setData(Uri.parse("signal-grove-monitor://stop/${grant.id}")).putExtra(GrantId, grant.id)
@@ -218,7 +218,7 @@ internal class ScheduledInboxMonitorService : Service() {
                     val key = ScheduledInboxAlertKey.parse(pending.noticeId) ?: continue
                     val current: suspend () -> Boolean = {
                         job.isActive && routes.current == route && matchesLogin() && unexpired() &&
-                            grants.forStart(grant.id) != null && store.isCurrentAlert(owner, pending)
+                            messengerCanNotify(app, owner) && grants.forStart(grant.id) != null && store.isCurrentAlert(owner, pending)
                     }
                     if (!ScheduledInboxAlert.post(app, key, current)) continue
                     if (current() && store.markAlertPosted(owner, pending)) {

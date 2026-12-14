@@ -16,15 +16,37 @@ import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal enum class CanonicalPlaybackStatus { Idle, Preparing, Playing, Completed, Failed }
+internal enum class CanonicalPlaybackStatus { Idle, Preparing, Playing, Paused, Completed, Failed }
+
+internal data class CanonicalPlaybackPosition(val elapsedMs: Int, val durationMs: Int, val speed: Float) {
+    fun seekTarget(fraction: Float): Long? {
+        if (durationMs <= 0 || !fraction.isFinite()) return null
+        return (durationMs * fraction.coerceIn(0f, 1f)).toLong().coerceIn(0L, durationMs - 1L)
+    }
+
+    fun nextSpeed(): Float = when (speed) {
+        1f -> 1.25f
+        1.25f -> 1.5f
+        1.5f -> 2f
+        2f -> 0.75f
+        else -> 1f
+    }
+}
 
 /** Owns one foreground preview. All calls and player callbacks run on the main thread. */
 internal class CanonicalAttachmentPlayback(
     context: Context,
     private val lifecycle: Lifecycle,
 ) : Closeable {
-    private class Preview(val source: MediaDataSource, val player: MediaPlayer) {
+    private class Preview(
+        val source: MediaDataSource,
+        val player: MediaPlayer,
+        val attributes: AudioAttributes,
+        val isCurrent: () -> Boolean
+    ) {
         var focus: AudioFocusRequest? = null
+        var focusRevision = 0
+        var speed = 1f
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -66,19 +88,19 @@ internal class CanonicalAttachmentPlayback(
             current.value = CanonicalPlaybackStatus.Failed
             return
         }
-        val preview = Preview(source, player)
-        active = preview
-        current.value = CanonicalPlaybackStatus.Preparing
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+        val preview = Preview(source, player, attributes, isCurrent)
+        active = preview
+        current.value = CanonicalPlaybackStatus.Preparing
         try {
             player.setAudioAttributes(attributes)
             player.setDataSource(source)
             if (video) player.setSurface(surface)
             player.setOnPreparedListener {
-                if (active === preview) startPrepared(preview, attributes, isCurrent)
+                if (active === preview) startPrepared(preview)
             }
             player.setOnCompletionListener { finish(preview, CanonicalPlaybackStatus.Completed) }
             player.setOnErrorListener { _, _, _ ->
@@ -93,17 +115,18 @@ internal class CanonicalAttachmentPlayback(
         }
     }
 
-    private fun startPrepared(preview: Preview, attributes: AudioAttributes, isCurrent: () -> Boolean) {
-        if (lifecycle.currentState != Lifecycle.State.RESUMED || !isCurrent()) {
+    private fun startPrepared(preview: Preview) {
+        if (closed || lifecycle.currentState != Lifecycle.State.RESUMED || !preview.isCurrent()) {
             finish(preview, CanonicalPlaybackStatus.Idle)
             return
         }
         try {
+            val revision = ++preview.focusRevision
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attributes)
+                .setAudioAttributes(preview.attributes)
                 .setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener({ change ->
-                    if (change < 0) finish(preview, CanonicalPlaybackStatus.Idle)
+                    if (change < 0 && preview.focusRevision == revision) finish(preview, CanonicalPlaybackStatus.Idle)
                 }, main)
                 .build()
             if (audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
@@ -115,6 +138,64 @@ internal class CanonicalAttachmentPlayback(
             current.value = CanonicalPlaybackStatus.Playing
         } catch (_: RuntimeException) {
             finish(preview, CanonicalPlaybackStatus.Failed)
+        }
+    }
+
+    // Every interaction checks the same foreground, network and exact owner grant as initial playback.
+    private inline fun <T> control(action: (Preview) -> T): T? {
+        requireMainThread()
+        val preview = active ?: return null
+        if (current.value != CanonicalPlaybackStatus.Playing && current.value != CanonicalPlaybackStatus.Paused) return null
+        if (closed || lifecycle.currentState != Lifecycle.State.RESUMED || !preview.isCurrent()) {
+            finish(preview, CanonicalPlaybackStatus.Idle)
+            return null
+        }
+        return try {
+            action(preview)
+        } catch (_: RuntimeException) {
+            finish(preview, CanonicalPlaybackStatus.Failed)
+            null
+        }
+    }
+
+    fun pause() {
+        control<Unit> { preview ->
+            if (current.value == CanonicalPlaybackStatus.Playing) {
+                preview.player.pause()
+                current.value = CanonicalPlaybackStatus.Paused
+                preview.focusRevision++
+                preview.focus?.let { audio?.abandonAudioFocusRequest(it) }
+                preview.focus = null
+            }
+        }
+    }
+
+    fun resume() {
+        control<Unit> { preview ->
+            if (current.value == CanonicalPlaybackStatus.Paused) startPrepared(preview)
+        }
+    }
+
+    private fun Preview.position() = CanonicalPlaybackPosition(player.currentPosition, player.duration, speed)
+
+    fun position(): CanonicalPlaybackPosition? = control { it.position() }
+
+    fun seek(fraction: Float) {
+        control<Unit> { preview ->
+            preview.position().seekTarget(fraction)?.let { target ->
+                preview.player.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+            }
+        }
+    }
+
+    fun cycleSpeed() {
+        control<Unit> { preview ->
+            // Android can start a paused player when playback parameters are changed.
+            if (current.value == CanonicalPlaybackStatus.Playing) {
+                val speed = preview.position().nextSpeed()
+                preview.player.playbackParams = preview.player.playbackParams.setSpeed(speed)
+                preview.speed = speed
+            }
         }
     }
 

@@ -32,7 +32,7 @@ internal fun modelObservationWord(state:String)=when(state) {
 }
 private fun observationTime(value:Long)=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(value))
 
-@Composable private fun StatusRefresh(vm:HermesViewModel):Long {
+@Composable internal fun StatusRefresh(vm:HermesViewModel):Long {
     val owner=LocalLifecycleOwner.current
     val scope by vm.profileScope.collectAsStateWithLifecycle()
     val connection by vm.connectionStatus.collectAsStateWithLifecycle()

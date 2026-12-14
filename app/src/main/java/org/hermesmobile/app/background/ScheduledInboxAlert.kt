@@ -123,7 +123,7 @@ internal object ScheduledInboxAlert {
             val channel = manager.getNotificationChannel(BackgroundChecks.CHANNEL) ?: return@withContext false
             if (channel.importance == NotificationManager.IMPORTANCE_NONE) return@withContext false
 
-            val intent = Intent(app, MainActivity::class.java).setAction(Action).setData(Uri.parse(uri(key)))
+            val intent = Intent(app, privateNotificationActivity()).setAction(Action).setData(Uri.parse(uri(key)))
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             val title = app.getString(R.string.app_name)

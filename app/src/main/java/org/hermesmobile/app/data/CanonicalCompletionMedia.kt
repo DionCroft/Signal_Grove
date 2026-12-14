@@ -17,7 +17,21 @@ internal enum class CanonicalCompletionMediaKind(val wire: String, val mimeType:
     Video("video", "video/mp4", 16, 16 * 1024 * 1024),
     Png("image", "image/png", 1, CanonicalTranscriptImage.MaxImageBytes),
     Jpeg("image", "image/jpeg", 1, CanonicalTranscriptImage.MaxImageBytes),
-    Webp("image", "image/webp", 1, CanonicalTranscriptImage.MaxImageBytes);
+    Webp("image", "image/webp", 1, CanonicalTranscriptImage.MaxImageBytes),
+    Pdf("document", "application/pdf", 12, 16 * 1024 * 1024),
+    Text("document", "text/plain", 1, 1 * 1024 * 1024),
+    Csv("document", "text/csv", 1, 1 * 1024 * 1024),
+    Markdown("document", "text/markdown", 1, 1 * 1024 * 1024),
+    Json("document", "application/json", 1, 1 * 1024 * 1024),
+    Docx("document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 22, 16 * 1024 * 1024),
+    Xlsx("document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 22, 16 * 1024 * 1024),
+    Pptx("document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", 22, 16 * 1024 * 1024),
+    Odt("document", "application/vnd.oasis.opendocument.text", 22, 16 * 1024 * 1024),
+    Ods("document", "application/vnd.oasis.opendocument.spreadsheet", 22, 16 * 1024 * 1024),
+    Odp("document", "application/vnd.oasis.opendocument.presentation", 22, 16 * 1024 * 1024),
+    Zip("document", "application/zip", 22, 16 * 1024 * 1024);
+
+    val isDocument: Boolean get() = wire == "document"
 
     val isPicture: Boolean get() = wire == "image"
 }
@@ -47,7 +61,10 @@ internal class CanonicalCompletionMedia private constructor(
         const val PictureCapability = "session-scheduled-images-v1"
         const val IncludePictures = "include_scheduled_images"
         const val ReadPicture = "session.image.read"
-        val RangeMethods = setOf(ReadMethod, ReadPicture)
+        const val DocumentCapability = "session-scheduled-documents-v1"
+        const val IncludeDocuments = "include_scheduled_documents"
+        const val ReadDocument = "session.document.read"
+        val RangeMethods = setOf(ReadMethod, ReadPicture, ReadDocument)
         const val MaxChunkBytes = 128 * 1024
         private const val MaxPerDelivery = 2
         private val digestPattern = Regex("[a-f0-9]{64}")
@@ -56,7 +73,7 @@ internal class CanonicalCompletionMedia private constructor(
         /** Call only on the foreground transcript negotiated for this owner, with its already-validated delivery ID. */
         fun offersForRow(
             owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?,
-            includePlayableMedia: Boolean = true, includePictures: Boolean = false
+            includePlayableMedia: Boolean = true, includePictures: Boolean = false, includeDocuments: Boolean = false
         ): List<CanonicalCompletionMedia> {
             if (deliveryId == null || !digestPattern.matches(deliveryId) ||
                 row["row_kind"] != JsonPrimitive("message") || row["role"] != JsonPrimitive("user") ||
@@ -73,7 +90,11 @@ internal class CanonicalCompletionMedia private constructor(
             val pictures = if (includePictures) {
                 parseOffers(owner, deliveryId, row, "scheduled_images", picture = true) ?: return emptyList()
             } else emptyList()
-            val offers = playable + pictures
+            val documents = if (includeDocuments && owner.target.url.startsWith("https://")) {
+                parseOffers(owner, deliveryId, row, "scheduled_documents", picture = false, document = true)
+                    ?: return emptyList()
+            } else emptyList()
+            val offers = playable + pictures + documents
             return offers.takeIf {
                 it.size <= MaxPerDelivery && it.map { offer -> offer.id }.distinct().size == it.size
             }.orEmpty()
@@ -91,7 +112,8 @@ internal class CanonicalCompletionMedia private constructor(
         }
 
         private fun parseOffers(
-            owner: CanonicalFeedOwner, deliveryId: String, row: JsonObject, field: String, picture: Boolean
+            owner: CanonicalFeedOwner, deliveryId: String, row: JsonObject, field: String, picture: Boolean,
+            document: Boolean = false
         ): List<CanonicalCompletionMedia>? {
             val raw = row[field] ?: return emptyList()
             val descriptors = raw as? JsonArray ?: return null
@@ -99,7 +121,7 @@ internal class CanonicalCompletionMedia private constructor(
             return descriptors.map { element ->
                 val descriptor = element as? JsonObject ?: return null
                 val kind = CanonicalCompletionMediaKind.entries.singleOrNull {
-                    it.isPicture == picture && descriptor["mime_type"] == JsonPrimitive(it.mimeType)
+                    it.isPicture == picture && it.isDocument == document && descriptor["mime_type"] == JsonPrimitive(it.mimeType)
                 } ?: return null
                 parseDescriptor(owner, deliveryId, descriptor, kind) ?: return null
             }
@@ -226,12 +248,14 @@ internal class CanonicalVerifiedCompletionMedia private constructor(
             val method: String get() = when {
                 offer.isReplyVoice -> CanonicalReplyVoiceProtocol.Read
                 offer.kind.isPicture -> CanonicalCompletionMedia.ReadPicture
+                offer.kind.isDocument -> CanonicalCompletionMedia.ReadDocument
                 else -> CanonicalCompletionMedia.ReadMethod
             }
 
             val capability: String get() = when {
                 offer.isReplyVoice -> CanonicalReplyVoiceProtocol.Capability
                 offer.kind.isPicture -> CanonicalCompletionMedia.PictureCapability
+                offer.kind.isDocument -> CanonicalCompletionMedia.DocumentCapability
                 else -> CanonicalCompletionMedia.Capability
             }
 
@@ -307,6 +331,19 @@ private fun validCompletedPayload(offer: CanonicalCompletionMedia, bytes: ByteAr
             bytes.uint32(0, littleEndian = false) in 16L..bytes.size.toLong()
         CanonicalCompletionMediaKind.Png, CanonicalCompletionMediaKind.Jpeg,
         CanonicalCompletionMediaKind.Webp -> CanonicalTranscriptImage.hasMimeSignature(offer.mimeType, bytes)
+        CanonicalCompletionMediaKind.Pdf -> (bytes.hasAscii(0, "%PDF-1.") || bytes.hasAscii(0, "%PDF-2.")) &&
+            (maxOf(8, bytes.size - 1024)..bytes.size - 5).any { bytes.hasAscii(it, "%%EOF") }
+        CanonicalCompletionMediaKind.Text, CanonicalCompletionMediaKind.Csv,
+        CanonicalCompletionMediaKind.Markdown, CanonicalCompletionMediaKind.Json -> try {
+            val chars = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
+            chars.none { it.isISOControl() && it !in "\n\r\t" }
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            false
+        }
+        // Opaque only. Archive structure is checked at the producer; the phone never expands it.
+        CanonicalCompletionMediaKind.Docx, CanonicalCompletionMediaKind.Xlsx, CanonicalCompletionMediaKind.Pptx,
+        CanonicalCompletionMediaKind.Odt, CanonicalCompletionMediaKind.Ods, CanonicalCompletionMediaKind.Odp,
+        CanonicalCompletionMediaKind.Zip -> bytes.hasAscii(0, "PK\u0003\u0004")
     }
 }
 

@@ -9,10 +9,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +32,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
@@ -69,6 +73,11 @@ import org.hermesmobile.app.data.CanonicalVerifiedCompletionMedia
 private enum class CompletionPlaybackWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
+    ReviewFile("Review file", "检查文件", "Jiǎnchá wénjiàn"),
+    FileReady("Verified. You can keep an encrypted copy on this phone. Signal Grove does not open or share this file.",
+        "已验证。可在本机保留加密副本。Signal Grove 不会打开或分享此文件。",
+        "Yǐ yànzhèng. Kě zài běnjī bǎoliú jiāmì fùběn. Signal Grove bú huì dǎkāi huò fēnxiǎng cǐ wénjiàn."),
+    FileFailed("Could not verify this file.", "无法验证此文件。", "Wúfǎ yànzhèng cǐ wénjiàn."),
     Audio("Play scheduled audio", "播放定时音频", "Bōfàng dìngshí yīnpín"),
     Video("Play scheduled video", "播放定时视频", "Bōfàng dìngshí shìpín"),
     Picture("View scheduled picture", "查看定时图片", "Chákàn dìngshí túpiàn"),
@@ -76,6 +85,11 @@ private enum class CompletionPlaybackWords(
     Checking("Reading and verifying from Hermes…", "正在从 Hermes 读取并验证…", "Zhèngzài cóng Hermes dúqǔ bìng yànzhèng…"),
     Preparing("Preparing playback…", "正在准备播放…", "Zhèngzài zhǔnbèi bōfàng…"),
     Playing("Playing", "正在播放", "Zhèngzài bōfàng"),
+    Paused("Paused", "已暂停", "Yǐ zàntíng"),
+    Pause("Pause", "暂停", "Zàntíng"),
+    Resume("Resume", "继续播放", "Jìxù bōfàng"),
+    Seek("Playback position", "播放位置", "Bōfàng wèizhì"),
+    Speed("Speed", "倍速", "Bèisù"),
     Stopped("Playback stopped", "播放已停止", "Bōfàng yǐ tíngzhǐ"),
     Completed("Playback finished", "播放完毕", "Bōfàng wánbì"),
     Failed("This attachment could not be played.", "无法播放此附件。", "Wúfǎ bōfàng cǐ fùjiàn.")
@@ -86,13 +100,18 @@ private fun CanonicalCompletionMedia.title(): LocalizedText = when (kind) {
     CanonicalCompletionMediaKind.Video -> CompletionPlaybackWords.Video
     CanonicalCompletionMediaKind.Png, CanonicalCompletionMediaKind.Jpeg,
     CanonicalCompletionMediaKind.Webp -> CompletionPlaybackWords.Picture
+    else -> CompletionPlaybackWords.ReviewFile
 }
 
 @Composable
 internal fun CanonicalCompletionMediaButton(offer: CanonicalCompletionMedia, enabled: Boolean, open: () -> Unit) {
     TextButton(
         open, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(
-            if (offer.kind.isPicture) "canonical-completion-picture-open" else "canonical-completion-play"
+            when {
+                offer.kind.isPicture -> "canonical-completion-picture-open"
+                offer.kind.isDocument -> "canonical-completion-document-review"
+                else -> "canonical-completion-play"
+            }
         )
     ) {
         Text(label(offer.title()))
@@ -207,6 +226,7 @@ internal fun CanonicalCompletionMediaDialog(
                     if (result == CanonicalRetainedMediaKeep.Full) storageMessage = RetainedMediaWords.Full
                     else savedCopy = SavedCopy.Kept
                 } else {
+                    if (org.hermesmobile.app.BuildConfig.MESSENGER) MessengerMediaShareProvider.revoke(context)
                     withContext(Dispatchers.IO) { store.remove(source.offer, grant, guard) }
                     if (current()) savedCopy = SavedCopy.Missing
                 }
@@ -277,6 +297,10 @@ internal fun CanonicalCompletionMediaDialog(
                                 finish()
                                 return@coroutineScope
                             }
+                            if (source.offer.kind.isDocument) {
+                                heldAsset = asset
+                                return@coroutineScope
+                            }
                             if (isPicture) {
                                 var decoded: Bitmap? = null
                                 try {
@@ -342,7 +366,16 @@ internal fun CanonicalCompletionMediaDialog(
                     }
                 )
                 if (fetching) QuietProgress()
-                if (isPicture) {
+                if (source.offer.kind.isDocument) {
+                    Text(source.offer.mimeType + " · " + android.text.format.Formatter.formatFileSize(
+                        context, source.offer.sizeBytes.toLong()))
+                    Text(label(when {
+                        failed -> CompletionPlaybackWords.FileFailed
+                        fetching || heldAsset == null -> CompletionPlaybackWords.Checking
+                        else -> CompletionPlaybackWords.FileReady
+                    }))
+                    if (heldAsset != null) Text("SHA-256 · " + source.offer.sha256)
+                } else if (isPicture) {
                     when {
                         failed -> Text(label(CompletionPlaybackWords.PictureUnavailable))
                         fetching -> Text(label(CompletionPlaybackWords.Checking))
@@ -361,10 +394,14 @@ internal fun CanonicalCompletionMediaDialog(
                         failed || status == CanonicalPlaybackStatus.Failed -> CompletionPlaybackWords.Failed
                         fetching -> CompletionPlaybackWords.Checking
                         status == CanonicalPlaybackStatus.Playing -> CompletionPlaybackWords.Playing
+                        status == CanonicalPlaybackStatus.Paused -> CompletionPlaybackWords.Paused
                         status == CanonicalPlaybackStatus.Completed -> CompletionPlaybackWords.Completed
                         status == CanonicalPlaybackStatus.Preparing -> CompletionPlaybackWords.Preparing
                         else -> CompletionPlaybackWords.Stopped
                     }))
+                    if (!failed && !fetching &&
+                        (status == CanonicalPlaybackStatus.Playing || status == CanonicalPlaybackStatus.Paused)
+                    ) PlaybackControls(active, status)
                 }
                 if (savedCopy == SavedCopy.Kept) Text(label(RetainedMediaWords.Kept))
                 if (savedCopy == SavedCopy.Unavailable) Text(label(RetainedMediaWords.Unavailable))
@@ -379,6 +416,12 @@ internal fun CanonicalCompletionMediaDialog(
                         )
                     ) { Text(label(if (keep) RetainedMediaWords.Keep else RetainedMediaWords.Remove)) }
                 }
+                if (org.hermesmobile.app.BuildConfig.MESSENGER && source.allowRetention &&
+                    !source.offer.kind.isDocument && !failed && !fetching &&
+                    !storing && status != CanonicalPlaybackStatus.Failed
+                ) heldAsset?.let { asset ->
+                    MessengerShareMedia(asset, source.expiresAt) { current() && heldAsset === asset }
+                }
             }
         },
         confirmButton = {
@@ -387,6 +430,53 @@ internal fun CanonicalCompletionMediaDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PlaybackControls(active: CanonicalAttachmentPlayback, status: CanonicalPlaybackStatus) {
+    var position by remember(active) { mutableStateOf<CanonicalPlaybackPosition?>(null) }
+    var scrub by remember(active, status) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(active, status) {
+        while (isActive) {
+            position = active.position() ?: break
+            delay(300)
+        }
+    }
+    val current = position ?: return
+    if (current.durationMs > 0) {
+        val elapsed = scrub?.let { (it * current.durationMs).toInt() } ?: current.elapsedMs
+        val description = label(CompletionPlaybackWords.Seek)
+        Text(playbackClock(elapsed) + " / " + playbackClock(current.durationMs))
+        Slider(
+            value = scrub ?: (current.elapsedMs.toFloat() / current.durationMs).coerceIn(0f, 1f),
+            onValueChange = { scrub = it },
+            onValueChangeFinished = {
+                scrub?.let { active.seek(it) }
+                scrub = null
+            },
+            modifier = Modifier.fillMaxWidth().testTag("canonical-completion-seek")
+                .semantics { contentDescription = description }
+        )
+    }
+    val playing = status == CanonicalPlaybackStatus.Playing
+    Row(Modifier.fillMaxWidth()) {
+        TextButton(
+            { if (playing) active.pause() else active.resume() },
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("canonical-completion-pause-resume")
+        ) {
+            Text(label(if (playing) CompletionPlaybackWords.Pause else CompletionPlaybackWords.Resume))
+        }
+        TextButton(
+            { active.cycleSpeed() },
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("canonical-completion-speed"),
+            enabled = playing
+        ) { Text(label(CompletionPlaybackWords.Speed) + " · " + current.speed + "×") }
+    }
+}
+
+private fun playbackClock(milliseconds: Int): String {
+    val seconds = milliseconds.coerceAtLeast(0) / 1000
+    return (seconds / 60).toString() + ":" + (seconds % 60).toString().padStart(2, '0')
 }
 
 private fun decodeCompletionPicture(asset: CanonicalVerifiedCompletionMedia): Bitmap? {

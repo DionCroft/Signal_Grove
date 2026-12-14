@@ -27,7 +27,7 @@ import org.hermesmobile.app.background.*
         if(allowed) vm.updatePreferences(vm.preferences.value.copy(notifications=true))
     }
     HermesCard {
-        Word(Words.Notifications);Text(label(Words.NotificationInfo))
+        Word(Words.Notifications);Text(label(if (org.hermesmobile.app.BuildConfig.MESSENGER) AlertWords.Privacy else Words.NotificationInfo))
         Button({
             if(p.notifications) vm.updatePreferences(p.copy(notifications=false),p)
             else if(Build.VERSION.SDK_INT>=33 && !BackgroundChecks.permitted(context)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -36,9 +36,11 @@ import org.hermesmobile.app.background.*
         }) {Text(label(if(p.notifications) Words.DisableNotifications else Words.EnableNotifications))}
         if(permissionBlocked || (p.notifications && !BackgroundChecks.permitted(context))) Text(label(Words.PermissionNeeded))
         TextButton({context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))}) {Text(label(Words.NotificationSettings))}
+        if (!org.hermesmobile.app.BuildConfig.MESSENGER) {
         Row(Modifier.fillMaxWidth()) {Text(label(Words.MonitorRuns),Modifier.weight(1f));Switch(p.monitorRuns,{vm.updatePreferences(p.copy(monitorRuns=it),p)},enabled=p.notifications)}
         TextButton({BackgroundChecks.checkNow(context);queued=true},enabled=p.notifications && BackgroundChecks.permitted(context)) {Text(label(Words.CheckNow))}
         if(queued) Text(label(Words.CheckQueued))
+        }
     }
     HermesCard {
         val monitor by ApprovalMonitorService.status.collectAsStateWithLifecycle()
@@ -77,6 +79,7 @@ import org.hermesmobile.app.background.*
         }
         if (!p.notifications || !BackgroundChecks.permitted(context)) Text(label(Words.PermissionNeeded))
     }
+    if (org.hermesmobile.app.BuildConfig.MESSENGER) return
     HermesCard {
         Word(Words.TaskWidget);Text(label(Words.WidgetInfo))
         val manager=AppWidgetManager.getInstance(context)

@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +43,9 @@ internal fun MessengerThread(
     val title = chat?.title?.takeIf(String::isNotBlank) ?: label(MessengerWords.New)
     var manual by remember(selected) { mutableIntStateOf(0) }
 
+    var search by remember(scope, selected) { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(search != null) { search = null }
+    CompositionLocalProvider(LocalMessageQuery provides search.orEmpty().trim()) {
     Column(Modifier.fillMaxSize().testTag("messenger-thread")) {
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back, Modifier.testTag("messenger-back")) {
@@ -51,6 +55,11 @@ internal fun MessengerThread(
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(label(if (locked) Words.ReadOnlyHistory else connection), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary)
+            }
+            MessengerModels(vm, shared || locked, selected)
+            if (chat != null) IconButton({ search = if (search == null) "" else null },
+                Modifier.testTag("messenger-toggle-find")) {
+                Icon(Icons.Outlined.Search, label(ThreadWords.Find))
             }
             IconButton({
                 if (!connected) vm.refresh()
@@ -62,6 +71,7 @@ internal fun MessengerThread(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (search != null) ThreadSearch(search.orEmpty(), { search = it }, { search = null })
         if (historyLoading || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { ErrorBanner(it, vm::dismissError) }
         when {
@@ -94,7 +104,7 @@ internal fun MessengerThread(
                             vm.messengerHistoryKey.value != selected)) vm.refreshHistory()
                     }
                 }
-                MessageTimeline(stored, selected)
+                MessageTimeline(stored, selected, replyDraft = if (!busy && !inProgress) draft else null)
                 val run = chat?.status
                 val notice = when {
                     busy && (run == null || run == "idle" || run in RunStates.terminal) -> MessengerWords.Sending
@@ -106,11 +116,12 @@ internal fun MessengerThread(
                 }
                 if (notice != null) ThreadNotice(label(notice))
                 val enabled = connected && verified && !checking && !busy && !historyLoading && !inProgress
-                MessageComposer(draft, canEdit = !busy, canSend = enabled) { text ->
+                MessengerOutgoingComposer(vm, scope, selected, draft, canEdit = !busy, canSend = enabled) { text ->
                     vm.sendMessengerText(text, scope, selected) { draft.clearIfMatches(text) }
                 }
             }
         }
+    }
     }
 }
 
@@ -120,8 +131,13 @@ internal fun ColumnScope.MessageTimeline(
     thread: String,
     indicator: String? = null,
     older: (() -> Unit)? = null,
-    latest: (() -> Unit)? = null
+    latest: (() -> Unit)? = null,
+    replyDraft: MessengerDraft? = null,
+    deliveryAction: @Composable (org.hermesmobile.app.data.CanonicalTranscriptMessage) -> Unit = {}
 ) {
+    val needle = LocalMessageQuery.current
+    val results = if (needle.isBlank()) rows else rows.filter { it.text.contains(needle, ignoreCase = true) }
+    if (needle.isNotBlank()) ThreadNotice("${label(ThreadWords.Matches)} · ${results.size}")
     key(thread) {
         val list = rememberLazyListState()
         val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
@@ -133,12 +149,12 @@ internal fun ColumnScope.MessageTimeline(
             if (indicator != null) item {
                 Text(indicator, style = MaterialTheme.typography.bodySmall, color = colors.primary)
             }
-            if (rows.isEmpty() && indicator == null) item {
+            if (rows.isEmpty() && indicator == null && needle.isEmpty()) item {
                 Text(label(Words.NoChats), Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant)
             }
-            items(rows.size) { index ->
-                val bubble = rows[rows.lastIndex - index]
+            items(results.size) { index ->
+                val bubble = results[results.lastIndex - index]
                 val mine = bubble.fromPhone
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Surface(Modifier.fillMaxWidth(.91f).testTag(if (mine) "messenger-sent" else "messenger-reply"),
@@ -148,11 +164,15 @@ internal fun ColumnScope.MessageTimeline(
                         tonalElevation = if (mine) 0.dp else 2.dp) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (mine) label(Words.You) else "Hermes", style = MaterialTheme.typography.labelLarge)
                                 bubble.time?.let { Text(dates.format(Date(it)), style = MaterialTheme.typography.labelSmall) }
+                                if (bubble.text.isNotBlank()) BubbleActions(bubble.text, replyDraft)
                             }
-                            SelectionContainer { Text(bubble.text, style = MaterialTheme.typography.bodyLarge) }
+                            if (bubble.text.isNotBlank()) SelectionContainer { Text(bubble.text, style = MaterialTheme.typography.bodyLarge) }
+                            MessengerIncomingContent(bubble, thread)
+                            bubble.delivery?.let { deliveryAction(it) }
                             if (bubble.truncated) Text(label(Words.ViewerPreviewLimited), style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -170,12 +190,13 @@ internal fun ThreadNotice(text: String) {
 }
 
 @Composable
-internal fun MessageComposer(draft: MessengerDraft, canEdit: Boolean, canSend: Boolean, submit: (String) -> Unit) {
+internal fun MessageComposer(draft: MessengerDraft, canEdit: Boolean, canSend: Boolean, hasPictures: Boolean = false,
+                             attach: (@Composable () -> Unit)? = null, submit: (String) -> Unit) {
     if (draft.error) ThreadNotice(label(MessengerWords.DraftError))
-    val valid = draft.ready && canSend && SharedChatProtocol.validPrompt(draft.text)
+    val valid = draft.ready && canSend && (SharedChatProtocol.validPrompt(draft.text) || (hasPictures && draft.text.isBlank()))
     OutlinedTextField(draft.text, draft::edit,
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp).testTag("messenger-compose"),
-        enabled = draft.ready && canEdit, maxLines = 5,
+        enabled = draft.ready && canEdit, maxLines = 5, leadingIcon = attach,
         placeholder = { Text(label(Words.Message)) },
         trailingIcon = {
             IconButton({ if (valid) submit(draft.text) }, Modifier.testTag("messenger-send"), enabled = valid) {

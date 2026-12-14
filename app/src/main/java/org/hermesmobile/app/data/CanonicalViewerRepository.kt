@@ -11,6 +11,11 @@ internal interface CanonicalViewerLink:Closeable {
     fun observations():Flow<CanonicalFeedDelivery>
     suspend fun heartbeat()
     val sharedChatAvailable: Boolean get() = false
+    val privateFilesAvailable: Boolean get() = false
+    suspend fun stageFiles(files: List<PrivateUpload>, progress: (Int, Int) -> Unit): UploadedBatch =
+        throw CanonicalNotSupported()
+    suspend fun sendFiles(text: String, batch: UploadedBatch, onClaimed: suspend () -> Unit): SharedPromptReceipt? =
+        throw CanonicalNotSupported()
     val admissionActivityVersion: SharedAdmissionActivityVersion? get() = null
     val latestAdmissionActivityAvailable: Boolean get() = false
     suspend fun readLatestAdmissionActivity(): SharedAdmissionReference? = throw CanonicalNotSupported()
@@ -74,6 +79,9 @@ internal interface CanonicalViewerRepository {
     suspend fun syncScheduledInbox(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens
     ): CanonicalInboxSyncStatus = throw CanonicalNotSupported()
+    suspend fun markScheduledDeliverySeen(
+        owner: CanonicalFeedOwner, message: CanonicalTranscriptMessage, api: ManagementClient, tokens: ManagementTokens
+    ): Int = markScheduledDeliverySeen(owner, checkNotNull(message.deliveryId))
     suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int =
         throw CanonicalNotSupported()
     suspend fun setScheduledInboxAlerts(

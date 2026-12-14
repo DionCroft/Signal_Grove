@@ -18,7 +18,6 @@ class HermesApplication : Application() {
         if (Build.VERSION.SDK_INT >= 28 && Process.isIsolated()) return
         imageDraftReady.start()
         managementReady.start()
-        if (BuildConfig.MESSENGER) return
         appScope.launch {
             try {
                 ScheduledInboxAlert.reconcileWithdrawals(this@HermesApplication) { database.canonicalInbox() }
@@ -28,6 +27,7 @@ class HermesApplication : Application() {
                 // Retry on the next process start if Room or Android notifications are unavailable.
             }
         }
+        if (BuildConfig.MESSENGER) return
         appScope.launch {preferences.flow.collect {BackgroundChecks.schedule(this@HermesApplication,it);TaskWidget.updateAll(this@HermesApplication)}}
         appScope.launch {database.dao().tasks().collect {TaskWidget.updateAll(this@HermesApplication)}}
     }

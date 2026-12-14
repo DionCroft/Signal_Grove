@@ -84,7 +84,7 @@ internal object ApprovalAlert {
         monitorCurrent: (() -> Boolean)? = null
     ): Unit = withContext(Dispatchers.IO) {
         fun allowed(prefs: AppPreferences) =
-            prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
+            messengerCanNotify(app, owner) && prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
                 BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope
 
         val preferences = app.preferences.flow.first()
@@ -96,7 +96,7 @@ internal object ApprovalAlert {
         // Earlier builds recorded these before Android could accept them.
         val receiptKey = "approval-posted-v2:${key.value}"
         val dao = app.database.dao()
-        val intent = Intent(app, MainActivity::class.java).setAction(action).setData(uri(key))
+        val intent = Intent(app, privateNotificationActivity()).setAction(action).setData(uri(key))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val title = app.getString(R.string.app_name)

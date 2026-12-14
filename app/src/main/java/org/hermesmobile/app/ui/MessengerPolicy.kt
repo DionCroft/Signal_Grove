@@ -64,16 +64,20 @@ internal fun requireMessengerEcho(expectedSession: String, returnedSession: Stri
         throw org.hermesmobile.app.network.HistoryReadChanged()
 }
 
-internal class MessengerBubble(val fromPhone: Boolean, val text: String, val time: Long?, val truncated: Boolean = false) {
+internal class MessengerBubble(val fromPhone: Boolean, val text: String, val time: Long?, val truncated: Boolean = false, val incoming: MessengerIncoming? = null,
+    val delivery: org.hermesmobile.app.data.CanonicalTranscriptMessage? = null) {
     override fun toString() = "MessengerBubble(redacted)"
 }
 
 internal fun storedBubbles(selected: String, messages: List<ChatMessage>) = messages.mapNotNull { message ->
-    if (selected.isBlank() || message.sessionKey != selected || message.content.isBlank() ||
+    if (selected.isBlank() || message.sessionKey != selected ||
         message.role !in setOf("user", "assistant", HermesActivityChatRole)) return@mapNotNull null
-    MessengerBubble(message.role == "user", message.content, message.timestamp.takeIf { it >= 1_000_000_000_000L })
+    val incoming = messengerStoredIncoming(message)
+    if (message.content.isBlank() && incoming == null) return@mapNotNull null
+    MessengerBubble(message.role == "user", message.content, message.timestamp.takeIf { it >= 1_000_000_000_000L }, incoming = incoming)
 }
 
 internal fun liveBubbles(page: CanonicalTranscriptPage) = page.messages.map { message ->
-    MessengerBubble(message.role == TranscriptRole.User, message.text, message.timestampMillis, message.truncated)
+    MessengerBubble(message.role == TranscriptRole.User, message.text, message.timestampMillis, message.truncated, messengerLiveIncoming(message),
+        message.takeIf { it.role == TranscriptRole.Activity && it.deliveryId != null })
 }

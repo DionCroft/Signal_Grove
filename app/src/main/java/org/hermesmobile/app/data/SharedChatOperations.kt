@@ -46,8 +46,9 @@ internal class SharedChatOperations(
 
     private fun identity() = buildJsonObject { put("profile_id", owner.profileId) }.toString()
 
-    suspend fun send(text: String, onClaimed: suspend () -> Unit): SharedPromptReceipt? {
-        require(available && SharedChatProtocol.validPrompt(text))
+    suspend fun send(text: String, onClaimed: suspend () -> Unit, files: UploadedBatch? = null): SharedPromptReceipt? {
+        require(available && (SharedChatProtocol.validPrompt(text) || files != null && text.isEmpty()))
+        if (files != null && !channel.privateFilesAvailable) throw CanonicalNotSupported()
         verifyScope()
         val key = UUID.randomUUID().toString()
         val row = ManagementOperation(key, target.resourceScope, target.apiScope, target.url, target.profile, target.actor,
@@ -59,7 +60,8 @@ internal class SharedChatOperations(
             onClaimed()
             currentCoroutineContext().ensureActive()
             attempted = true
-            val receipt = channel.submitPrompt(snapshot, key, text)
+            val receipt = if (files == null) channel.submitPrompt(snapshot, key, text)
+                else channel.submitFiles(snapshot, key, text, files)
             val status = if (receipt == null) "confirmed" else "acknowledged"
             withContext(NonCancellable) { dao.finishManagementOperation(key, status, summary(receipt)) }
             return receipt

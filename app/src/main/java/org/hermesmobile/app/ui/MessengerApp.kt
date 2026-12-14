@@ -65,7 +65,7 @@ internal enum class MessengerWords(
     CheckIdentity("Check the chat and profile. Open to send messages and follow new activity. Earlier messages stay in this chat.", "请确认对话和配置。打开后可发送消息并关注新动态。原消息仍在此对话中。", "Qǐng quèrèn duìhuà hé pèizhì. Dǎkāi hòu kě fāsòng xiāoxi bìng guānzhù xīn dòngtài. Yuán xiāoxi réng zài cǐ duìhuà zhōng.")
 }
 
-private enum class MessengerPage { Conversations, Chat, Settings }
+private enum class MessengerPage { Conversations, Chat, Settings, Alerts }
 
 internal data class MessengerNetwork(val online: Boolean, val generation: Int)
 
@@ -141,13 +141,13 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
         vm.connecting.first { !it }
         if (scope == vm.profileScope.value) vm.refresh()
     }
-    val openSettings: () -> Unit = { previous = page; page = MessengerPage.Settings }
+    val openSettings: () -> Unit = { vm.clearDraftImages(); previous = page; page = MessengerPage.Settings }
     val closeSettings: () -> Unit = {
         page = if (previous == MessengerPage.Chat && selected.isNotBlank() && configured)
             MessengerPage.Chat else MessengerPage.Conversations
     }
-    val closeThread: () -> Unit = { page = MessengerPage.Conversations }
-    BackHandler(page != MessengerPage.Conversations) {
+    val closeThread: () -> Unit = { vm.clearDraftImages(); page = MessengerPage.Conversations }
+    BackHandler(page == MessengerPage.Settings || page == MessengerPage.Chat) {
         if (page == MessengerPage.Settings) closeSettings() else closeThread()
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -160,8 +160,12 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
                 else -> Words.Offline
             }
             val scoped = rows.filter { it.scope == scope }
+            MessengerAlertRoute(!initial && !checking, page == MessengerPage.Alerts, vm, management, scope,
+                configured && network.online && status == "connected", busy || controlBusy || checking,
+                { vm.clearDraftImages(); page = MessengerPage.Alerts }, closeThread, openSettings)
             when {
                 initial -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                page == MessengerPage.Alerts -> Unit
                 page == MessengerPage.Settings -> MessengerSettings(vm, management, closeSettings)
                 page == MessengerPage.Chat && configured && (!boundThread || selected.isNotBlank()) -> key(scope) {
                     MessengerThread(vm, management, scoped.firstOrNull { it.key == selected }, scope, selected,
@@ -169,7 +173,7 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
                 }
                 else -> MessengerConversations(vm, scoped, connection, configured,
                     enabled = !checking && !busy && !controlBusy,
-                    settings = openSettings,
+                    settings = openSettings, alerts = { page = MessengerPage.Alerts },
                     open = { if (vm.select(it) != null) { boundThread = true; page = MessengerPage.Chat } },
                     create = {
                         vm.newChat()
@@ -183,7 +187,7 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
 @Composable
 private fun MessengerConversations(
     vm: HermesViewModel, rows: List<Conversation>, connection: LocalizedText,
-    configured: Boolean, enabled: Boolean, settings: () -> Unit, open: (String) -> Unit, create: () -> Unit
+    configured: Boolean, enabled: Boolean, settings: () -> Unit, alerts: () -> Unit, open: (String) -> Unit, create: () -> Unit
 ) {
     val loading by vm.sessionsLoading.collectAsStateWithLifecycle()
     val more by vm.sessionsHasMore.collectAsStateWithLifecycle()
@@ -191,7 +195,12 @@ private fun MessengerConversations(
     var query by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
-    val shown = remember(rows, query) { messengerSearch(rows, query) }
+    val (labels, toggle) = rememberPhoneLabels()
+    var archived by remember { mutableStateOf(false) }
+    val shown = remember(rows, query, labels, archived) {
+        labels.ordered(messengerSearch(rows, query), archived)
+    }
+    val archiveCount = remember(rows, labels) { labels.ordered(rows, archive = true).size }
     val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     Column(Modifier.fillMaxSize().testTag("messenger-conversations")) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 14.dp),
@@ -201,6 +210,9 @@ private fun MessengerConversations(
             Column(Modifier.weight(1f)) {
                 Text(label(MessengerWords.Threads), style = MaterialTheme.typography.titleLarge)
                 Text(label(connection), color = colors.primary, style = MaterialTheme.typography.bodySmall)
+            }
+            if (configured) IconButton(alerts, Modifier.testTag("messenger-inbox")) {
+                Icon(Icons.Outlined.Notifications, label(AlertWords.Inbox))
             }
             if (configured) IconButton(vm::refresh, Modifier.testTag("messenger-refresh"), enabled && !loading) {
                 Icon(Icons.Outlined.Refresh, label(Words.Refresh))
@@ -223,6 +235,12 @@ private fun MessengerConversations(
             trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, label(Words.Close)) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+        if (archived || archiveCount > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!archived, { archived = false }, { Text(label(MessengerWords.Threads)) })
+            FilterChip(archived, { archived = true }, { Text("${label(ThreadWords.Archived)} ($archiveCount)") },
+                Modifier.testTag("messenger-archived"))
+        }
         Spacer(Modifier.height(10.dp))
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
@@ -246,6 +264,7 @@ private fun MessengerConversations(
                             color = colors.onSurfaceVariant)
                     }
                     if (readOnly && !canContinueShared(chat)) Icon(Icons.Outlined.Lock, label(Words.ReadOnlyHistory))
+                    PhoneConversationActions(chat, labels, toggle)
                 }
                 HorizontalDivider(Modifier.padding(start = 68.dp), color = colors.outlineVariant)
             }

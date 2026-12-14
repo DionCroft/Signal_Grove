@@ -142,15 +142,18 @@ internal data class CanonicalInboxNotice(
 
 /** The ordered scheduled IDs from one verified oldest-first transcript page. */
 internal class CanonicalInboxPage(
-    val nextCursor: String, val rowCount: Int, deliveryIds: List<String>, val reset: Boolean = false
+    val nextCursor: String, val rowCount: Int, deliveryIds: List<String>, val reset: Boolean = false,
+    readIds: Set<String> = emptySet()
 ) {
     val deliveryIds = deliveryIds.toList()
+    val readIds = readIds.toSet()
 
     init {
         require(validCursor(nextCursor))
         require(rowCount in 0..84 && this.deliveryIds.size <= rowCount)
         require(this.deliveryIds.all(inboxDeliveryId::matches))
         require(this.deliveryIds.toSet().size == this.deliveryIds.size)
+        require(this.readIds.size <= CanonicalDeliveryRead.Limit && this.readIds.all(inboxDeliveryId::matches))
     }
 
     override fun toString() = "CanonicalInboxPage(redacted)"
@@ -240,10 +243,12 @@ internal abstract class CanonicalInboxDao {
         }
         val next = CanonicalInboxCheckpoint(keys.profile, keys.session, keys.instance, owner.authorityEpoch,
             page.nextCursor, nextRevision(current?.revision ?: 0L), caughtUp)
-        val arrivals = insertDeliveries(page.deliveryIds.map { CanonicalInboxDelivery(keys.profile, keys.session, it) })
+        val arrivals = insertDeliveries(page.deliveryIds.map {
+            CanonicalInboxDelivery(keys.profile, keys.session, it, seen = it in page.readIds)
+        })
         if (subscription != null) {
             insertAlerts(page.deliveryIds.zip(arrivals).mapNotNull { (id, arrival) ->
-                if (arrival == -1L) null
+                if (arrival == -1L || id in page.readIds) null
                 else CanonicalInboxAlert(
                     inboxDigest("inbox-alert-v1", keys.profile, keys.session, subscription.consentRevision.toString(), id),
                     keys.profile, keys.session, subscription.consentRevision, arrival
@@ -301,6 +306,24 @@ internal abstract class CanonicalInboxDao {
         require(inboxDeliveryId.matches(deliveryId))
         val keys = InboxKeys.from(owner)
         return readDelivery(keys.profile, keys.session, deliveryId)
+    }
+
+    /** Apply the verified remote read set before advancing this checkpoint, even on a quiet page. */
+    @Transaction
+    open suspend fun acknowledgeConfirmedReads(
+        owner: CanonicalFeedOwner, checkpoint: CanonicalInboxCheckpoint?, expected: CanonicalInboxSubscription?,
+        readIds: Set<String>
+    ): List<String>? {
+        val keys = InboxKeys.from(owner)
+        if (readCheckpoint(keys.profile, keys.session) != checkpoint ||
+            (checkpoint?.instanceKey == keys.instance && checkpoint.authorityEpoch > owner.authorityEpoch) ||
+            (expected != null && readSubscription(keys.profile, keys.session) != expected)) return null
+        require(readIds.size <= CanonicalDeliveryRead.Limit && readIds.all(inboxDeliveryId::matches))
+        return readIds.mapNotNull { id ->
+            val delivery = readDelivery(keys.profile, keys.session, id) ?: return@mapNotNull null
+            updateSeen(keys.profile, keys.session, id, delivery.arrival)
+            readDeliveryNoticeId(keys.profile, keys.session, delivery.arrival)
+        }
     }
 
     /** Mark the exact presented row and resolve only its Android notice, including on a repeat. */

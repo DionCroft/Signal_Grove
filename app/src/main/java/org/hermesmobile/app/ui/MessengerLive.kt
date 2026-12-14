@@ -157,10 +157,23 @@ internal fun ColumnScope.MessengerSharedThread(
             reply != null -> visible + MessengerBubble(false, reply, live.timing?.endedAt, live.replyTruncated)
             else -> visible
         }
-        MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
-            ({ controller.readTranscript(older = true) }) else null,
-            latest = if (read.older && !read.reading) ({ controller.readTranscript() }) else null)
-        if (viewer.busy || read.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        MessengerMediaHost(controller, selected) {
+            MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
+                ({ controller.readTranscript(older = true) }) else null,
+                latest = if (read.older && !read.reading) ({ controller.readTranscript() }) else null,
+                replyDraft = if (following && !read.older && !live.busy && live.available) draft else null) { message ->
+                viewer.scheduledInbox?.let { inbox ->
+                    if (message.deliveryRead?.seen == true || message.deliveryId in inbox.markedRead) Text(label(ScheduledInboxWords.Read))
+                    else TextButton({ controller.markScheduledMessageRead(message) },
+                        enabled = following && !inbox.busy && !read.reading && inbox.status?.caughtUp == true) {
+                        Text(label(ScheduledInboxWords.MarkRead))
+                    }
+                }
+            }
+        }
+        if (following && !read.older && live.activity?.completedReply == true) MessengerReplyVoice(controller)
+        if (!following) viewer.workspaceNotice?.let { ThreadNotice(label(it)) }
+        if (viewer.busy || read.reading || viewer.workspaceChanging) LinearProgressIndicator(Modifier.fillMaxWidth())
         when {
             review != null && controller.reviewCurrent(review) && (!established || resume?.matches(review.approval) != true) ->
                 OpenChatReview(review) {
@@ -179,7 +192,16 @@ internal fun ColumnScope.MessengerSharedThread(
                     live.busy -> MessengerWords.Sending
                     else -> live.status ?: MessengerWords.Live
                 }
-                ThreadNotice(label(notice))
+                ChatAlertControls(selected, viewer.scheduledInbox, controller, notice) {
+                    MessengerWorkspace(controller, viewer, selected, pending =
+                        !network.online || !started || live.busy || live.checking || live.pending != null ||
+                        live.approvals.isNotEmpty() || account.busy || management.hostProjectPending(account))
+                }
+                MessengerActivityPanel(live, controller.sharedChat, selected, viewer,
+                    online = network.online && started, stillCurrent = {
+                        started && controller.state.value.sessionId == selected.sessionId &&
+                            management.sharedChatSelection(chat.scope, chat.remoteId) == selected
+                    })
                 if (live.pending != null && (live.status == Words.SharedPromptUnknown || live.status == Words.SharedReceiptUnavailable)) {
                     val pending = checkNotNull(live.pending)
                     var reviewUnknown by remember(pending.key) { mutableStateOf(false) }
@@ -206,18 +228,23 @@ internal fun ColumnScope.MessengerSharedThread(
                     }
                 }
                 if (!read.older) {
-                    MessageComposer(draft, !live.busy, network.online && live.pending == null && !live.busy &&
-                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending) { textToSend ->
+                    live.uploadPercent?.let { TransferProgress(it, controller.sharedChat::cancelUpload) }
+                    val attachmentsLabel = label(TransferWords.Files)
+                    MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !viewer.workspaceChanging && live.pending == null && !live.busy &&
+                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles) { raw, files ->
+                        val textToSend = if (files.isNotEmpty() && raw.isBlank()) "" else raw
                         val shared = controller.sharedChat
-                        if (started && controller.state.value.sessionId == selected.sessionId &&
+                        if (started && controller.state.value.sessionId == selected.sessionId && !controller.state.value.workspaceChanging &&
                             management.sharedChatSelection(chat.scope, chat.remoteId) == selected) {
                             shared.edit(textToSend)
                             if (shared.state.value.draft == textToSend) {
-                                sentText = textToSend
+                                sentText = textToSend.ifEmpty { attachmentsLabel }
                                 sentAt = System.currentTimeMillis()
-                                shared.sendTracked { id -> draft.claim(textToSend, id) }
-                            }
-                        }
+                                shared.sendWithFiles(files.map { org.hermesmobile.app.network.PrivateUpload(it.name, it.mime, it.bytes) }) { id ->
+                                    if (textToSend.isNotBlank()) draft.claim(textToSend, id)
+                                }
+                            } else files.forEach { it.close() }
+                        } else files.forEach { it.close() }
                     }
                 }
             }

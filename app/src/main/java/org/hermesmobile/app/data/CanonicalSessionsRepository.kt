@@ -42,6 +42,15 @@ internal class CanonicalSessionConnection(
 
     private val sharedChat = SharedChatOperations(dao, channel, attachment.snapshot, verifyScope)
     override val sharedChatAvailable get() = sharedChat.available
+    override val privateFilesAvailable get() = sharedChatAvailable && channel.privateFilesAvailable
+    override suspend fun stageFiles(files: List<PrivateUpload>, progress: (Int, Int) -> Unit): UploadedBatch {
+        if (!privateFilesAvailable) throw CanonicalNotSupported()
+        return MessengerFileProtocol.upload(attachment.snapshot.owner.sessionId, files, progress) { params ->
+            withVerifiedScope { channel.writeFilePart(it, params) }
+        }
+    }
+    override suspend fun sendFiles(text: String, batch: UploadedBatch, onClaimed: suspend () -> Unit) =
+        sharedChat.send(text, onClaimed, batch)
     override val admissionActivityVersion get() = channel.admissionActivityVersion.takeIf { sharedChatAvailable }
     override val latestAdmissionActivityAvailable get() = sharedChatAvailable && channel.latestAdmissionActivityAvailable
     override suspend fun readLatestAdmissionActivity() = withVerifiedScope { channel.readLatestAdmissionActivity(it) }
@@ -443,8 +452,15 @@ internal class CanonicalSessionsRepository(
                 checkNotNull(response.nextCursor),
                 response.projectedRowCount,
                 response.messages.mapNotNull { it.deliveryId },
-                reset = response.reset
+                reset = response.reset, readIds = response.readIds
             )
+            if (page.readIds.isNotEmpty()) {
+                // Commit remote reads and retract exact alerts before saving the cursor. Replaying
+                // an interrupted page repeats only a local withdrawal, never a server write.
+                val withdrawn = store.acknowledgeConfirmedReads(owner, checkpoint, subscription, page.readIds)
+                    ?: return null
+                if (withdrawn.isNotEmpty()) withdrawInboxAlerts(withdrawn)
+            }
             val committed = store.applyPage(owner, checkpoint, requested, page, subscription) ?: return null
             if (committed.caughtUp) return store.observeStatus(owner).first()
             checkpoint = committed
@@ -537,6 +553,27 @@ internal class CanonicalSessionsRepository(
 
     private fun CanonicalRuntimeBinding.inboxOwner(sessionId: String) =
         CanonicalFeedOwner(target, homeId, profileId, instanceId, sessionId, authorityEpoch)
+
+    override suspend fun markScheduledDeliverySeen(
+        owner: CanonicalFeedOwner, message: CanonicalTranscriptMessage, api: ManagementClient, tokens: ManagementTokens
+    ): Int {
+        val id = message.deliveryId ?: throw CanonicalReviewChanged()
+        if (message.role != TranscriptRole.Activity) throw CanonicalReviewChanged()
+        // An older gateway has no receipt offer. Preserve its local-only read behavior.
+        val read = message.deliveryRead ?: return markScheduledDeliverySeen(owner, id)
+        if (read.owner != owner || read.id != id) throw CanonicalReviewChanged()
+        return readScheduledInbox(owner.target, owner.homeId, api, tokens) { store, channel ->
+            val binding = channel.binding
+            if (!read.availableOn(binding, owner)) throw CanonicalReviewChanged()
+            val presented = store.find(owner, id) ?: throw CanonicalReviewChanged()
+            if (!read.seen) channel.markDeliveryRead(owner, read)
+            api.identity(tokens)
+            home(owner.target, owner.homeId, api, tokens)
+            if (channel.binding !== binding || store.find(owner, id)?.arrival != presented.arrival)
+                throw CanonicalReviewChanged()
+            markScheduledDeliverySeen(owner, id)
+        }
+    }
 
     override suspend fun markScheduledDeliverySeen(owner: CanonicalFeedOwner, deliveryId: String): Int {
         val store = inbox ?: throw CanonicalNotSupported()
