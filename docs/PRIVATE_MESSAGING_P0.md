@@ -30,7 +30,21 @@ Hermes receives a new text message in the current conversation. It quotes the ea
 
 If the button is absent, finish your draft or attachment review, return to the latest page, and check for a pending request or approval. A chat opened during execution may need reopening after completion. Commands, incomplete previews and messages with attachments are excluded.
 
-A model timeout means the requested model was unavailable to the dispatcher. Verify the serving profile is registered for the requested task before asking again. A generic dispatcher error alone cannot establish the cause or whether earlier work ran.
+## Which model answers a message?
+
+For an **existing Hermes conversation** opened with **Continue in Hermes**, the shared chat sends your message with its conversation ID and a unique submission ID. Hermes chooses the model on the server. The phone can stay in the same conversation when the server changes its automatic selection. An explicit session choice can take precedence.
+
+For a **new API turn** in the full app, **Automatic** checks the server’s runtime status and model options when supported. It needs one recently verified serving model that the provider lists as available. A saved default or an entry in a model list alone cannot establish readiness. If the session is locked to another model, resolve the conflict before sending.
+
+On a host with automatic routing, check that the serving profile is registered for the task. A model suitable for chat might lack permission for project execution. If a message stalls, check its delivery receipt and refresh the original conversation before deciding whether to ask again. A generic dispatcher error alone cannot establish the cause or whether earlier work ran.
+
+### Bringing Messenger controls into the full app
+
+The full app already has shared-chat submission, receipts and approval handling. A server-side routing correction can benefit both clients. The following steps are planned for the full app.
+
+1. Reuse Messenger’s exact conversation checks for history imports, streamed replies and receipt recovery. Reject changes of account, profile or session during a send.
+2. Add the reviewed **Regenerate reply** action to eligible text messages in both the API and shared chat views. Keep the original reply and the existing restrictions for pending work, approvals and attachments.
+3. Test an upgrade with saved connections and offline chats, then verify one submission, one matching reply, reconnect without replay and safe recovery from a conflicting model lock. Keep the existing app identity and signing key.
 
 ## Progress and evidence
 
