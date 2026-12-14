@@ -1,0 +1,297 @@
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5690,6 +5690,7 @@
+   order?: 'oldest' | 'latest'
+   inline_images?: boolean
+   include_delivery_identity?: boolean
++  include_private_notes?: boolean
+   include_media?: boolean
+   include_playable_media?: boolean
+   include_scheduled_images?: boolean
+@@ -5729,7 +5730,7 @@
+   [key: string]: unknown
+ }
+ export interface ScheduledTranscriptDelivery {
+-  kind: 'scheduled'
++  kind: 'scheduled' | 'private'
+   id: string
+ }
+ export interface InlineTranscriptImage {
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -37581,7 +37581,10 @@
+         "additionalProperties": false,
+         "properties": {
+           "kind": {
+-            "const": "scheduled",
++            "enum": [
++              "scheduled",
++              "private"
++            ],
+             "title": "Kind",
+             "type": "string"
+           },
+@@ -45342,6 +45345,11 @@
+           "include_delivery_identity": {
+             "default": false,
+             "title": "Include Delivery Identity",
++            "type": "boolean"
++          },
++          "include_private_notes": {
++            "default": false,
++            "title": "Include Private Notes",
+             "type": "boolean"
+           },
+           "include_media": {
+diff --git a/gateway/session_completion_notes.py b/gateway/session_completion_notes.py
+--- a/gateway/session_completion_notes.py
++++ b/gateway/session_completion_notes.py
+@@ -30,7 +30,7 @@
+ # A cron result for a local chat (``session_cron.deliver_to_local_chat``) is finished text: a note
+ # with or without a viewer, since a turn over it would only spend a model call (#143547 CRON-11).
+ # A plugin card (``gateway/plugin_cards.py``) is never a turn either, on a local or a messaging route.
+-_ALWAYS_NOTED = frozenset({'cron', 'plugin-card'})
++_ALWAYS_NOTED = frozenset({'cron', 'plugin-card', 'private-note-v1'})
+ _NATIVE_NOTED = frozenset({'plugin-card'})
+ # Failed-delegation wakes one session may run in a row with nobody watching. A woken parent that
+ # re-dispatches into the same failure (billing, a usage limit) would otherwise wake itself forever; past
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -612,7 +612,8 @@
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+-                                 DELIVERY_IDENTITY_CAPABILITY, INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
++                                 DELIVERY_IDENTITY_CAPABILITY, 'session-private-notes-v1',
++                                 INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+                                  SCHEDULED_IMAGE_CAPABILITY],
+                 'session_create': {'sources': sorted(SURFACES),
+                                    'parameters': sorted(CREATE_FIELDS | {'title'})},
+diff --git a/gateway/session_private_notes.py b/gateway/session_private_notes.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_private_notes.py
+@@ -0,0 +1,89 @@
++"""Trusted, local-only producer for an existing owner's private text conversation.
++
++This is not a wire method, a model tool, or a session selector. Its caller supplies
++the authenticated actor, exact session reference and a durable source event ID.
++An admission receipt does not imply display on a phone or even note persistence.
++"""
++from hashlib import sha256
++import json
++import re
++
++from gateway.config import Platform
++from gateway.session_authorities import active_authority, owner_scope
++from gateway.session_automation import AdmissionReplay, admit_route_wake
++from gateway.session_completion_media import media_owner
++from gateway.session_local_recovery import local_adapter_map
++from persistence.core.errors import AuthorityRefusal
++
++PRODUCER = 'private-note-v1'
++_EVENT_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}')
++_PIN = re.compile(r'[0-9a-f]{64}')
++_ADMISSION = re.compile(r'[0-9a-f]{32}')
++
++
++def _digest(*parts):
++    return sha256(json.dumps(parts, ensure_ascii=True, separators=(',', ':')).encode('ascii')).hexdigest()
++
++
++def _valid_body(text):
++    if type(text) is not str or not 1 <= len(text) <= 8192 or not text.strip():
++        return False
++    return not any((ord(c) < 32 and c not in '\n\t') or 127 <= ord(c) <= 159
++                   or 0xd800 <= ord(c) <= 0xdfff or 0x202a <= ord(c) <= 0x202e
++                   or 0x2066 <= ord(c) <= 0x2069 for c in text)
++
++
++async def admit_private_note(authority, actor, ref, *, event_id, text, existing_only=False):
++    """Queue once. Resolve uncertain outcomes with the identical input and existing_only=True.
++
++    Return 'queued' for a new admission or 'existing' for an exact earlier admission.
++    The store rejects reuse of a source event with different content, even in a race.
++    No model turn, fallback chat, delivery to an external platform, or auto-retry.
++    """
++    from gateway.session_completion_notes import _ALWAYS_NOTED
++    if PRODUCER not in _ALWAYS_NOTED:
++        raise AuthorityRefusal('permission_denied')
++    if (type(event_id) is not str or _EVENT_ID.fullmatch(event_id) is None
++            or not _valid_body(text) or type(existing_only) is not bool):
++        raise AuthorityRefusal('invalid_params')
++    with owner_scope(authority):
++        if active_authority(authority.runner) is not authority:
++            raise AuthorityRefusal('profile_mismatch')
++        authority.authorize(actor, ref, 'session:submit')
++        authority.authorize(actor, ref, 'session:read')
++        if not media_owner(authority, ref, actor):
++            raise AuthorityRefusal('permission_denied')
++        live = authority.sessions[ref.session_id]
++        source = live.source
++        if (source.chat_type != 'dm' or source.chat_id != ref.session_id
++                or authority.runner._session_key_for_source(source) != live.route):
++            raise AuthorityRefusal('permission_denied')
++        adapter = local_adapter_map(authority).get(Platform.LOCAL)
++        if adapter is None or not adapter.authorize_source(source):
++            raise AuthorityRefusal('permission_denied')
++        request_id = _digest(PRODUCER, authority.profile_id, ref.session_id, event_id)
++        replay = AdmissionReplay(existing_only=existing_only)
++        admitted = await admit_route_wake(authority.runner, adapter, source, text, PRODUCER,
++                                          request_id=request_id, replay=replay)
++        if not admitted or replay.created is None:
++            raise AuthorityRefusal('not_found')
++        return 'queued' if replay.created else 'existing'
++
++
++def projected_delivery(row, scope, admission, identities):
++    """Return only an opaque ID on a stored, visible, unbatched private note."""
++    if (row.get('role') != 'user' or row.get('display_kind') != 'internal_notification'
++            or row.get('row_kind') != 'message' or type(row.get('row_id')) is not int or row['row_id'] <= 0
++            or type(admission) is not str or not _ADMISSION.fullmatch(admission)
++            or type(identities) is not list or len(identities) != 1
++            or type(identities[0]) is not str or len(identities[0]) > 8192):
++        return None
++    try:
++        producer = json.loads(identities[0])
++    except (ValueError, RecursionError):
++        return None
++    if (type(producer) is not list or len(producer) != 3 or producer[0] != PRODUCER
++            or type(producer[1]) is not str or not producer[1]
++            or type(producer[2]) is not str or not _PIN.fullmatch(producer[2])):
++        return None
++    return {'kind': 'private', 'id': _digest('private-delivery-v1', *scope, admission)}
+diff --git a/gateway/session_stored_reads.py b/gateway/session_stored_reads.py
+--- a/gateway/session_stored_reads.py
++++ b/gateway/session_stored_reads.py
+@@ -61,7 +61,7 @@
+ DELIVERY_IDENTITY_CAPABILITY = 'session-delivery-identity-v1'
+ TRANSCRIPT_FIELDS = frozenset({'session_id', 'profile', 'subagent_id', 'cursor', 'limit', 'order', 'inline_images',
+                                'include_delivery_identity', 'include_media', 'include_playable_media',
+-                               'include_scheduled_images'})
++                               'include_scheduled_images', 'include_private_notes'})
+
+
+ def handlers(connection):
+@@ -397,7 +397,7 @@
+     return False
+
+
+-def _project_delivery_identity(row, scope):
++def _project_delivery_identity(row, scope, private_notes=False):
+     """Mark a visible trusted scheduled note, without disclosing its internal identity or provenance."""
+     metadata = row.get('display_metadata')
+     if row['row_kind'] != ROW_KIND_MESSAGE or not isinstance(metadata, dict):
+@@ -417,11 +417,17 @@
+             and all(char in '0123456789abcdef' for char in admission)
+             and _scheduled_provenance(metadata.get('completion_note'))):
+         result['delivery'] = {'kind': 'scheduled', 'id': scheduled_delivery_id(scope, admission)}
++    elif private_notes:
++        from gateway.session_private_notes import projected_delivery
++        delivery = projected_delivery(row, scope, admission, metadata.get('completion_note'))
++        if delivery is not None:
++            result['delivery'] = delivery
+     return result
+
+
+ def read_page(store, target, order, after, limit, *, profile_home, inline_images=False, lineage=None, whole=None,
+-              delivery_scope=None, media_scope=None, playable_session=None, scheduled_image_session=None):
++              delivery_scope=None, media_scope=None, playable_session=None, scheduled_image_session=None,
++              private_notes=False):
+     """``(projected rows, next key, through)`` of one page, the rows in display order either way;
+     *through* is the highest stored row id the page read. At most *limit* rows, handoff rows included,
+     plus the tool results that stay with their call. A window whose rows all project to nothing (hidden
+@@ -445,7 +451,7 @@
+             projected = project_entries(entries, lambda marked: display_projection(
+                 _call_context(store, shown, segments) + marked, profile_home, image_urls=inline_images))
+             if delivery_scope is not None:
+-                projected = [_project_delivery_identity(row, delivery_scope) for row in projected]
++                projected = [_project_delivery_identity(row, delivery_scope, private_notes) for row in projected]
+             if playable_session is not None:
+                 projected = [with_completion_media(row, store.messages, segments, playable_session)
+                              for row in projected]
+@@ -543,7 +549,7 @@
+
+
+ def read_transcript(store, target, lineage, binding, held, limit, *, profile_home, inline_images, delivery_scope=None,
+-                    media_scope=None, playable_session=None, scheduled_image_session=None):
++                    media_scope=None, playable_session=None, scheduled_image_session=None, private_notes=False):
+     """The reply fields ``rows``, ``next_cursor`` and ``reset`` of one page of physical *target*."""
+     if media_scope is not None:
+         limit = min(limit, MAX_MEDIA_PAGE_ROWS)
+@@ -551,7 +557,7 @@
+                                           profile_home=profile_home, inline_images=inline_images,
+                                           delivery_scope=delivery_scope, media_scope=media_scope,
+                                           playable_session=playable_session,
+-                                          scheduled_image_session=scheduled_image_session)
++                                          scheduled_image_session=scheduled_image_session, private_notes=private_notes)
+     next_cursor = _encode_cursor(binding, key, poll, whole) if key is not None or binding[2] == 'oldest' else None
+     return {'rows': rows, 'next_cursor': next_cursor, 'reset': reset}
+
+@@ -566,10 +572,12 @@
+     media = params.get('include_media', False)
+     playable = params.get('include_playable_media', False)
+     scheduled_images = params.get('include_scheduled_images', False)
++    private_notes = params.get('include_private_notes', False)
+     if (type(limit) is not int or not 1 <= limit <= MAX_PAGE_ROWS or not isinstance(cursor, (str, type(None)))
+             or order not in ('oldest', 'latest') or type(inline_images) is not bool
+             or not (subagent_id is None or (isinstance(subagent_id, str) and subagent_id))
+             or type(delivery_identity) is not bool or (delivery_identity and subagent_id is not None)
++            or type(private_notes) is not bool or (private_notes and not delivery_identity)
+             or type(media) is not bool or (media and (subagent_id is not None or inline_images))
+             or type(playable) is not bool or (playable and not delivery_identity)
+             or type(scheduled_images) is not bool or (scheduled_images and not delivery_identity)):
+@@ -589,6 +597,7 @@
+     authority = connection.authority
+     scope = (authority.profile_id, ref.session_id)
+     private_media = (playable or scheduled_images) and media_owner(authority, ref, connection.actor)
++    private_notes = params.get('include_private_notes', False) and media_owner(authority, ref, connection.actor)
+
+     def read():
+         store = authority_persistence(authority)
+@@ -596,10 +605,11 @@
+             store, target, store.lineage.resume_lineage_ids(target), binding, held, limit,
+             profile_home=authority.profile_id, inline_images=inline_images,
+             delivery_scope=scope if delivery_identity else None, media_scope=scope if media else None,
++            private_notes=private_notes,
+             playable_session=ref.session_id if playable and private_media else None,
+             scheduled_image_session=ref.session_id if scheduled_images and private_media else None)}
+     page = await asyncio.to_thread(read)
+-    if scheduled_images and private_media:
++    if private_notes or (scheduled_images and private_media):
+         current_target = _readable_target(connection, ref, params)
+         if current_target != target or not media_owner(authority, ref, connection.actor):
+             raise AuthorityRefusal('not_found')
+diff --git a/tui_gateway/contracts/canonical_stored_reads.py b/tui_gateway/contracts/canonical_stored_reads.py
+--- a/tui_gateway/contracts/canonical_stored_reads.py
++++ b/tui_gateway/contracts/canonical_stored_reads.py
+@@ -26,6 +26,8 @@
+     inline_images: bool = False
+     # Include opaque identities for trusted scheduled results in this exact conversation.
+     include_delivery_identity: bool = False
++    # Trusted local owner notes require include_delivery_identity.
++    include_private_notes: bool = False
+     # Validate and carry bounded embedded assistant images instead of legacy inline image URLs.
+     include_media: bool = False
+     # Opaque descriptors from completed scheduled notes; requires include_delivery_identity.
+@@ -35,7 +37,7 @@
+
+
+ class ScheduledTranscriptDelivery(Result):
+-    kind: Literal['scheduled']
++    kind: Literal['scheduled', 'private']
+     id: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+@@ -96,7 +98,7 @@
+     compacted_messages: int | None = None
+     # A row too large for a page alone keeps only its role, kind, time, ids and the head of its text.
+     truncated: bool | None = None
+-    # Only on a trusted scheduled note, when explicitly requested.
++    # Only on a trusted scheduled or private note, when explicitly requested.
+     delivery: ScheduledTranscriptDelivery | None = None
+     # Only on a stored visible assistant row with validated embedded bytes.
+     media: list[InlineTranscriptImage] | None = Field(default=None, max_length=2)
