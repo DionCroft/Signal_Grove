@@ -1,8 +1,8 @@
 # Private messaging with Hermes and Kat
 
-**14 December 2026 · Experimental Messenger · P0 in progress**
+**14 December 2026 · Signal Grove beta.19 · Messaging preview**
 
-The goal is to replace Discord for private, two-way communication. The Xiaomi can reopen the original desktop conversation through the private Hermes Webapp. The installed server still lacks the new private inbox, attachment, activity and voice extensions. Keep the current communication channel available during testing.
+The full app now includes the Messenger conversation view. Existing chats use the same private Hermes Webapp and profile. The available actions depend on server support. Verify delivery, media and approvals on your own server before relying on them as your only communication channel.
 
 ## Worker-independent messaging
 
@@ -12,19 +12,19 @@ Ordinary text already reaches the Pi directly. An active project goal can still 
 
 Before advancing other P0 work, verify a test conversation for **each** project owner in all four combinations of worker availability. Reopen after a connection loss and check that one send produces one saved user message, one reply and one receipt. Repeat during an active goal, after an interrupted worker request and across a Desktop handoff. Preserve the original receipt and confirm no work starts when either computer returns. See [results and limits](VALIDATION.md#worker-availability).
 
-## Use the trial
+## Use Messenger in the main app
 
-1. Open **Signal Grove Messenger**. The private package installs beside Signal Grove. Keep both apps and their data. The original beta.18 app has the phone-local models and Kokoro controls.
-2. In **Settings**, use your private HTTPS Hermes API address and key. Save and test the connection. For shared chats, sign in to the Hermes Webapp on the same trusted network and select the profile that owns the chat. The API key and Webapp login are separate.
+1. In **Signal Grove**, open **Home → Messenger** below **New conversation**. The Chat header also has a shortcut. Keep a separate experimental installation if you still need its saved data. Android does not move logins or drafts between these packages.
+2. If Signal Grove is already connected, use its saved profile. Otherwise enter your private HTTPS Hermes API address and key. Save and test the connection. For shared chats, sign in to the private Hermes Webapp and select the profile that owns the chat. The API key and Webapp login are separate.
 3. Open **Conversations**, search for the existing chat, check the session, host and profile and choose **Open and reconnect this chat while I stay here**. **Live in Hermes** with a message field confirms an editable attachment. If Desktop owns the session, finish any active work and close the desktop conversation before attaching. Read-only history never starts a replacement conversation.
-4. If saved chats appear but the private connection is offline, open Tailscale, check the connection, return and refresh. Build 136 offers **Check connection in Tailscale** for recognized private DNS addresses. It opens the app without passing any connection or message data. The Xiaomi has needed this even with a connected VPN indicator.
+4. If saved chats appear but the private connection is offline, open Tailscale, check the connection, return and refresh. Messenger offers **Check connection in Tailscale** for recognized private DNS addresses. It opens the app without passing any connection or message data. The Xiaomi has needed this even with a connected VPN indicator.
 5. If delivery becomes uncertain, use **Check delivery** in the same conversation. Read the original receipt and latest history before deciding whether another message is necessary. A connection error alone cannot establish whether a request executed.
 6. For a supported shared chat, choose a file, photo or recording and review the actual destination and selected items. Sending needs a separate action. Until the server advertises the upload capability, use supported text or links. A new API chat has a different attachment path for images and reviewed text. Do not assume it accepts binary uploads.
 7. **Alerts and approvals** controls monitoring. Enable Android notifications, choose the relevant chat and explicitly start each intended monitor. Check health after a restart. Muting and quiet hours apply on this phone. An alert never authorizes an operation. Review the exact pending request after unlock.
 
 ## Ask for another answer
 
-In Messenger 137, tap **Regenerate reply** under a saved text message you sent. Read the full follow-up, then choose **Ask again** to send it or **Cancel** to leave the chat unchanged. The button works in writable API conversations and live shared chats, including search results from the latest loaded page.
+In the Messenger view, tap **Regenerate reply** under a saved text message you sent. Read the full follow-up, then choose **Ask again** to send it or **Cancel** to leave the chat unchanged. The button works in writable API conversations and live shared chats, including search results from the latest loaded page.
 
 Hermes receives a new text message in the current conversation. It quotes the earlier question and asks for a fresh answer in the original language. The old reply stays in history. No files accompany the new prompt. Hermes can still invoke tools. Review any active goal and use **Check delivery** first if earlier work might still be running.
 
@@ -38,15 +38,11 @@ For a **new API turn** in the full app, **Automatic** checks the server’s runt
 
 On a host with automatic routing, check that the serving profile is registered for the task. A model suitable for chat might lack permission for project execution. If a message stalls, check its delivery receipt and refresh the original conversation before deciding whether to ask again. A generic dispatcher error alone cannot establish the cause or whether earlier work ran.
 
-### Bringing Messenger controls into the full app
+### Classic Chat and Messenger
 
-The full app already has shared-chat submission, receipts and approval handling. A server-side routing correction can benefit both clients. The following steps are planned for the full app.
+Classic Chat keeps the original controls. Use the conversation bubbles to open Messenger. Finish any unsent classic Chat draft first. To regenerate an eligible reply, open the relevant conversation in Messenger and review the proposed follow-up there. Back returns to the previous screen.
 
-1. Reuse Messenger’s exact conversation checks for history imports, streamed replies and receipt recovery. Reject changes of account, profile or session during a send.
-2. Add the reviewed **Regenerate reply** action to eligible text messages in both the API and shared chat views. Keep the original reply and the existing restrictions for pending work, approvals and attachments.
-3. Test an upgrade with saved connections and offline chats, then verify one submission, one matching reply, reconnect without replay and safe recovery from a conflicting model lock. Keep the existing app identity and signing key.
-
-## Progress and evidence
+## Experimental development history and outstanding server checks
 
 These percentages are engineering estimates of implementation coverage. The eight areas have equal weight in the approximate **60% P0 implementation** estimate. They are independent of release acceptance. Physical verification still requires every row in the checklist below.
 

@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0-beta.19 · Integrated Messenger
+
+- Open Messenger from Home or Chat. Search, reconnect and check receipts in an existing Hermes conversation.
+- Review a new text follow-up with Regenerate reply. Keep draft protection, private media review and per-chat notification controls in the full app.
+- Verify a remote conversation identity before accepting history, stream or recovery updates.
+
+## 1.1.0-beta.18 · Kokoro offline voices
 
 - Install the optional Kokoro v1.1 pack from **Voice → Read aloud** on ARM64
   devices. Preview two English and two Mandarin voices, adjust speech speed,

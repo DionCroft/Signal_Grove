@@ -1,5 +1,11 @@
 # Signal Grove project state
 
+## Main application beta.19 — 14 December 2026
+
+The signed preview brings the Messenger view to Home and Chat in the full package. Existing logins remain scoped to their original installations. [Validation](docs/VALIDATION.md#main-app-beta19) covers two emulated upgrades and targeted conversation checks. The separate Messenger trial below is historical context.
+
+Next check is a user-authorized, single submission in a disposable live Hermes conversation from the upgraded production package, followed by receipt recovery and a duplicate count. Do not replay a personal request.
+
 ## 14 December 2026 · Private messaging P0
 
 Messenger 137 is installed on the Xiaomi. [Regeneration checks](docs/VALIDATION.md#reviewed-reply-regeneration) cover the existing conversation, both Android versions and a lost stream. [Earlier results](docs/VALIDATION.md#private-messaging-expansion) cover the original private messaging expansion. A specialist missing from the dispatcher registry can still block research even when a different model is serving.

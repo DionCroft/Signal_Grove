@@ -1,5 +1,14 @@
 # Current development validation — audit follow-up
 
+## Main app beta.19
+
+14 December 2026. The integrated Android source at `90a8b0adfd05` produced the standard package, version code 124. The release was signed with the original community certificate. [Release details](releases/1.1.0-beta.19.md) include the SHA-256 and installation steps.
+
+- The strict build passed unit tests, debug, test and release assembly, and both lint variants. 1,513 JVM checks passed with no skips. Debug lint had 58 warnings and release lint had 57, both with zero errors. An earlier overlapping native build held CMake log files. The completed sequential rerun passed.
+- Android 8 (API 26) and Android 17 (API 37) each passed four new tests plus 196 selected instrumentation checks. The new cases cover opening Messenger from both routes, reading exact synthetic history, retaining selection on return, guarding a classic draft and isolating camera, updater and private media providers. The suite includes shared conversation approval and denial fixtures, image import, model status, receipts and recovery.
+- Both emulators installed the previous public signed beta.18, created a local task and upgraded in place with the signed beta.19 APK. Package UIDs and task text were retained. Both opened Messenger from Home. The emulators used test data only.
+- No physical phone upgrade or live owner conversation was used for this release. The full Android test matrix, cross-device notification delivery and production gateway media extensions remain outside this verification.
+
 ## Reviewed reply regeneration
 
 **14 December 2026 · private Messenger 137** · [Use the button](PRIVATE_MESSAGING_P0.md#ask-for-another-answer)

@@ -1,5 +1,9 @@
 # Evidence navigation
 
+## Integrated Messenger — 14 December 2026
+
+[Main app beta.19](docs/VALIDATION.md#main-app-beta19) records the original-key upgrades, local regression results, media isolation and remaining physical and live-server checks.
+
 ## 14 December 2026 · Messenger 137
 
 [Reply regeneration, dispatcher notices and device results](docs/VALIDATION.md#reviewed-reply-regeneration)

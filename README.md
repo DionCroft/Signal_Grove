@@ -8,12 +8,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.18/hermes-agent-mobile-1.1.0-beta.18.apk"><strong>Download beta.18 preview APK</strong></a>
+  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.19/hermes-agent-mobile-1.1.0-beta.19.apk"><strong>Download beta.19 preview APK</strong></a>
   · <a href="https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0">Stable release</a>
   · <a href="docs/SETUP_GUIDE.md">Setup guide</a>
 </p>
 
-> **Messenger beta.19 is a private experiment.** This branch adds shared Hermes conversations, reviewed attachments and private alerts. Some features need a newer gateway. See [what works on the phone and what still needs verification](docs/PRIVATE_MESSAGING_P0.md). The public download above remains beta.18.
+> **Messenger is now in Signal Grove.** Open **Home → Messenger** to find an existing Hermes conversation, reconnect and check delivery. [See the setup guide and server requirements](docs/PRIVATE_MESSAGING_P0.md).
 
 <p align="center">
   <img src="docs/screenshots/beta16-launcher-logo.png" width="365" alt="Signal Grove on a wide display with the launcher logo on the left">
@@ -28,7 +28,7 @@ Signal Grove runs on **Android 8.0 and later**. It is an independent community a
 
 | Channel | Version | Download |
 | --- | --- | --- |
-| **Preview** | **1.1.0-beta.18**, version code 123 | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.18/hermes-agent-mobile-1.1.0-beta.18.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.18) |
+| **Preview** | **1.1.0-beta.19**, version code 124 | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.19/hermes-agent-mobile-1.1.0-beta.19.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.19) |
 | **Stable** | **1.0.0** | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.0.0/hermes-agent-mobile-1.0.0.apk) · [Release notes and assets](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0) |
 
 For an in-place update, install the matching production APK over your existing production installation. Matching the package and signing key preserves its data. Preview builds with the updater can check **Settings → App updates**. Enable **Include preview releases** to find betas, review the download, and confirm the installation in Android. [Update and migration guide](docs/APP_UPDATES.md)
@@ -49,6 +49,18 @@ For an in-place update, install the matching production APK over your existing p
 | **Make it yours** | Watch Home follow the local clock and calendar. Choose optional town weather or use offline scenery. Set Moonlit Grove, Midnight Observatory or Amber Terminal in **Settings → Make it yours → Dark themes**. Built-in tasks, a widget, scalable text and reduced motion are available. Dictation and read-aloud use Android’s installed speech services. |
 
 Hermes controls depend on the connected runtime, authentication, and configured capabilities. Workspace browsing also needs an enrolled worker. The [compatibility guide](docs/COMPATIBILITY.md) and [feature matrix](docs/FEATURES.md) explain availability by area.
+
+## New in beta.19 · Messenger
+
+Open **Home → Messenger** or tap the conversation bubbles at the top of **Chat**.
+Search for an existing thread, check the signed-in profile and continue the conversation.
+If delivery is uncertain, check the original receipt. A reviewed **Regenerate reply**
+sends a new text follow-up and leaves the earlier answer intact.
+
+Media, voice notes, approvals and progress depend on the connected Hermes server.
+The full app keeps its own login, offline models and history. Data from the separate
+Messenger experiment stays in that installation.
+[Release notes and upgrade checks](docs/releases/1.1.0-beta.19.md)
 
 ## New in beta.18 · Kokoro offline voices
 

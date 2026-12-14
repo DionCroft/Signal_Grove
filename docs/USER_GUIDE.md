@@ -1,5 +1,11 @@
 # Using Signal Grove
 
+## Messenger in beta.19
+
+Open **Home → Messenger** below the new conversation button, or use the conversation bubbles in **Chat**. Your normal Signal Grove login is shared with this view. Sign in to the private Hermes Webapp when prompted, select the right profile and search for the existing chat. Confirm the destination before opening a live connection. The composer becomes editable when Hermes permits a writer.
+
+Use **Check delivery** after an uncertain send. **Regenerate reply** opens a review for a fresh text follow-up. It leaves the original reply in place. Chat-specific media, approval and activity tools require server support. See the [messaging guide](PRIVATE_MESSAGING_P0.md).
+
 ## Home scenery and weather
 
 The observatory follows your phone's local time and calendar. The artwork

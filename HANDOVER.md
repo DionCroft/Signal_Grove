@@ -1,5 +1,9 @@
 # Signal Grove handover
 
+## Integrated Messenger — 14 December 2026
+
+Use **Home → Messenger** in the standard preview. [Upgrade and verification](docs/releases/1.1.0-beta.19.md) cover the release scope. The standalone trial remains separate. Real server extension rollout and physical phone validation remain open.
+
 ## 14 December 2026 · Messenger 137
 
 [Reviewed reply regeneration](docs/VALIDATION.md#reviewed-reply-regeneration) uses a fresh text follow-up in the same conversation. Never use it to resolve an unknown execution. The next server check is to compare the active inference profile with the dispatcher's supported research profiles. No model was switched or registered during diagnosis.
