@@ -11,6 +11,20 @@ internal fun messengerSearch(rows: List<Conversation>, input: String): List<Conv
 internal fun canContinueShared(chat: Conversation) = SessionOrigin.readOnly(chat) &&
     chat.remoteId.isNotBlank() && chat.transport != "compat" && SessionOrigin.source(chat) != SessionOrigin.Unknown
 
+// Opening a session can block other chats on that profile. Only the exact signed-in owner
+// may inspect an unknown opening here. Prompt delivery has its own receipt workflow.
+internal fun messengerOpeningToReview(
+    selection: CanonicalViewerSelection, receipts: List<ManagementOperation>
+): ManagementOperation? {
+    val owner = selection.target
+    return receipts.firstOrNull { row ->
+        row.action == CanonicalResumeAction.Id && row.state == "unknown" && row.target.isNotBlank() &&
+            selection.home.isNotBlank() && row.projectHome == selection.home &&
+            row.resourceScope == owner.resourceScope && row.apiScope == owner.apiScope &&
+            row.url == owner.url && row.profile == owner.profile && row.actor == owner.actor
+    }
+}
+
 internal fun messengerDraftKey(scope: String, chat: String, selection: CanonicalViewerSelection? = null): String {
     val pieces = if (selection == null) listOf("api", scope, chat)
     else {

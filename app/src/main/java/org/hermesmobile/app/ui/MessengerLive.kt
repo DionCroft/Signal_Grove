@@ -33,6 +33,24 @@ internal fun ColumnScope.MessengerSharedThread(
         }
         return
     }
+    val receipts by management.receipts.collectAsStateWithLifecycle()
+    val opening = messengerOpeningToReview(selected, management.visibleReceipts(account, receipts))
+    if (opening != null) {
+        // Discard the old attachment and its reconnect consent. A local review must never
+        // open a chat automatically, even if this receipt appeared during a reconnect.
+        MessageTimeline(stored, chat.key)
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())
+                .padding(16.dp).testTag("messenger-opening-review")) {
+                account.error?.let { ThreadNotice(label(it)) }
+                key(opening.key, selected) {
+                    CanonicalViewerReceiptCard(opening, management, account,
+                        if (opening.target == selected.sessionId) MessengerWords.OpeningHere else MessengerWords.OpeningElsewhere)
+                }
+            }
+        }
+        return
+    }
     key(selected) {
         val controller = remember { management.canonicalViewer }
         val viewer by controller.state.collectAsStateWithLifecycle()
@@ -84,6 +102,11 @@ internal fun ColumnScope.MessengerSharedThread(
             if (following) {
                 established = true
                 retries = 0
+            } else if (viewer.phase == CanonicalViewerPhase.Held && viewer.error != Words.ViewerHeld) {
+                // A rejected replay or an unverified attachment needs a deliberate new opening.
+                // Reconnect must not silently select the same unusable checkpoint again.
+                established = false
+                resume = null
             } else if (started && network.online && viewer.phase == CanonicalViewerPhase.Held &&
                 viewer.error == Words.ViewerHeld && established && retries < 3) {
                 delay(1_500L shl retries)
@@ -144,7 +167,9 @@ internal fun ColumnScope.MessengerSharedThread(
                     if (started && controller.reviewCurrent(review)) {
                         resume = MessengerResume(review.approval)
                         established = false
-                        controller.approve(review, fresh = false)
+                        // A reviewed opening reads the current transcript and follows new events.
+                        // Only automatic reconnects within that opening replay the live cursor.
+                        controller.approve(review, fresh = true)
                     }
                 }
             following && live.available -> {

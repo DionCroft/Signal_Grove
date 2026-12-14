@@ -437,7 +437,10 @@ import java.util.Date
 }
 
 /** Never routes a canonical session receipt into the MCP-name observer. */
-@Composable internal fun CanonicalViewerReceiptCard(receipt:ManagementOperation,vm:ManagementViewModel?,s:ManagementState?) {
+@Composable internal fun CanonicalViewerReceiptCard(
+    receipt: ManagementOperation, vm: ManagementViewModel?, s: ManagementState?,
+    openingNote: LocalizedText = Words.ViewerReceiptNote
+) {
     var review by remember(receipt.key,s?.apiScope,s?.url,s?.profile,s?.identity) {mutableStateOf<ReviewedManagementUncertainty?>(null)}
     Column(Modifier.fillMaxWidth().testTag("canonical-receipt-"+receipt.key),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceChange else Words.ViewerOpen));Text(receipt.target)
@@ -450,7 +453,7 @@ import java.util.Date
         Text(label(Words.ViewerSnapshotNote))
         if(receipt.state=="acknowledged") Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceAcknowledged else Words.ViewerAdoptionKnown))
         if(receipt.state=="unknown") {
-            Text(label(if(workspace) Words.WorkspaceUncertain else Words.ViewerReceiptNote),Modifier.testTag("canonical-receipt-unknown-note"))
+            Text(label(if(workspace) Words.WorkspaceUncertain else openingNote),Modifier.testTag("canonical-receipt-unknown-note"))
             if(vm!=null && s!=null) TextButton({review=vm.prepareManagementUncertainty(receipt.key)},enabled=!s.busy && vm.prepareManagementUncertainty(receipt.key)!=null,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-receipt-review")) {Text(label(Words.ManagementReview))}
         }
     }

@@ -61,6 +61,31 @@ class MessengerPolicyTest {
         return CanonicalSessionInventory(binding, listOf(row)).review(id)
     }
 
+    @Test fun unknownOpeningCanBlockAnotherChatButOnlyForTheExactOwnerAndHome() {
+        val selection = CanonicalViewerSelection(target, "b".repeat(64), 1, "current-chat")
+        val previous = ManagementOperation("first", target.resourceScope, scope, target.url, target.profile,
+            target.actor, CanonicalResumeAction.Id, "previous-chat", "", "unknown", "", 1L, selection.home)
+        val current = previous.copy(key = "second", target = selection.sessionId)
+        val ignored = listOf(
+            previous.copy(resourceScope = "other"),
+            previous.copy(apiScope = "c".repeat(64)),
+            previous.copy(url = "https://other.invalid/"),
+            previous.copy(profile = "other"),
+            previous.copy(actor = "other"),
+            previous.copy(projectHome = "d".repeat(64)),
+            previous.copy(projectHome = ""),
+            previous.copy(target = "  "),
+            previous.copy(action = "CanonicalWorkspace"),
+            previous.copy(action = "Toggle")
+        ) + listOf("sending", "acknowledged", "confirmed", "refused", "reviewed").map {
+            previous.copy(state = it)
+        }
+        assertNull(messengerOpeningToReview(selection, ignored))
+        assertNull(messengerOpeningToReview(selection.copy(home = " "), listOf(previous.copy(projectHome = " "))))
+        assertEquals(previous, messengerOpeningToReview(selection, ignored + previous + current))
+        assertEquals(current, messengerOpeningToReview(selection, listOf(current, previous)))
+    }
+
     @Test fun automaticReattachmentRequiresSameReviewedConversation() {
         val grant = MessengerResume(review())
         assertTrue(grant.matches(review(count = 12)))

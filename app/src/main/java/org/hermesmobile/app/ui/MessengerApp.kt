@@ -54,9 +54,15 @@ internal enum class MessengerWords(
     ReviewOnly("This checks the original receipt once more. If it is still missing, you can write a new message. Nothing is resent or marked delivered.",
         "将再次检查原始回执。如果仍未找到，你可以写新消息。不会重发或标记为已送达。",
         "Jiāng zàicì jiǎnchá yuánshǐ huízhí. Rúguǒ réng wèi zhǎodào, nǐ kěyǐ xiě xīn xiāoxi. Bù huì chóngfā huò biāojì wéi yǐ sòngdá."),
+    OpeningHere("Hermes did not confirm opening this chat. Check it in Hermes, then review the opening here. This won’t send a message.",
+        "Hermes 未确认打开此对话。请先在 Hermes 中检查，再在此核查打开结果。此操作不会发送消息。",
+        "Hermes wèi quèrèn dǎkāi cǐ duìhuà. Qǐng xiān zài Hermes zhōng jiǎnchá, zài zài cǐ héchá dǎkāi jiéguǒ. Cǐ cāozuò bù huì fāsòng xiāoxi."),
+    OpeningElsewhere("A different chat on this profile could not be confirmed. Check the chat with the ID above in Hermes, then review its opening here. This won’t send a message.",
+        "此配置的另一对话打开结果尚未确认。请在 Hermes 中检查上述 ID 的对话，再在此核查打开结果。此操作不会发送消息。",
+        "Cǐ pèizhì de lìng yī duìhuà dǎkāi jiéguǒ shàngwèi quèrèn. Qǐng zài Hermes zhōng jiǎnchá shàngshù ID de duìhuà, zài zài cǐ héchá dǎkāi jiéguǒ. Cǐ cāozuò bù huì fāsòng xiāoxi."),
     Earlier("Earlier messages", "更早的消息", "Gèng zǎo de xiāoxi"),
     Latest("Latest messages", "最新消息", "Zuìxīn xiāoxi"),
-    CheckIdentity("Confirm this conversation and profile before connecting.", "连接前请确认对话和配置。", "Liánjiē qián qǐng quèrèn duìhuà hé pèizhì.")
+    CheckIdentity("Check the chat and profile. Open to send messages and follow new activity. Earlier messages stay in this chat.", "请确认对话和配置。打开后可发送消息并关注新动态。原消息仍在此对话中。", "Qǐng quèrèn duìhuà hé pèizhì. Dǎkāi hòu kě fāsòng xiāoxi bìng guānzhù xīn dòngtài. Yuán xiāoxi réng zài cǐ duìhuà zhōng.")
 }
 
 private enum class MessengerPage { Conversations, Chat, Settings }
