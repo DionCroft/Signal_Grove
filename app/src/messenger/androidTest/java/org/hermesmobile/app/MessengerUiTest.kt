@@ -48,14 +48,18 @@ class MessengerUiTest {
     }
 
     @Test fun privateRouteShortcutOnlyOpensTheLauncher() {
-        val intent = org.hermesmobile.app.ui.messengerRouteIntent()
+        val launcher = android.content.ComponentName("com.tailscale.ipn", "com.tailscale.ipn.MainActivity")
+        assertNull(org.hermesmobile.app.ui.messengerRouteIntent(null))
+        assertNull(org.hermesmobile.app.ui.messengerRouteIntent(
+            android.content.ComponentName("wrong.app", "com.tailscale.ipn.MainActivity")))
+        val intent = checkNotNull(org.hermesmobile.app.ui.messengerRouteIntent(launcher))
         assertEquals(android.content.Intent.ACTION_MAIN, intent.action)
-        assertEquals("com.tailscale.ipn", intent.`package`)
+        assertEquals(launcher, intent.component)
         assertEquals(setOf(android.content.Intent.CATEGORY_LAUNCHER), intent.categories)
         assertNull(intent.data)
         assertNull(intent.extras)
         assertNull(intent.clipData)
-        assertEquals(0, intent.flags)
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
     }
 
     private fun ready(tag: String): SemanticsNodeInteraction {
@@ -65,7 +69,10 @@ class MessengerUiTest {
     }
 
     private fun checkDraft(value: String) {
-        ready("messenger-compose").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(value)))
+        // Android 8 can add IME spans. Compare the exact draft text independently of styling.
+        ready("messenger-compose").assert(SemanticsMatcher("Exact unsent message text") {
+            it.config[SemanticsProperties.EditableText].text == value
+        })
         compose.onNodeWithTag("messenger-send").assertIsNotEnabled()
     }
 

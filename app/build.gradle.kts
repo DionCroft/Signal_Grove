@@ -37,7 +37,7 @@ android {
         applicationId = if (messenger) "org.hermesmobile.app.messenger" else "org.hermesmobile.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (messenger) 135 else providers.gradleProperty("hermesVersionCode").orNull?.toInt()?.also {require(it>0)} ?: 121
+        versionCode = if (messenger) 136 else providers.gradleProperty("hermesVersionCode").orNull?.toInt()?.also {require(it>0)} ?: 121
         versionName = if (messenger) "1.1.0-beta.19" else providers.gradleProperty("hermesVersionName").orNull ?: "1.1.0-beta.16"
         require(versionName!!.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?")))
         buildConfigField("boolean", "MESSENGER", messenger.toString())

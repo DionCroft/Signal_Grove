@@ -1,6 +1,7 @@
 package org.hermesmobile.app.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -31,8 +32,12 @@ internal fun messengerTailnetAddress(value: String): Boolean {
 }
 
 // Only open the launcher on request. Never send the API URL, thread, credentials or a VPN command.
-internal fun messengerRouteIntent(): Intent = Intent(Intent.ACTION_MAIN)
-    .addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.tailscale.ipn")
+internal const val MessengerVpnPackage = "com.tailscale.ipn"
+
+internal fun messengerRouteIntent(launcher: ComponentName?): Intent? {
+    if (launcher?.packageName != MessengerVpnPackage) return null
+    return Intent.makeMainActivity(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
 
 @Composable
 internal fun MessengerRouteHelp(vm: HermesViewModel, enabled: Boolean) {
@@ -43,8 +48,10 @@ internal fun MessengerRouteHelp(vm: HermesViewModel, enabled: Boolean) {
     // Returning to Messenger already triggers a fresh connection check via rememberMessengerNetwork.
     TextButton(onClick = {
         try {
-            context.startActivity(messengerRouteIntent())
-            unavailable = false
+            val launcher = context.packageManager.getLaunchIntentForPackage(MessengerVpnPackage)?.component
+            val intent = messengerRouteIntent(launcher)
+            unavailable = intent == null
+            if (intent != null) context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             unavailable = true
         } catch (_: SecurityException) {
