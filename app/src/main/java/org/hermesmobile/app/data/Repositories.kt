@@ -15,10 +15,12 @@ class HermesSessionRepository(val dao: HermesDao,private val images:ImageMedia?=
         }
         return page
     }
-    suspend fun importMessages(api: HermesApiClient, session: Conversation, exactSession: Boolean = false) {
+    suspend fun importMessages(api: HermesApiClient, session: Conversation, exactSession: Boolean = false,
+                               current: () -> Boolean = { true }) {
         if(session.transport=="compat") return
         if(session.status !in (RunStates.terminal+"idle")) return
         val history=api.history(session.remoteId)
+        if (!current()) return
         if (exactSession && history.sessionId != session.remoteId)
             throw org.hermesmobile.app.network.HistoryReadChanged()
         val rows=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {history.rows.mapIndexed { index,m ->
@@ -26,7 +28,7 @@ class HermesSessionRepository(val dao: HermesDao,private val images:ImageMedia?=
             ChatMessage("remote_${session.key}_${m.id.ifBlank { index.toString() }}",session.key,m.role,m.content,
                 m.timestamp.takeIf { it>0 } ?: index.toLong(),imagesJson=ImageContent.encode(refs))
         }}
-        dao.replaceHistory(session,history.sessionId,rows)
+        if (current()) dao.replaceHistory(session,history.sessionId,rows)
     }
 }
 class HermesJobsRepository(private val dao: HermesDao) {

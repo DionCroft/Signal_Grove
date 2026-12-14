@@ -38,6 +38,18 @@ import org.hermesmobile.app.background.ApprovalAlertOpen
                     PixelPrimaryButton({UiRouteObservation.record(AppRouteEvent.HomeNewChat,0,"Chat");vm.newChat();UiRouteObservation.record(AppRouteEvent.HomeNewChatCleared,0,"Chat");go("Chat")},enabled=!busy,modifier=Modifier.weight(1f,fill=false).testTag("home-new-chat")) { Icon(Icons.Outlined.Add,null); Spacer(Modifier.width(8.dp));Text(Words.NewChat.en) }
                     IconButton({go("Voice")},Modifier.size(48.dp).testTag("home-voice-action")) { Icon(Icons.Outlined.MicNone,label(Words.Voice)) }
                 }
+                val connecting by vm.connecting.collectAsStateWithLifecycle()
+                val controlling by vm.controlBusy.collectAsStateWithLifecycle()
+                FilledTonalButton(
+                    onClick = { go("Messenger") },
+                    modifier = Modifier.fillMaxWidth().testTag("home-messenger"),
+                    enabled = !busy && !connecting && !controlling,
+                    shape = PixelPanelShape
+                ) {
+                    Icon(Icons.Outlined.Forum, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(label(MessengerWords.Messenger))
+                }
             }
             }
         }

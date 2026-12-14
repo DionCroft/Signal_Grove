@@ -46,6 +46,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     val management: ManagementViewModel = viewModel()
     val back by nav.currentBackStackEntryAsState()
     val current=back?.destination?.route ?: "Home"
+    val messaging = current == "Messenger"
     val error by vm.error.collectAsStateWithLifecycle()
     val connection by vm.connectionStatus.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -63,7 +64,23 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
             UiRouteObservation.record(AppRouteEvent.CompositionDisposed,owner,nav.currentDestination?.route)
         }
     }
+    val draftWarning = remember { mutableStateOf(false) }
+    if (draftWarning.value) AlertDialog(
+        onDismissRequest = { draftWarning.value = false },
+        text = { Text(label(MessengerWords.FinishDraft)) },
+        confirmButton = { TextButton({ draftWarning.value = false }) { Text(label(Words.Close)) } }
+    )
     fun go(route: String) {
+        if (route == "Messenger") {
+            if (vm.busy.value || vm.controlBusy.value || vm.connecting.value) return
+            if (vm.draft.value.isNotEmpty() || vm.imageDraft.value != null || vm.imageLoading.value ||
+                vm.notebookHandoffDraft.value != null) {
+                draftWarning.value = true
+                return
+            }
+            nav.navigate("Messenger") { launchSingleTop = true }
+            return
+        }
         val owner=System.identityHashCode(nav)
         UiRouteObservation.record(AppRouteEvent.NavigationRequested,owner,route)
         nav.navigate(route) { launchSingleTop=true; restoreState=true; popUpTo(nav.graph.startDestinationId) { saveState=true } }
@@ -88,7 +105,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
         val compactChat = current == "Chat" && maxHeight < 620.dp
         val inlineConnection = keyboardOpen || compactChat
         Row(Modifier.fillMaxSize()) {
-            if(wide) NavigationRail(
+            if(wide && !messaging) NavigationRail(
                 modifier = Modifier.fillMaxHeight().width(124.dp),
                 containerColor = MaterialTheme.colorScheme.surface,
                 header = {
@@ -117,28 +134,46 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
                 }
             }
             Scaffold(modifier=Modifier.weight(1f),containerColor=androidx.compose.ui.graphics.Color.Transparent,
-                topBar={ Column(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal=20.dp,vertical=8.dp)) {
+                contentWindowInsets = if (messaging) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+                topBar={ if (!messaging) Column(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal=20.dp,vertical=8.dp)) {
                     FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.padding(end=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {PixelIcon("Home",tint=MaterialTheme.colorScheme.primary);Text(brand,style=if(compactChat) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onBackground)}
                         if(inlineConnection) Icon(if(connection=="connected") Icons.Outlined.CloudDone else if(connection=="demo") Icons.Outlined.SmartToy else Icons.Outlined.CloudOff,label(when(connection) {"demo"->Words.Demo;"connected"->Words.Connected;else->Words.Offline}))
-                        Text(org.hermesmobile.app.BuildConfig.VERSION_NAME,style=MaterialTheme.typography.labelSmall,maxLines=1)
+                        if (current == "Chat") {
+                            val controlling by vm.controlBusy.collectAsStateWithLifecycle()
+                            val connecting by vm.connecting.collectAsStateWithLifecycle()
+                            IconButton({ go("Messenger") }, Modifier.size(48.dp).testTag("chat-messenger"),
+                                enabled = !busy && !controlling && !connecting) {
+                                Icon(Icons.Outlined.Forum, label(MessengerWords.Messenger))
+                            }
+                        } else Text(org.hermesmobile.app.BuildConfig.VERSION_NAME,style=MaterialTheme.typography.labelSmall,maxLines=1)
                     }
                     if(!inlineConnection) {
                         Spacer(Modifier.height(8.dp))
                         Text(label(when(connection) { "demo"->Words.Demo; "connected"->Words.Connected; else->Words.Offline }),style=MaterialTheme.typography.labelMedium)
                     }
                 } },
-                bottomBar={ if(!wide && !keyboardOpen) NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
+                bottomBar={ if(!wide && !keyboardOpen && !messaging) NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
                     destinations.forEach { d -> NavigationBarItem(modifier=Modifier.testTag("nav-${d.route.lowercase()}"),colors=NavigationBarItemDefaults.colors(indicatorColor=androidx.compose.ui.graphics.Color.Transparent),selected=current==d.route,onClick={go(d.route)},icon={PixelNavIcon(d.route,current==d.route)},label={Text(d.word.en,maxLines=1,style=MaterialTheme.typography.labelSmall)},alwaysShowLabel=current==d.route) }
                 } }) { padding ->
                 Column(Modifier.padding(padding).fillMaxSize()) {
-                    if(error!=null) ErrorBanner(error.orEmpty(),vm::dismissError)
-                    if(busy && current!="Chat") TextButton({go("Chat")},Modifier.fillMaxWidth()) { Text(label(Words.Running)) }
+                    if(!messaging && error!=null) ErrorBanner(error.orEmpty(),vm::dismissError)
+                    if(!messaging && busy && current!="Chat") TextButton({go("Chat")},Modifier.fillMaxWidth()) { Text(label(Words.Running)) }
                     NavHost(nav,"Home",Modifier.fillMaxSize(),enterTransition={if(reduced) EnterTransition.None else fadeIn(tween(180))+slideInHorizontally(tween(220)) {it/24}},exitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))},popEnterTransition={if(reduced) EnterTransition.None else fadeIn(tween(160))},popExitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))+slideOutHorizontally(tween(180)) {it/24}}) {
                         composable("Home") {
                             HomeScreen(vm, management, approvalAlert, approvalHandled, privateNotificationsVisible) { go(it) }
                         }
                         composable("Chat") { ChatScreen(vm, management) }
+                        composable("Messenger") {
+                            // Share the Activity's authenticated view models. Picker grants and pending
+                            // media reviews are confined to this navigation entry and never auto-send.
+                            val inbox: MessengerOutgoingInbox = viewModel()
+                            MessengerOutgoingHost(vm, management, inbox) {
+                                MessengerApp(vm, management) {
+                                    if (nav.currentDestination?.route == "Messenger") nav.popBackStack()
+                                }
+                            }
+                        }
                         composable("Tasks") { TasksScreen(vm) }
                         composable("Automation") { JobsScreen(vm) }
                         composable("Voice") { VoiceScreen(vm) { go("Chat") } }

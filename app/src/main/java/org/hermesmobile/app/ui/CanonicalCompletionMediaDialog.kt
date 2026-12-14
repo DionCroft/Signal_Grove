@@ -226,7 +226,7 @@ internal fun CanonicalCompletionMediaDialog(
                     if (result == CanonicalRetainedMediaKeep.Full) storageMessage = RetainedMediaWords.Full
                     else savedCopy = SavedCopy.Kept
                 } else {
-                    if (org.hermesmobile.app.BuildConfig.MESSENGER) MessengerMediaShareProvider.revoke(context)
+                    MessengerMediaShareProvider.revoke(context)
                     withContext(Dispatchers.IO) { store.remove(source.offer, grant, guard) }
                     if (current()) savedCopy = SavedCopy.Missing
                 }
@@ -416,7 +416,7 @@ internal fun CanonicalCompletionMediaDialog(
                         )
                     ) { Text(label(if (keep) RetainedMediaWords.Keep else RetainedMediaWords.Remove)) }
                 }
-                if (org.hermesmobile.app.BuildConfig.MESSENGER && source.allowRetention &&
+                if (LocalOutgoingHost.current != null && source.allowRetention &&
                     !source.offer.kind.isDocument && !failed && !fetching &&
                     !storing && status != CanonicalPlaybackStatus.Failed
                 ) heldAsset?.let { asset ->

@@ -153,7 +153,9 @@ internal fun MessengerAlertRoute(ready: Boolean, show: Boolean, vm: HermesViewMo
         resumed = true
         onPauseOrDispose { resumed = false; unlocked = false }
     }
-    DisposableEffect(activity) {
+    // MainActivity already owns initial and subsequent notification intents.
+    // In the combined app the embedded inbox only opens by explicit navigation.
+    if (org.hermesmobile.app.BuildConfig.MESSENGER) DisposableEffect(activity) {
         val listener = Consumer<Intent> { intent ->
             val request = ApprovalAlert.read(intent)?.key?.value
             val message = ScheduledInboxAlert.read(intent)?.key?.value

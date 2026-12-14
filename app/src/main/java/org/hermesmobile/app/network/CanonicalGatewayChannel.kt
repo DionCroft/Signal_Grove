@@ -751,8 +751,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             CanonicalCompletionMedia.Capability in current.capabilities
         val withPictures = requestPictures && order == TranscriptOrder.Latest && withDeliveryIdentity &&
             CanonicalCompletionMedia.PictureCapability in current.capabilities
-        // Only a foreground Messenger media review can opt into document metadata. Inbox sync stays text-only.
-        val withDocuments = org.hermesmobile.app.BuildConfig.MESSENGER && requestPlayableMedia &&
+        // Foreground transcript reads alone request document metadata. Inbox sync stays text-only.
+        val withDocuments = requestPlayableMedia &&
             order == TranscriptOrder.Latest && withDeliveryIdentity && current.target.url.startsWith("https://") &&
             CanonicalCompletionMedia.DocumentCapability in current.capabilities
         if (order == TranscriptOrder.Oldest && !withDeliveryIdentity) throw CanonicalNotSupported()
@@ -781,9 +781,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         owner: CanonicalFeedOwner, request: CanonicalCompletionMediaRead
     ): JsonObject {
         val current = requireUnattachedOwner(owner)
-        if (request.method == CanonicalCompletionMedia.ReadDocument &&
-            (!org.hermesmobile.app.BuildConfig.MESSENGER || !current.target.url.startsWith("https://"))
-        ) throw CanonicalNotSupported()
+        if (request.method == CanonicalCompletionMedia.ReadDocument && !current.target.url.startsWith("https://")) {
+            throw CanonicalNotSupported()
+        }
         if (request.method !in CanonicalCompletionMedia.RangeMethods || !request.belongsTo(owner)) {
             throw CanonicalReviewChanged()
         }

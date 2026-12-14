@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +39,9 @@ import java.util.Date
 internal enum class MessengerWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
+    Messenger("Messenger", "即时消息", "Jíshí xiāoxi"),
+    BackToApp("Back to Signal Grove", "返回 Signal Grove", "Fǎnhuí Signal Grove"),
+    FinishDraft("Finish your Chat draft before opening Messenger.", "请先完成聊天草稿，再打开即时消息。", "Qǐng xiān wánchéng liáotiān cǎogǎo, zài dǎkāi jíshí xiāoxi."),
     Threads("Conversations", "对话列表", "Duìhuà lièbiǎo"),
     Search("Search conversations", "搜索对话", "Sōusuǒ duìhuà"),
     New("New chat", "新对话", "Xīn duìhuà"),
@@ -99,7 +103,7 @@ internal fun rememberMessengerNetwork(): MessengerNetwork {
 }
 
 @Composable
-internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) {
+internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel, exit: (() -> Unit)? = null) {
     val scope by vm.profileScope.collectAsStateWithLifecycle()
     val checking by vm.connecting.collectAsStateWithLifecycle()
     val account by management.state.collectAsStateWithLifecycle()
@@ -173,7 +177,7 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
                 }
                 else -> MessengerConversations(vm, scoped, connection, configured,
                     enabled = !checking && !busy && !controlBusy,
-                    settings = openSettings, alerts = { page = MessengerPage.Alerts },
+                    settings = openSettings, alerts = { page = MessengerPage.Alerts }, exit = exit,
                     open = { if (vm.select(it) != null) { boundThread = true; page = MessengerPage.Chat } },
                     create = {
                         vm.newChat()
@@ -187,7 +191,8 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
 @Composable
 private fun MessengerConversations(
     vm: HermesViewModel, rows: List<Conversation>, connection: LocalizedText,
-    configured: Boolean, enabled: Boolean, settings: () -> Unit, alerts: () -> Unit, open: (String) -> Unit, create: () -> Unit
+    configured: Boolean, enabled: Boolean, settings: () -> Unit, alerts: () -> Unit, exit: (() -> Unit)?,
+    open: (String) -> Unit, create: () -> Unit
 ) {
     val loading by vm.sessionsLoading.collectAsStateWithLifecycle()
     val more by vm.sessionsHasMore.collectAsStateWithLifecycle()
@@ -205,8 +210,12 @@ private fun MessengerConversations(
     Column(Modifier.fillMaxSize().testTag("messenger-conversations")) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            PixelIcon("Home", Modifier.size(30.dp), colors.primary)
-            Spacer(Modifier.width(12.dp))
+            if (exit == null) {
+                PixelIcon("Home", Modifier.size(30.dp), colors.primary)
+                Spacer(Modifier.width(12.dp))
+            } else IconButton(exit, Modifier.testTag("messenger-exit")) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, label(MessengerWords.BackToApp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(label(MessengerWords.Threads), style = MaterialTheme.typography.titleLarge)
                 Text(label(connection), color = colors.primary, style = MaterialTheme.typography.bodySmall)

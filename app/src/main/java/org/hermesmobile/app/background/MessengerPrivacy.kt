@@ -28,7 +28,6 @@ internal fun duringQuietHours(hour: Int, start: Int, end: Int): Boolean {
 
 // Called again at the last possible posting boundary. Silence never counts as a read or a decision.
 internal fun messengerCanNotify(context: Context, owner: CanonicalFeedOwner): Boolean {
-    if (!BuildConfig.MESSENGER) return true
     return try {
         val prefs = context.alertPrefs()
         !prefs.getBoolean(muteKey(owner.target, owner.homeId, owner.sessionId), false) &&
