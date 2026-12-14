@@ -1,5 +1,9 @@
 # Evidence navigation
 
+## 14 December 2026 · Private messaging expansion
+
+[Physical acceptance matrix](docs/PRIVATE_MESSAGING_P0.md#physical-acceptance) · [Android and gateway verification](docs/VALIDATION.md#private-messaging-expansion) · [Isolated verification receipt](docs/contracts/2026-12-14-private-messaging-verification.json)
+
 ## 14 December 2026 · Messenger beta.19
 
 [Physical and emulator results](docs/VALIDATION.md) record original conversation counts, the interrupted request, reconnection, new-chat continuity, cold-start drafts and installer checks. The [trial guide](docs/HERMES_MESSENGER_BETA19.md) describes setup and repeatable isolated tests.

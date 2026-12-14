@@ -1,10 +1,18 @@
 # Signal Grove project state
 
-## 14 December 2026 · Private Messenger trial complete
+## 14 December 2026 · Private messaging P0
+
+Messenger 136 is installed and reconnected to the original chat on the Xiaomi. [Validation](docs/VALIDATION.md#private-messaging-expansion) covers both Android versions, the physical shortcut check and the isolated Pi result.
+
+The private Messenger experiment extends the original text trial with reviewed attachments, inbox and approval controls, read receipts, activity and reconnect recovery. The server extension has passed isolated Windows and ARM64 checks. The deployed gateway has no new capabilities. [P0 estimates, product limits and physical checklist](docs/PRIVATE_MESSAGING_P0.md).
+
+**Next action** — compare the exact running deployment with the tested candidate, prepare the rollback and protect active work before requesting a separate live maintenance decision. Keep public beta.18 unchanged. Never send a test prompt in a personal conversation.
+
+## Earlier checkpoint · Text trial
 
 The [beta.19 trial](docs/HERMES_MESSENGER_BETA19.md) is installed beside the existing apps. The Xiaomi checks verified the original chat, one recovered submission, a two-turn new chat and draft retention across restart. The private VPN needed foreground attention after Wi-Fi returned. [Validation and limitations](docs/VALIDATION.md).
 
-**Next action** — stop for the owner's review of everyday text messaging. Keep `experimental/hermes-messenger` separate from main. No public release is planned for this trial.
+The owner reviewed the messaging trial and resumed P0. Keep the experiment separate from main.
 
 ## Public preview and deferred work
 

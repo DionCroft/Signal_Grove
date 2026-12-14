@@ -1,0 +1,51 @@
+{
+  "scope": "Isolated Hermes 0.23.6 runtime candidate, 14 December 2026",
+  "android_source": "003fc037a9f718bbcb50de5e955dcdde9b6d2350",
+  "android_version_code": 134,
+  "apk_sha256": "55c8d3850c950db0227d020d83d9966564a06e958d7f13b76065fde54210ad01",
+  "android_test_sha256": "a0c4d5306fd0fd47a1e9677a9f4413580f1bb567653a5f66470041eca8fef529",
+  "android": {
+    "jvm_passed": 1494,
+    "api_37_passed": 17,
+    "lint_errors": 0,
+    "lint_warnings": 63,
+    "xiaomi_in_place_from": 133,
+    "same_package_uid": true,
+    "original_desktop_session_reconnected": true,
+    "new_prompts": 0,
+    "message_count_changed": false,
+    "needed_vpn_foreground": true
+  },
+  "windows": {
+    "patch_sha256": "3a0d43f2a2958517bbd8c30aba4d9f6e73dcb814ebc2444983c364ffee561a1a",
+    "pins_sha256": "c0e245643dfe7d3a940462e3acbe145abbd089e189030766319794f932d3ca84",
+    "testcase": 67,
+    "failure": 0,
+    "error": 0,
+    "skipped": 0
+  },
+  "pi_isolated": {
+    "arch": "aarch64",
+    "candidate_verified": 42,
+    "checks": [
+      "imports",
+      "document_and_pcm_validation",
+      "canonical_runtime_no_voice_grant",
+      "owner_note_exactly_once",
+      "read_receipt_exact_catchup_reconnect",
+      "image_markdown_pdf_verified_chunk_resume",
+      "single_admission_exact_bytes_terminal_receipt",
+      "persistence_closed"
+    ],
+    "ok": true,
+    "overlay_imports": 34,
+    "pins_sha256": "860e2ce54e3978b2d591ca340f79a518ff2d011b46feb043f640beae24383457",
+    "preimages_verified": 32,
+    "required_absent": 10,
+    "packet_sha256": "f19e3dab017dae6dd19914ac52b58b78e83f15094a7f3cc78a96eef5d75806ce",
+    "network_enabled": false,
+    "model_handler": "stub",
+    "deployment_authorized": false,
+    "live_runtime_changed": false
+  }
+}

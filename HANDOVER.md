@@ -1,6 +1,14 @@
 # Signal Grove handover
 
-## 14 December 2026 · Stop for Messenger review
+## 14 December 2026 · Messenger 136
+
+Keep the current Xiaomi installation, original chat and authenticated profile. The branch is `experimental/hermes-messenger`. Only the private app uses the Messenger build flag. Do not overwrite the full app, install a differently signed package, discard an unknown receipt or send a message to test a personal chat.
+
+The server packet passed eight checks on isolated ARM64. Its two customized source files and the exact packet remain private. Retrieve the hashes from the [verification receipt](docs/contracts/2026-12-14-private-messaging-verification.json). The reviewed packet is kept alongside build 134 in the ignored project artifacts folder. No live change, provider update, grant, job or restart was approved. Review the exact deployment and rollback first, then seek a separate owner decision. The [acceptance table](docs/PRIVATE_MESSAGING_P0.md#physical-acceptance) lists the required live checks.
+
+The two tested server layers touch 94 distinct paths. The historical comparison in the private artifact folder has only 19 usable prior observations. Treat missing and null entries as unknown. A direct application of the 42-file overlay to the live source is unverified.
+
+## Earlier checkpoint · Text experiment
 
 The private [beta.19 experiment](docs/HERMES_MESSENGER_BETA19.md) finished on the Xiaomi using APK source `d336d49`. Keep the existing Messenger install and saved profile. If a reconnect stalls, check the private route and review the original receipt before sending anything. The completed trials require no repeat submissions. See [validation](docs/VALIDATION.md) for evidence and the observed VPN limitation.
 

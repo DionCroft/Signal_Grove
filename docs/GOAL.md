@@ -1,6 +1,6 @@
 # Signal Grove goal
 
-**Experimental branch checkpoint, 14 December 2026.** The [private beta.19 text trial](HERMES_MESSENGER_BETA19.md) is complete and stopped for owner review. [Results and limitations](VALIDATION.md). The sections below preserve the broader backlog for a future decision.
+**Active goal · 14 December 2026.** Replace Discord with private Hermes and Kat messaging. Use the [P0 progress and acceptance checklist](PRIVATE_MESSAGING_P0.md) as the current plan. The [original text trial](HERMES_MESSENGER_BETA19.md) is the foundation. Implement coherent features first, then prove them with isolated tests and the physical Xiaomi. Preserve the original chat and profile, require explicit approvals and reconcile uncertain receipts. Commit and push tested changes to `experimental/hermes-messenger`. Defer further offline AI work and public release until P0 passes.
 
 ## P0 — Private two-way Hermes messaging
 
@@ -23,7 +23,7 @@ this before the stable release work below.
    lock-screen alerts, reconnect recovery and profile isolation on
    the Xiaomi over Wi-Fi and mobile data.
 
-[Current evidence and next gate](../PROJECT_STATE.md#p0-private-messaging--12-december-2026).
+[Current evidence and next decision](PRIVATE_MESSAGING_P0.md#next-live-decision).
 
 ### Live request activity
 
@@ -49,7 +49,7 @@ mid-run reconnect or device switch. The original run must be able to finish
 and deliver exactly one final reply without asking the owner to submit the
 prompt again.
 
-## Active scope · 27 November 2026
+## Deferred scope · 27 November 2026
 
 Execute the Signal Grove follow-up from the 27 November product and release audit. Work in the order below, commit and push tested chunks, and record evidence against each acceptance check.
 

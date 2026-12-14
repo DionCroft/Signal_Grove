@@ -1,0 +1,77 @@
+# Private messaging with Hermes and Kat
+
+**14 December 2026 · Experimental Messenger · P0 in progress**
+
+The goal is to replace Discord for private, two-way communication. The Xiaomi can reopen the original desktop conversation through the private Hermes Webapp. The installed server still lacks the new private inbox, attachment, activity and voice extensions. Keep the current communication channel available during testing.
+
+## Use the trial
+
+1. Open **Signal Grove Messenger**. The private package installs beside Signal Grove. Keep both apps and their data. The original beta.18 app has the phone-local models and Kokoro controls.
+2. In **Settings**, use your private HTTPS Hermes API address and key. Save and test the connection. For shared chats, sign in to the Hermes Webapp on the same trusted network and select the profile that owns the chat. The API key and Webapp login are separate.
+3. Open **Conversations**, search for the existing chat, check the session, host and profile and choose **Open and reconnect this chat while I stay here**. **Live in Hermes** with a message field confirms an editable attachment. If Desktop owns the session, finish any active work and close the desktop conversation before attaching. Read-only history never starts a replacement conversation.
+4. If saved chats appear but the private connection is offline, open Tailscale, check the connection, return and refresh. Build 136 offers **Check connection in Tailscale** for recognized private DNS addresses. It opens the app without passing any connection or message data. The Xiaomi has needed this even with a connected VPN indicator.
+5. If delivery becomes uncertain, use **Check delivery** in the same conversation. Read the original receipt and latest history before deciding whether another message is necessary. A connection error alone cannot establish whether a request executed.
+6. For a supported shared chat, choose a file, photo or recording and review the actual destination and selected items. Sending needs a separate action. Until the server advertises the upload capability, use supported text or links. A new API chat has a different attachment path for images and reviewed text. Do not assume it accepts binary uploads.
+7. **Alerts and approvals** controls monitoring. Enable Android notifications, choose the relevant chat and explicitly start each intended monitor. Check health after a restart. Muting and quiet hours apply on this phone. An alert never authorizes an operation. Review the exact pending request after unlock.
+
+## Progress and evidence
+
+These percentages are engineering estimates of implementation coverage. The eight areas have equal weight in the approximate **60% P0 implementation** estimate. They are independent of release acceptance. Physical verification still requires every row in the checklist below.
+
+| Area | Estimate | Available in the branch or isolated runtime | Main gap |
+| --- | ---: | --- | --- |
+| P0.1 Conversations | 85% | Unified list, original history, scoped drafts, local pins and archive, search, copy, quote, delivery checks and reconnect | Live multi-client and extended interruption testing |
+| P0.2 Two-way media | 65% | Camera, picker, recording, Android shares, reviewed uploads, range recovery, authenticated media, playback and private copies | Native files in new chats, live model processing, configurable compression and document viewing or export |
+| P0.3 Agent inbox | 65% | Trusted note producer, scheduled delivery, ordered identities, unread counts, exact read receipts and catch-up | Configure real producers and confirm closed-app delivery across devices |
+| P0.4 Alerts and decisions | 55% | Explicit foreground monitors, private notifications, quiet hours, mute, scoped decisions | Lock-screen and reboot recovery, clarification, expiry, worker attribution and execution receipts |
+| P0.5 Voice | 40% | Phone recording, media playback, gated host voice support and separate local read-aloud in the full app | Real p239 delivery, transcripts, routing and playback controls on the phone |
+| P0.6 Request activity | 70% | Request state, elapsed time, confirmed steps, stale and recovered states, ordered events and replay | Prove a real long read, delayed gateway and interrupted worker through completion |
+| P0.7 Live integration | 40% | Authenticated text path, model status, workspace and schedule controls, isolated combined server checks | Reviewed live deployment, approved job, exact workspace and recovered execution receipt |
+| P0.8 Privacy | 60% | HTTPS, protected credentials, access checks, hidden notification content, explicit external sharing and encrypted kept media | Local database protection, retention, biometric lock and independent privacy review |
+
+Offline AI improvements and stable release work remain deferred. The existing local features stay in the full app. No new P1 or stable release acceptance is claimed here.
+
+## What the evidence covers
+
+- The [Xiaomi baseline](VALIDATION.md) includes a single phone prompt, one matching reply and one terminal receipt in the original test conversation. The later desktop-chat handoff was read-only verification. No test message was injected into a personal conversation.
+- [Build 134 and isolated gateway results](contracts/2026-12-14-private-messaging-verification.json) separate Android, clean Windows composition and ARM64 checks. The Windows candidate passed 67 tests. The Pi candidate preserved two maintained-source changes, checked 32 prior files and ten required absences, and passed eight checks in a separate, network-disabled process. Its handler checked exact bytes without invoking a model. A real Pi, real phone and a test double at the model boundary establish different things.
+- [Private notes](contracts/2026-12-14-private-note-candidate.md), [read receipts](contracts/2026-12-14-owner-delivery-reads.md), [file transfer](contracts/2026-12-14-private-files-candidate.md) and [incoming documents](contracts/2026-12-14-private-documents.md) describe the individual contracts. Apply the reviewed combined version only after confirming its preimages against the intended runtime.
+- Attachment review accepts up to three items, 24 MiB combined, with limits of 8 MiB per image and 16 MiB per other file. The receiver checks content, identity and digest. Reviewed documents can be kept privately or removed. Saving a local copy never deletes the host original. A transport test cannot establish that a model can decode or understand a file.
+
+## Who can see the content
+
+The phone, the authenticated Hermes host, the selected inference service and authorized processing tools can see material sent to them. Operators with relevant host or data access can also see it. Trusted producers must bind the owner, source event and target chat before admitting any message. The app does not depend on Discord for the private path.
+
+Keystore-backed credential protection and encrypted retained media do not encrypt the entire local Room database. A person or process with sufficient access to the unlocked app or its private database may read saved conversations. A recipient app can retain a copy after the owner explicitly shares an item. There is no claim of end-to-end encryption.
+
+## Next live decision
+
+The isolated candidate spans 94 distinct files across two layers. The saved historical snapshot establishes a known prior hash for only 19. See the [deployment comparison](VALIDATION.md#private-messaging-expansion).
+
+The current approval covers isolated staging and testing only. Leave the active gateway and its users in place. Before requesting a live change, compare the exact deployed generation with the candidate, preserve host-specific routing and authentication, review grants and database compatibility, verify a recoverable encrypted backup, identify the rollback generation and agree on an idle maintenance window. No restart or capability change is authorized by this document.
+
+After a separately approved activation, verify private routes, authenticated and unauthenticated access, profile boundaries, negotiated extensions and existing text chat first. Stop if an identity, capability or receipt is uncertain. On failure, reconcile new admissions before changing generations. Preserve newer data and check the original routes and outstanding receipts again. Never restore an older database over live messages or repeat an uncertain operation.
+
+## Physical acceptance
+
+Use dedicated owner test conversations and harmless fixtures. Keep chat content, host addresses, tokens and identifiable receipts out of published evidence. Recheck previous passes against the eventual signed candidate.
+
+| Xiaomi and live Hermes requirement | Current evidence |
+| --- | --- |
+| Continue an existing conversation | Proven on prior and current private builds. Original test conversation exchanged text. The selected personal chat was opened without sending. |
+| Send and receive text and links | Text proven. Bidirectional link acceptance remains open. |
+| Send images, documents, audio and video | Client and isolated transport tests only. Verify actual processing in the same chat. |
+| Receive and open all four media groups | Partial client support. Document viewing and physical delivery remain open. |
+| Receive a Hermes-initiated message | Isolated producer only. Real event delivery pending. |
+| Receive a playable Kat voice note | No live p239 proof. |
+| Receive a private locked notification | No locked Xiaomi proof for this install. |
+| Allow once and deny harmless requests | Both real decisions and exact outcomes remain open. |
+| Observe tool and project activity | Verify elapsed time and last confirmed progress before and after a stall. |
+| Recover missed messages in order | Isolated replay proven. Repeat with real missed deliveries. |
+| Switch between Wi-Fi and mobile data | Private route required foreground help. Full transition remains open. |
+| Recover after app and device restarts | Draft and in-place reconnect evidence only. Check monitoring and unread restoration after reboot. |
+| Retain the exact chat, profile and workspace | Chat and profile verified. Check the worker and authoritative working copy against the live receipt. |
+| Operate without Discord | Original text path verified. Repeat across all delivery types. |
+| Avoid duplicate deliveries and executions | Individual text and isolated transfer results only. Verify failures, decisions and scheduled occurrence recovery end to end. |
+
+Publish a signed messaging preview only after these checks pass. Keep the experiment off the public updater until then.

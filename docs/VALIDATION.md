@@ -1,5 +1,27 @@
 # Current development validation — audit follow-up
 
+## Private messaging expansion
+
+**14 December 2026 · Private Messenger beta.19** · [Scope and physical checklist](PRIVATE_MESSAGING_P0.md) · [Build 134 and gateway receipt](contracts/2026-12-14-private-messaging-verification.json)
+
+| Code | Commit | JVM | Android 8 | Android 17 | Debug lint |
+| --- | --- | ---: | --- | --- | --- |
+| 134 | `003fc037a9f7` | 1,494 | No run | 17/17 | 0 errors, 63 warnings |
+| 135 | `03bafa2a14fe` | 1,502 | No run | 18/18 | 0 errors, 63 warnings |
+| 136 | `b438fee1733e` | 1,502 | 18/18 | 18/18 | 0 errors, 63 warnings |
+
+Build 136 application SHA-256 is `092617406715b49e6f9dd632ff27386bd33dda12f6d8eb5e5b82141fd955db75`. Final test companion SHA-256 is `e750aea2aed34b4151db3416aa4c50324ef2e3bc0c40c2f62ea97cbbdba58cf3`. The APK uses the existing private Messenger development certificate. Both disposable emulators ran the same app and test package. Gradle offline tasks with `-PsignalGroveMessenger=true` were `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, `:app:testDebugUnitTest` and `:app:lint`. The four instrumented suites were MessengerUiTest, MessengerOutgoingShareTest, MessengerDeliveryReadStorageTest and CanonicalViewerStorageTest. These are focused Messenger tests, separate from full-app release validation.
+
+A terminal receipt racing a prior transcript fetch needs a second read on the exact same attachment. A fixture initially resolved a different session. Correcting the positive fixture and keeping negative checks for session, generation and admission verified both the fresh read and a single submission. Canonical pages take precedence over stale receipt replies, including redactions and a later incoming delivery. Filename review now reserves the extension within the server's UTF-8 byte budget.
+
+On Android 8 the draft had the expected text but the full annotated value differed. The final test checks the exact editable text and disabled send control. The platform EXIF writer rejected the sample and its reader missed the input tag. The final fixture embeds a known APP1 segment, asserts its exact bytes, checks the complete output for both the marker and the identifying text, verifies the output dimensions and checks the normalized EXIF result. Only the test package changed between these camera runs.
+
+The clean combined 0.23.6 gateway passed 67 isolated Windows checks. The separate ARM64 run used a fresh private directory, an unprivileged network namespace, the generation's existing Python environment and a synthetic home. The preimage check verified 32 existing files and ten required absences. Both maintained variants survived composition. Eight checks covered imports, document and PCM validation, absent voice grant, exactly-once private notes, read catch-up, PNG/Markdown/PDF chunk recovery, byte-exact single admission with terminal receipt and persistence closure. The test did not run a real model, voice provider or schedule. The live gateway, credentials, grants, active services and existing models were unchanged.
+
+**Xiaomi upgrade and recovery.** The same signing certificate, package and Android user ID survived the upgrade from 133 through 136. Checked installed bytes against the private APK hash. Messenger 134 recovered the same editable desktop chat after bringing the VPN app to the foreground. Build 135 reached the manual recovery hint because the initial shortcut could not open the installed launcher. Build 136 resolves the specific package's launcher and passes no URL, message or account data. With saved chat history offline, tapping **Check connection in Tailscale** opened the VPN app. The private Webapp became reachable. Returning to Messenger showed the original session ID, title, host and profile in the review. After opening, both the editable composer and **Live in Hermes** were visible. The Pi confirmed the original identity, unchanged message count, no new admission and no pending execution. No personal test prompt was sent. Unattended VPN recovery and locked delivery remain open.
+
+The 42-file overlay depends on a reviewed base. All 68 base hashes matched the separate Pi test generation. Sixteen files overlap, giving **94 distinct paths** in the two layers. The 13 December read-only snapshot could classify only 19 of these against the pinned upstream archive and maintained inputs. Fifteen matched upstream and four matched maintained preimages. Four null hashes do not prove absence. Another 71 paths had no observation. The historical comparison cannot authorize an overlay of the running service. Recheck all paths and the process binding before presenting a deployment plan.
+
 ## 14 December 2026 - Private Messenger beta.19
 
 [Trial guide](HERMES_MESSENGER_BETA19.md) · Android 17 · version code 133 · `org.hermesmobile.app.messenger`

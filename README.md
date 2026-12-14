@@ -13,6 +13,8 @@
   · <a href="docs/SETUP_GUIDE.md">Setup guide</a>
 </p>
 
+> **Messenger beta.19 is a private experiment.** This branch adds shared Hermes conversations, reviewed attachments and private alerts. Some features need a newer gateway. See [what works on the phone and what still needs verification](docs/PRIVATE_MESSAGING_P0.md). The public download above remains beta.18.
+
 <p align="center">
   <img src="docs/screenshots/beta16-launcher-logo.png" width="365" alt="Signal Grove on a wide display with the launcher logo on the left">
   <img src="docs/screenshots/beta10-phone-models.png" width="228" alt="On-device model catalogue showing the LFM3 licence, download size and memory requirement before download">

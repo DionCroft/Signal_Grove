@@ -1,5 +1,13 @@
 # Decisions
 
+## 14 December 2026 · Resume private messaging
+
+Use the private Messenger package and experimental branch for P0. Keep the existing API and native Webapp transports behind one conversation list. Only the authenticated server can grant a live attachment. Preserve the original session if the selected source cannot accept a file. Never send the file through a different chat automatically.
+
+A saved transcript takes precedence over a completion receipt. Re-read the latest page when a terminal receipt follows an older request in flight. Preserve intentional duplicate text and server redactions. Keep attachment admission separate from byte transfer and mark a delivery read by its exact identity.
+
+Test the composed runtime offline before considering a live change. The ARM64 packet preserves both maintained variants. The owner approved isolated testing only. [Current limits and acceptance](docs/PRIVATE_MESSAGING_P0.md).
+
 ## 14 December 2026 · Separate private text messenger
 
 Use the existing authenticated API and shared-session receipt ledger behind three screens. A separate package and development signing key keep the experiment independent of the public updater and original app data. Bind a draft to the claimed submission before sending. Hold ambiguous results for reconciliation and reject a changed session identity. Keep the [broader scope](docs/GOAL.md) deferred pending owner review.

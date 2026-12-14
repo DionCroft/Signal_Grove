@@ -1,6 +1,10 @@
 # Signal Grove Messenger — experimental beta.19
 
-Build a small, private Android text messenger for everyday use with the existing Hermes server. The entire milestone is opening conversations, exchanging text and reconnecting reliably. Deliver one installable experimental APK, verify it on the owner's Xiaomi, then stop for review.
+The text milestone below documents build 133. The owner resumed P0 on 14 December. For current setup, media, alerts, server support and physical checks, see [Private messaging with Hermes and Kat](PRIVATE_MESSAGING_P0.md).
+
+## Original text trial
+
+The first milestone was a private Android text messenger for opening conversations, exchanging text and reconnecting reliably.
 
 ## Build only three screens
 
@@ -26,7 +30,7 @@ Use an emulator when the phone is unavailable. Complete the following checks aga
 - Interrupt the connection immediately after sending a separate test prompt. Reconnect, reopen and check the original receipt. Verify no duplicate prompt, execution or reply. Confirm an unsent draft survives leaving the app and restarting without leaking into another chat.
 - Deliver the signed experimental APK privately with its SHA-256, the source commit, concise installation instructions, test results and known issues. Distinguish emulator evidence from physical acceptance.
 
-## Stop after beta.19
+## Original stopping point before P0 resumed
 
 Defer attachments, multimedia, proactive inbox delivery, notifications, approval UI, automation, live activity dashboards, new offline AI work, broad redesign and public release qualification. Preserve those items for later review. Once the text-messaging trial is verified, stop and review it with the owner before expanding the scope.
 
