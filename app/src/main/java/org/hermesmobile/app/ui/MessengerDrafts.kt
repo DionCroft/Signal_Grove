@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.network.SharedChatProtocol
 
 private val Context.messengerDrafts by preferencesDataStore("messenger_drafts_v1")
@@ -43,7 +44,12 @@ private val draftSecret by lazy {
 internal fun rememberMessengerDraft(key: String): MessengerDraft {
     val app = LocalContext.current.applicationContext
     val store = remember(app) { MessengerDraftStore(app.messengerDrafts) { draftSecret } }
-    val draft = remember(store, key) { MessengerDraft(key, store, draftScope) }
+    val draft = remember(store, key) {
+        MessengerDraft(key, store, draftScope, lookup = { id ->
+            (app as HermesApplication).database.dao().managementOperation(id)
+                ?.takeIf { it.action == "SharedChatPrompt" }?.state
+        })
+    }
     LaunchedEffect(draft) { draft.open() }
     return draft
 }
@@ -52,7 +58,8 @@ internal class MessengerDraft(
     private val key: String,
     private val store: MessengerDraftStore,
     private val scope: CoroutineScope,
-    private val io: CoroutineDispatcher = Dispatchers.IO
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val lookup: suspend (String) -> String? = { null }
 ) {
     var text by mutableStateOf("")
         private set
@@ -76,8 +83,30 @@ internal class MessengerDraft(
     }
 
     internal fun open() = enqueue {
-        text = withContext(io) { store.read(key) }
+        text = withContext(io) { store.resume(key, lookup) }
         ready = true
+    }
+
+    // Before transport can submit, atomically associate just this encrypted edit with the
+    // durable ledger key. A crash after submit cannot turn this edit back into a new prompt.
+    suspend fun claim(sent: String, submission: String) {
+        check(ready && text == sent && sent.isNotBlank())
+        queuedEdit = null
+        draftLock.withLock {
+            check(text == sent)
+            try {
+                withContext(io) { store.claim(key, sent, submission) }
+                text = ""
+            } catch (e: Exception) {
+                error = true
+                throw e
+            }
+        }
+    }
+
+    fun reconcileClaim() = enqueue {
+        val restored = withContext(io) { store.settleClaim(key, lookup) }
+        if (restored != null && text.isEmpty()) text = restored
     }
 
     // Collapse bursts of keystrokes behind an in-flight write, never across an explicit send or move.
@@ -156,9 +185,46 @@ internal class MessengerDraftStore(
         return data.data.first()[id]?.let { decrypt(id, it) }.orEmpty()
     }
 
+    private fun claimSlot(key: String) = slot("submission/" + key)
+
+    suspend fun claim(key: String, sent: String, submission: String) {
+        val id = slot(key)
+        val marker = claimSlot(key)
+        require(submission.isNotBlank() && submission.length <= 128)
+        data.edit {
+            check(it[marker] == null && it[id]?.let { value -> decrypt(id, value) } == sent)
+            it[marker] = encrypt(marker, submission)
+        }
+    }
+
+    suspend fun resume(key: String, lookup: suspend (String) -> String?): String {
+        settleClaim(key, lookup)
+        val snapshot = data.data.first()
+        if (snapshot[claimSlot(key)] != null) return ""
+        return snapshot[slot(key)]?.let { decrypt(slot(key), it) }.orEmpty()
+    }
+
+    suspend fun settleClaim(key: String, lookup: suspend (String) -> String?): String? {
+        val marker = claimSlot(key)
+        val claimed = data.data.first()[marker] ?: return null
+        val state = lookup(decrypt(marker, claimed))
+        if (state !in setOf("confirmed", "acknowledged", "refused", "reviewed")) return null
+        val id = slot(key)
+        var unsent: String? = null
+        data.edit {
+            // An edit (even identical text) supersedes the claimed revision.
+            if (it[marker] != claimed) return@edit
+            if (state == "refused") unsent = it[id]?.let { value -> decrypt(id, value) }
+            else it.remove(id)
+            it.remove(marker)
+        }
+        return unsent
+    }
+
     suspend fun save(key: String, value: String) {
         val id = slot(key)
         data.edit { prefs ->
+            prefs.remove(claimSlot(key))
             if (value.isEmpty()) prefs.remove(id) else prefs[id] = encrypt(id, value)
         }
     }

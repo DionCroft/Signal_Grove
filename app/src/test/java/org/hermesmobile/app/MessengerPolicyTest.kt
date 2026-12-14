@@ -46,9 +46,9 @@ class MessengerPolicyTest {
     }
 
     private fun review(epoch: Long = 1, title: String = "test", model: String = "model", id: String = "session",
-        count: Long = 1, resolved: String = id, who: ManagementTarget = target) : CanonicalResumeReview {
+        count: Long = 1, resolved: String = id, who: ManagementTarget = target, started: Double? = null) : CanonicalResumeReview {
         val binding = CanonicalRuntimeBinding(who, "home", "profileId", "instance", epoch)
-        val row = CanonicalStoredSession(id, id, resolved, title, "cli", model, count, null,
+        val row = CanonicalStoredSession(id, id, resolved, title, "cli", model, count, started,
             reportedRunning = count > 1, fingerprint = "proof-$count")
         return CanonicalSessionInventory(binding, listOf(row)).review(id)
     }
@@ -57,6 +57,7 @@ class MessengerPolicyTest {
         val grant = MessengerResume(review())
         assertTrue(grant.matches(review(count = 12)))
         assertFalse(grant.matches(review(epoch = 2)))
+        assertFalse(grant.matches(review(started = 10.0)))
         assertFalse(grant.matches(review(who = target.copy(actor = "other"))))
         assertFalse(grant.matches(review(who = target.copy(profile = "other"))))
         assertFalse(grant.matches(review(id = "different")))

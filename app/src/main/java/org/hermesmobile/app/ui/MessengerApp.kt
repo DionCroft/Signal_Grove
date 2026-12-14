@@ -51,6 +51,9 @@ internal enum class MessengerWords(
     Resume("Open and reconnect this chat while I stay here", "打开并在停留期间自动重连此对话", "Dǎkāi bìng zài tíngliú qījiān zìdòng chónglián cǐ duìhuà"),
     Other("This conversation can only be read here.", "此对话在这里仅可读取。", "Cǐ duìhuà zài zhèlǐ jǐn kě dúqǔ."),
     Pending("Check delivery", "检查送达状态", "Jiǎnchá sòngdá zhuàngtài"),
+    ReviewOnly("This checks the original receipt once more. If it is still missing, you can write a new message. Nothing is resent or marked delivered.",
+        "将再次检查原始回执。如果仍未找到，你可以写新消息。不会重发或标记为已送达。",
+        "Jiāng zàicì jiǎnchá yuánshǐ huízhí. Rúguǒ réng wèi zhǎodào, nǐ kěyǐ xiě xīn xiāoxi. Bù huì chóngfā huò biāojì wéi yǐ sòngdá."),
     Earlier("Earlier messages", "更早的消息", "Gèng zǎo de xiāoxi"),
     Latest("Latest messages", "最新消息", "Zuìxīn xiāoxi"),
     CheckIdentity("Confirm this conversation and profile before connecting.", "连接前请确认对话和配置。", "Liánjiē qián qǐng quèrèn duìhuà hé pèizhì.")
@@ -99,12 +102,18 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
     val configured = scope != "demo" && scope != "unconfigured"
     var page by rememberSaveable { mutableStateOf(MessengerPage.Conversations) }
     var initial by rememberSaveable { mutableStateOf(true) }
+    var boundThread by rememberSaveable { mutableStateOf(false) }
     var previous by rememberSaveable { mutableStateOf(MessengerPage.Conversations) }
     val selected by vm.selected.collectAsStateWithLifecycle()
     val rows by vm.conversations.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val controlBusy by vm.controlBusy.collectAsStateWithLifecycle()
 
+    // Do not turn a restored existing thread into the new-chat composer if the process died.
+    LaunchedEffect(page, selected) {
+        if (page == MessengerPage.Chat && selected.isNotBlank()) boundThread = true
+        if (page == MessengerPage.Chat && boundThread && selected.isBlank()) page = MessengerPage.Conversations
+    }
     LaunchedEffect(checking) {
         if (initial && !checking) {
             if (!configured) page = MessengerPage.Settings
@@ -148,15 +157,18 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) 
             when {
                 initial -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 page == MessengerPage.Settings -> MessengerSettings(vm, management, closeSettings)
-                page == MessengerPage.Chat && configured -> key(scope) {
+                page == MessengerPage.Chat && configured && (!boundThread || selected.isNotBlank()) -> key(scope) {
                     MessengerThread(vm, management, scoped.firstOrNull { it.key == selected }, scope, selected,
                         network, connection, closeThread, openSettings)
                 }
                 else -> MessengerConversations(vm, scoped, connection, configured,
                     enabled = !checking && !busy && !controlBusy,
                     settings = openSettings,
-                    open = { if (vm.select(it) != null) page = MessengerPage.Chat },
-                    create = { vm.newChat(); if (vm.selected.value.isEmpty()) page = MessengerPage.Chat })
+                    open = { if (vm.select(it) != null) { boundThread = true; page = MessengerPage.Chat } },
+                    create = {
+                        vm.newChat()
+                        if (vm.selected.value.isEmpty()) { boundThread = false; page = MessengerPage.Chat }
+                    })
             }
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.data.*
 
 /** The history ID is only a lookup key. Only the verified gateway can grant a writable attachment. */
@@ -97,19 +98,26 @@ internal fun ColumnScope.MessengerSharedThread(
                 controller.approve(review, fresh = false)
             }
         }
-        LaunchedEffect(live.status, following) {
-            if (!following) return@LaunchedEffect
-            if (live.status == Words.SharedPromptCompleted || live.status == Words.SharedPromptEnded) {
+        LaunchedEffect(live.status, following, live.busy, live.pending?.admissionId) {
+            if (!following || live.busy) return@LaunchedEffect
+            draft.reconcileClaim()
+            if (live.status == Words.SharedPromptCompleted || live.status == Words.SharedPromptEnded)
                 controller.readTranscript()
-                sentText?.let { draft.clearIfMatches(it) }
-            }
         }
-        LaunchedEffect(live.pending, live.status, following) {
+        // A receipt read can replace the pending object and temporarily clear its status.
+        // Neither event should reset the retry budget or keep checking a different submission.
+        LaunchedEffect(live.pending?.key, live.pending?.admissionId, following) {
             val pending = live.pending ?: return@LaunchedEffect
-            if (!following || (live.status != Words.SharedReceiptUnavailable && live.status != Words.SharedPromptUnknown)) return@LaunchedEffect
+            if (!following) return@LaunchedEffect
+            snapshotFlow { live.status }.first { it == Words.SharedReceiptUnavailable || it == Words.SharedPromptUnknown }
             for (pause in listOf(1_500L, 3_000L, 6_000L)) {
                 delay(pause)
-                controller.sharedChat.checkPending(pending)
+                val current = controller.sharedChat.state.value
+                val same = current.pending?.takeIf {
+                    it.key == pending.key && it.admissionId == pending.admissionId
+                } ?: break
+                if (!current.busy && !current.checking && (current.status == Words.SharedReceiptUnavailable ||
+                    current.status == Words.SharedPromptUnknown)) controller.sharedChat.checkPending(same)
             }
         }
 
@@ -148,8 +156,29 @@ internal fun ColumnScope.MessengerSharedThread(
                 }
                 ThreadNotice(label(notice))
                 if (live.pending != null && (live.status == Words.SharedPromptUnknown || live.status == Words.SharedReceiptUnavailable)) {
-                    TextButton({ live.pending?.let(controller.sharedChat::checkPending) },
-                        enabled = !live.busy && !live.checking) { Text(label(MessengerWords.Pending)) }
+                    val pending = checkNotNull(live.pending)
+                    var reviewUnknown by remember(pending.key) { mutableStateOf(false) }
+                    val available = !live.busy && !live.checking && network.online
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                        TextButton({ controller.sharedChat.checkPending(pending) }, Modifier.weight(1f),
+                            enabled = available) { Text(label(MessengerWords.Pending)) }
+                        if (pending.admissionId == null && !read.older && page != null && read.problem == null) {
+                            TextButton({ reviewUnknown = true }, Modifier.weight(1f), enabled = available) {
+                                Text(label(Words.SharedReviewUnknown))
+                            }
+                        }
+                    }
+                    if (reviewUnknown && pending.admissionId == null) {
+                        AlertDialog(onDismissRequest = { reviewUnknown = false },
+                            title = { Text(label(Words.SharedPromptUnknown)) },
+                            text = { Text(label(MessengerWords.ReviewOnly)) },
+                            confirmButton = {
+                                TextButton({
+                                    reviewUnknown = false
+                                    controller.sharedChat.reviewedUnknown(pending)
+                                }, enabled = available) { Text(label(Words.SharedReviewUnknown)) }
+                            }, dismissButton = { TextButton({ reviewUnknown = false }) { Text(label(Words.Cancel)) } })
+                    }
                 }
                 if (!read.older) {
                     MessageComposer(draft, !live.busy, network.online && live.pending == null && !live.busy &&
@@ -161,7 +190,7 @@ internal fun ColumnScope.MessengerSharedThread(
                             if (shared.state.value.draft == textToSend) {
                                 sentText = textToSend
                                 sentAt = System.currentTimeMillis()
-                                shared.sendTracked { draft.clearIfMatches(textToSend) }
+                                shared.sendTracked { id -> draft.claim(textToSend, id) }
                             }
                         }
                     }

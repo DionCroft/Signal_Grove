@@ -452,16 +452,16 @@ internal class SharedChatController(
         }
     }
 
-    fun send() = sendTracked { }
+    fun send() = sendTracked(null)
 
-    internal fun sendTracked(onAccepted: () -> Unit) {
+    internal fun sendTracked(onClaimed: (suspend (String) -> Unit)?) {
         val before = state.value
         if (approvalOnly != null || before.pending != null || !SharedChatProtocol.validPrompt(before.draft)) return
         run(Words.SharedPromptUnknown, sending = true) { link ->
             val receipt = link.sendPrompt(before.draft) {
+                if (onClaimed != null) onClaimed(checkNotNull(link.pendingPrompt()).key)
                 if (current(link)) state.value = state.value.copy(status = SharedSendWords.AwaitingConfirmation)
             }
-            onAccepted()
             if (!current(link)) return@run
             val pending = link.pendingPrompt()
             if (!current(link)) return@run

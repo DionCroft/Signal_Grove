@@ -38,6 +38,33 @@ class MessengerDraftTest {
         return draft
     }
 
+    @Test fun lostAcknowledgementCannotBecomeAnotherDraftAfterProcessDeath() = runTest {
+        val message = "Just once"
+        val draft = reopen()
+        draft.edit(message)
+        draft.claim(message, "original-id")
+        assertEquals("", draft.text)
+        val fresh = MessengerDraftStore(Disk(disk.data.value)) { secret }
+        for (outcome in listOf(null, "sending", "unknown", "confirmed")) {
+            assertEquals("", fresh.resume(chat) { assertEquals("original-id", it); outcome })
+        }
+        assertTrue(fresh.read(chat).isEmpty())
+        assertFalse(disk.data.value.toString().contains("original-id"))
+    }
+
+    @Test fun refusalRestoresExactEditButAcceptanceCannotEraseNewIdenticalDraft() = runTest {
+        val draft = reopen()
+        draft.edit("test")
+        draft.claim("test", "first")
+        assertEquals("test", store.resume(chat) { "refused" })
+        val reopened = reopen()
+        reopened.claim("test", "second")
+        reopened.edit("test")
+        assertEquals("test", reopen().text)
+        assertEquals("test", store.resume(chat) { "acknowledged" })
+        assertEquals("test", store.read(chat))
+    }
+
     @Test fun burstOfEditsSurvivesReopeningByOriginalIdentityOnly() = runTest {
         val editor = reopen()
         assertTrue(editor.ready)

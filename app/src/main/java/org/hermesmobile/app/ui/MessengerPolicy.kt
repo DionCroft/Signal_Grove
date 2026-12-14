@@ -33,7 +33,7 @@ internal class MessengerResume(private val previous: CanonicalResumeReview) {
             previous.expected.scope == next.expected.scope &&
             prior.sessionId == row.sessionId && prior.id == row.id && prior.resolvedId == row.resolvedId &&
             (row.resolvedId == null || row.resolvedId == row.sessionId) &&
-            prior.source == row.source && prior.model == row.model && prior.title == row.title
+            prior.startedAt == row.startedAt && prior.source == row.source && prior.model == row.model && prior.title == row.title
     }
 
     override fun toString() = "MessengerResume(redacted)"
