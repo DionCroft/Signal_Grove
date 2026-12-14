@@ -1,0 +1,180 @@
+package org.hermesmobile.app.ui
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.hermesmobile.app.network.SharedChatProtocol
+
+private val Context.messengerDrafts by preferencesDataStore("messenger_drafts_v1")
+private val draftScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+private val draftLock = Mutex()
+private val draftSecret by lazy {
+    val alias = "signal_grove_messenger_drafts_v1"
+    val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    if (keys.containsAlias(alias)) keys.getKey(alias, null) as SecretKey
+    else KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+        init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).build())
+    }.generateKey()
+}
+
+/** Callers supply the complete, unambiguous account + profile + conversation identity. */
+@Composable
+internal fun rememberMessengerDraft(key: String): MessengerDraft {
+    val app = LocalContext.current.applicationContext
+    val store = remember(app) { MessengerDraftStore(app.messengerDrafts) { draftSecret } }
+    val draft = remember(store, key) { MessengerDraft(key, store, draftScope) }
+    LaunchedEffect(draft) { draft.open() }
+    return draft
+}
+
+internal class MessengerDraft(
+    private val key: String,
+    private val store: MessengerDraftStore,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO
+) {
+    var text by mutableStateOf("")
+        private set
+    var ready by mutableStateOf(false)
+        private set
+    var error by mutableStateOf(false)
+        private set
+
+    // Serialize both loads and edits across screen recreation. Accepted edits outlive the composition.
+    private fun enqueue(work: suspend () -> Unit) = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        draftLock.withLock {
+            try {
+                work()
+                error = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = true
+            }
+        }
+    }
+
+    internal fun open() = enqueue {
+        text = withContext(io) { store.read(key) }
+        ready = true
+    }
+
+    // Collapse bursts of keystrokes behind an in-flight write, never across an explicit send or move.
+    private class PendingEdit(var value: String)
+    private var queuedEdit: PendingEdit? = null
+
+    fun edit(text: String) {
+        if (!ready || text.length > SharedChatProtocol.MaxPrompt) return
+        this.text = text
+        queuedEdit?.let { it.value = text; return }
+        val next = PendingEdit(text)
+        queuedEdit = next
+        enqueue {
+            if (queuedEdit === next) queuedEdit = null
+            withContext(io) { store.save(key, next.value) }
+        }
+    }
+
+    fun clearIfMatches(sent: String) {
+        if (!ready || sent.isEmpty() || text != sent) return
+        text = ""
+        queuedEdit = null
+        enqueue { withContext(io) { store.clearIfMatches(key, sent) } }
+    }
+
+    /** Bind an unsent draft to its newly assigned session without overwriting another draft. */
+    fun moveTo(newKey: String) {
+        if (!ready || text.isEmpty() || newKey == key) return
+        val expected = text
+        ready = false
+        enqueue {
+            try {
+                withContext(io) { store.move(key, newKey, expected) }
+                text = ""
+            } finally {
+                ready = true
+            }
+        }
+    }
+
+    override fun toString() = "MessengerDraft(redacted)"
+}
+
+/** DataStore commits across both slots atomically. A ciphertext authenticates its exact destination. */
+internal class MessengerDraftStore(
+    private val data: DataStore<Preferences>,
+    private val secret: () -> SecretKey
+) {
+    private fun slot(key: String): Preferences.Key<String> {
+        require(key.isNotBlank())
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray(throwOnInvalidSequence = true))
+        return stringPreferencesKey(Base64.getUrlEncoder().withoutPadding().encodeToString(digest))
+    }
+
+    private fun encrypt(id: Preferences.Key<String>, text: String): String {
+        require(text.length <= SharedChatProtocol.MaxPrompt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secret())
+        cipher.updateAAD(id.name.toByteArray())
+        check(cipher.iv.size == 12)
+        return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(text.encodeToByteArray(throwOnInvalidSequence = true)))
+    }
+
+    private fun decrypt(id: Preferences.Key<String>, value: String): String {
+        val encrypted = Base64.getDecoder().decode(value)
+        require(encrypted.size in 29..(28 + SharedChatProtocol.MaxPrompt * 3))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, encrypted, 0, 12))
+        cipher.updateAAD(id.name.toByteArray())
+        return cipher.doFinal(encrypted, 12, encrypted.size - 12).decodeToString(throwOnInvalidSequence = true)
+            .also { require(it.length <= SharedChatProtocol.MaxPrompt) }
+    }
+
+    suspend fun read(key: String): String {
+        val id = slot(key)
+        return data.data.first()[id]?.let { decrypt(id, it) }.orEmpty()
+    }
+
+    suspend fun save(key: String, value: String) {
+        val id = slot(key)
+        data.edit { prefs ->
+            if (value.isEmpty()) prefs.remove(id) else prefs[id] = encrypt(id, value)
+        }
+    }
+
+    suspend fun clearIfMatches(key: String, sent: String) {
+        val id = slot(key)
+        data.edit { if (it[id]?.let { encoded -> decrypt(id, encoded) } == sent) it.remove(id) }
+    }
+
+    suspend fun move(key: String, newKey: String, expected: String) {
+        val from = slot(key)
+        val to = slot(newKey)
+        data.edit {
+            check(it[to] == null && it[from]?.let { encoded -> decrypt(from, encoded) } == expected)
+            it[to] = encrypt(to, expected)
+            it.remove(from)
+        }
+    }
+}

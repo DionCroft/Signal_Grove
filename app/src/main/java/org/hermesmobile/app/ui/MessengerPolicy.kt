@@ -1,0 +1,59 @@
+package org.hermesmobile.app.ui
+
+import org.hermesmobile.app.data.*
+
+internal fun messengerSearch(rows: List<Conversation>, input: String): List<Conversation> {
+    val query = input.trim()
+    return rows.filter { !it.hidden && (query.isEmpty() || it.title.contains(query, ignoreCase = true) ||
+        it.remoteId.contains(query, ignoreCase = true) || SessionOrigin.source(it).contains(query, ignoreCase = true)) }
+}
+
+internal fun canContinueShared(chat: Conversation) = SessionOrigin.readOnly(chat) &&
+    chat.remoteId.isNotBlank() && chat.transport != "compat" && SessionOrigin.source(chat) != SessionOrigin.Unknown
+
+internal fun messengerDraftKey(scope: String, chat: String, selection: CanonicalViewerSelection? = null): String {
+    val pieces = if (selection == null) listOf("api", scope, chat)
+    else {
+        require(selection.target.apiScope == scope && selection.sessionId == chat)
+        listOf("shared", scope, selection.target.url, selection.target.actor, selection.target.profile, selection.home, chat)
+    }
+    return pieces.joinToString("") { "${it.length}:$it" }
+}
+
+/**
+ * Only remember a user's explicit reconnect choice for the lifetime of this open thread.
+ * Each attach still gets a new inventory review and server-side fingerprint check.
+ * Changes in message count and running status are expected between connections.
+ */
+internal class MessengerResume(private val previous: CanonicalResumeReview) {
+    fun matches(next: CanonicalResumeReview): Boolean {
+        val prior = previous.row
+        val row = next.row
+        return previous.expected.binding.sameAuthority(next.expected.binding) &&
+            previous.expected.scope == next.expected.scope &&
+            prior.sessionId == row.sessionId && prior.id == row.id && prior.resolvedId == row.resolvedId &&
+            (row.resolvedId == null || row.resolvedId == row.sessionId) &&
+            prior.source == row.source && prior.model == row.model && prior.title == row.title
+    }
+
+    override fun toString() = "MessengerResume(redacted)"
+}
+
+internal fun canSendMessengerApi(chat: Conversation?, selected: String, scope: String): Boolean =
+    if (selected.isBlank()) chat == null
+    else chat != null && chat.key == selected && chat.scope == scope && !SessionOrigin.readOnly(chat) &&
+        (chat.status == "idle" || chat.status in RunStates.terminal)
+
+internal class MessengerBubble(val fromPhone: Boolean, val text: String, val time: Long?, val truncated: Boolean = false) {
+    override fun toString() = "MessengerBubble(redacted)"
+}
+
+internal fun storedBubbles(selected: String, messages: List<ChatMessage>) = messages.mapNotNull { message ->
+    if (selected.isBlank() || message.sessionKey != selected || message.content.isBlank() ||
+        message.role !in setOf("user", "assistant", HermesActivityChatRole)) return@mapNotNull null
+    MessengerBubble(message.role == "user", message.content, message.timestamp.takeIf { it >= 1_000_000_000_000L })
+}
+
+internal fun liveBubbles(page: CanonicalTranscriptPage) = page.messages.map { message ->
+    MessengerBubble(message.role == TranscriptRole.User, message.text, message.timestampMillis, message.truncated)
+}

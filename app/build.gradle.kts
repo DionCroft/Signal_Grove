@@ -5,6 +5,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+// This opt-in build uses the same Kotlin client with a separate launcher and data sandbox.
+val messenger = providers.gradleProperty("signalGroveMessenger").orNull?.toBooleanStrict() ?: false
+
 // Bind the recorded native policy to its reviewed sources and Android build configuration.
 // This is a source fingerprint, not an APK/binary digest or a runtime performance claim.
 val localRuntimeSourceDigest = MessageDigest.getInstance("SHA-256").apply {
@@ -18,23 +21,33 @@ val localRuntimeSourceDigest = MessageDigest.getInstance("SHA-256").apply {
 android {
     namespace = "org.hermesmobile.app"
     compileSdk = 37
-    ndkVersion = "29.0.14206865"
+    if (messenger) {
+        sourceSets.getByName("main").manifest.srcFile("src/messenger/AndroidManifest.xml")
+        // Do not inherit the legacy debug label or its cleartext network policy.
+        sourceSets.getByName("debug").manifest.srcFile("src/messenger/debug/AndroidManifest.xml")
+        sourceSets.getByName("main").res.srcDir("src/messenger/res")
+        sourceSets.getByName("androidTest").manifest.srcFile("src/messenger/test-manifest.xml")
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/messenger/androidTest/java")
+    } else {
+        ndkVersion = "29.0.14206865"
+    }
     defaultConfig {
-        applicationId = "org.hermesmobile.app"
+        applicationId = if (messenger) "org.hermesmobile.app.messenger" else "org.hermesmobile.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("hermesVersionCode").orNull?.toInt()?.also {require(it>0)} ?: 121
-        versionName = providers.gradleProperty("hermesVersionName").orNull ?: "1.1.0-beta.16"
+        versionCode = if (messenger) 133 else providers.gradleProperty("hermesVersionCode").orNull?.toInt()?.also {require(it>0)} ?: 121
+        versionName = if (messenger) "1.1.0-beta.19" else providers.gradleProperty("hermesVersionName").orNull ?: "1.1.0-beta.16"
         require(versionName!!.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?")))
+        buildConfigField("boolean", "MESSENGER", messenger.toString())
         buildConfigField("String", "LOCAL_RUNTIME_SOURCE_SHA256", "\"$localRuntimeSourceDigest\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
-        externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared") } }
+        if (!messenger) ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
+        if (!messenger) externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared") } }
     }
     signingConfigs.getByName("debug") {
         storeFile = file((System.getenv("HERMES_BUILD_HOME") ?: rootProject.file(".local").path) + "/debug.keystore")
     }
-    val releaseKey=System.getenv("HERMES_RELEASE_KEYSTORE")
+    val releaseKey = if (messenger) null else System.getenv("HERMES_RELEASE_KEYSTORE")
     if(!releaseKey.isNullOrBlank()) signingConfigs.create("communityRelease") {
         storeFile=file(releaseKey)
         storePassword=System.getenv("HERMES_RELEASE_STORE_PASSWORD") ?: error("Release password is missing")
@@ -43,8 +56,8 @@ android {
     }
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            externalNativeBuild { cmake { arguments += "-DSIGNAL_GROVE_CONTEXT_PROBE=ON" } }
+            if (!messenger) applicationIdSuffix = ".debug"
+            if (!messenger) externalNativeBuild { cmake { arguments += "-DSIGNAL_GROVE_CONTEXT_PROBE=ON" } }
         }
         release { if(!releaseKey.isNullOrBlank()) signingConfig=signingConfigs.getByName("communityRelease"); isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
     }
@@ -57,10 +70,17 @@ android {
     lint { abortOnError = true; checkReleaseBuilds = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     // CPU variants are loaded only from Android's extracted, signed native-library directory.
-    packaging { jniLibs.useLegacyPackaging = true }
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        if (messenger) {
+            // The text-only app has no offline transcription or OCR entry points.
+            jniLibs.excludes += setOf("**/libvosk.so", "**/libjnidispatch.so", "**/libtesseract.so",
+                "**/libleptonica.so", "**/libpngx.so", "**/libjpeg.so")
+        }
+    }
     // Avoid inflating compressed DEX during cold startup, including instrumentation.
     packaging { dex.useLegacyPackaging = false }
-    externalNativeBuild { cmake {
+    if (!messenger) externalNativeBuild { cmake {
         path = file("src/main/cpp/CMakeLists.txt")
         version = "3.31.6"
         buildStagingDirectory = providers.environmentVariable("SIGNAL_GROVE_NATIVE_BUILD_ROOT").orNull?.let { requested ->
@@ -83,7 +103,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    if (!messenger) debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
@@ -108,7 +128,7 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.work:work-testing:2.12.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    if (!messenger) debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 

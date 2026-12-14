@@ -491,6 +491,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun refreshJobs() {
+        if (org.hermesmobile.app.BuildConfig.MESSENGER) return
         if(jobsStatus.value=="loading") return
         val client=api;val partition=scope.value
         jobsStatus.value="loading"
@@ -590,7 +591,25 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
 
     fun send(text: String = draft.value) = submit(text)
 
-    private fun submit(text: String, notebook: NotebookHandoffReview? = null) {
+    internal fun sendMessengerText(text: String, expectedScope: String, expectedKey: String, stored: () -> Unit) {
+        if (scope.value != expectedScope || selected.value != expectedKey || preferences.value.demo ||
+            connectionStatus.value != "connected" || historyLoading.value) return
+        submit(text, afterStored = stored)
+    }
+
+    /** Read-only reconciliation. Never invoke execute() for an unacknowledged Messenger request. */
+    internal fun checkMessengerReceipt(key: String): Job? {
+        if (switchingBlocked() || key != selected.value || key.isBlank()) return null
+        val operation = context()
+        return viewModelScope.launch {
+            val row = dao.conversation(key) ?: return@launch
+            if (!current(operation) || selected.value != key || row.scope != operation.partition ||
+                row.runId.isBlank() || row.status in RunStates.authoritativeTerminal || SessionOrigin.readOnly(row)) return@launch
+            reconcile(row, operation = operation)
+        }
+    }
+
+    private fun submit(text: String, notebook: NotebookHandoffReview? = null, afterStored: (() -> Unit)? = null) {
         if(text.length>64000) {error.value=Words.MessageTooLong.localized(preferences.value);return}
         if((text.isBlank() && imageDraft.value?.refs.isNullOrEmpty()) || busy.value || controlBusy.value || connecting.value) return
         if(!preferences.value.demo && connectionStatus.value!="connected") { error.value="Connect to your Hermes server in Settings first."; return }
@@ -612,6 +631,9 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 val pictures=if (notebook == null) imageDraft.value else null
                 require(pictures==null || (pictures.scope==scope.value && pictures.conversation==selected.value)) {Words.ImageContextChanged.localized(preferences.value)}
                 var c=expectedSelection.takeIf { notebook == null && it.isNotBlank() }?.let { dao.conversation(it) }
+                if (afterStored != null) require(canSendMessengerApi(c, expectedSelection, operation.partition)) {
+                    Words.ReadOnlySession.localized(preferences.value)
+                }
                 require(c==null || c.scope==operation.partition) {"Conversation scope changed."}
                 c?.let {SessionOrigin.requireWritable(it,Words.ReadOnlySession.localized(preferences.value))}
                 if(c != null && c.status !in terminal && c.status != "idle") { error.value="Check the previous run status before starting another turn."; return@launch }
@@ -664,6 +686,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                         it.endpoint, it.connectionName, c.pendingAt)
                 }
                 dao.beginTurn(c, user, assistant, link)
+                afterStored?.invoke()
                 receipt=c
                 withContext(Dispatchers.IO) {runCatching {graph.requests.retainCurrent(c.scope,c.key,key)}}
                 resetDraft();clearDraftImages()

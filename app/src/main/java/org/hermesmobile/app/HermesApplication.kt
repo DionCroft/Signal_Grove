@@ -18,6 +18,7 @@ class HermesApplication : Application() {
         if (Build.VERSION.SDK_INT >= 28 && Process.isIsolated()) return
         imageDraftReady.start()
         managementReady.start()
+        if (BuildConfig.MESSENGER) return
         appScope.launch {
             try {
                 ScheduledInboxAlert.reconcileWithdrawals(this@HermesApplication) { database.canonicalInbox() }

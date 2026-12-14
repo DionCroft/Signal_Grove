@@ -1,0 +1,100 @@
+package org.hermesmobile.app
+
+import kotlinx.serialization.json.*
+import org.hermesmobile.app.data.*
+import org.hermesmobile.app.network.CanonicalRuntimeBinding
+import org.hermesmobile.app.ui.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class MessengerPolicyTest {
+    private val scope = "a".repeat(64)
+    private val target = ManagementTarget(scope, "https://server.invalid/", "default", "owner")
+    private fun chat(id: String, source: String = "api_server", status: String = "idle") =
+        Conversation("$scope:$id", scope, id, title = "Test $id", status = status,
+            detailsJson = SessionOrigin.retain("", source))
+
+    @Test fun oneWritablePathAndNoPendingReplay() {
+        val api = chat("one")
+        assertTrue(canSendMessengerApi(null, "", scope))
+        assertTrue(canSendMessengerApi(api, api.key, scope))
+        assertFalse(canSendMessengerApi(null, api.key, scope))
+        assertFalse(canSendMessengerApi(api, "other", scope))
+        assertFalse(canSendMessengerApi(api, api.key, "b".repeat(64)))
+        for (status in listOf("submitting", "running", "unknown", "waiting_for_approval", "queued")) {
+            assertFalse(canSendMessengerApi(api.copy(status = status), api.key, scope))
+        }
+        assertFalse(canContinueShared(api))
+        val shared = chat("two", "cli")
+        assertFalse(canSendMessengerApi(shared, shared.key, scope))
+        assertTrue(canContinueShared(shared))
+        assertFalse(canContinueShared(shared.copy(transport = "compat")))
+        assertFalse(canContinueShared(chat("unknown", "unknown")))
+    }
+
+    @Test fun draftBindingsAreUnambiguousAndSeparatedByAuthority() {
+        val a = CanonicalViewerSelection(target, "home", 1, "chat")
+        fun key(s: CanonicalViewerSelection) = messengerDraftKey(s.target.apiScope, s.sessionId, s)
+        assertEquals(key(a), key(a.copy(contextGeneration = 3)))
+        assertNotEquals(key(a), messengerDraftKey(scope, a.sessionId))
+        assertNotEquals(key(a), key(a.copy(sessionId = "chat2")))
+        assertNotEquals(key(a), key(a.copy(home = "home2")))
+        assertNotEquals(key(a), key(a.copy(target = target.copy(profile = "other"))))
+        assertNotEquals(key(a), key(a.copy(target = target.copy(actor = "another person"))))
+        assertNotEquals(key(a), key(a.copy(target = target.copy(url = "https://elsewhere.invalid/"))))
+        assertNotEquals(messengerDraftKey("a:b", "c"), messengerDraftKey("a", "b:c"))
+    }
+
+    private fun review(epoch: Long = 1, title: String = "test", model: String = "model", id: String = "session",
+        count: Long = 1, resolved: String = id, who: ManagementTarget = target) : CanonicalResumeReview {
+        val binding = CanonicalRuntimeBinding(who, "home", "profileId", "instance", epoch)
+        val row = CanonicalStoredSession(id, id, resolved, title, "cli", model, count, null,
+            reportedRunning = count > 1, fingerprint = "proof-$count")
+        return CanonicalSessionInventory(binding, listOf(row)).review(id)
+    }
+
+    @Test fun automaticReattachmentRequiresSameReviewedConversation() {
+        val grant = MessengerResume(review())
+        assertTrue(grant.matches(review(count = 12)))
+        assertFalse(grant.matches(review(epoch = 2)))
+        assertFalse(grant.matches(review(who = target.copy(actor = "other"))))
+        assertFalse(grant.matches(review(who = target.copy(profile = "other"))))
+        assertFalse(grant.matches(review(id = "different")))
+        assertFalse(grant.matches(review(resolved = "alias")))
+        assertFalse(grant.matches(review(title = "changed")))
+        assertFalse(grant.matches(review(model = "other")))
+    }
+
+    @Test fun navigationCannotDisplayTheLastThreadsMessages() {
+        val old = ChatMessage("id", "old", "user", "old private message")
+        val current = ChatMessage("current", "new", "assistant", "new reply")
+        assertEquals(listOf("new reply"), storedBubbles("new", listOf(old, current)).map { it.text })
+        assertTrue(storedBubbles("", listOf(old)).isEmpty())
+        assertFalse(storedBubbles("new", listOf(current)).toString().contains(current.content))
+        val shown = chat("visible", "cli")
+        val rows = listOf(shown, chat("hidden").copy(hidden = true), chat("another"))
+        assertEquals(listOf(shown), messengerSearch(rows,"  CLI "))
+        assertEquals(2, messengerSearch(rows, "test").size)
+        assertTrue(messengerSearch(rows,"hidden").isEmpty())
+    }
+
+    @Test fun transcriptUsesOnlyValidServerTimesAndHonorsRedaction() {
+        val session = "original"
+        val response = buildJsonObject {
+            put("session_id", session)
+            put("reset", false)
+            put("next_cursor", JsonNull)
+            putJsonArray("rows") {
+                listOf(JsonPrimitive(1_800_000_000.125), JsonPrimitive("untrusted"), JsonNull).forEachIndexed { i, time ->
+                    addJsonObject {
+                        put("row_kind", "message"); put("role", "assistant"); put("text", "reply")
+                        put("timestamp", time)
+                        if (i == 2) put("display_content", "")
+                    }
+                }
+            }
+        }
+        val bubbles = liveBubbles(CanonicalTranscriptPage.parse(response, session, null))
+        assertEquals(listOf(1_800_000_000_125L, null), bubbles.map { it.time })
+    }
+}

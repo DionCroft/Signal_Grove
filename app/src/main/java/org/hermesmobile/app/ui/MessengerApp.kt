@@ -1,0 +1,251 @@
+package org.hermesmobile.app.ui
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import org.hermesmobile.app.data.Conversation
+import org.hermesmobile.app.data.SessionOrigin
+import java.text.DateFormat
+import java.util.Date
+
+internal enum class MessengerWords(
+    override val en: String, override val zh: String, override val pin: String
+) : LocalizedText {
+    Threads("Conversations", "对话列表", "Duìhuà lièbiǎo"),
+    Search("Search conversations", "搜索对话", "Sōusuǒ duìhuà"),
+    New("New chat", "新对话", "Xīn duìhuà"),
+    Setup("Connect to Hermes", "连接 Hermes", "Liánjiē Hermes"),
+    Connect("Reconnect", "重新连接", "Chóngxīn liánjiē"),
+    Checking("Connecting…", "正在连接…", "Zhèngzài liánjiē…"),
+    Live("Live in Hermes", "实时连接 Hermes", "Shíshí liánjiē Hermes"),
+    Sending("Sending…", "正在发送…", "Zhèngzài fāsòng…"),
+    DraftError("Draft unavailable. Check device storage and reopen this chat.",
+        "草稿不可用。请检查设备存储空间并重新打开对话。", "Cǎogǎo bù kěyòng. Qǐng jiǎnchá shèbèi cúnchǔ kōngjiān bìng chóngxīn dǎkāi duìhuà."),
+    Resume("Open and reconnect this chat while I stay here", "打开并在停留期间自动重连此对话", "Dǎkāi bìng zài tíngliú qījiān zìdòng chónglián cǐ duìhuà"),
+    Other("This conversation can only be read here.", "此对话在这里仅可读取。", "Cǐ duìhuà zài zhèlǐ jǐn kě dúqǔ."),
+    Pending("Check delivery", "检查送达状态", "Jiǎnchá sòngdá zhuàngtài"),
+    Earlier("Earlier messages", "更早的消息", "Gèng zǎo de xiāoxi"),
+    Latest("Latest messages", "最新消息", "Zuìxīn xiāoxi"),
+    CheckIdentity("Confirm this conversation and profile before connecting.", "连接前请确认对话和配置。", "Liánjiē qián qǐng quèrèn duìhuà hé pèizhì.")
+}
+
+private enum class MessengerPage { Conversations, Chat, Settings }
+
+internal data class MessengerNetwork(val online: Boolean, val generation: Int)
+
+/** A new route is a signal to reverify Hermes. It is never proof of server reachability. */
+@Composable
+internal fun rememberMessengerNetwork(): MessengerNetwork {
+    val context = LocalContext.current.applicationContext
+    val manager = remember(context) { context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }
+    var route by remember { mutableStateOf(MessengerNetwork(manager.activeNetwork != null, 0)) }
+    var active by remember { mutableStateOf(manager.activeNetwork) }
+    var generation by remember { mutableIntStateOf(0) }
+    LifecycleStartEffect(manager) {
+        var observing = true
+        fun update(network: Network?, force: Boolean = false) {
+            if (!observing || (!force && active == network)) return
+            active = network
+            route = MessengerNetwork(network != null, generation++)
+        }
+        val listener = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = update(network)
+            override fun onLost(network: Network) { if (active == network) update(manager.activeNetwork) }
+        }
+        manager.registerDefaultNetworkCallback(listener, Handler(Looper.getMainLooper()))
+        update(manager.activeNetwork, force = true)
+        onStopOrDispose {
+            observing = false
+            manager.unregisterNetworkCallback(listener)
+        }
+    }
+    return route
+}
+
+@Composable
+internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel) {
+    val scope by vm.profileScope.collectAsStateWithLifecycle()
+    val checking by vm.connecting.collectAsStateWithLifecycle()
+    val account by management.state.collectAsStateWithLifecycle()
+    val status by vm.connectionStatus.collectAsStateWithLifecycle()
+    val network = rememberMessengerNetwork()
+    val configured = scope != "demo" && scope != "unconfigured"
+    var page by rememberSaveable { mutableStateOf(MessengerPage.Conversations) }
+    var initial by rememberSaveable { mutableStateOf(true) }
+    var previous by rememberSaveable { mutableStateOf(MessengerPage.Conversations) }
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val rows by vm.conversations.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val controlBusy by vm.controlBusy.collectAsStateWithLifecycle()
+
+    LaunchedEffect(checking) {
+        if (initial && !checking) {
+            if (!configured) page = MessengerPage.Settings
+            initial = false
+        }
+    }
+    LaunchedEffect(scope) { management.bind(scope) }
+    LaunchedEffect(scope, account.signedIn, account.apiScope, account.profile, network, page) {
+        if (!configured || account.apiScope != scope || !account.signedIn ||
+            !network.online || page == MessengerPage.Settings || account.identity != null) return@LaunchedEffect
+        val current = management.state.first { !it.busy }
+        if (current.apiScope == scope && current.signedIn && current.identity == null)
+            management.refreshSharedChatAccess(scope)
+    }
+    LaunchedEffect(network, scope) {
+        if (!configured || !network.online || network.generation == 0) return@LaunchedEffect
+        delay(350)
+        vm.busy.first { !it }
+        vm.connecting.first { !it }
+        if (scope == vm.profileScope.value) vm.refresh()
+    }
+    val openSettings: () -> Unit = { previous = page; page = MessengerPage.Settings }
+    val closeSettings: () -> Unit = {
+        page = if (previous == MessengerPage.Chat && selected.isNotBlank() && configured)
+            MessengerPage.Chat else MessengerPage.Conversations
+    }
+    val closeThread: () -> Unit = { page = MessengerPage.Conversations }
+    BackHandler(page != MessengerPage.Conversations) {
+        if (page == MessengerPage.Settings) closeSettings() else closeThread()
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            val connection = when {
+                !configured -> MessengerWords.Setup
+                !network.online -> Words.Offline
+                checking -> MessengerWords.Checking
+                status == "connected" -> Words.Connected
+                else -> Words.Offline
+            }
+            val scoped = rows.filter { it.scope == scope }
+            when {
+                initial -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                page == MessengerPage.Settings -> MessengerSettings(vm, management, closeSettings)
+                page == MessengerPage.Chat && configured -> key(scope) {
+                    MessengerThread(vm, management, scoped.firstOrNull { it.key == selected }, scope, selected,
+                        network, connection, closeThread, openSettings)
+                }
+                else -> MessengerConversations(vm, scoped, connection, configured,
+                    enabled = !checking && !busy && !controlBusy,
+                    settings = openSettings,
+                    open = { if (vm.select(it) != null) page = MessengerPage.Chat },
+                    create = { vm.newChat(); if (vm.selected.value.isEmpty()) page = MessengerPage.Chat })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessengerConversations(
+    vm: HermesViewModel, rows: List<Conversation>, connection: LocalizedText,
+    configured: Boolean, enabled: Boolean, settings: () -> Unit, open: (String) -> Unit, create: () -> Unit
+) {
+    val loading by vm.sessionsLoading.collectAsStateWithLifecycle()
+    val more by vm.sessionsHasMore.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val shown = remember(rows, query) { messengerSearch(rows, query) }
+    val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    Column(Modifier.fillMaxSize().testTag("messenger-conversations")) {
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            PixelIcon("Home", Modifier.size(30.dp), colors.primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label(MessengerWords.Threads), style = MaterialTheme.typography.titleLarge)
+                Text(label(connection), color = colors.primary, style = MaterialTheme.typography.bodySmall)
+            }
+            if (configured) IconButton(vm::refresh, Modifier.testTag("messenger-refresh"), enabled && !loading) {
+                Icon(Icons.Outlined.Refresh, label(Words.Refresh))
+            }
+            IconButton(settings, Modifier.testTag("messenger-open-settings")) {
+                Icon(Icons.Outlined.Settings, label(Words.Settings))
+            }
+        }
+        error?.let { ErrorBanner(it, vm::dismissError) }
+        if (!configured) {
+            Button(settings, Modifier.align(Alignment.CenterHorizontally).padding(top = 24.dp)) {
+                Text(label(MessengerWords.Setup))
+            }
+            return@Column
+        }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .testTag("messenger-search"), singleLine = true,
+            placeholder = { Text(label(MessengerWords.Search)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, label(Words.Close)) } },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+        Spacer(Modifier.height(10.dp))
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+            items(shown, key = { it.key }) { chat ->
+                val readOnly = SessionOrigin.readOnly(chat)
+                val origin = SessionOrigin.source(chat)
+                val date = if (chat.updatedAt > 0) dates.format(Date(chat.updatedAt)) else ""
+                Row(Modifier.fillMaxWidth().testTag("messenger-row")
+                    .clickable(enabled = enabled) { open(chat.key) }
+                    .padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).background(colors.primaryContainer, MaterialTheme.shapes.medium),
+                        contentAlignment = Alignment.Center) {
+                        PixelIcon(if (readOnly) "Home" else "Chat", Modifier.size(19.dp), colors.onPrimaryContainer)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(chat.title.ifBlank { label(MessengerWords.New) }, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(origin.takeUnless { it.isBlank() || it == SessionOrigin.Api } ?: "Hermes", date)
+                            .filter(String::isNotBlank).joinToString("  ·  "), style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant)
+                    }
+                    if (readOnly && !canContinueShared(chat)) Icon(Icons.Outlined.Lock, label(Words.ReadOnlyHistory))
+                }
+                HorizontalDivider(Modifier.padding(start = 68.dp), color = colors.outlineVariant)
+            }
+            if (!loading && shown.isEmpty()) item {
+                Text(label(if (query.isBlank()) Words.NoChats else Words.NoMatches),
+                    Modifier.padding(20.dp), style = MaterialTheme.typography.bodyLarge)
+            }
+            if (more) item {
+                TextButton({ vm.refreshSessions(more = true) }, Modifier.fillMaxWidth(), enabled && !loading) {
+                    Text(label(Words.LoadMore))
+                }
+            }
+        }
+        Button(create, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .heightIn(min = 52.dp).testTag("messenger-new"), enabled = enabled) {
+            Icon(Icons.Outlined.Add, null)
+            Spacer(Modifier.width(8.dp))
+            Text(label(MessengerWords.New))
+        }
+    }
+}

@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- AGP supplies only the runner for this application ID. No legacy fixture providers. -->
+    <application />
+</manifest>

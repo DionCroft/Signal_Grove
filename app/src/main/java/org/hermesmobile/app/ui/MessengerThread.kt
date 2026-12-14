@@ -1,0 +1,181 @@
+package org.hermesmobile.app.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import org.hermesmobile.app.data.*
+import org.hermesmobile.app.network.SharedChatProtocol
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+internal fun MessengerThread(
+    vm: HermesViewModel, management: ManagementViewModel,
+    chat: Conversation?, scope: String, selected: String, network: MessengerNetwork,
+    connection: LocalizedText, back: () -> Unit, settings: () -> Unit
+) {
+    val messages by vm.messages.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val checking by vm.connecting.collectAsStateWithLifecycle()
+    val historyLoading by vm.historyLoading.collectAsStateWithLifecycle()
+    val failure by vm.error.collectAsStateWithLifecycle()
+    val stored = remember(messages, selected) { storedBubbles(selected, messages) }
+    val known = selected.isBlank() || chat != null
+    val connected = network.online && connection == Words.Connected
+    val shared = chat != null && canContinueShared(chat)
+    val locked = chat != null && SessionOrigin.readOnly(chat) && !shared
+    val title = chat?.title?.takeIf(String::isNotBlank) ?: label(MessengerWords.New)
+    var manual by remember(selected) { mutableIntStateOf(0) }
+
+    Column(Modifier.fillMaxSize().testTag("messenger-thread")) {
+        Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(back, Modifier.testTag("messenger-back")) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, label(MessengerWords.Threads))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label(if (locked) Words.ReadOnlyHistory else connection), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            IconButton({
+                if (!connected) vm.refresh()
+                else if (shared) manual++
+                else if (selected.isNotBlank()) vm.select(selected)
+                else vm.refresh()
+            }, Modifier.testTag("messenger-check-chat"), !busy && !checking && !historyLoading) {
+                Icon(Icons.Outlined.Refresh, label(Words.Refresh))
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (historyLoading || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+        failure?.let { ErrorBanner(it, vm::dismissError) }
+        when {
+            !known -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (checking || historyLoading || busy) CircularProgressIndicator() else Text(label(Words.SharedChatUnavailable))
+            }
+            shared -> key(selected) {
+                MessengerSharedThread(management, checkNotNull(chat), stored, network, manual, settings)
+            }
+            locked -> {
+                MessageTimeline(stored, selected)
+                ThreadNotice(label(MessengerWords.Other))
+            }
+            else -> {
+                val draft = rememberMessengerDraft(messengerDraftKey(scope, selected))
+                val inProgress = !canSendMessengerApi(chat, selected, scope)
+                // Never resume an unacknowledged POST. The only automatic check is a GET by known run ID.
+                LaunchedEffect(selected, network, chat?.runId, inProgress, busy, connected) {
+                    if (!connected || busy || selected.isBlank()) return@LaunchedEffect
+                    if (inProgress && !chat?.runId.isNullOrBlank()) {
+                        while (true) {
+                            vm.checkMessengerReceipt(selected)?.join()
+                            delay(3_000)
+                        }
+                    } else if (network.generation > 0 && !inProgress) {
+                        vm.historyLoading.first { !it }
+                        if (selected == vm.selected.value) vm.refreshHistory()
+                    }
+                }
+                MessageTimeline(stored, selected)
+                val run = chat?.status
+                val notice = when {
+                    busy && (run == null || run == "idle" || run in RunStates.terminal) -> MessengerWords.Sending
+                    run == "submitting" && !busy && chat.runId.isBlank() -> Words.SharedPromptUnknown
+                    run == "unknown" -> Words.SharedPromptUnknown
+                    run != null && run != "idle" -> statusWord(run)
+                    else -> null
+                }
+                if (notice != null) ThreadNotice(label(notice))
+                val enabled = connected && !checking && !busy && !historyLoading && !inProgress
+                MessageComposer(draft, canEdit = !busy, canSend = enabled) { text ->
+                    vm.sendMessengerText(text, scope, selected) { draft.clearIfMatches(text) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.MessageTimeline(
+    rows: List<MessengerBubble>,
+    thread: String,
+    indicator: String? = null,
+    older: (() -> Unit)? = null,
+    latest: (() -> Unit)? = null
+) {
+    key(thread) {
+        val list = rememberLazyListState()
+        val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+        val colors = MaterialTheme.colorScheme
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("messenger-messages"), state = list,
+            reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)) {
+            if (latest != null) item { TextButton(latest, Modifier.fillMaxWidth()) { Text(label(MessengerWords.Latest)) } }
+            if (indicator != null) item {
+                Text(indicator, style = MaterialTheme.typography.bodySmall, color = colors.primary)
+            }
+            if (rows.isEmpty() && indicator == null) item {
+                Text(label(Words.NoChats), Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant)
+            }
+            items(rows.size) { index ->
+                val bubble = rows[rows.lastIndex - index]
+                val mine = bubble.fromPhone
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    Surface(Modifier.fillMaxWidth(.91f).testTag(if (mine) "messenger-sent" else "messenger-reply"),
+                        shape = MaterialTheme.shapes.large,
+                        color = if (mine) colors.primaryContainer else colors.surface,
+                        contentColor = if (mine) colors.onPrimaryContainer else colors.onSurface,
+                        tonalElevation = if (mine) 0.dp else 2.dp) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (mine) label(Words.You) else "Hermes", style = MaterialTheme.typography.labelLarge)
+                                bubble.time?.let { Text(dates.format(Date(it)), style = MaterialTheme.typography.labelSmall) }
+                            }
+                            SelectionContainer { Text(bubble.text, style = MaterialTheme.typography.bodyLarge) }
+                            if (bubble.truncated) Text(label(Words.ViewerPreviewLimited), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            if (older != null) item { TextButton(older, Modifier.fillMaxWidth()) { Text(label(MessengerWords.Earlier)) } }
+        }
+    }
+}
+
+@Composable
+internal fun ThreadNotice(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).testTag("messenger-status"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun MessageComposer(draft: MessengerDraft, canEdit: Boolean, canSend: Boolean, submit: (String) -> Unit) {
+    if (draft.error) ThreadNotice(label(MessengerWords.DraftError))
+    val valid = draft.ready && canSend && SharedChatProtocol.validPrompt(draft.text)
+    OutlinedTextField(draft.text, draft::edit,
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp).testTag("messenger-compose"),
+        enabled = draft.ready && canEdit, maxLines = 5,
+        placeholder = { Text(label(Words.Message)) },
+        trailingIcon = {
+            IconButton({ if (valid) submit(draft.text) }, Modifier.testTag("messenger-send"), enabled = valid) {
+                Icon(Icons.AutoMirrored.Outlined.Send, label(Words.Send))
+            }
+        })
+}

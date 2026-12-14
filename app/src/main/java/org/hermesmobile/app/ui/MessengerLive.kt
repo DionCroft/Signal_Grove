@@ -1,0 +1,200 @@
+package org.hermesmobile.app.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import org.hermesmobile.app.data.*
+
+/** The history ID is only a lookup key. Only the verified gateway can grant a writable attachment. */
+@Composable
+internal fun ColumnScope.MessengerSharedThread(
+    management: ManagementViewModel, chat: Conversation, stored: List<MessengerBubble>,
+    network: MessengerNetwork, manual: Int, settings: () -> Unit
+) {
+    val account by management.state.collectAsStateWithLifecycle()
+    val generation by management.reviewGeneration.collectAsStateWithLifecycle()
+    val selected = management.sharedChatSelection(chat.scope, chat.remoteId)?.takeIf {
+        it.contextGeneration == generation && account.apiScope == chat.scope
+    }
+    if (selected == null) {
+        MessageTimeline(stored, chat.key)
+        ThreadNotice(label(account.error ?: if (account.busy) Words.Loading else Words.SharedChatSignIn))
+        Button(settings, Modifier.fillMaxWidth().padding(12.dp).testTag("messenger-sign-in"), enabled = !account.busy) {
+            Text(label(Words.Settings))
+        }
+        return
+    }
+    key(selected) {
+        val controller = remember { management.canonicalViewer }
+        val viewer by controller.state.collectAsStateWithLifecycle()
+        val live by controller.sharedChat.state.collectAsStateWithLifecycle()
+        val draft = rememberMessengerDraft(messengerDraftKey(chat.scope, chat.remoteId, selected))
+        var started by remember { mutableStateOf(false) }
+        var resume by remember { mutableStateOf<MessengerResume?>(null) }
+        var established by remember { mutableStateOf(false) }
+        var retries by remember { mutableIntStateOf(0) }
+        var lastManual by remember { mutableIntStateOf(manual) }
+        var sentText by remember { mutableStateOf<String?>(null) }
+        var sentAt by remember { mutableLongStateOf(0L) }
+        val following = viewer.phase == CanonicalViewerPhase.Following && viewer.sessionId == selected.sessionId
+        val read = viewer.transcript
+        val review = viewer.review
+
+        LifecycleStartEffect(controller) {
+            started = true
+            onStopOrDispose {
+                started = false
+                controller.suspendForReconnect()
+            }
+        }
+        DisposableEffect(controller) { onDispose { controller.close() } }
+        LaunchedEffect(network, started, manual) {
+            if (!started) return@LaunchedEffect
+            if (!network.online) {
+                controller.suspendForReconnect()
+                return@LaunchedEffect
+            }
+            val requested = manual != lastManual
+            lastManual = manual
+            val current = controller.state.value
+            when {
+                current.phase == CanonicalViewerPhase.Following -> {
+                    if (requested) {
+                        controller.readTranscript()
+                        controller.sharedChat.state.value.pending?.let(controller.sharedChat::checkPending)
+                    }
+                }
+                !current.busy && current.review == null -> {
+                    retries = 0
+                    controller.reconnect(selected)
+                }
+            }
+        }
+        // A live socket can disappear without Android changing its default network.
+        LaunchedEffect(viewer.phase, started, network.online) {
+            if (following) {
+                established = true
+                retries = 0
+            } else if (started && network.online && viewer.phase == CanonicalViewerPhase.Held &&
+                viewer.error == Words.ViewerHeld && established && retries < 3) {
+                delay(1_500L shl retries)
+                retries++
+                if (controller.state.value.phase == CanonicalViewerPhase.Held) controller.reconnect(selected)
+            }
+        }
+        // A new target, server epoch or session binding always needs a fresh user review.
+        LaunchedEffect(review, started, network.online) {
+            if (started && network.online && established && review != null &&
+                resume?.matches(review.approval) == true && controller.reviewCurrent(review)) {
+                controller.approve(review, fresh = false)
+            }
+        }
+        LaunchedEffect(live.status, following) {
+            if (!following) return@LaunchedEffect
+            if (live.status == Words.SharedPromptCompleted || live.status == Words.SharedPromptEnded) {
+                controller.readTranscript()
+                sentText?.let { draft.clearIfMatches(it) }
+            }
+        }
+        LaunchedEffect(live.pending, live.status, following) {
+            val pending = live.pending ?: return@LaunchedEffect
+            if (!following || (live.status != Words.SharedReceiptUnavailable && live.status != Words.SharedPromptUnknown)) return@LaunchedEffect
+            for (pause in listOf(1_500L, 3_000L, 6_000L)) {
+                delay(pause)
+                controller.sharedChat.checkPending(pending)
+            }
+        }
+
+        val page = read.page.takeIf { following }
+        val visible = if (page == null) stored else liveBubbles(page)
+        val text = sentText
+        // A pending send is a local projection, never a second entry in the saved transcript.
+        val echo = text != null && !read.older && (live.busy || live.pending != null) &&
+            visible.none { it.fromPhone && it.text == text && (it.time == null || it.time >= sentAt - 3_000) }
+        val reply = live.reply.takeIf { it.isNotBlank() && following && !read.older &&
+            visible.lastOrNull()?.let { row -> !row.fromPhone && row.text == it } != true }
+        val bubbles = when {
+            echo -> visible + MessengerBubble(true, checkNotNull(text), sentAt)
+            reply != null -> visible + MessengerBubble(false, reply, live.timing?.endedAt, live.replyTruncated)
+            else -> visible
+        }
+        MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
+            ({ controller.readTranscript(older = true) }) else null,
+            latest = if (read.older && !read.reading) ({ controller.readTranscript() }) else null)
+        if (viewer.busy || read.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        when {
+            review != null && controller.reviewCurrent(review) && (!established || resume?.matches(review.approval) != true) ->
+                OpenChatReview(review) {
+                    if (started && controller.reviewCurrent(review)) {
+                        resume = MessengerResume(review.approval)
+                        established = false
+                        controller.approve(review, fresh = false)
+                    }
+                }
+            following && live.available -> {
+                read.problem?.let { ThreadNotice(label(it)) }
+                val notice = when {
+                    live.approvals.isNotEmpty() -> Words.Approval
+                    live.busy -> MessengerWords.Sending
+                    else -> live.status ?: MessengerWords.Live
+                }
+                ThreadNotice(label(notice))
+                if (live.pending != null && (live.status == Words.SharedPromptUnknown || live.status == Words.SharedReceiptUnavailable)) {
+                    TextButton({ live.pending?.let(controller.sharedChat::checkPending) },
+                        enabled = !live.busy && !live.checking) { Text(label(MessengerWords.Pending)) }
+                }
+                if (!read.older) {
+                    MessageComposer(draft, !live.busy, network.online && live.pending == null && !live.busy &&
+                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending) { textToSend ->
+                        val shared = controller.sharedChat
+                        if (started && controller.state.value.sessionId == selected.sessionId &&
+                            management.sharedChatSelection(chat.scope, chat.remoteId) == selected) {
+                            shared.edit(textToSend)
+                            if (shared.state.value.draft == textToSend) {
+                                sentText = textToSend
+                                sentAt = System.currentTimeMillis()
+                                shared.sendTracked { draft.clearIfMatches(textToSend) }
+                            }
+                        }
+                    }
+                }
+            }
+            viewer.busy -> ThreadNotice(label(MessengerWords.Checking))
+            else -> {
+                ThreadNotice(label(viewer.error ?: if (!network.online) Words.Offline else Words.SharedChatUnavailable))
+                Row(Modifier.padding(horizontal = 12.dp)) {
+                    TextButton({ controller.reconnect(selected) }, enabled = network.online && !viewer.busy) {
+                        Text(label(MessengerWords.Connect))
+                    }
+                    TextButton(settings) { Text(label(Words.Settings)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenChatReview(review: CanonicalViewerReview, confirm: () -> Unit) {
+    val row = review.approval.row
+    val owner = review.approval.expected.binding.target
+    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())
+            .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label(MessengerWords.CheckIdentity), style = MaterialTheme.typography.titleMedium)
+            Text(listOf(row.title, row.sessionId, owner.url, owner.profile, owner.actor)
+                .filter(String::isNotBlank).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+            Text(label(Words.ViewerResumeEffect), style = MaterialTheme.typography.bodyMedium)
+            Button(confirm, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("messenger-open-live")) {
+                Text(label(MessengerWords.Resume))
+            }
+        }
+    }
+}

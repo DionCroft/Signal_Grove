@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.doubleOrNull
 import org.hermesmobile.app.network.GatewayProtocolException
 
 internal const val HermesActivityChatRole = "hermes_activity"
@@ -27,7 +28,8 @@ internal class CanonicalTranscriptMessage(
     val truncated: Boolean,
     val deliveryId: String? = null,
     val images: List<CanonicalTranscriptImage> = emptyList(),
-    val completionMedia: List<CanonicalCompletionMedia> = emptyList()
+    val completionMedia: List<CanonicalCompletionMedia> = emptyList(),
+    val timestampMillis: Long? = null
 ) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
@@ -122,7 +124,9 @@ internal class CanonicalTranscriptPage(
                             it, row, deliveryId, includePlayableMedia = playableMediaOwner != null,
                             includePictures = pictureOwner != null
                         )
-                    }.orEmpty()
+                    }.orEmpty(),
+                    timestampMillis = (row["timestamp"] as? JsonPrimitive)?.takeUnless { it.isString }
+                        ?.doubleOrNull?.takeIf { it in 1.0..253402300799.0 }?.let { (it * 1_000).toLong() }
                 )
             }
             return CanonicalTranscriptPage(messages, cursor, reset, rows.size)
