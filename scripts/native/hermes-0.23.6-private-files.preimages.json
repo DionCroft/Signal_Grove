@@ -1,0 +1,26 @@
+{
+  "apps/shared/src/gateway-contract.generated.ts": {
+    "candidate_sha256": "bb2b02026568fa2b8d7a752406b27d27cacf756d8ade6c46ad8df02bdea3f4e3",
+    "preimage_sha256": "57d8407c9b1c12746233b86a1e577a0ce24a942c488e9e1d7c6ebf39e6506587"
+  },
+  "apps/shared/src/gateway-contract.openrpc.json": {
+    "candidate_sha256": "961d33e489706148f4e9c6d33e592fe9ce0ae31331a2622ecda5d8a99ad4ad5e",
+    "preimage_sha256": "17a36537446ddd197c4e1bca7e4beca7e7497d15c0ab6a991b091d96a0a8a27b"
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "d6f8a9bce77fabded610bad597d3caa8985180b23578c0642118d7bd1403ced9",
+    "preimage_sha256": "a320b50f11ded4e18b3561d5ed975181bfd31fef2b171fb556bcf9459ac70af1"
+  },
+  "gateway/session_ingress_media.py": {
+    "candidate_sha256": "f99c9f02e7d9f4fe6f69faee93d8c67bac97304042de5e7873cda5a139ff1013",
+    "preimage_sha256": "3a47222d2fe85e3480c716c3aa0a664855b5b15eeb41db26fd441dfd8f49f13a"
+  },
+  "gateway/session_private_files.py": {
+    "candidate_sha256": "bb49e630d7ac30c680b3f68fdb79f85b965e25f20ed7c1a08e2891f7963d4fc2",
+    "preimage_sha256": null
+  },
+  "tui_gateway/contracts/canonical_sessions.py": {
+    "candidate_sha256": "563e34f8a53dbed80fd01a88fac98c65057d9b564fba2a06861e39365fe3df5f",
+    "preimage_sha256": "03c400685c883cfc9f26949b4f1c8cc5e3c42615a69c07f45b8618b8e7115875"
+  }
+}

@@ -1,0 +1,19 @@
+# Owner read receipts for private and scheduled notes
+
+Apply this optional layer after the [private-note candidate](2026-12-14-private-note-candidate.md). It changes how the phone records a read for a specific, authenticated Hermes delivery. General chat activity, opening a conversation, sending a prompt and acknowledging an Android notification do not issue a server read mutation.
+
+## Protocol
+
+An owner transcript with `include_delivery_identity` and `include_private_notes` can return an optional `delivery_reads` list of opaque delivery IDs. An empty list is an explicit offer. An absent list preserves the old per-phone read behavior. A newest-first page reports only receipts for visible deliveries on that page. An oldest-first page can also carry up to 32 earlier read receipts. These advance the existing opaque poll cursor, so a second client already at the end of the conversation can withdraw its alert without a new message arriving. No message text or credentials appear in the receipt list.
+
+An explicit Mark read in the authenticated conversation calls `session.delivery.read` on a fresh connection. The request binds the selected session, exact displayed row, delivery ID, runtime instance and authority epoch. The caller requires session read and control permissions and must be the owner of that local chat. The gateway verifies the latest visible copy, committed admission, stored producer identity and owner epoch inside a transaction. A changed or withdrawn note fails closed. The result repeats those exact fields with `read = true`. Concurrent duplicate marks converge on one durable receipt. The application only applies a confirmed local mark after matching the response and checking the current profile and connection again. Lost acknowledgements can be reconciled by refreshing. The app does not issue a second mutation automatically.
+
+The first valid mark creates the isolated candidate's `session_delivery_reads_v1` SQLite table and session/sequence index. Receipt storage uses the existing profile database and includes opaque delivery, message and admission identifiers. Deleting a referenced session or admission cascades under the gateway's foreign-key policy. No conversation-wide watermark, prompt, scheduler status or backlog is edited. On the phone the existing Room inbox stores the read state. A delivery already read elsewhere is inserted without a new alert. The app reconciles existing read alerts before advancing the corresponding cursor so an interrupted withdrawal can be retried locally.
+
+## Validation and rollout boundary
+
+Verify the [preimages](../../scripts/native/hermes-0.23.6-delivery-reads.preimages.json) against the staged private-note output. In an isolated source copy apply the [read overlay](../../scripts/native/hermes-0.23.6-delivery-reads.patch), verify the resulting hashes and run the [read fixture](../../scripts/native/hermes_0236_delivery_reads_fixture.py) alongside the native private-note, scheduled-identity and completion-media tests.
+
+On 14 December 2026 all 13 isolated native checks passed. Two authenticated viewers saw the same delivery ID after reconnect. An already caught-up client recovered a single read change and then a quiet page. The tests covered simultaneous duplicate marks, forged IDs, wrong owners, stale epochs, changed rows and a scheduled note retained across compaction. The session read watermark stayed unchanged. The generated TypeScript and OpenRPC mirrors are included in the overlay.
+
+The production Pi, signed phone build and a second physical client still require acceptance. Before any rollout, check combined generated contracts, schema compatibility, backup and rollback. An older client may retain local read indicators without syncing them. A new client never promotes those earlier local indicators to host receipts automatically.

@@ -1,0 +1,561 @@
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5572,6 +5572,32 @@
+   attachments?: CanonicalAttachment[] | null
+   display_kind?: 'hidden' | null
+   title_preview?: string | null
++}
++export interface PhoneFileChunk {
++  session_id: string
++  file: PhoneFileMetadata
++  offset: number
++  data: string
++}
++export interface PhoneFileMetadata {
++  file_id: string
++  index: number
++  name: string
++  mime: string
++  sha256: string
++  size: number
++}
++export interface PhoneFileReceipt {
++  session_id: string
++  file_id: string
++  next: number
++  verified: string | null
++}
++export interface PhoneFileSubmit {
++  session_id: string
++  files: PhoneFileMetadata[]
++  submission_id: string
++  text: string
+ }
+ export interface CanonicalConfigGetResult {
+   value?: string | boolean | null
+@@ -7386,6 +7412,10 @@
+   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
+   /** Retire a queued admission; a started one is interrupted in the same call. */
+   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
++  /** Submit a reviewed private file batch as one native admission. */
++  'prompt.files.submit': { params: PhoneFileSubmit; result: CanonicalSubmitResult }
++  /** Stage a verified private file range on an attached conversation without sending a prompt. */
++  'prompt.files.write': { params: PhoneFileChunk; result: PhoneFileReceipt }
+   /** Current receipt of one admission the caller submitted (or controls). */
+   'prompt.receipt': { params: PromptReceiptParams; result: PromptReceiptResult }
+   /** Cancel a still-queued admission and admit the edited prompt as a new admission at the back of the FIFO, in one write bound to the replaced admission. Refusals: admission_started, admission_conflict (the submission_id replaced another admission), queue_full, unsupported_control, not_found. */
+@@ -7470,6 +7500,8 @@
+   'kanban.run',
+   'profiles.list',
+   'prompt.cancel',
++  'prompt.files.submit',
++  'prompt.files.write',
+   'prompt.receipt',
+   'prompt.replace_queued',
+   'prompt.resolve_unknown',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -29194,6 +29194,141 @@
+           "slug"
+         ],
+         "title": "PetThumbResult",
++        "type": "object"
++      },
++      "PhoneFileChunk": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "file": {
++            "$ref": "#/components/schemas/PhoneFileMetadata"
++          },
++          "offset": {
++            "title": "Offset",
++            "type": "integer"
++          },
++          "data": {
++            "title": "Data",
++            "type": "string"
++          }
++        },
++        "required": [
++          "session_id",
++          "file",
++          "offset",
++          "data"
++        ],
++        "title": "PhoneFileChunk",
++        "type": "object"
++      },
++      "PhoneFileMetadata": {
++        "additionalProperties": false,
++        "properties": {
++          "file_id": {
++            "title": "File Id",
++            "type": "string"
++          },
++          "index": {
++            "title": "Index",
++            "type": "integer"
++          },
++          "name": {
++            "title": "Name",
++            "type": "string"
++          },
++          "mime": {
++            "title": "Mime",
++            "type": "string"
++          },
++          "sha256": {
++            "title": "Sha256",
++            "type": "string"
++          },
++          "size": {
++            "title": "Size",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "file_id",
++          "index",
++          "name",
++          "mime",
++          "sha256",
++          "size"
++        ],
++        "title": "PhoneFileMetadata",
++        "type": "object"
++      },
++      "PhoneFileReceipt": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "file_id": {
++            "title": "File Id",
++            "type": "string"
++          },
++          "next": {
++            "title": "Next",
++            "type": "integer"
++          },
++          "verified": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Verified"
++          }
++        },
++        "required": [
++          "session_id",
++          "file_id",
++          "next",
++          "verified"
++        ],
++        "title": "PhoneFileReceipt",
++        "type": "object"
++      },
++      "PhoneFileSubmit": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "files": {
++            "items": {
++              "$ref": "#/components/schemas/PhoneFileMetadata"
++            },
++            "title": "Files",
++            "type": "array"
++          },
++          "submission_id": {
++            "title": "Submission Id",
++            "type": "string"
++          },
++          "text": {
++            "title": "Text",
++            "type": "string"
++          }
++        },
++        "required": [
++          "session_id",
++          "files",
++          "submission_id",
++          "text"
++        ],
++        "title": "PhoneFileSubmit",
+         "type": "object"
+       },
+       "PingParams": {
+@@ -52128,6 +52263,42 @@
+       }
+     },
+     {
++      "name": "prompt.files.submit",
++      "summary": "Submit a reviewed private file batch as one native admission.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/PhoneFileSubmit"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/CanonicalSubmitResult"
++        }
++      }
++    },
++    {
++      "name": "prompt.files.write",
++      "summary": "Stage a verified private file range on an attached conversation without sending a prompt.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/PhoneFileChunk"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/PhoneFileReceipt"
++        }
++      }
++    },
++    {
+       "name": "prompt.receipt",
+       "summary": "Current receipt of one admission the caller submitted (or controls).",
+       "params": [
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -297,6 +297,8 @@
+         handlers.update(oneshot_handlers(self))
+         from gateway.session_teammate_waits import handlers as teammate_wait_handlers
+         handlers.update(teammate_wait_handlers(self))
++        from gateway.session_private_files import handlers as private_file_handlers
++        handlers.update(private_file_handlers(self))
+         from gateway.session_images import attach_bytes
+         from functools import partial
+         handlers['image.attach_bytes'] = partial(attach_bytes, self)
+@@ -612,7 +614,7 @@
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+-                                 DELIVERY_IDENTITY_CAPABILITY, 'session-private-notes-v1',
++                                 DELIVERY_IDENTITY_CAPABILITY, 'session-private-notes-v1', 'session-private-files-v1',
+                                  INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+                                  SCHEDULED_IMAGE_CAPABILITY],
+                 'session_create': {'sources': sorted(SURFACES),
+diff --git a/gateway/session_ingress_media.py b/gateway/session_ingress_media.py
+--- a/gateway/session_ingress_media.py
++++ b/gateway/session_ingress_media.py
+@@ -154,6 +154,9 @@
+
+     ``admitted()`` returns the durable admission already holding this request's identity (or
+     ``None``): a lost-ACK retry whose disposable staging file is gone reconciles against it."""
++    from gateway.session_private_files import ReviewedFiles, capture
++    if type(attachments) is ReviewedFiles:
++        return capture(attachments)
+     if attachments is None:
+         return {}
+     if (not isinstance(attachments, list) or not attachments or len(attachments) > _ATTACHMENT_LIMIT
+diff --git a/gateway/session_private_files.py b/gateway/session_private_files.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_private_files.py
+@@ -0,0 +1,235 @@
++"""Ephemeral, authenticated upload receipts for a native Hermes admission.
++
++The caller never supplies a host path or receives a local locator. Only the
++server can construct ReviewedFiles. Admission and execution retain the standard
++Hermes ownership, queue, duplicate, lease, and media release rules.
++"""
++import asyncio
++import base64
++import hashlib
++import re
++import tempfile
++import threading
++import time
++from dataclasses import dataclass, field
++from functools import partial
++from pathlib import Path
++from uuid import UUID
++
++from persistence.core.errors import AuthorityRefusal
++
++CHUNK = 96 * 1024
++MIB = 1024 * 1024
++CAP = 48 * MIB
++TTL = 900
++_lock = threading.Lock()
++_uploads = {}
++_ooxml = 'application/vnd.openxmlformats-officedocument.'
++_odf = 'application/vnd.oasis.opendocument.'
++_types = {
++    'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp',
++    'ogg': 'audio/ogg', 'opus': 'audio/ogg', 'wav': 'audio/wav', 'mp3': 'audio/mpeg',
++    'm4a': 'audio/mp4', 'mp4': 'video/mp4', 'webm': 'video/webm', 'pdf': 'application/pdf',
++    'md': 'text/markdown', 'markdown': 'text/markdown', 'csv': 'text/csv', 'json': 'application/json',
++    'docx': _ooxml + 'wordprocessingml.document', 'pptx': _ooxml + 'presentationml.presentation',
++    'xlsx': _ooxml + 'spreadsheetml.sheet', 'odt': _odf + 'text', 'ods': _odf + 'spreadsheet',
++    'odp': _odf + 'presentation',
++}
++_types.update(dict.fromkeys(('txt log rst tsv xml yml yaml toml ini properties jsonl kt kts java py rs c h '
++                              'cpp hpp go ino sql gradle kicad_pro kicad_sch kicad_pcb kicad_sym kicad_mod').split(),
++                           'text/plain'))
++
++
++def _check(condition):
++    if not condition:
++        raise AuthorityRefusal('invalid_params')
++
++
++def _identity(connection, ref):
++    if (not isinstance(ref.session_id, str) or not ref.session_id or
++            ref.session_id not in connection.subscriptions or
++            ref.profile_id != connection.authority.profile_id or
++            ref.profile_id != connection.actor.profile_id):
++        raise AuthorityRefusal('permission_denied')
++    connection.authority.authorize(connection.actor, ref, 'session:submit')
++    connection.authority.authorize(connection.actor, ref, 'session:read')
++    from gateway.session_completion_media import media_owner
++    if not media_owner(connection.authority, ref, connection.actor):
++        raise AuthorityRefusal('permission_denied')
++    source = connection.authority.sessions[ref.session_id].source
++    if source.chat_type != 'dm' or source.chat_id != ref.session_id:
++        raise AuthorityRefusal('permission_denied')
++    return (connection.authority.instance_id, connection.authority.epoch, ref.profile_id,
++            connection.actor.subject, ref.session_id)
++
++
++def _metadata(meta):
++    _check(isinstance(meta, dict) and set(meta) == {'file_id', 'index', 'name', 'mime', 'sha256', 'size'})
++    index, name, mime, digest, size = (meta[k] for k in ('index', 'name', 'mime', 'sha256', 'size'))
++    _check(type(index) is int and 0 <= index < 3 and type(size) is int and 0 < size <= 16 * MIB)
++    _check(isinstance(name, str) and 1 <= len(name) <= 180 and name[0] not in ' .'
++           and all(c.isalnum() or c in '_- .()' for c in name) and len(name.encode()) <= 180)
++    _check('.' in name and isinstance(mime, str) and _types.get(name.rsplit('.', 1)[1]) == mime)
++    _check(not mime.startswith('image/') or size <= 8 * MIB)
++    _check(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest))
++    value = hashlib.sha256('\0'.join((str(index), name, mime, digest)).encode()).hexdigest()
++    _check(value == meta['file_id'])
++    return value
++
++
++def _validate(meta, data):
++    _check(hashlib.sha256(data).hexdigest() == meta['sha256'])
++    mime = meta['mime']
++    if mime.startswith('image/'):
++        from gateway.session_ingress_media import sniff_image_mime
++        _check(sniff_image_mime(data) == mime)
++    elif mime.startswith('text/') or mime == 'application/json':
++        try:
++            _check(b'\x00' not in data)
++            data.decode('utf-8')
++        except UnicodeError:
++            raise AuthorityRefusal('invalid_params') from None
++    elif mime == 'application/pdf':
++        _check(data.startswith(b'%PDF-') and b'%%EOF' in data[-4096:])
++    elif mime in ('audio/mp4', 'video/mp4'):
++        _check(data[4:8] == b'ftyp')
++    elif mime == 'audio/wav':
++        _check(data[:4] == b'RIFF' and data[8:12] == b'WAVE')
++    elif mime == 'audio/ogg':
++        _check(data.startswith(b'OggS'))
++    elif mime == 'audio/mpeg':
++        _check(data.startswith(b'ID3') or len(data) >= 2 and data[0] == 255 and data[1] & 224 == 224)
++    elif mime == 'video/webm':
++        _check(data.startswith(b'\x1a\x45\xdf\xa3'))
++    else:
++        # The gateway never unpacks, executes, or interprets an Office archive.
++        _check(data.startswith(b'PK\x03\x04'))
++
++
++@dataclass(repr=False)
++class _Part:
++    data: bytearray = field(default_factory=bytearray)
++    expires: float = 0
++    timer: object = None
++
++
++def _discard(key):
++    part = _uploads.pop(key, None)
++    if part is not None:
++        if part.timer is not None:
++            part.timer.cancel()
++        part.data.clear()
++
++
++def _expire():
++    with _lock:
++        for key, part in list(_uploads.items()):
++            if part.expires <= time.monotonic():
++                _discard(key)
++
++
++async def write(connection, ref, params):
++    scope = _identity(connection, ref)
++    _check(set(params) == {'session_id', 'file', 'offset', 'data'} and params['session_id'] == ref.session_id)
++    meta, offset, encoded = params['file'], params['offset'], params['data']
++    key = (*scope, _metadata(meta))
++    _check(type(offset) is int and offset % CHUNK == 0 and 0 <= offset < meta['size'])
++    _check(isinstance(encoded, str) and len(encoded) <= 4 * CHUNK // 3)
++    try:
++        data = base64.b64decode(encoded, validate=True)
++    except ValueError:
++        raise AuthorityRefusal('invalid_params') from None
++    _check(len(data) == min(CHUNK, meta['size'] - offset))
++    _expire()
++    with _lock:
++        part = _uploads.get(key)
++        if part is None:
++            _check(offset == 0 and len(_uploads) < 128)
++            part = _Part()
++        progress = len(part.data)
++        if offset < progress:
++            _check(part.data[offset:offset + len(data)] == data)
++        else:
++            _check(offset == progress and sum(len(item.data) for item in _uploads.values()) + len(data) <= CAP)
++            part.data.extend(data)
++        done = len(part.data) == meta['size']
++        if done:
++            try:
++                _validate(meta, part.data)
++            except AuthorityRefusal:
++                _discard(key)
++                raise
++        if part.timer is not None:
++            part.timer.cancel()
++        part.expires = time.monotonic() + TTL
++        part.timer = asyncio.get_running_loop().call_later(TTL + 1, _expire)
++        _uploads[key] = part
++        return {'session_id': ref.session_id, 'file_id': key[-1], 'next': len(part.data),
++                'verified': meta['sha256'] if done else None}
++
++
++@dataclass(frozen=True, repr=False)
++class ReviewedFiles:
++    # Internal marker. An untrusted JSON array cannot select this capture path.
++    profile: str
++    items: tuple
++
++
++def capture(review):
++    from gateway.session_ingress_media import (capture_native_media, native_inputs_store,
++                                                validate_media_batch_size)
++    from hermes_dir_acl import make_user_dir
++    base = native_inputs_store()
++    from hermes_constants import get_hermes_home
++    bound = Path(review.profile)
++    home = Path(get_hermes_home()).resolve()
++    if ((bound.is_absolute() and bound.resolve() != home) or
++            (not bound.is_absolute() and review.profile != 'default') or
++            not base.resolve().is_relative_to(home)):
++        raise AuthorityRefusal('permission_denied')
++    validate_media_batch_size([len(item[1]) for item in review.items])
++    make_user_dir(base, mode=0o700, parents=True, exist_ok=True)
++    with tempfile.TemporaryDirectory(dir=base) as directory:
++        paths, mimes = [], []
++        for meta, data in review.items:
++            # Unique, non-user-controlled stem. The model never gets a client-selected server path.
++            ext = meta['name'].rsplit('.', 1)[1]
++            path = Path(directory) / ('phone_' + meta['file_id'][:32] + '.' + ext)
++            with path.open('xb') as dest:
++                dest.write(data)
++            paths.append(path)
++            mimes.append(meta['mime'])
++        references = capture_native_media(paths)
++        _check([r['sha256'] for r in references] == [item[0]['sha256'] for item in review.items])
++        return {'attachments_v1': {'media': references, 'media_types': mimes}}
++
++
++async def submit(connection, ref, params):
++    scope = _identity(connection, ref)
++    _check(set(params) == {'session_id', 'files', 'submission_id', 'text'} and params['session_id'] == ref.session_id)
++    files, text, request = params['files'], params['text'], params['submission_id']
++    _check(isinstance(request, str) and re.fullmatch('[0-9a-f-]{36}', request))
++    try:
++        _check(str(UUID(request)) == request)
++    except ValueError:
++        raise AuthorityRefusal('invalid_params') from None
++    _check(isinstance(text, str) and len(text) <= 16384 and all((c >= ' ' and not 127 <= ord(c) <= 159
++                and not 0xd800 <= ord(c) <= 0xdfff) or c in '\n\r\t' for c in text))
++    _check(isinstance(files, list) and 1 <= len(files) <= 3)
++    keys = [(*scope, _metadata(item)) for item in files]
++    _check([item['index'] for item in files] == list(range(len(files))))
++    _check(sum(item['size'] for item in files) <= 24 * MIB)
++    _expire()
++    with _lock:
++        _check(all(k in _uploads and len(_uploads[k].data) == m['size'] for k, m in zip(keys, files)))
++        reviewed = ReviewedFiles(ref.profile_id, tuple((m, bytes(_uploads[k].data)) for k, m in zip(keys, files)))
++    result = await connection.submit(ref, {'session_id': ref.session_id, 'submission_id': request,
++                                          'text': text, 'attachments': reviewed})
++    with _lock:
++        for key in keys:
++            _discard(key)
++    return result
++
++
++def handlers(connection):
++    return {'prompt.files.write': partial(write, connection), 'prompt.files.submit': partial(submit, connection)}
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -387,3 +387,39 @@
+                      "at the back of the FIFO, in one write bound to the replaced admission. "
+                      "Refusals: admission_started, admission_conflict (the submission_id replaced "
+                      "another admission), queue_full, unsupported_control, not_found.")
++
++
++class PhoneFileMetadata(Params):
++    file_id: str
++    index: int
++    name: str
++    mime: str
++    sha256: str
++    size: int
++
++
++class PhoneFileChunk(Params):
++    session_id: str
++    file: PhoneFileMetadata
++    offset: int
++    data: str
++
++
++class PhoneFileReceipt(Result):
++    session_id: str
++    file_id: str
++    next: int
++    verified: str | None
++
++
++class PhoneFileSubmit(Params):
++    session_id: str
++    files: list[PhoneFileMetadata]
++    submission_id: str
++    text: str
++
++
++canonical_method("prompt.files.write", params=PhoneFileChunk, result=PhoneFileReceipt,
++                 doc="Stage a verified private file range on an attached conversation without sending a prompt.")
++canonical_method("prompt.files.submit", params=PhoneFileSubmit, result=CanonicalSubmitResult,
++                 doc="Submit a reviewed private file batch as one native admission.")

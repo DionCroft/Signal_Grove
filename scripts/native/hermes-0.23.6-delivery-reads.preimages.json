@@ -1,0 +1,22 @@
+{
+  "apps/shared/src/gateway-contract.generated.ts": {
+    "candidate_sha256": "57d8407c9b1c12746233b86a1e577a0ce24a942c488e9e1d7c6ebf39e6506587",
+    "preimage_sha256": "c35a2764eaa73571894f26607089f3ed147c3158afd5d1942a7e20912cbd79ec"
+  },
+  "apps/shared/src/gateway-contract.openrpc.json": {
+    "candidate_sha256": "17a36537446ddd197c4e1bca7e4beca7e7497d15c0ab6a991b091d96a0a8a27b",
+    "preimage_sha256": "554fa9031a2b5923429310424ae360b33762d47821490c1b96c36c6386fad644"
+  },
+  "gateway/session_delivery_reads.py": {
+    "candidate_sha256": "8f51bc695639c3738c2a6795726622397ac9f430ee232a4361f482bf71b3b96b",
+    "preimage_sha256": null
+  },
+  "gateway/session_stored_reads.py": {
+    "candidate_sha256": "77ea969edf59b53955e93b92cd70926145f1aba30613126ec63c4aaec3e93733",
+    "preimage_sha256": "1435ebab37856a0ef43e6717d54a9e8321170e17b115bed93b59fa293c19f2f5"
+  },
+  "tui_gateway/contracts/canonical_stored_reads.py": {
+    "candidate_sha256": "f59dadfac032d2dfcc85d9e63944b15382c37e24b12fe449a5604fd0a1c4d518",
+    "preimage_sha256": "87ed5de8e9cbef1a4fa215363d088f3e29bd34397f31da616e4d54532b0f615e"
+  }
+}

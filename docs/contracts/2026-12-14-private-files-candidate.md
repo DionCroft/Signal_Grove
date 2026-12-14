@@ -1,0 +1,21 @@
+# Private files in an existing Hermes conversation
+
+This is a development candidate for the staged Hermes 0.23.6 owner runtime. The live Pi did not advertise these methods during the 14 December 2026 capability check. The public [Hermes API reference](https://hermesagent.com/docs/user-guide/features/api-server) covers the HTTP client. The opted-in Webapp extension below uses the authenticated session gateway and its native admission ledger.
+
+## Transfer and admission
+
+1. A verified HTTPS gateway advertises `session-private-files-v1`. A local direct chat must already have an authenticated viewer. The owner needs read and submit privileges. An account, profile, session, instance or epoch change invalidates the upload scope.
+2. Android reviews the input, then sends ranges through `prompt.files.write`. The gateway checks the name, format, position and digest. It keeps at most 128 staged parts and 48 MiB of staged bytes in memory per process. Each attachment has a 15-minute idle expiry. Android can request the same ranges by selecting the same files in the same order and confirming again before admission. Changing the files produces new identities.
+3. The client checks the exact session, file ID, verified byte offset and final SHA-256. Cancellation stops before prompt admission. The server expires partial uploads. Loss of the gateway process discards them. No partial transfer is a message.
+4. A single `prompt.files.submit` associates the verified manifest with the current conversation and the existing durable submission ID. Only the gateway can build the internal attachment object. Native Hermes captures and checks the bytes, adds them to its normal admission and releases them under its normal retention rules. The selected model or permitted tools still determine how the content can be understood.
+5. A dropped acknowledgement after the prompt claim goes through the original receipt lookup. Never resend an uncertain prompt to recover progress. No client file path, credential or binary content is written into the Android operation ledger.
+
+The protocol allows three items totalling at most 24 MiB. Each image is limited to 8 MiB and each other file to 16 MiB. The existing Hermes inbound limit can be lower. It accepts supported image, audio, video, PDF, modern office and text formats. Names are sanitized. Gateway checks cover format signatures and integrity, they cannot establish that a document is harmless. No viewer automatically opens a file. Message content and admitted attachments are readable on the private Hermes host. This does not provide end-to-end encryption.
+
+## Reproduce in isolation
+
+Start from the reviewed 0.23.6 scheduled-media candidate. Verify and apply the [private note](2026-12-14-private-note-candidate.md) and [delivery read](2026-12-14-owner-delivery-reads.md) layers in that order. Verify the [six preimages](../../scripts/native/hermes-0.23.6-private-files.preimages.json), apply the [file overlay](../../scripts/native/hermes-0.23.6-private-files.patch) to a separate copy and verify all six output hashes. A missing preimage in the manifest requires the corresponding new file to be absent.
+
+With disposable homes, disabled external I/O and the isolated asyncio test plugin, run the [native file fixture](../../scripts/native/hermes_0236_private_files_fixture.py), the two preceding fixtures, and Hermes tests for scheduled delivery identity and completion media. The combined 16 tests passed on 14 December. They checked byte-for-byte delivery through an instrumented Hermes handler, a captionless multi-file admission, interruption, same-owner reconnect, receipt recovery, read-only and cross-session refusal, expiry and invalid input. The audio and video samples test transport with signature-bearing bytes. They do not test decoding or model comprehension.
+
+Before any live rollout, compose the other maintained patches, regenerate the shared contracts and test the exact result. Confirm the protected backup, idle window and rollback generation with the owner. Stop new file submissions and drain or reconcile current admissions before rollback. These files do not activate a service or change the deployed gateway.

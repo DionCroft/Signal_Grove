@@ -1,0 +1,405 @@
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5681,6 +5681,21 @@
+   status: 'cancelled' | 'stopping' | 'finished'
+   receipt_status: string
+ }
++export interface DeliveryReadParams {
++  session_id: string
++  row_id: number
++  delivery_id: string
++  authority_epoch: number
++  instance_id: string
++}
++export interface DeliveryReadResult {
++  session_id: string
++  row_id: number
++  delivery_id: string
++  authority_epoch: number
++  instance_id: string
++  read: true
++}
+ export interface StoredTranscriptParams {
+   profile?: string | null
+   session_id: string
+@@ -5698,6 +5713,7 @@
+ export interface StoredTranscriptResult {
+   session_id: string
+   rows: StoredTranscriptRow[]
++  delivery_reads?: string[] | null
+   next_cursor: string | null
+   reset: boolean
+   subagent_id?: string | null
+@@ -7388,6 +7404,8 @@
+   /** The classic CLI's /goal, /subgoal, /loop, /heartbeat manager calls (state writes, the goal judge, quality gates), run by the owner on the session's row. */
+   'session.automation': { params: SessionAutomationParams; result: SessionAutomationResult }
+   'session.create': { params: CanonicalCreateParams; result: CanonicalSnapshot }
++  /** Mark only the displayed owner delivery read. Requires an exact current row and session control. */
++  'session.delivery.read': { params: DeliveryReadParams; result: DeliveryReadResult }
+   /** Drop this connection's subscription; a stale subscription id answers detached=false. end_reason (snake_case): the viewer is closing the conversation; the last viewer leaving an idle local session ends its row with that reason. */
+   'session.detach': { params: SessionDetachParams; result: SessionDetachResult }
+   'session.events.since': { params: CanonicalEventsParams; result: CanonicalEventsResult }
+@@ -7462,6 +7480,7 @@
+   'session.account_usage',
+   'session.automation',
+   'session.create',
++  'session.delivery.read',
+   'session.detach',
+   'session.events.since',
+   'session.export',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -17737,6 +17737,83 @@
+         "title": "DelegationStatusResult",
+         "type": "object"
+       },
++      "DeliveryReadParams": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "row_id": {
++            "exclusiveMinimum": 0,
++            "title": "Row Id",
++            "type": "integer"
++          },
++          "delivery_id": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Delivery Id",
++            "type": "string"
++          },
++          "authority_epoch": {
++            "minimum": 0,
++            "title": "Authority Epoch",
++            "type": "integer"
++          },
++          "instance_id": {
++            "title": "Instance Id",
++            "type": "string"
++          }
++        },
++        "required": [
++          "session_id",
++          "row_id",
++          "delivery_id",
++          "authority_epoch",
++          "instance_id"
++        ],
++        "title": "DeliveryReadParams",
++        "type": "object"
++      },
++      "DeliveryReadResult": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "row_id": {
++            "title": "Row Id",
++            "type": "integer"
++          },
++          "delivery_id": {
++            "title": "Delivery Id",
++            "type": "string"
++          },
++          "authority_epoch": {
++            "title": "Authority Epoch",
++            "type": "integer"
++          },
++          "instance_id": {
++            "title": "Instance Id",
++            "type": "string"
++          },
++          "read": {
++            "const": true,
++            "title": "Read",
++            "type": "boolean"
++          }
++        },
++        "required": [
++          "session_id",
++          "row_id",
++          "delivery_id",
++          "authority_epoch",
++          "instance_id",
++          "read"
++        ],
++        "title": "DeliveryReadResult",
++        "type": "object"
++      },
+       "DiagnosticsShareNousParams": {
+         "additionalProperties": false,
+         "properties": {
+@@ -45387,6 +45464,22 @@
+             },
+             "title": "Rows",
+             "type": "array"
++          },
++          "delivery_reads": {
++            "anyOf": [
++              {
++                "items": {
++                  "type": "string"
++                },
++                "maxItems": 596,
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Delivery Reads"
+           },
+           "next_cursor": {
+             "anyOf": [
+@@ -52215,6 +52308,24 @@
+       }
+     },
+     {
++      "name": "session.delivery.read",
++      "summary": "Mark only the displayed owner delivery read. Requires an exact current row and session control.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/DeliveryReadParams"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/DeliveryReadResult"
++        }
++      }
++    },
++    {
+       "name": "session.detach",
+       "summary": "Drop this connection's subscription; a stale subscription id answers detached=false. end_reason (snake_case): the viewer is closing the conversation; the last viewer leaving an idle local session ends its row with that reason.",
+       "params": [
+diff --git a/gateway/session_delivery_reads.py b/gateway/session_delivery_reads.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_delivery_reads.py
+@@ -0,0 +1,135 @@
++"""Owner receipts for exact, visible, terminal note deliveries. No session-wide read watermark."""
++from functools import partial
++import json
++import re
++
++from gateway.session_busy_controls import authorize
++from gateway.session_completion_media import media_owner
++from gateway.session_persistence import authority_persistence
++from gateway.session_runtime_workers import tracked_write
++from persistence.core.errors import AuthorityRefusal
++from persistence.sqlite.authority._runtime import _epoch
++
++_PIN = re.compile('[a-f0-9]{64}')
++_AFTER = re.compile('r1[.]([1-9][0-9]{0,18})[.]([A-Za-z0-9_-]+)')
++_FIELDS = {'session_id', 'row_id', 'delivery_id', 'authority_epoch', 'instance_id'}
++
++
++def unwrap(cursor, order, negotiated):
++    if cursor is None or '.' not in cursor:
++        return cursor, 0
++    match = _AFTER.fullmatch(cursor)
++    if (not negotiated or order != 'oldest' or len(cursor) > 1024 or match is None
++            or int(match[1]) >= 2 ** 63):
++        raise AuthorityRefusal('invalid_params')
++    return match[2], int(match[1])
++
++
++def _segments(store, target):
++    from gateway.session_stored_reads import _scope
++    lineage = store.lineage.resume_lineage_ids(target)
++    return lineage if _scope(store, target, lineage) else (target,)
++
++
++def _current(segments):
++    slots = ','.join('?' for _ in segments)
++    return f"""m.id = (SELECT copy.id FROM messages copy
++             WHERE copy.session_id IN ({slots}) AND copy.message_uid=m.message_uid
++             ORDER BY copy.id DESC LIMIT 1)
++        AND (m.active=1 OR m.compacted=1)
++        AND m.role='user' AND m.display_kind='internal_notification'
++        AND a.status='terminal' AND a.outcome='completed'
++        AND a.admission_id=json_extract(m.display_metadata,'$.completion_admission')"""
++
++
++def _write(store, target, ref, fields):
++    from gateway.session_stored_reads import _project_delivery_identity
++    segments = _segments(store, target)
++    holder = store.messages._store.holder()
++
++    def commit(conn):
++        _epoch(conn, fields['authority_epoch'])
++        match = conn.execute(f"""SELECT m.message_uid, m.display_metadata, a.admission_id, a.request_id
++            FROM messages m JOIN session_admissions a ON a.target_session_id=?
++            WHERE m.id=? AND {_current(segments)}""",
++            (ref.session_id, fields['row_id'], *segments)).fetchone()
++        if match is None:
++            raise AuthorityRefusal('not_found')
++        uid, raw, admission, request_id = match
++        metadata = json.loads(raw)
++        row = {'row_id': fields['row_id'], 'row_kind': 'message', 'role': 'user',
++               'display_kind': 'internal_notification', 'display_metadata': metadata}
++        note = _project_delivery_identity(row, (ref.profile_id, ref.session_id), private_notes=True)
++        if (not uid or metadata.get('completion_note') != [request_id]
++                or note.get('delivery', {}).get('id') != fields['delivery_id']):
++            raise AuthorityRefusal('not_found')
++        # Created only by an authorized, verified mark. Reads never provision storage.
++        conn.execute("""CREATE TABLE IF NOT EXISTS session_delivery_reads_v1 (
++            seq INTEGER PRIMARY KEY AUTOINCREMENT,
++            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
++            admission_id TEXT NOT NULL REFERENCES session_admissions(admission_id) ON DELETE CASCADE,
++            delivery_id TEXT NOT NULL, note_uid TEXT NOT NULL, UNIQUE(session_id,delivery_id))""")
++        conn.execute("""CREATE INDEX IF NOT EXISTS idx_session_delivery_reads_v1
++            ON session_delivery_reads_v1(session_id,seq)""")
++        conn.execute("""INSERT INTO session_delivery_reads_v1(session_id,admission_id,delivery_id,note_uid)
++            VALUES(?,?,?,?) ON CONFLICT(session_id,delivery_id) DO NOTHING""",
++            (ref.session_id, admission, fields['delivery_id'], uid))
++    holder._execute_write(commit)
++
++
++async def mark(connection, ref, params):
++    from gateway.session_stored_reads import _readable_target
++    if (set(params) != _FIELDS or params['session_id'] != ref.session_id
++            or type(params['row_id']) is not int or not 0 < params['row_id'] < 2 ** 63
++            or type(params['authority_epoch']) is not int
++            or type(params['delivery_id']) is not str or not _PIN.fullmatch(params['delivery_id'])):
++        raise AuthorityRefusal('invalid_params')
++    authority = connection.authority
++    target = _readable_target(connection, ref, params)
++    authorize(connection, ref, params, 'session:control')
++    if (params['instance_id'] != authority.instance_id or params['authority_epoch'] != authority.epoch
++            or not media_owner(authority, ref, connection.actor)):
++        raise AuthorityRefusal('permission_denied')
++    authority._require_admission_open()
++    fields = dict(params)
++    await tracked_write(authority, partial(_write, authority_persistence(authority), target, ref, fields))
++    if (_readable_target(connection, ref, params) != target or not media_owner(authority, ref, connection.actor)):
++        raise AuthorityRefusal('not_found')
++    return {**fields, 'read': True}
++
++
++def annotate(store, target, ref, page, order, after, epoch):
++    """Current-page receipts plus a bounded stream of earlier reads, including on quiet polls."""
++    holder = store.messages._store.holder()
++    segments = _segments(store, target)
++    ids = [row['delivery']['id'] for row in page['rows'] if 'delivery' in row]
++
++    def query(conn):
++        _epoch(conn, epoch)
++        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_delivery_reads_v1'").fetchone():
++            return [], 0
++        sql = f"""SELECT r.seq, r.delivery_id FROM session_delivery_reads_v1 r
++            JOIN session_admissions a ON a.admission_id=r.admission_id AND a.target_session_id=r.session_id
++            JOIN messages m ON m.message_uid=r.note_uid
++            WHERE r.session_id=? AND {_current(segments)}"""
++        read = set()
++        params = (ref.session_id, *segments)
++        if ids:
++            slots = ','.join('?' for _ in ids)
++            read.update(row[1] for row in conn.execute(sql+f' AND r.delivery_id IN ({slots})', (*params, *ids)))
++        through = after
++        if order == 'oldest':
++            for number, delivery in conn.execute(sql+' AND r.seq>? ORDER BY r.seq LIMIT 32', (*params, after)):
++                read.add(delivery)
++                through = number
++        return sorted(read), through
++
++    with holder.transcript_read_snapshot():
++        reads, through = holder._read_retrying_ioerr(query)
++    page['delivery_reads'] = reads
++    if order == 'oldest' and through:
++        cursor = f"r1.{through}.{page['next_cursor']}"
++        if len(cursor) > 1024:
++            raise AuthorityRefusal('invalid_params', field='cursor')
++        page['next_cursor'] = cursor
++    return page
+diff --git a/gateway/session_stored_reads.py b/gateway/session_stored_reads.py
+--- a/gateway/session_stored_reads.py
++++ b/gateway/session_stored_reads.py
+@@ -65,7 +65,9 @@
+
+
+ def handlers(connection):
++    from gateway.session_delivery_reads import mark
+     return {'session.transcript': partial(transcript, connection),
++            'session.delivery.read': partial(mark, connection),
+             'session.media.read': partial(read_completion_media, connection),
+             'session.image.read': partial(read_completion_media, connection, images=True)}
+
+@@ -589,6 +591,8 @@
+     (limit, order, inline_images, subagent_id, cursor, delivery_identity,
+      media, playable, scheduled_images) = _transcript_params(params)
+     binding = (ref.session_id, subagent_id, order)
++    from gateway.session_delivery_reads import annotate, unwrap
++    cursor, after_read = unwrap(cursor, order, params.get('include_private_notes', False))
+     held = None if cursor is None else _decode_cursor(cursor, binding)
+     if subagent_id is not None:
+         from gateway.session_transcript_subagent import subagent_transcript
+@@ -601,13 +605,16 @@
+
+     def read():
+         store = authority_persistence(authority)
+-        return {'session_id': ref.session_id, **read_transcript(
++        page = {'session_id': ref.session_id, **read_transcript(
+             store, target, store.lineage.resume_lineage_ids(target), binding, held, limit,
+             profile_home=authority.profile_id, inline_images=inline_images,
+             delivery_scope=scope if delivery_identity else None, media_scope=scope if media else None,
+             private_notes=private_notes,
+             playable_session=ref.session_id if playable and private_media else None,
+             scheduled_image_session=ref.session_id if scheduled_images and private_media else None)}
++        if private_notes:
++            return annotate(store, target, ref, page, order, after_read, authority.epoch)
++        return page
+     page = await asyncio.to_thread(read)
+     if private_notes or (scheduled_images and private_media):
+         current_target = _readable_target(connection, ref, params)
+diff --git a/tui_gateway/contracts/canonical_stored_reads.py b/tui_gateway/contracts/canonical_stored_reads.py
+--- a/tui_gateway/contracts/canonical_stored_reads.py
++++ b/tui_gateway/contracts/canonical_stored_reads.py
+@@ -110,6 +110,8 @@
+     session_id: str
+     # Oldest first in either order.
+     rows: list[StoredTranscriptRow]
++    # Present on negotiated owner reads. Oldest pages can include 32 earlier receipts.
++    delivery_reads: list[str] | None = Field(default=None, max_length=596)
+     # Opaque, bound to this session, child and order. Oldest order: never null while the transcript is
+     # available; pass it back for the next page and, once a page is empty (caught up), to poll for the
+     # rows written since. Latest order: null after the oldest page.
+@@ -126,6 +128,27 @@
+     available: bool | None = None
+     running: bool | None = None
+     child_session_id: str | None = None
++
++
++class DeliveryReadParams(Params):
++    session_id: str
++    row_id: int = Field(gt=0)
++    delivery_id: str = Field(pattern=r'^[0-9a-f]{64}$')
++    authority_epoch: int = Field(ge=0)
++    instance_id: str
++
++
++class DeliveryReadResult(Result):
++    session_id: str
++    row_id: int
++    delivery_id: str
++    authority_epoch: int
++    instance_id: str
++    read: Literal[True]
++
++
++canonical_method('session.delivery.read', params=DeliveryReadParams, result=DeliveryReadResult,
++                 doc="Mark only the displayed owner delivery read. Requires an exact current row and session control.")
+
+
+ canonical_method('session.transcript', params=StoredTranscriptParams, result=StoredTranscriptResult,
