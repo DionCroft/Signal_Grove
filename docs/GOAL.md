@@ -7,8 +7,9 @@
 Make Signal Grove the private inbox for the owner's AI models. Complete
 this before the stable release work below.
 
-1. Fix the Pi dispatcher and verify that a phone prompt gets a reply in
-   the original Hermes conversation.
+1. **First priority** — keep [the same Hermes conversation usable](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
+   when either or both Windows workers are offline. Prove one phone message,
+   one reply and one receipt without starting, moving or replaying project work.
 2. Let Hermes initiate messages from approved jobs or events. Route them
    to the correct chat, show unread and sync status, and recover missed
    messages in order without duplicates.

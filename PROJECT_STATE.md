@@ -6,7 +6,7 @@ Messenger 136 is installed and reconnected to the original chat on the Xiaomi. [
 
 The private Messenger experiment extends the original text trial with reviewed attachments, inbox and approval controls, read receipts, activity and reconnect recovery. The server extension has passed isolated Windows and ARM64 checks. The deployed gateway has no new capabilities. [P0 estimates, product limits and physical checklist](docs/PRIVATE_MESSAGING_P0.md).
 
-**Next action** — compare the exact running deployment with the tested candidate, prepare the rollback and protect active work before requesting a separate live maintenance decision. Keep public beta.18 unchanged. Never send a test prompt in a personal conversation.
+**Next action** — resolve [worker-independent messaging](docs/PRIVATE_MESSAGING_P0.md#worker-independent-messaging) first. [The audit](docs/VALIDATION.md#worker-availability) confirmed ordinary text in isolation and identified blockers involving goals, pending outcomes, specialist startup and Desktop ownership. Compare the running deployment with the tested candidate and prepare rollback before any separate live maintenance decision. Keep public beta.18 unchanged. Never send a test prompt in a personal conversation.
 
 ## Earlier checkpoint · Text trial
 

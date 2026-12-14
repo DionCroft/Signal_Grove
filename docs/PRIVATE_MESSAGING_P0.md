@@ -4,6 +4,14 @@
 
 The goal is to replace Discord for private, two-way communication. The Xiaomi can reopen the original desktop conversation through the private Hermes Webapp. The installed server still lacks the new private inbox, attachment, activity and voice extensions. Keep the current communication channel available during testing.
 
+## Worker-independent messaging
+
+**First P0 requirement · open.** With the private connection and Hermes host available, the phone should be able to talk in the original chat regardless of which project computer is awake. Keep the same profile, session, history and project owner. A request to read a local file or operate an application still needs its assigned worker. Explain which operation is waiting and allow the conversation to continue. Never move the work to another computer or replay it on reconnect.
+
+Ordinary text already reaches the Pi directly. An active project goal can still turn a message into a worker request. A missing specialist model can require the primary computer to start it. An unresolved execution receipt can block later messages. An active Desktop writer can prevent live attachment. Keep the draft and respect the current writer until a safe handoff is confirmed.
+
+Before advancing other P0 work, verify a test conversation for **each** project owner in all four combinations of worker availability. Reopen after a connection loss and check that one send produces one saved user message, one reply and one receipt. Repeat during an active goal, after an interrupted worker request and across a Desktop handoff. Preserve the original receipt and confirm no work starts when either computer returns. See [results and limits](VALIDATION.md#worker-availability).
+
 ## Use the trial
 
 1. Open **Signal Grove Messenger**. The private package installs beside Signal Grove. Keep both apps and their data. The original beta.18 app has the phone-local models and Kokoro controls.
@@ -58,6 +66,7 @@ Use dedicated owner test conversations and harmless fixtures. Keep chat content,
 
 | Xiaomi and live Hermes requirement | Current evidence |
 | --- | --- |
+| Message the same chat with either or both workers off | Ordinary text passed in isolation. Full phone acceptance and blocked cases remain open. |
 | Continue an existing conversation | Proven on prior and current private builds. Original test conversation exchanged text. The selected personal chat was opened without sending. |
 | Send and receive text and links | Text proven. Bidirectional link acceptance remains open. |
 | Send images, documents, audio and video | Client and isolated transport tests only. Verify actual processing in the same chat. |

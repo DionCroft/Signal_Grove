@@ -1,5 +1,9 @@
 # Evidence navigation
 
+## 14 December 2026 · Worker availability
+
+[Direct phone connectivity, in-memory inference and simulated outages](docs/VALIDATION.md#worker-availability) · [Remaining acceptance cases](docs/PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
+
 ## 14 December 2026 · Private messaging expansion
 
 [Physical acceptance matrix](docs/PRIVATE_MESSAGING_P0.md#physical-acceptance) · [Android and gateway verification](docs/VALIDATION.md#private-messaging-expansion) · [Isolated verification receipt](docs/contracts/2026-12-14-private-messaging-verification.json)

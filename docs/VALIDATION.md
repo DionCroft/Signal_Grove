@@ -1,5 +1,20 @@
 # Current development validation — audit follow-up
 
+## Worker availability
+
+**14 December 2026 · Messenger 136 · partial** — [P0 requirement](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
+
+| Check | Observed result |
+| --- | --- |
+| Xiaomi and private gateway | The phone reached both Pi services without USB port forwarding. Opening the VPN app restored connectivity. The original conversation reopened with an editable composer. No personal message was sent. |
+| Real local inference with worker calls blocked | The Pi dispatcher used an isolated in-memory conversation bound to a synthetic project. One Spark reply and one Pi helper reply produced two user rows and two assistant rows with zero worker calls. Rechecking each submission ID returned its existing receipt. |
+| Simulated worker and model availability | 81 ordinary text turns across 32 sessions plus 20 turns across four sequences passed. Each sequence went from both online to portable only, neither, primary only and both online again. All 24 turns with neither worker available passed. Session and project identity survived reopening the store. |
+| Project execution | Eight unavailable-owner reads stopped before execution. Ordinary follow-ups succeeded. All 16 active-goal cases attempted to reach a worker, even for a greeting. |
+| Interrupted execution | A lost worker receipt blocked the next text in the same conversation. Four checks across both owners before and after their simulated return found zero automatic replays. |
+| Missing specialist | With no matching model available and the primary computer unreachable, long analysis, roleplay and research reproduced a failure before dispatch. A new ordinary message then succeeded in each conversation. |
+
+The worker simulations used the serving dispatcher source with isolated storage and stubbed external calls. The real inference check did not traverse Android. Neither Windows machine was shut down for this audit. End-to-end acceptance remains open. Keep live configuration, writer ownership and unknown receipts intact.
+
 ## Private messaging expansion
 
 **14 December 2026 · Private Messenger beta.19** · [Scope and physical checklist](PRIVATE_MESSAGING_P0.md) · [Build 134 and gateway receipt](contracts/2026-12-14-private-messaging-verification.json)
