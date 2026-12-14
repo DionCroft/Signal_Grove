@@ -1,0 +1,50 @@
+{
+  "apps/shared/src/gateway-contract.generated.ts": {
+    "candidate_sha256": "69b0e567a290e13d382795647a864dfd9ee8234fea2495bd92ed91869702720c",
+    "preimage_sha256": "bb2b02026568fa2b8d7a752406b27d27cacf756d8ade6c46ad8df02bdea3f4e3"
+  },
+  "apps/shared/src/gateway-contract.openrpc.json": {
+    "candidate_sha256": "ee91b14a58d7f17a79561ab7e9b531cfaad330b7bda6814d33401031172e0efb",
+    "preimage_sha256": "961d33e489706148f4e9c6d33e592fe9ce0ae31331a2622ecda5d8a99ad4ad5e"
+  },
+  "gateway/session_completion_documents.py": {
+    "candidate_sha256": "3d2ffcec66d3b240e1688908c7059ec757135d213e72af01572723db083ff32d",
+    "preimage_sha256": null
+  },
+  "gateway/session_completion_media.py": {
+    "candidate_sha256": "0563e8b5472186ae9dfb45475cc2f177bcc2b5f7d5a3be58a291d886572f4abd",
+    "preimage_sha256": "432ca2c838fd7f5f5ba4b4688f87e6e69e7f00e187f39be83b745117bad10448"
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "0d0e89f92fdeb9d646fa55da98040ce0afce3981f152d67ab14fc9ae66ad8207",
+    "preimage_sha256": "d6f8a9bce77fabded610bad597d3caa8985180b23578c0642118d7bd1403ced9"
+  },
+  "gateway/session_stored_reads.py": {
+    "candidate_sha256": "cd85353dccea00072f01a6e1a0b1b4482e99f53a08ebae9630c56cb800d9e38b",
+    "preimage_sha256": "77ea969edf59b53955e93b92cd70926145f1aba30613126ec63c4aaec3e93733"
+  },
+  "persistence/conversation/completion_media.py": {
+    "candidate_sha256": "ea4135e423f5638a2ea30c418c0435e3ea383d43b59285b99eaa0c73fb69c625",
+    "preimage_sha256": "93cfb930b0d34bb0cf17c95e33625782f0d60075a11f80643d757f35e9307826"
+  },
+  "persistence/conversation/messages.py": {
+    "candidate_sha256": "9acc7879bff1c13f8782d73e65e9a9238fd426385f148cffae988c7e36f19ede",
+    "preimage_sha256": "ca3e555876e388117dfae1f401e26499a396ca251c1f8898b8d8f9f9b063bb95"
+  },
+  "persistence/sqlite/_schema_ddl.py": {
+    "candidate_sha256": "55ffe36250fc560bdec45fe469521fae3e3bff1f56a9290602f497d6491bf458",
+    "preimage_sha256": "75f5e4dea52fe3cde86d5af06cd2726854e6288d769b3ae4645eab3dcf7cecf6"
+  },
+  "persistence/sqlite/conversation/_store/completion_media.py": {
+    "candidate_sha256": "fbe3ba91fad816ce56c9cadec0d54d7460607fbc4a7af818a0d7beb417ad5648",
+    "preimage_sha256": "cd48b6ef0789803e8629bd9050aa3707ff5bf7c391e5629384deef40f0041f25"
+  },
+  "persistence/sqlite/conversation/messages.py": {
+    "candidate_sha256": "ef40b4627dab1073018c7b725de5550f07eb285d3bc5adc98504afb8512d4b91",
+    "preimage_sha256": "53b666523c4c58eaf7f3de548b3e82eb934f9b49cb22ee4ad586e45ced606a63"
+  },
+  "tui_gateway/contracts/canonical_stored_reads.py": {
+    "candidate_sha256": "cf626fb6184451f15a1d3031465f7241923e983b025b4510880bf4bce5160fd1",
+    "preimage_sha256": "f59dadfac032d2dfcc85d9e63944b15382c37e24b12fe449a5604fd0a1c4d518"
+  }
+}

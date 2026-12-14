@@ -1,0 +1,711 @@
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5735,6 +5735,7 @@
+   include_media?: boolean
+   include_playable_media?: boolean
+   include_scheduled_images?: boolean
++  include_scheduled_documents?: boolean
+ }
+ export interface StoredTranscriptResult {
+   session_id: string
+@@ -5768,6 +5769,7 @@
+   delivery?: ScheduledTranscriptDelivery | null
+   media?: InlineTranscriptImage[] | null
+   playable_media?: CompletionTranscriptMedia[] | null
++  scheduled_documents?: ScheduledTranscriptDocument[] | null
+   scheduled_images?: ScheduledTranscriptImage[] | null
+   [key: string]: unknown
+ }
+@@ -5786,6 +5788,13 @@
+   kind: 'audio' | 'video'
+   id: string
+   mime_type: 'audio/wav' | 'video/mp4'
++  size_bytes: number
++  sha256: string
++}
++export interface ScheduledTranscriptDocument {
++  kind: 'document'
++  id: string
++  mime_type: 'application/pdf' | 'text/plain' | 'text/csv' | 'text/markdown' | 'application/json' | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' | 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' | 'application/vnd.openxmlformats-officedocument.presentationml.presentation' | 'application/vnd.oasis.opendocument.text' | 'application/vnd.oasis.opendocument.spreadsheet' | 'application/vnd.oasis.opendocument.presentation' | 'application/zip'
+   size_bytes: number
+   sha256: string
+ }
+@@ -7438,6 +7447,8 @@
+   'session.delivery.read': { params: DeliveryReadParams; result: DeliveryReadResult }
+   /** Drop this connection's subscription; a stale subscription id answers detached=false. end_reason (snake_case): the viewer is closing the conversation; the last viewer leaving an idle local session ends its row with that reason. */
+   'session.detach': { params: SessionDetachParams; result: SessionDetachResult }
++  /** Read one sealed range from a completed scheduled document in its exact local owner chat. Use include_scheduled_documents with include_delivery_identity and latest order. Limit 1-131072 bytes. No paths, URLs, names, execution or rendering. */
++  'session.document.read': { params: CompletionMediaReadParams; result: CompletionMediaReadResult }
+   'session.events.since': { params: CanonicalEventsParams; result: CanonicalEventsResult }
+   /** The /save transcript rendered for the client to write (the gateway writes nothing). */
+   'session.export': { params: SessionExportParams; result: SessionExportResult }
+@@ -7514,6 +7525,7 @@
+   'session.create',
+   'session.delivery.read',
+   'session.detach',
++  'session.document.read',
+   'session.events.since',
+   'session.export',
+   'session.image.read',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -37813,6 +37813,59 @@
+         "title": "ScheduledTranscriptDelivery",
+         "type": "object"
+       },
++      "ScheduledTranscriptDocument": {
++        "additionalProperties": false,
++        "properties": {
++          "kind": {
++            "const": "document",
++            "title": "Kind",
++            "type": "string"
++          },
++          "id": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Id",
++            "type": "string"
++          },
++          "mime_type": {
++            "enum": [
++              "application/pdf",
++              "text/plain",
++              "text/csv",
++              "text/markdown",
++              "application/json",
++              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
++              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
++              "application/vnd.openxmlformats-officedocument.presentationml.presentation",
++              "application/vnd.oasis.opendocument.text",
++              "application/vnd.oasis.opendocument.spreadsheet",
++              "application/vnd.oasis.opendocument.presentation",
++              "application/zip"
++            ],
++            "title": "Mime Type",
++            "type": "string"
++          },
++          "size_bytes": {
++            "exclusiveMinimum": 0,
++            "maximum": 16777216,
++            "title": "Size Bytes",
++            "type": "integer"
++          },
++          "sha256": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Sha256",
++            "type": "string"
++          }
++        },
++        "required": [
++          "kind",
++          "id",
++          "mime_type",
++          "size_bytes",
++          "sha256"
++        ],
++        "title": "ScheduledTranscriptDocument",
++        "type": "object"
++      },
+       "ScheduledTranscriptImage": {
+         "additionalProperties": false,
+         "properties": {
+@@ -45578,6 +45631,11 @@
+             "default": false,
+             "title": "Include Scheduled Images",
+             "type": "boolean"
++          },
++          "include_scheduled_documents": {
++            "default": false,
++            "title": "Include Scheduled Documents",
++            "type": "boolean"
+           }
+         },
+         "required": [
+@@ -45915,6 +45973,22 @@
+             ],
+             "default": null,
+             "title": "Playable Media"
++          },
++          "scheduled_documents": {
++            "anyOf": [
++              {
++                "items": {
++                  "$ref": "#/components/schemas/ScheduledTranscriptDocument"
++                },
++                "maxItems": 2,
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Scheduled Documents"
+           },
+           "scheduled_images": {
+             "anyOf": [
+@@ -52515,6 +52589,24 @@
+       }
+     },
+     {
++      "name": "session.document.read",
++      "summary": "Read one sealed range from a completed scheduled document in its exact local owner chat. Use include_scheduled_documents with include_delivery_identity and latest order. Limit 1-131072 bytes. No paths, URLs, names, execution or rendering.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/CompletionMediaReadParams"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/CompletionMediaReadResult"
++        }
++      }
++    },
++    {
+       "name": "session.events.since",
+       "summary": "",
+       "params": [
+diff --git a/gateway/session_completion_documents.py b/gateway/session_completion_documents.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_completion_documents.py
+@@ -0,0 +1,81 @@
++"""Validate bytes supplied by an approved in-process scheduled producer, never paths or URLs."""
++from __future__ import annotations
++
++from io import BytesIO
++import json
++import re
++from struct import unpack_from
++import zipfile
++import zlib
++
++from persistence.conversation.completion_media import DOCUMENT_LIMITS
++
++_OOXML = 'application/vnd.openxmlformats-officedocument.'
++_ODF = 'application/vnd.oasis.opendocument.'
++_MAIN = {
++    _OOXML + 'wordprocessingml.document': 'word/document.xml',
++    _OOXML + 'spreadsheetml.sheet': 'xl/workbook.xml',
++    _OOXML + 'presentationml.presentation': 'ppt/presentation.xml',
++}
++
++
++def _archive(mime, data):
++    """Read only the bounded ZIP directory and Office type manifest. Never extract a file."""
++    if not data.startswith(b'PK\x03\x04') or len(data) < 22:
++        return False
++    end = len(data) - 22
++    if data[end:end + 4] != b'PK\x05\x06':
++        return False
++    disk, start, count, total, size, offset, comment = unpack_from('<HHHHIIH', data, end + 4)
++    if (disk or start or comment or count != total or not 1 <= total <= 1024 or
++            offset + size != end or size > 512 * 1024):
++        return False
++    with zipfile.ZipFile(BytesIO(data)) as archive:
++        names, expanded = set(), 0
++        entries = archive.infolist()
++        if len(entries) != total:
++            return False
++        for entry in entries:
++            key = entry.filename.casefold()
++            expanded += entry.file_size
++            if (not 1 <= len(key) <= 512 or key in names or entry.orig_filename != entry.filename or
++                    key.startswith('/') or '\\' in key or ':' in key or '..' in key.split('/') or
++                    entry.flag_bits & 1 or (entry.external_attr >> 16) & 0o170000 == 0o120000 or
++                    entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or
++                    expanded > 48 * 1024 * 1024 or 'vbaproject' in key or 'activex/' in key or
++                    'embeddings/' in key or key.startswith(('basic/', 'scripts/'))):
++                return False
++            names.add(key)
++        if mime == 'application/zip':
++            return any(not entry.is_dir() for entry in entries)
++        odf = mime.startswith(_ODF)
++        main = 'content.xml' if odf else _MAIN[mime]
++        manifest = 'mimetype' if odf else '[Content_Types].xml'
++        if not archive.getinfo(main).file_size or archive.getinfo(manifest).file_size > 256 * 1024:
++            return False
++        with archive.open(manifest) as stream:
++            meta = stream.read(256 * 1024 + 1)
++        if len(meta) > 256 * 1024:
++            return False
++        if odf:
++            return meta == mime.encode('ascii')
++        return (mime + '.main+xml').encode('ascii') in meta and b'macroenabled' not in meta.lower()
++
++
++def valid_document(mime, data):
++    if type(data) is not bytes or not 0 < len(data) <= DOCUMENT_LIMITS.get(mime, 0):
++        return False
++    if mime == 'application/pdf':
++        return (re.match(rb'%PDF-[12]\.[0-9]', data) is not None and
++                b'%%EOF' in data[-1024:] and b'startxref' in data[-2048:])
++    try:
++        if mime.startswith('text/') or mime == 'application/json':
++            text = data.decode('utf-8')
++            if any(ord(ch) < 32 and ch not in '\r\n\t' or 127 <= ord(ch) <= 159 for ch in text):
++                return False
++            if mime == 'application/json':
++                json.loads(text)
++            return True
++        return _archive(mime, data)
++    except (ValueError, KeyError, RuntimeError, OSError, zipfile.BadZipFile, zlib.error, EOFError):
++        return False
+diff --git a/gateway/session_completion_media.py b/gateway/session_completion_media.py
+--- a/gateway/session_completion_media.py
++++ b/gateway/session_completion_media.py
+@@ -9,16 +9,18 @@
+
+ from persistence.conversation.completion_media import (
+     CompletionMediaClip, CompletionMediaDescriptor, CompletionMediaWrite,
+-    IMAGE_MIMES, MAX_COMPLETION_CLIPS, MAX_IMAGE_BYTES, MAX_MEDIA_CHUNK, MEDIA_KINDS, MEDIA_LIMITS,
++    DOCUMENT_LIMITS, IMAGE_MIMES, MAX_COMPLETION_CLIPS, MAX_IMAGE_BYTES, MAX_MEDIA_CHUNK, MEDIA_KINDS, MEDIA_LIMITS,
+ )
+ from persistence.core.errors import AuthorityRefusal
+
++from gateway.session_completion_documents import valid_document
+ from gateway.session_inline_media import valid_raster_image
+ from gateway.session_persistence import authority_persistence
+ from gateway.session_playable_formats import validate_playable
+
+ COMPLETION_MEDIA_CAPABILITY = 'session-completion-media-v1'
+ SCHEDULED_IMAGE_CAPABILITY = 'session-scheduled-images-v1'
++SCHEDULED_DOCUMENT_CAPABILITY = 'session-scheduled-documents-v1'
+ _OPAQUE_ID = re.compile(r'[a-f0-9]{64}')
+
+
+@@ -85,7 +87,8 @@
+         if not isinstance(item, (list, tuple)) or len(item) != 2 or not isinstance(item[0], str):
+             raise AuthorityRefusal('invalid_params')
+         mime, data = item
+-        validate = valid_raster_image if mime in IMAGE_MIMES else validate_playable
++        validate = (valid_document if mime in DOCUMENT_LIMITS else
++                    valid_raster_image if mime in IMAGE_MIMES else validate_playable)
+         if not validate(mime, data):
+             raise AuthorityRefusal('invalid_params')
+         descriptor = CompletionMediaDescriptor.for_body(delivery, mime, data)
+@@ -100,25 +103,25 @@
+         'internal_notification', metadata, media=bound)
+
+
+-def with_completion_media(row, messages, segments, session_id, *, images=False):
++def with_completion_media(row, messages, segments, session_id, *, images=False, documents=False):
+     """Only decorate an already-reviewed scheduled projection, never a tool or generic user row."""
+     delivery = row.get('delivery')
+     row_id = row.get('row_id')
+     if not isinstance(delivery, dict) or delivery.get('kind') != 'scheduled' or type(row_id) is not int:
+         return row
+     key = delivery['id']
+-    items = messages.completion_media_descriptors(segments, session_id, key, note_row_id=row_id, images=images)
++    items = messages.completion_media_descriptors(segments, session_id, key, note_row_id=row_id, images=images, documents=documents)
+     if not items or any(not value.has_integrity(key) for value in items):
+         return row
+-    field = 'scheduled_images' if images else 'playable_media'
++    field = 'scheduled_documents' if documents else 'scheduled_images' if images else 'playable_media'
+     return {**row, field: [
+-        {'kind': 'image' if images else MEDIA_KINDS[item.mime_type],
++        {'kind': 'document' if documents else 'image' if images else MEDIA_KINDS[item.mime_type],
+          'id': item.attachment_id, 'mime_type': item.mime_type,
+          'size_bytes': item.size_bytes, 'sha256': item.sha256} for item in items
+     ]}
+
+
+-async def read_completion_media(connection, ref, params, *, images=False):
++async def read_completion_media(connection, ref, params, *, images=False, documents=False):
+     """The opaque identity is never a bearer grant; current native auth is required for every range."""
+     from gateway.session_stored_reads import _readable_target, _scope
+
+@@ -126,7 +129,7 @@
+     if set(params) != fields or not isinstance(params['session_id'], str) or not params['session_id']:
+         raise AuthorityRefusal('invalid_params')
+     delivery, attachment, offset, limit = (params[key] for key in ('delivery_id', 'attachment_id', 'offset', 'limit'))
+-    max_size = MAX_IMAGE_BYTES if images else max(MEDIA_LIMITS.values())
++    max_size = MAX_IMAGE_BYTES if images else max((DOCUMENT_LIMITS if documents else MEDIA_LIMITS).values())
+     if (any(not isinstance(key, str) or _OPAQUE_ID.fullmatch(key) is None for key in (delivery, attachment))
+             or type(offset) is not int or not 0 <= offset < max_size
+             or type(limit) is not int or not 1 <= limit <= MAX_MEDIA_CHUNK):
+@@ -142,7 +145,7 @@
+
+     def read():
+         return store.messages.completion_media_chunk(
+-            current_segments(target), ref.session_id, delivery, attachment, offset, limit, images=images)
++            current_segments(target), ref.session_id, delivery, attachment, offset, limit, images=images, documents=documents)
+
+     chunk = await asyncio.to_thread(read)
+     if chunk is None or not chunk.descriptor.has_integrity(delivery):
+@@ -150,8 +153,8 @@
+     live_target = _readable_target(connection, ref, params)
+     _owner_only(authority, ref, connection.actor)
+     current = await asyncio.to_thread(lambda: store.messages.completion_media_descriptors(
+-        current_segments(live_target), ref.session_id, delivery, images=images))
+-    if chunk.descriptor not in current:
++        current_segments(live_target), ref.session_id, delivery, images=images, documents=documents))
++    if chunk.descriptor not in current or (documents and _readable_target(connection, ref, params) != live_target):
+         raise AuthorityRefusal('not_found')
+     _owner_only(authority, ref, connection.actor)
+     next_offset = offset + len(chunk.data)
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -606,6 +606,7 @@
+         await self.ping(ref, params)
+         from gateway.session_policy import CREATE_FIELDS, SURFACES
+         from gateway.session_completion_media import COMPLETION_MEDIA_CAPABILITY, SCHEDULED_IMAGE_CAPABILITY
++        from gateway.session_completion_media import SCHEDULED_DOCUMENT_CAPABILITY
+         from gateway.session_inline_media import INLINE_MEDIA_CAPABILITY
+         from gateway.session_skin import resolved_skin
+         from gateway.session_stored_reads import DELIVERY_IDENTITY_CAPABILITY
+@@ -616,7 +617,7 @@
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+                                  DELIVERY_IDENTITY_CAPABILITY, 'session-private-notes-v1', 'session-private-files-v1',
+                                  INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+-                                 SCHEDULED_IMAGE_CAPABILITY],
++                                 SCHEDULED_IMAGE_CAPABILITY, SCHEDULED_DOCUMENT_CAPABILITY],
+                 'session_create': {'sources': sorted(SURFACES),
+                                    'parameters': sorted(CREATE_FIELDS | {'title'})},
+                 # Main's ``gateway.ready.skin``: the canonical client's own ready carries it.
+diff --git a/gateway/session_stored_reads.py b/gateway/session_stored_reads.py
+--- a/gateway/session_stored_reads.py
++++ b/gateway/session_stored_reads.py
+@@ -61,7 +61,7 @@
+ DELIVERY_IDENTITY_CAPABILITY = 'session-delivery-identity-v1'
+ TRANSCRIPT_FIELDS = frozenset({'session_id', 'profile', 'subagent_id', 'cursor', 'limit', 'order', 'inline_images',
+                                'include_delivery_identity', 'include_media', 'include_playable_media',
+-                               'include_scheduled_images', 'include_private_notes'})
++                               'include_scheduled_images', 'include_private_notes', 'include_scheduled_documents'})
+
+
+ def handlers(connection):
+@@ -69,6 +69,7 @@
+     return {'session.transcript': partial(transcript, connection),
+             'session.delivery.read': partial(mark, connection),
+             'session.media.read': partial(read_completion_media, connection),
++            'session.document.read': partial(read_completion_media, connection, documents=True),
+             'session.image.read': partial(read_completion_media, connection, images=True)}
+
+
+@@ -428,7 +429,7 @@
+
+
+ def read_page(store, target, order, after, limit, *, profile_home, inline_images=False, lineage=None, whole=None,
+-              delivery_scope=None, media_scope=None, playable_session=None, scheduled_image_session=None,
++              delivery_scope=None, media_scope=None, playable_session=None, scheduled_image_session=None, document_session=None,
+               private_notes=False):
+     """``(projected rows, next key, through)`` of one page, the rows in display order either way;
+     *through* is the highest stored row id the page read. At most *limit* rows, handoff rows included,
+@@ -456,6 +457,9 @@
+                 projected = [_project_delivery_identity(row, delivery_scope, private_notes) for row in projected]
+             if playable_session is not None:
+                 projected = [with_completion_media(row, store.messages, segments, playable_session)
++                             for row in projected]
++            if document_session is not None:
++                projected = [with_completion_media(row, store.messages, segments, document_session, documents=True)
+                              for row in projected]
+             if scheduled_image_session is not None:
+                 projected = [with_completion_media(row, store.messages, segments, scheduled_image_session, images=True)
+@@ -551,13 +555,14 @@
+
+
+ def read_transcript(store, target, lineage, binding, held, limit, *, profile_home, inline_images, delivery_scope=None,
+-                    media_scope=None, playable_session=None, scheduled_image_session=None, private_notes=False):
++                    media_scope=None, playable_session=None, scheduled_image_session=None, document_session=None, private_notes=False):
+     """The reply fields ``rows``, ``next_cursor`` and ``reset`` of one page of physical *target*."""
+     if media_scope is not None:
+         limit = min(limit, MAX_MEDIA_PAGE_ROWS)
+     rows, key, poll, reset, whole = _poll(store, target, lineage, binding[2], held, limit,
+                                           profile_home=profile_home, inline_images=inline_images,
+                                           delivery_scope=delivery_scope, media_scope=media_scope,
++                                          document_session=document_session,
+                                           playable_session=playable_session,
+                                           scheduled_image_session=scheduled_image_session, private_notes=private_notes)
+     next_cursor = _encode_cursor(binding, key, poll, whole) if key is not None or binding[2] == 'oldest' else None
+@@ -573,6 +578,7 @@
+     delivery_identity = params.get('include_delivery_identity', False)
+     media = params.get('include_media', False)
+     playable = params.get('include_playable_media', False)
++    documents = params.get('include_scheduled_documents', False)
+     scheduled_images = params.get('include_scheduled_images', False)
+     private_notes = params.get('include_private_notes', False)
+     if (type(limit) is not int or not 1 <= limit <= MAX_PAGE_ROWS or not isinstance(cursor, (str, type(None)))
+@@ -582,6 +588,7 @@
+             or type(private_notes) is not bool or (private_notes and not delivery_identity)
+             or type(media) is not bool or (media and (subagent_id is not None or inline_images))
+             or type(playable) is not bool or (playable and not delivery_identity)
++            or type(documents) is not bool or (documents and (not delivery_identity or order != 'latest'))
+             or type(scheduled_images) is not bool or (scheduled_images and not delivery_identity)):
+         raise AuthorityRefusal('invalid_params')
+     return limit, order, inline_images, subagent_id, cursor, delivery_identity, media, playable, scheduled_images
+@@ -600,7 +607,8 @@
+     target = _readable_target(connection, ref, params)
+     authority = connection.authority
+     scope = (authority.profile_id, ref.session_id)
+-    private_media = (playable or scheduled_images) and media_owner(authority, ref, connection.actor)
++    documents = params.get('include_scheduled_documents', False)
++    private_media = (playable or scheduled_images or documents) and media_owner(authority, ref, connection.actor)
+     private_notes = params.get('include_private_notes', False) and media_owner(authority, ref, connection.actor)
+
+     def read():
+@@ -610,13 +618,14 @@
+             profile_home=authority.profile_id, inline_images=inline_images,
+             delivery_scope=scope if delivery_identity else None, media_scope=scope if media else None,
+             private_notes=private_notes,
++            document_session=ref.session_id if documents and private_media else None,
+             playable_session=ref.session_id if playable and private_media else None,
+             scheduled_image_session=ref.session_id if scheduled_images and private_media else None)}
+         if private_notes:
+             return annotate(store, target, ref, page, order, after_read, authority.epoch)
+         return page
+     page = await asyncio.to_thread(read)
+-    if private_notes or (scheduled_images and private_media):
++    if private_notes or ((scheduled_images or documents) and private_media):
+         current_target = _readable_target(connection, ref, params)
+         if current_target != target or not media_owner(authority, ref, connection.actor):
+             raise AuthorityRefusal('not_found')
+diff --git a/persistence/conversation/completion_media.py b/persistence/conversation/completion_media.py
+--- a/persistence/conversation/completion_media.py
++++ b/persistence/conversation/completion_media.py
+@@ -11,6 +11,20 @@
+ IMAGE_MIMES = {'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WEBP'}
+ MEDIA_LIMITS = {'audio/wav': 2 * 1024 * 1024, 'video/mp4': 16 * 1024 * 1024}
+ MEDIA_KINDS = {'audio/wav': 'audio', 'video/mp4': 'video'}
++DOCUMENT_LIMITS = {
++    'application/pdf': 16777216,
++    'text/plain': 1048576,
++    'text/csv': 1048576,
++    'text/markdown': 1048576,
++    'application/json': 1048576,
++    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 16777216,
++    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 16777216,
++    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 16777216,
++    'application/vnd.oasis.opendocument.text': 16777216,
++    'application/vnd.oasis.opendocument.spreadsheet': 16777216,
++    'application/vnd.oasis.opendocument.presentation': 16777216,
++    'application/zip': 16777216,
++}
+ _SHA256_BYTES = sha256().digest_size
+ _HEX_SHA256 = re.compile(r'[a-f0-9]{64}')
+
+@@ -39,7 +53,8 @@
+
+     def has_integrity(self, delivery_id):
+         blocks = (self.size_bytes + MAX_MEDIA_CHUNK - 1) // MAX_MEDIA_CHUNK
+-        limit = MAX_IMAGE_BYTES if self.mime_type in IMAGE_MIMES else MEDIA_LIMITS.get(self.mime_type, 0)
++        limit = MAX_IMAGE_BYTES if self.mime_type in IMAGE_MIMES else (
++            MEDIA_LIMITS.get(self.mime_type) or DOCUMENT_LIMITS.get(self.mime_type, 0))
+         return (0 < self.size_bytes <= limit
+                 and _HEX_SHA256.fullmatch(self.sha256) is not None
+                 and isinstance(self.chunk_hashes, bytes) and len(self.chunk_hashes) == blocks * _SHA256_BYTES
+diff --git a/persistence/conversation/messages.py b/persistence/conversation/messages.py
+--- a/persistence/conversation/messages.py
++++ b/persistence/conversation/messages.py
+@@ -988,7 +988,7 @@
+
+     def completion_media_descriptors(
+         self, segments: Sequence[SessionId], session_id: SessionId, delivery_id: str, *,
+-        note_row_id: MessageId | None = None, images: bool = False,
++        note_row_id: MessageId | None = None, images: bool = False, documents: bool = False,
+     ) -> tuple[CompletionMediaDescriptor, ...]:
+         """Read descriptors for a still-visible completed note in this authorized lineage."""
+
+@@ -1006,7 +1006,7 @@
+
+     def completion_media_chunk(
+         self, segments: Sequence[SessionId], session_id: SessionId, delivery_id: str,
+-        attachment_id: str, offset: int, limit: int, *, images: bool = False,
++        attachment_id: str, offset: int, limit: int, *, images: bool = False, documents: bool = False,
+     ) -> CompletionMediaChunk | None:
+         """Read an integrity-checked chunk scoped to the note and attachment."""
+
+diff --git a/persistence/sqlite/_schema_ddl.py b/persistence/sqlite/_schema_ddl.py
+--- a/persistence/sqlite/_schema_ddl.py
++++ b/persistence/sqlite/_schema_ddl.py
+@@ -318,6 +318,21 @@
+ );
+ CREATE INDEX IF NOT EXISTS completion_note_images_admission
+     ON completion_note_images(admission_id);
++CREATE TABLE IF NOT EXISTS completion_note_documents (
++    delivery_id TEXT NOT NULL CHECK (length(delivery_id) = 64),
++    attachment_id TEXT NOT NULL CHECK (length(attachment_id) = 64),
++    logical_session_id TEXT NOT NULL,
++    admission_id TEXT NOT NULL REFERENCES session_admissions(admission_id) ON DELETE CASCADE,
++    note_uid TEXT NOT NULL,
++    mime_type TEXT NOT NULL CHECK (mime_type IN ('application/pdf','text/plain','text/csv','text/markdown','application/json','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.oasis.opendocument.text','application/vnd.oasis.opendocument.spreadsheet','application/vnd.oasis.opendocument.presentation','application/zip')),
++    size_bytes INTEGER NOT NULL CHECK (size_bytes BETWEEN 1 AND (CASE mime_type WHEN 'application/pdf' THEN 16777216 WHEN 'text/plain' THEN 1048576 WHEN 'text/csv' THEN 1048576 WHEN 'text/markdown' THEN 1048576 WHEN 'application/json' THEN 1048576 WHEN 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' THEN 16777216 WHEN 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' THEN 16777216 WHEN 'application/vnd.openxmlformats-officedocument.presentationml.presentation' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.text' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.spreadsheet' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.presentation' THEN 16777216 WHEN 'application/zip' THEN 16777216 ELSE 0 END)),
++    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
++    chunk_hashes BLOB NOT NULL CHECK (typeof(chunk_hashes) = 'blob' AND
++        length(chunk_hashes) = ((size_bytes + 131071) / 131072) * 32),
++    body BLOB NOT NULL CHECK (typeof(body) = 'blob' AND length(body) = size_bytes),
++    PRIMARY KEY (delivery_id, attachment_id)
++);
++CREATE INDEX IF NOT EXISTS completion_note_documents_admission ON completion_note_documents(admission_id);
+ CREATE TABLE IF NOT EXISTS cron_voice_staging (
+     source_admission_id TEXT PRIMARY KEY REFERENCES session_admissions(admission_id) ON DELETE CASCADE,
+     source_session_id TEXT NOT NULL,
+diff --git a/persistence/sqlite/conversation/_store/completion_media.py b/persistence/sqlite/conversation/_store/completion_media.py
+--- a/persistence/sqlite/conversation/_store/completion_media.py
++++ b/persistence/sqlite/conversation/_store/completion_media.py
+@@ -3,7 +3,7 @@
+ import json
+
+ from persistence.conversation.completion_media import (
+-    CompletionMediaChunk, CompletionMediaDescriptor, IMAGE_MIMES, MAX_COMPLETION_CLIPS, MAX_MEDIA_CHUNK,
++    CompletionMediaChunk, CompletionMediaDescriptor, DOCUMENT_LIMITS, IMAGE_MIMES, MAX_COMPLETION_CLIPS, MAX_MEDIA_CHUNK,
+ )
+ from persistence.core.errors import AuthorityRefusal
+ from persistence.sqlite.conversation._store.cron_artifact import consume_cron_artifact
+@@ -37,7 +37,7 @@
+         item = clip.descriptor
+         if item.mime_type in rejected:
+             continue
+-        table = _media_table(item.mime_type in IMAGE_MIMES)
++        table = _media_table(item.mime_type in IMAGE_MIMES, item.mime_type in DOCUMENT_LIMITS)
+         conn.execute(f"""INSERT INTO {table}
+             (delivery_id, attachment_id, logical_session_id, admission_id, note_uid, mime_type,
+              size_bytes, sha256, chunk_hashes, body)
+@@ -50,11 +50,15 @@
+     return [clip.descriptor.sha256 for clip in media.clips if clip.descriptor.mime_type == mime_type] == [digest]
+
+
+-def _media_table(images):
++def _media_table(images, documents):
++    if documents:
++        if images:
++            raise AuthorityRefusal('invalid_params')
++        return 'completion_note_documents'
+     return 'completion_note_images' if images else 'completion_note_media'
+
+
+-def _visible_media(segments, *, images, include_locator=False):
++def _visible_media(segments, *, images, documents, include_locator=False):
+     """Anchor to the newest copy of the exact stored note UID. A rewind's newest removed copy revokes it."""
+     slots = ','.join('?' for _ in segments)
+     fields = 'c.attachment_id, c.mime_type, c.size_bytes, c.sha256, c.chunk_hashes'
+@@ -63,8 +67,10 @@
+     bounds = ("CASE c.mime_type WHEN 'image/png' THEN 131072 WHEN 'image/jpeg' THEN 131072 "
+               "WHEN 'image/webp' THEN 131072 ELSE 0 END" if images else
+               "CASE c.mime_type WHEN 'audio/wav' THEN 2097152 WHEN 'video/mp4' THEN 16777216 ELSE 0 END")
++    if documents:
++        bounds = "CASE c.mime_type WHEN 'application/pdf' THEN 16777216 WHEN 'text/plain' THEN 1048576 WHEN 'text/csv' THEN 1048576 WHEN 'text/markdown' THEN 1048576 WHEN 'application/json' THEN 1048576 WHEN 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' THEN 16777216 WHEN 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' THEN 16777216 WHEN 'application/vnd.openxmlformats-officedocument.presentationml.presentation' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.text' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.spreadsheet' THEN 16777216 WHEN 'application/vnd.oasis.opendocument.presentation' THEN 16777216 WHEN 'application/zip' THEN 16777216 ELSE 0 END"
+     return f"""SELECT {fields}
+-        FROM {_media_table(images)} c
++        FROM {_media_table(images, documents)} c
+         JOIN session_admissions a ON a.admission_id = c.admission_id AND a.target_session_id = c.logical_session_id
+         JOIN messages m ON m.id = (
+             SELECT copy.id FROM messages copy WHERE copy.session_id IN ({slots})
+@@ -79,8 +85,8 @@
+           AND c.size_bytes BETWEEN 1 AND ({bounds})"""
+
+
+-def completion_media_descriptors(holder, segments, logical_session_id, delivery_id, *, note_row_id=None, images=False):
+-    query = _visible_media(segments, images=images)
++def completion_media_descriptors(holder, segments, logical_session_id, delivery_id, *, note_row_id=None, images=False, documents=False):
++    query = _visible_media(segments, images=images, documents=documents)
+     params = (*segments, logical_session_id, delivery_id)
+     if note_row_id is not None:
+         query += ' AND m.id = ?'
+@@ -91,10 +97,10 @@
+     return tuple(CompletionMediaDescriptor(*row) for row in rows)
+
+
+-def completion_media_chunk(holder, segments, logical_session_id, delivery_id, attachment_id, offset, limit, *, images=False):
++def completion_media_chunk(holder, segments, logical_session_id, delivery_id, attachment_id, offset, limit, *, images=False, documents=False):
+     if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= MAX_MEDIA_CHUNK:
+         raise AuthorityRefusal('invalid_params')
+-    query = _visible_media(segments, images=images, include_locator=True) + ' AND c.attachment_id = ?'
++    query = _visible_media(segments, images=images, documents=documents, include_locator=True) + ' AND c.attachment_id = ?'
+     params = (*segments, logical_session_id, delivery_id, attachment_id)
+
+     def read(conn):
+@@ -108,7 +114,7 @@
+         if offset >= descriptor.size_bytes:
+             raise AuthorityRefusal('invalid_params')
+         # SQLite's incremental BLOB API fetches just the required sealed blocks; c.body is never selected.
+-        with conn.blobopen(_media_table(images), 'body', row[-1], readonly=True) as content:
++        with conn.blobopen(_media_table(images, documents), 'body', row[-1], readonly=True) as content:
+             data = _verified_range(content, descriptor, offset, limit)
+         return None if data is None else CompletionMediaChunk(descriptor, offset, data)
+
+diff --git a/persistence/sqlite/conversation/messages.py b/persistence/sqlite/conversation/messages.py
+--- a/persistence/sqlite/conversation/messages.py
++++ b/persistence/sqlite/conversation/messages.py
+@@ -345,12 +345,12 @@
+
+     def completion_media_descriptors(
+         self, segments: Sequence[SessionId], session_id: SessionId, delivery_id: str, *,
+-        note_row_id: MessageId | None = None, images: bool = False,
++        note_row_id: MessageId | None = None, images: bool = False, documents: bool = False,
+     ) -> tuple[CompletionMediaDescriptor, ...]:
+         holder = self._store.holder()
+         with _refusals(holder, session_id):
+             return completion_media_descriptors(holder, segments, session_id, delivery_id, note_row_id=note_row_id,
+-                                                images=images)
++                                                images=images, documents=documents)
+
+     def stage_cron_voice(self, note: StagedCronVoice) -> bool:
+         holder = self._store.holder()
+@@ -374,12 +374,12 @@
+
+     def completion_media_chunk(
+         self, segments: Sequence[SessionId], session_id: SessionId, delivery_id: str,
+-        attachment_id: str, offset: int, limit: int, *, images: bool = False,
++        attachment_id: str, offset: int, limit: int, *, images: bool = False, documents: bool = False,
+     ) -> CompletionMediaChunk | None:
+         holder = self._store.holder()
+         with _refusals(holder, session_id):
+             return completion_media_chunk(holder, segments, session_id, delivery_id, attachment_id, offset, limit,
+-                                          images=images)
++                                          images=images, documents=documents)
+
+     def replace_transcript(self, session_id: SessionId, messages: Sequence[NewMessage], mode: ReplaceMode, *,
+                            reject_active_turn_lease: bool = False) -> ReplaceResult:
+diff --git a/tui_gateway/contracts/canonical_stored_reads.py b/tui_gateway/contracts/canonical_stored_reads.py
+--- a/tui_gateway/contracts/canonical_stored_reads.py
++++ b/tui_gateway/contracts/canonical_stored_reads.py
+@@ -34,6 +34,8 @@
+     include_playable_media: bool = False
+     # Opaque image descriptors on completed scheduled notes; requires include_delivery_identity.
+     include_scheduled_images: bool = False
++    # Latest order, exact local owner and include_delivery_identity only.
++    include_scheduled_documents: bool = False
+
+
+ class ScheduledTranscriptDelivery(Result):
+@@ -53,6 +55,14 @@
+     kind: Literal['audio', 'video']
+     id: str = Field(pattern=r'^[0-9a-f]{64}$')
+     mime_type: Literal['audio/wav', 'video/mp4']
++    size_bytes: int = Field(gt=0, le=16 * 1024 * 1024)
++    sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
++
++
++class ScheduledTranscriptDocument(Result):
++    kind: Literal['document']
++    id: str = Field(pattern=r'^[0-9a-f]{64}$')
++    mime_type: Literal['application/pdf', 'text/plain', 'text/csv', 'text/markdown', 'application/json', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet', 'application/vnd.oasis.opendocument.presentation', 'application/zip']
+     size_bytes: int = Field(gt=0, le=16 * 1024 * 1024)
+     sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+@@ -103,6 +113,7 @@
+     # Only on a stored visible assistant row with validated embedded bytes.
+     media: list[InlineTranscriptImage] | None = Field(default=None, max_length=2)
+     playable_media: list[CompletionTranscriptMedia] | None = Field(default=None, max_length=2)
++    scheduled_documents: list[ScheduledTranscriptDocument] | None = Field(default=None, max_length=2)
+     scheduled_images: list[ScheduledTranscriptImage] | None = Field(default=None, max_length=2)
+
+
+@@ -193,3 +204,9 @@
+                  doc="Read one contiguous, nonempty range from a completed scheduled note's verified raster "
+                      "image in the exact owned local conversation. Limit 1-131072 bytes. Offset must be before "
+                      "EOF. The final range returns done=true. No filesystem paths, URLs, or transport credentials.")
++
++
++canonical_method('session.document.read', params=CompletionMediaReadParams, result=CompletionMediaReadResult,
++                 doc="Read one sealed range from a completed scheduled document in its exact local owner chat. "
++                     "Use include_scheduled_documents with include_delivery_identity and latest order. "
++                     "Limit 1-131072 bytes. No paths, URLs, names, execution or rendering.")
