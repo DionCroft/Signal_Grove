@@ -1496,6 +1496,52 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun messengerAssociatesTheDraftBeforeSendingAndRecoversTheSameSubmissionOnlyOnce() = runTest {
+        val claim = SharedChatPending("request-1", null, null, createdAt = 1000)
+        val recorded = mutableListOf<String>()
+        val recovered = mutableListOf<String>()
+        val link = Link().apply {
+            sharedChatAvailable = true
+            beforeClaim = { pending = claim }
+            submit = {
+                assertEquals("Private fixture", it)
+                assertEquals(listOf(claim.key), recorded)
+                throw IOException("Response lost after submission")
+            }
+            recover = { original ->
+                recovered += original.key
+                pending = null
+                SharedPromptReceipt("one-admission", 1, SharedPromptStatus.Terminal, "completed", "Only reply")
+            }
+        }
+        val first = SharedChatController(this, { _, _ -> })
+        val reopened = SharedChatController(this, { _, _ -> })
+        try {
+            first.attach(link) { true }
+            first.start()
+            first.edit("Private fixture")
+            first.sendTracked { recorded += it }
+            first.sendTracked { fail("A double tap must not claim another draft") }
+            runCurrent()
+            assertSame(claim, first.state.value.pending)
+            assertEquals(Words.SharedPromptUnknown, first.state.value.status)
+            first.close()
+            reopened.attach(link) { true }
+            reopened.start()
+            runCurrent()
+            assertEquals(listOf(claim.key), recovered)
+            assertEquals(1, link.submissions)
+            assertEquals("Only reply", reopened.state.value.reply)
+            assertEquals(Words.SharedPromptCompleted, reopened.state.value.status)
+            assertNull(reopened.state.value.pending)
+            assertTrue(reopened.state.value.draft.isEmpty())
+        } finally {
+            first.close()
+            reopened.close()
+            link.close()
+        }
+    }
+
     @Test fun reconnectRecoversAnUnknownSubmissionWithoutSendingAgain() = runTest {
         val link = Link().apply { sharedChatAvailable = true }
         val pending = SharedChatPending("original-submission", null, null, createdAt = 123_456)
