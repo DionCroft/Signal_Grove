@@ -1,5 +1,13 @@
 # Signal Grove project state
 
+## 14 December 2026 · Private Messenger trial complete
+
+The [beta.19 trial](docs/HERMES_MESSENGER_BETA19.md) is installed beside the existing apps. The Xiaomi checks verified the original chat, one recovered submission, a two-turn new chat and draft retention across restart. The private VPN needed foreground attention after Wi-Fi returned. [Validation and limitations](docs/VALIDATION.md).
+
+**Next action** — stop for the owner's review of everyday text messaging. Keep `experimental/hermes-messenger` separate from main. No public release is planned for this trial.
+
+## Public preview and deferred work
+
 Beta.18 is the public preview. The stock beta.17 updater can discover it
 and offer the signed APK. [Beta.18 release](docs/releases/1.1.0-beta.18.md).
 
@@ -12,7 +20,7 @@ in-app voice acceptance and the remaining live audit checks are open.
 [Beta.17 release](docs/releases/1.1.0-beta.17.md) ·
 [Phone voice evidence](docs/VALIDATION.md#offline-kokoro-and-lfm3-audio-on-xiaomi).
 
-[Current goal](docs/GOAL.md#p0--private-two-way-hermes-messaging) ·
+[Wider backlog](docs/GOAL.md#p0--private-two-way-hermes-messaging) ·
 [Execution ledger](docs/AUDIT_EXECUTION_PLAN.md).
 
 ## P0 private messaging · 12 December 2026

@@ -1,7 +1,12 @@
 # Signal Grove handover
 
-19 November 2026. The full goal is **active**. Fix UI blockers first, then OF-01
-through OF-10; commit/push tested chunks. The [goal](docs/GOAL.md),
+## 14 December 2026 · Stop for Messenger review
+
+The private [beta.19 experiment](docs/HERMES_MESSENGER_BETA19.md) finished on the Xiaomi using APK source `d336d49`. Keep the existing Messenger install and saved profile. If a reconnect stalls, check the private route and review the original receipt before sending anything. The completed trials require no repeat submissions. See [validation](docs/VALIDATION.md) for evidence and the observed VPN limitation.
+
+## Previous work retained for later
+
+The [wider goal](docs/GOAL.md),
 [full audit](docs/AUDIT_EXECUTION_PLAN.md) and [ordered backlog](docs/ON_DEVICE_AI_BACKLOG.md)
 retain every original requirement.
 

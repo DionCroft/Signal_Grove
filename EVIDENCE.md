@@ -1,5 +1,9 @@
 # Evidence navigation
 
+## 14 December 2026 · Messenger beta.19
+
+[Physical and emulator results](docs/VALIDATION.md) record original conversation counts, the interrupted request, reconnection, new-chat continuity, cold-start drafts and installer checks. The [trial guide](docs/HERMES_MESSENGER_BETA19.md) describes setup and repeatable isolated tests.
+
 ## Maintained SDK unbound dependency/status component - 15 November 2026
 
 The maintained Pi SDK now has a source-bound correction for two actual findings:

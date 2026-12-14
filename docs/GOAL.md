@@ -1,5 +1,7 @@
 # Signal Grove goal
 
+**Experimental branch checkpoint, 14 December 2026.** The [private beta.19 text trial](HERMES_MESSENGER_BETA19.md) is complete and stopped for owner review. [Results and limitations](VALIDATION.md). The sections below preserve the broader backlog for a future decision.
+
 ## P0 — Private two-way Hermes messaging
 
 Make Signal Grove the private inbox for the owner's AI models. Complete

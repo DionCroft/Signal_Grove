@@ -1,5 +1,9 @@
 # Decisions
 
+## 14 December 2026 · Separate private text messenger
+
+Use the existing authenticated API and shared-session receipt ledger behind three screens. A separate package and development signing key keep the experiment independent of the public updater and original app data. Bind a draft to the claimed submission before sending. Hold ambiguous results for reconciliation and reject a changed session identity. Keep the [broader scope](docs/GOAL.md) deferred pending owner review.
+
 ## 15 November 2026 - complete the native dependency and use the SDK unbound counter
 
 Restore the exact maintained peer-context module to a declared fresh SDK copy;
