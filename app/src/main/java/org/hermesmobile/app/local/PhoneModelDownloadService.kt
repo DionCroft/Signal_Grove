@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.takeWhile
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.LocalAiActivity
 import org.hermesmobile.app.R
+import org.hermesmobile.app.background.AppNotifications
 import org.hermesmobile.app.background.BackgroundChecks
 import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.ui.Words
@@ -56,7 +57,7 @@ class PhoneModelDownloadService : Service() {
         val words = AppPreferences(chinese = intent.getBooleanExtra(EXTRA_ZH, false), pinyin = intent.getBooleanExtra(EXTRA_PIN, false))
         try {
             if (!visible(this, words)) throw IllegalStateException("Download notifications are disabled")
-            ServiceCompat.startForeground(this, NOTICE_ID, notice(id, model, words, Progress.from(state)),
+            AppNotifications.foreground(this, NOTICE_ID, notice(id, model, words, Progress.from(state)),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } catch (_: RuntimeException) {
             controller.onDownloadServiceUnavailable(id)
@@ -88,7 +89,7 @@ class PhoneModelDownloadService : Service() {
                     try {
                         controller.state.takeWhile { it.backgroundDownloadId == id }
                             .map(Progress::from).distinctUntilChanged().collect { progress ->
-                                notifications.notify(NOTICE_ID, notice(id, model, words, progress))
+                                AppNotifications.post(notifications, NOTICE_ID, notice(id, model, words, progress))
                             }
                     } finally {
                         visibility.cancel()

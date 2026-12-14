@@ -1,7 +1,6 @@
 package org.hermesmobile.app.ui
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.network.OkHttpHermesApiClient
@@ -123,7 +123,7 @@ private fun ApiConnectionFields(
         }
     }
     val keepToken = configured && apiUrl.trim().trimEnd('/') == saved.trimEnd('/')
-    val valid = HttpsField(apiUrl, { apiUrl = it }, ConnectionWords.ApiAddress, "messenger-api-url", busy)
+    val valid = httpsField(apiUrl, { apiUrl = it }, ConnectionWords.ApiAddress, "messenger-api-url", busy)
     OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth().testTag("messenger-api-token"),
         enabled = !busy, singleLine = true, label = { Text(label(Words.Token)) },
         visualTransformation = PasswordVisualTransformation(),
@@ -140,7 +140,7 @@ private fun ApiConnectionFields(
 }
 
 @Composable
-private fun HttpsField(
+private fun httpsField(
     value: String, update: (String) -> Unit, title: LocalizedText, tag: String, busy: Boolean
 ): Boolean {
     val valid = remember(value) {
@@ -166,10 +166,10 @@ private fun WebappAccess(vm: ManagementViewModel, account: ManagementState, busy
         Word(Words.Management)
         if (!account.signedIn || editing) {
             Text(label(ConnectionWords.SignInHelp), style = MaterialTheme.typography.bodySmall)
-            val valid = HttpsField(address, { address = it }, ConnectionWords.WebAddress, "management-url", busy)
+            val valid = httpsField(address, { address = it }, ConnectionWords.WebAddress, "management-url", busy)
             Button({
                 vm.signIn(address, false) { url ->
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                     editing = false
                 }
             }, Modifier.fillMaxWidth().testTag("management-sign-in"), enabled = !busy && valid) {

@@ -70,7 +70,7 @@ internal class ApprovalMonitorService : Service() {
         val language = AppPreferences(chinese = intent.getBooleanExtra("chinese", false),
             pinyin = intent.getBooleanExtra("pinyin", false))
         try {
-            ServiceCompat.startForeground(this, SERVICE_ID, monitorNotice(language),
+            AppNotifications.foreground(this, SERVICE_ID, monitorNotice(language),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
         } catch (_: RuntimeException) {
             mutableStatus.value = Words.ApprovalMonitorUnavailable

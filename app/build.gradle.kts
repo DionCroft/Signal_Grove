@@ -21,6 +21,8 @@ val localRuntimeSourceDigest = MessageDigest.getInstance("SHA-256").apply {
 android {
     namespace = "org.hermesmobile.app"
     compileSdk = 37
+    // Only the full app can publish notifications and host foreground services.
+    sourceSets.getByName("main").kotlin.srcDir(if (messenger) "src/messenger/kotlin" else "src/standard/kotlin")
     if (messenger) {
         sourceSets.getByName("main").manifest.srcFile("src/messenger/AndroidManifest.xml")
         // Do not inherit the legacy debug label or its cleartext network policy.

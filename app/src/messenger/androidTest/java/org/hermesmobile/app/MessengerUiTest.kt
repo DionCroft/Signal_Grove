@@ -1,6 +1,18 @@
 package org.hermesmobile.app
 
 import android.os.Build
+import androidx.lifecycle.ViewModelProvider
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.*
+import org.hermesmobile.app.data.HermesCapabilities
+import org.hermesmobile.app.data.RemoteMessage
+import org.hermesmobile.app.data.RemoteSession
+import org.hermesmobile.app.network.FakeHermesApiClient
+import org.hermesmobile.app.network.StreamUpdate
+import org.hermesmobile.app.ui.HermesViewModel
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -68,6 +80,119 @@ class MessengerUiTest {
             ready("messenger-open-settings").performClick()
             ready("messenger-api-token").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
             assertNull(app.credentials.readConfig())
+        }
+    }
+
+    /** An admitted second request loses the stream. Only a read of that run may settle it. */
+    private class TwoTurns : FakeHermesApiClient() {
+        val sessionsCreated = CopyOnWriteArrayList<String>()
+        val submitted = CopyOnWriteArrayList<Pair<String, String>>()
+        val reads = AtomicInteger()
+        private val history = CopyOnWriteArrayList<RemoteMessage>()
+        override suspend fun capabilities() = HermesCapabilities(features = buildJsonObject {
+            put("session_resources", true)
+            put("session_chat", true)
+            put("run_events_sse", true)
+            put("run_status", true)
+        }, endpoints = buildJsonObject { putJsonObject("runs") { put("path", "/v1/runs") } })
+
+        override suspend fun createSession(id: String, title: String): RemoteSession {
+            sessionsCreated.add(id)
+            return RemoteSession(id, "Conversation fixture")
+        }
+
+        override suspend fun submitRun(body: JsonObject, key: String, channelKey: String): String {
+            val id = body.getValue("session_id").jsonPrimitive.content
+            check(id == sessionsCreated.single())
+            submitted.add(id to key)
+            val index = submitted.size
+            val message = body.getValue("input").jsonPrimitive.content
+            check(message == "Question $index")
+            history.add(RemoteMessage("user", message, System.currentTimeMillis(), "u$index"))
+            history.add(RemoteMessage("assistant", "Answer $index", System.currentTimeMillis() + 1, "a$index"))
+            return "fixture_$index"
+        }
+
+        override suspend fun messages(id: String): List<RemoteMessage> {
+            check(id == sessionsCreated.single())
+            return history.toList()
+        }
+
+        override fun stream(path: String, body: JsonObject?, key: String, lastEventId: Long?, channelKey: String) = flow {
+            check(key == submitted.last().second)
+            if (path == "v1/runs/fixture_2/events") throw IOException("Synthetic stream loss")
+            check(path == "v1/runs/fixture_1/events")
+            emit(StreamUpdate(finalText = "Answer 1", status = "completed", runId = "fixture_1", sequence = 0))
+        }
+
+        override suspend fun run(id: String) = buildJsonObject {
+            check(id == "fixture_2" || id == "fixture_1")
+            if (id == "fixture_2") reads.incrementAndGet()
+            put("run_id", id)
+            put("session_id", sessionsCreated.single())
+            put("status", "completed")
+            put("output", "Answer ${id.last()}")
+            putJsonArray("pending_controls") {}
+        }
+    }
+
+    @Test fun followUpSurvivesLostStreamAndReopeningWithoutAnotherSubmission() {
+        val config = ServerConfig("https://127.0.0.1:1", "fixture-${UUID.randomUUID()}")
+        val api = TwoTurns()
+        val dao = app.database.dao()
+        try {
+            app.credentials.writeConfig(config)
+            runBlocking { app.preferences.connection(urlValue = config.url, demoValue = false, httpValue = false) }
+            ActivityScenario.launch(MessengerActivity::class.java).use { scenario ->
+                ready("messenger-new")
+                scenario.onActivity { activity ->
+                    val vm = ViewModelProvider(activity)[HermesViewModel::class.java]
+                    check(vm.profileScope.value == config.scope && !vm.connecting.value)
+                    // Swap only the disposable loopback client. Exercise the real VM, DAO and UI
+                    // without a cleartext exception, test credentials on a server or a production hook.
+                    HermesViewModel::class.java.getDeclaredField("api").apply {
+                        isAccessible = true
+                        set(vm, api)
+                    }
+                    vm.refresh()
+                }
+                ready("messenger-new").performClick()
+                for (index in 1..2) {
+                    ready("messenger-compose").performTextReplacement("Question $index")
+                    ready("messenger-send").performClick()
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodesWithText("Answer $index").fetchSemanticsNodes().size == 1
+                    }
+                    checkDraft("")
+                }
+                assertTrue(api.reads.get() > 0)
+                ready("messenger-back").performClick()
+                ready("messenger-row").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Answer 2").fetchSemanticsNodes().size == 1
+                }
+                checkDraft("")
+                assertEquals(1, api.sessionsCreated.size)
+                assertEquals(2, api.submitted.size)
+                assertEquals(2, api.submitted.map { it.second }.distinct().size)
+                assertEquals(api.sessionsCreated.toList(), api.submitted.map { it.first }.distinct())
+                val chat = runBlocking { dao.conversations(config.scope).first().single() }
+                assertEquals("completed", chat.status)
+                assertEquals("fixture_2", chat.runId)
+                assertEquals(listOf("Question 1", "Answer 1", "Question 2", "Answer 2"),
+                    runBlocking { dao.messages(chat.key).first().map { it.content } })
+            }
+        } finally {
+            runBlocking {
+                for (row in dao.conversations(config.scope).first()) {
+                    app.requests.deleteConversation(config.scope, row.key)
+                    dao.deleteConversation(row.key)
+                }
+                if (app.credentials.readConfig()?.scope == config.scope) {
+                    app.preferences.connection(urlValue = "", demoValue = true, httpValue = false)
+                    app.credentials.forget(config.scope)
+                }
+            }
         }
     }
 

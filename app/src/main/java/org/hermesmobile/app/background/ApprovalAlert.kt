@@ -118,7 +118,7 @@ internal object ApprovalAlert {
             alreadyPosted = { dao.notificationPosted(receiptKey) },
             notify = {
                 try {
-                    manager.notify(tag, 0, alert)
+                    AppNotifications.post(manager, 0, alert, tag)
                     true
                 } catch (_: SecurityException) {
                     false

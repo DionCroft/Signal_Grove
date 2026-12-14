@@ -141,7 +141,7 @@ internal object ScheduledInboxAlert {
                 // Retiring consent must also fence a notification that has reached its final check.
                 if (!allowed(app.preferences.flow.first())) return@withLock false
                 currentCoroutineContext().ensureActive()
-                manager.notify(key.notificationTag, NotificationId, alert)
+                AppNotifications.post(manager, NotificationId, alert, key.notificationTag)
                 true
             }
         } catch (_: SecurityException) {

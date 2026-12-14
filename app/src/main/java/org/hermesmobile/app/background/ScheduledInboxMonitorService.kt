@@ -85,7 +85,7 @@ internal class ScheduledInboxMonitorService : Service() {
         activeGrantId = grant.id
         watch?.cancel()
         try {
-            ServiceCompat.startForeground(this, ServiceId, notice(grant),
+            AppNotifications.foreground(this, ServiceId, notice(grant),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
         } catch (_: RuntimeException) {
             grants.retire(grant.id)
