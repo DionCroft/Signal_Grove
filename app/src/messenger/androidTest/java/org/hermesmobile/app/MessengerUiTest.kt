@@ -101,11 +101,13 @@ class MessengerUiTest {
         }
     }
 
-    /** An admitted second request loses the stream. Only a read of that run may settle it. */
+    /** The follow-up and the reviewed regeneration both lose their streams after admission. */
     private class TwoTurns : FakeHermesApiClient() {
         val sessionsCreated = CopyOnWriteArrayList<String>()
         val submitted = CopyOnWriteArrayList<Pair<String, String>>()
         val reads = AtomicInteger()
+        val regeneratedReads = AtomicInteger()
+        @Volatile var regeneratedInput: String? = null
         @Volatile var redirect = false
         override suspend fun history(id: String) = if (redirect) {
             org.hermesmobile.app.data.MessageHistory("different", listOf(RemoteMessage("assistant", "Wrong conversation", 4)))
@@ -129,7 +131,10 @@ class MessengerUiTest {
             submitted.add(id to key)
             val index = submitted.size
             val message = body.getValue("input").jsonPrimitive.content
-            check(message == "Question $index")
+            if (index == 3) {
+                check(message.startsWith("Please give a fresh text answer") && message.endsWith("Question 2"))
+                regeneratedInput = message
+            } else check(index in 1..2 && message == "Question $index")
             history.add(RemoteMessage("user", message, System.currentTimeMillis(), "u$index"))
             history.add(RemoteMessage("assistant", "Answer $index", System.currentTimeMillis() + 1, "a$index"))
             return "fixture_$index"
@@ -142,13 +147,17 @@ class MessengerUiTest {
 
         override fun stream(path: String, body: JsonObject?, key: String, lastEventId: Long?, channelKey: String) = flow {
             check(key == submitted.last().second)
-            if (path == "v1/runs/fixture_2/events") throw IOException("Synthetic stream loss")
+            if (path == "v1/runs/fixture_2/events" || path == "v1/runs/fixture_3/events") {
+                check(path == "v1/runs/fixture_${submitted.size}/events")
+                throw IOException("Synthetic stream loss")
+            }
             check(path == "v1/runs/fixture_1/events")
             emit(StreamUpdate(finalText = "Answer 1", status = "completed", runId = "fixture_1", sequence = 0))
         }
 
         override suspend fun run(id: String) = buildJsonObject {
-            check(id == "fixture_2" || id == "fixture_1")
+            check(id in setOf("fixture_1", "fixture_2", "fixture_3"))
+            if (id == "fixture_3") regeneratedReads.incrementAndGet()
             if (id == "fixture_2") reads.incrementAndGet()
             put("run_id", id)
             put("session_id", sessionsCreated.single())
@@ -179,6 +188,8 @@ class MessengerUiTest {
                     }
                     vm.refresh()
                 }
+                // Finish the fake's connection and history import before starting the fixture.
+                compose.waitUntil(15_000) { !vm.connecting.value && vm.connectionStatus.value == "connected" }
                 ready("messenger-new").performClick()
                 for (index in 1..2) {
                     ready("messenger-compose").performTextReplacement("Question $index")
@@ -186,6 +197,8 @@ class MessengerUiTest {
                     compose.waitUntil(15_000) {
                         compose.onAllNodesWithText("Answer $index").fetchSemanticsNodes().size == 1
                     }
+                    compose.waitUntil(15_000) { !vm.busy.value && !vm.historyLoading.value &&
+                        vm.conversations.value.singleOrNull()?.status == "completed" }
                     checkDraft("")
                 }
                 assertTrue(api.reads.get() > 0)
@@ -208,15 +221,56 @@ class MessengerUiTest {
                 compose.waitUntil(10_000) {
                     vm.messengerHistoryKey.value.isBlank() && !vm.historyLoading.value && vm.error.value != null
                 }
+                compose.onAllNodesWithTag("messenger-regenerate").assertCountEquals(0)
                 ready("messenger-compose").performTextReplacement("Keep this unsent")
                 checkDraft("Keep this unsent")
                 compose.onNodeWithText("Wrong conversation").assertDoesNotExist()
                 api.redirect = false
                 ready("messenger-check-chat").performClick()
                 ready("messenger-send").assertIsEnabled()
+                compose.onAllNodesWithTag("messenger-regenerate").assertCountEquals(0)
                 ready("messenger-compose").performTextClearance()
                 assertEquals(2, api.submitted.size)
                 assertEquals(listOf("Question 1", "Answer 1", "Question 2", "Answer 2"),
+                    runBlocking { dao.messages(chat.key).first().map { it.content } })
+
+                // Target the actual second user message, independent of reverse layout and screen size.
+                val regenerate = hasTestTag("messenger-regenerate") and hasAnyAncestor(
+                    hasTestTag("messenger-sent") and hasAnyDescendant(hasText("Question 2")))
+                compose.onNodeWithTag("messenger-messages").performScrollToNode(hasText("Question 2"))
+                compose.waitUntil(10_000) { compose.onAllNodes(regenerate).fetchSemanticsNodes().size == 1 }
+                compose.onNode(regenerate).performClick()
+                ready("messenger-regenerate-cancel").performClick()
+                compose.onNodeWithTag("messenger-regenerate-confirm").assertDoesNotExist()
+                checkDraft("")
+                assertEquals(2, api.submitted.size)
+
+                ready("messenger-toggle-find").performClick()
+                ready("messenger-find").performTextReplacement("Question 2")
+                compose.onNode(regenerate).performClick()
+                ready("messenger-regenerate-confirm").performClick()
+                compose.onNodeWithTag("messenger-find").assertDoesNotExist()
+                compose.waitUntil(15_000) {
+                    api.regeneratedReads.get() > 0 &&
+                        compose.onAllNodesWithText("Answer 3").fetchSemanticsNodes().size == 1
+                }
+                checkDraft("")
+                ready("messenger-back").performClick()
+                ready("messenger-row").performClick()
+                compose.waitUntil(10_000) {
+                    vm.messengerHistoryKey.value == chat.key && !vm.historyLoading.value &&
+                        compose.onAllNodesWithText("Answer 3").fetchSemanticsNodes().size == 1
+                }
+                assertEquals(1, api.sessionsCreated.size)
+                assertEquals(3, api.submitted.size)
+                assertTrue(api.submitted.all { it.first == chat.remoteId && it.second.isNotBlank() })
+                assertEquals(3, api.submitted.map { it.second }.distinct().size)
+                val settled = runBlocking { dao.conversations(config.scope).first().single() }
+                assertEquals(chat.key, settled.key)
+                assertEquals("completed", settled.status)
+                assertEquals("fixture_3", settled.runId)
+                assertEquals(listOf("Question 1", "Answer 1", "Question 2", "Answer 2",
+                    checkNotNull(api.regeneratedInput), "Answer 3"),
                     runBlocking { dao.messages(chat.key).first().map { it.content } })
             }
         } finally {

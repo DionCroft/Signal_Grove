@@ -156,11 +156,35 @@ internal fun ColumnScope.MessengerSharedThread(
         val echo = text != null && !read.older && (live.busy || live.pending != null) &&
             visible.none { it.fromPhone && it.text == text && (it.time == null || it.time >= sentAt - 3_000) }
         val bubbles = if (echo) visible + MessengerBubble(true, checkNotNull(text), sentAt) else visible
+        val inbox = LocalOutgoingHost.current?.inbox
+        val batch = remember(chat.key, live.supportsFiles, following, read.older) { MessengerPrivateFiles() }
+        DisposableEffect(batch) { onDispose { batch.dispose() } }
+        fun clearComposer() = draft.ready && !draft.error && draft.text.isEmpty() && batch.files.isEmpty() &&
+            inbox?.pending == null && inbox?.selection == null
+        val allowRegenerate = started && network.online && !account.busy && clearComposer() &&
+            canRegenerateShared(viewer, live, selected.sessionId)
         MessengerMediaHost(controller, selected) {
             MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
                 ({ controller.readTranscript(older = true) }) else null,
                 latest = if (read.older && !read.reading) ({ controller.readTranscript() }) else null,
-                replyDraft = if (following && !read.older && !live.busy && live.available) draft else null) { message ->
+                replyDraft = if (following && !read.older && !live.busy && live.available) draft else null,
+                revision = page,
+                regenerate = if (!allowRegenerate) null else { prompt ->
+                    val current = controller.state.value
+                    val shared = controller.sharedChat
+                    if (started && clearComposer() && !management.state.value.busy &&
+                        management.sharedChatSelection(chat.scope, chat.remoteId) == selected &&
+                        current.transcript.page === page && current.workspaceSnapshot === viewer.workspaceSnapshot &&
+                        canRegenerateShared(current, shared.state.value, selected.sessionId)) {
+                        shared.edit(prompt)
+                        if (shared.state.value.draft == prompt) {
+                            sentText = prompt
+                            sentAt = System.currentTimeMillis()
+                            // This reviewed follow-up owns a new receipt. It never claims a composer draft.
+                            shared.send()
+                        }
+                    }
+                }) { message ->
                 viewer.scheduledInbox?.let { inbox ->
                     if (message.deliveryRead?.seen == true || message.deliveryId in inbox.markedRead) Text(label(ScheduledInboxWords.Read))
                     else TextButton({ controller.markScheduledMessageRead(message) },
@@ -189,6 +213,9 @@ internal fun ColumnScope.MessengerSharedThread(
                 val notice = when {
                     live.approvals.isNotEmpty() -> Words.Approval
                     live.busy -> MessengerWords.Sending
+                    live.status == Words.SharedPromptEnded && !read.older && read.problem == null &&
+                        !read.reading && page != null && live.pending == null ->
+                        visible.lastOrNull()?.dispatchNotice() ?: Words.SharedPromptEnded
                     else -> live.status ?: MessengerWords.Live
                 }
                 ChatAlertControls(selected, viewer.scheduledInbox, controller, notice) {
@@ -230,7 +257,7 @@ internal fun ColumnScope.MessengerSharedThread(
                     live.uploadPercent?.let { TransferProgress(it, controller.sharedChat::cancelUpload) }
                     val attachmentsLabel = label(TransferWords.Files)
                     MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !viewer.workspaceChanging && live.pending == null && !live.busy &&
-                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles) { raw, files ->
+                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles, batch) { raw, files ->
                         val textToSend = if (files.isNotEmpty() && raw.isBlank()) "" else raw
                         val shared = controller.sharedChat
                         if (started && controller.state.value.sessionId == selected.sessionId && !controller.state.value.workspaceChanging &&

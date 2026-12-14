@@ -534,6 +534,35 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun reviewedFollowUpSendsOnceAndNeverReplaysAfterLostReceipt() = runTest {
+        val prompt = checkNotNull(MessengerBubble(true, "Original question", 1, savedText = true).regenerationText())
+        val link = Link().apply {
+            sharedChatAvailable = true
+            submit = { text ->
+                assertEquals(prompt, text)
+                pending = SharedChatPending("new-operation", null, null)
+                throw SocketException("test lost after submission")
+            }
+        }
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.edit(prompt)
+            chat.send()
+            chat.send()
+            runCurrent()
+            assertEquals(1, link.submissions)
+            assertEquals("new-operation", chat.state.value.pending?.key)
+            chat.send()
+            runCurrent()
+            assertEquals(1, link.submissions)
+        } finally {
+            chat.close()
+            link.close()
+        }
+    }
+
     @Test fun idleContinuationOnOlderGatewayKeepsTheChatUsableWithoutLatestRequest() = runTest {
         val link = Link().apply {
             sharedChatAvailable = true

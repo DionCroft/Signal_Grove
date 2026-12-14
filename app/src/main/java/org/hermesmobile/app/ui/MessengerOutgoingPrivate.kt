@@ -71,7 +71,7 @@ internal class MessengerPrivateFiles {
 @Composable
 internal fun MessengerPrivateComposer(
     owner: CanonicalViewerSelection, chatKey: String, draft: MessengerDraft, editable: Boolean,
-    canSend: Boolean, supportsFiles: Boolean, send: (String, List<MessengerReviewedFile>) -> Unit
+    canSend: Boolean, supportsFiles: Boolean, batch: MessengerPrivateFiles, send: (String, List<MessengerReviewedFile>) -> Unit
 ) {
     val host = LocalOutgoingHost.current
     if (!supportsFiles || host == null) {
@@ -82,8 +82,6 @@ internal fun MessengerPrivateComposer(
     }
     key(owner, chatKey) {
         val destination = OutgoingDestination(owner.target.apiScope, chatKey, owner.target, owner.home, owner)
-        val batch = remember { MessengerPrivateFiles() }
-        DisposableEffect(batch) { onDispose { batch.dispose() } }
         val files = batch.files
         val inbox = host.inbox
         val incoming = inbox.pending

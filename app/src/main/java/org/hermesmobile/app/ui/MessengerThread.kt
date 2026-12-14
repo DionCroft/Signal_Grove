@@ -24,6 +24,8 @@ import org.hermesmobile.app.network.SharedChatProtocol
 import java.text.DateFormat
 import java.util.Date
 
+private val LocalCloseMessageSearch = compositionLocalOf<() -> Unit> { {} }
+
 @Composable
 internal fun MessengerThread(
     vm: HermesViewModel, management: ManagementViewModel,
@@ -45,7 +47,8 @@ internal fun MessengerThread(
 
     var search by remember(scope, selected) { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(search != null) { search = null }
-    CompositionLocalProvider(LocalMessageQuery provides search.orEmpty().trim()) {
+    CompositionLocalProvider(LocalMessageQuery provides search.orEmpty().trim(),
+        LocalCloseMessageSearch provides { search = null }) {
     Column(Modifier.fillMaxSize().testTag("messenger-thread")) {
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back, Modifier.testTag("messenger-back")) {
@@ -105,7 +108,6 @@ internal fun MessengerThread(
                             vm.messengerHistoryKey.value != selected)) vm.refreshHistory()
                     }
                 }
-                MessageTimeline(stored, selected, replyDraft = if (!busy && !inProgress) draft else null)
                 val run = chat?.status
                 val notice = when {
                     busy && (run == null || run == "idle" || run in RunStates.terminal) -> MessengerWords.Sending
@@ -115,8 +117,23 @@ internal fun MessengerThread(
                     run != null && run != "idle" -> statusWord(run)
                     else -> null
                 }
-                if (notice != null) ThreadNotice(label(notice))
                 val enabled = connected && verified && !checking && !busy && !historyLoading && !inProgress
+                val loading by vm.imageLoading.collectAsStateWithLifecycle()
+                val pictures by vm.imageDraft.collectAsStateWithLifecycle()
+                val controlling by vm.controlBusy.collectAsStateWithLifecycle()
+                val inbox = LocalOutgoingHost.current?.inbox
+                fun clearComposer() = draft.ready && !draft.error && draft.text.isEmpty() &&
+                    inbox?.pending == null && inbox?.selection == null
+                val regenerate = enabled && !loading && !controlling && pictures == null &&
+                    clearComposer() && canRegenerateApi(chat, selected, scope)
+                MessageTimeline(stored, selected, replyDraft = if (!busy && !inProgress) draft else null,
+                    revision = messages, regenerate = if (!regenerate) null else { prompt ->
+                        if (clearComposer() && vm.messages.value === messages && vm.imageDraft.value == null &&
+                            !vm.imageLoading.value && vm.conversations.value.firstOrNull { it.key == selected } == chat) {
+                            vm.sendMessengerText(prompt, scope, selected, regeneration = chat) {}
+                        }
+                    })
+                if (notice != null) ThreadNotice(label(notice))
                 MessengerOutgoingComposer(vm, scope, selected, draft, canEdit = !busy, canSend = enabled) { text ->
                     vm.sendMessengerText(text, scope, selected) { draft.clearIfMatches(text) }
                 }
@@ -134,6 +151,8 @@ internal fun ColumnScope.MessageTimeline(
     older: (() -> Unit)? = null,
     latest: (() -> Unit)? = null,
     replyDraft: MessengerDraft? = null,
+    revision: Any? = null,
+    regenerate: ((String) -> Unit)? = null,
     deliveryAction: @Composable (org.hermesmobile.app.data.CanonicalTranscriptMessage) -> Unit = {}
 ) {
     val needle = LocalMessageQuery.current
@@ -141,6 +160,19 @@ internal fun ColumnScope.MessageTimeline(
     if (needle.isNotBlank()) ThreadNotice("${label(ThreadWords.Matches)} · ${results.size}")
     key(thread) {
         val list = rememberLazyListState()
+        val closeSearch = LocalCloseMessageSearch.current
+        // Scope consent to the reviewed transcript and close it on disconnect, navigation or a new draft.
+        var review by remember(revision, needle, regenerate != null) { mutableStateOf<String?>(null) }
+        review?.let { prompt ->
+            RegenerateReview(prompt, { review = null }) {
+                if (review == prompt) {
+                    review = null
+                    regenerate?.invoke(prompt)
+                    closeSearch()
+                    list.requestScrollToItem(0)
+                }
+            }
+        }
         val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
         val colors = MaterialTheme.colorScheme
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("messenger-messages"), state = list,
@@ -173,6 +205,17 @@ internal fun ColumnScope.MessageTimeline(
                             }
                             if (bubble.text.isNotBlank()) SelectionContainer { Text(bubble.text, style = MaterialTheme.typography.bodyLarge) }
                             MessengerIncomingContent(bubble, thread)
+                            bubble.dispatchNotice()?.let {
+                                Text(label(it), color = colors.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (regenerate != null) bubble.regenerationText()?.let { prompt ->
+                                TextButton({ review = prompt }, Modifier.align(Alignment.End)
+                                    .heightIn(min = 48.dp).testTag("messenger-regenerate")) {
+                                    Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(label(RegenerateWords.Button))
+                                }
+                            }
                             bubble.delivery?.let { deliveryAction(it) }
                             if (bubble.truncated) Text(label(Words.ViewerPreviewLimited), style = MaterialTheme.typography.bodySmall)
                         }

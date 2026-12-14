@@ -605,11 +605,14 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
 
     fun send(text: String = draft.value) = submit(text)
 
-    internal fun sendMessengerText(text: String, expectedScope: String, expectedKey: String, stored: () -> Unit) {
+    internal fun sendMessengerText(text: String, expectedScope: String, expectedKey: String,
+                                   regeneration: Conversation? = null, stored: () -> Unit) {
         if (scope.value != expectedScope || selected.value != expectedKey || preferences.value.demo ||
             connectionStatus.value != "connected" || historyLoading.value) return
         if (expectedKey.isNotBlank() && verifiedHistoryKey.value != expectedKey) return
-        submit(text, afterStored = stored)
+        if (regeneration != null && (imageLoading.value || imageDraft.value != null ||
+            !canRegenerateApi(regeneration, expectedKey, expectedScope))) return
+        submit(text, afterStored = stored, regeneration = regeneration)
     }
 
     /** Read-only reconciliation. Never invoke execute() for an unacknowledged Messenger request. */
@@ -624,7 +627,8 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun submit(text: String, notebook: NotebookHandoffReview? = null, afterStored: (() -> Unit)? = null) {
+    private fun submit(text: String, notebook: NotebookHandoffReview? = null, afterStored: (() -> Unit)? = null,
+                       regeneration: Conversation? = null) {
         if(text.length>64000) {error.value=Words.MessageTooLong.localized(preferences.value);return}
         if((text.isBlank() && imageDraft.value?.refs.isNullOrEmpty()) || busy.value || controlBusy.value || connecting.value) return
         if(!preferences.value.demo && connectionStatus.value!="connected") { error.value="Connect to your Hermes server in Settings first."; return }
@@ -646,6 +650,8 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 val pictures=if (notebook == null) imageDraft.value else null
                 require(pictures==null || (pictures.scope==scope.value && pictures.conversation==selected.value)) {Words.ImageContextChanged.localized(preferences.value)}
                 var c=expectedSelection.takeIf { notebook == null && it.isNotBlank() }?.let { dao.conversation(it) }
+                if (regeneration != null) require(c == regeneration && pictures == null &&
+                    canRegenerateApi(c, expectedSelection, operation.partition)) { Words.HistoryChanged.localized(preferences.value) }
                 if (afterStored != null) require(canSendMessengerApi(c, expectedSelection, operation.partition)) {
                     Words.ReadOnlySession.localized(preferences.value)
                 }
