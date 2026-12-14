@@ -29,3 +29,21 @@ Use an emulator when the phone is unavailable. Complete the following checks aga
 ## Stop after beta.19
 
 Defer attachments, multimedia, proactive inbox delivery, notifications, approval UI, automation, live activity dashboards, new offline AI work, broad redesign and public release qualification. Preserve those items for later review. Once the text-messaging trial is verified, stop and review it with the owner before expanding the scope.
+
+## Running the private trial
+
+Use the signed experimental APK supplied by the maintainer. Check the SHA-256 against the accompanying checksum and install **Signal Grove Messenger** alongside Signal Grove. This is a development build with a separate app ID and signing certificate. It has no public update channel. Keep the existing app installed. A future Messenger update must use the same package and signer.
+
+1. Connect the phone to the private network used by your Hermes server. In Messenger's **Settings**, enter the HTTPS API address and its bearer token. Enter just the token value. On Android 17, grant local network access when the private network requires it. Tap **Save & test connection**.
+2. To continue an existing non-API chat, enter the private **Hermes Webapp URL** supplied by the server owner. Sign in through the browser, return to Messenger, and tap the profile that owns the chat. Check that its radio button is selected and the **Conversations** button appears. The server must support the shared-session protocol. A read-only dashboard alone cannot enable sending.
+3. In **Conversations**, search by title or ID. Search covers the conversations loaded so far. Use **Load more** for older entries. Open a conversation and review the server, profile, title and session before opening live access. Chats without a verified writable route remain readable.
+4. For a fresh thread, tap **New chat**. Send a short text and wait for its reply. After a disconnect, return to the thread and refresh. Use **Check delivery** if offered. An unknown result means the original message might have arrived. Inspect the original conversation before writing another message. Reviewing an unknown result does not send a message. On a VPN, the phone can show Wi-Fi and a connected VPN before it can actually reach Hermes. If reconnect stalls, open the VPN app, confirm the private connection, then return to Messenger and refresh.
+5. Drafts stay in Messenger's encrypted app storage, separated by account and conversation. Imported message history is in the app-private database. The Hermes server processes messages. This trial makes no end-to-end encryption claim. Do not enter private credentials into chat or include them in diagnostics.
+
+### Build and test
+
+Pass `-PsignalGroveMessenger=true` to Gradle for the isolated package. Use a separate output directory and the same private development signing key across upgrades. Run `:app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lint`. Omitting the property builds the regular app.
+
+Run `MessengerUiTest` only on a disposable Android emulator with an empty Messenger installation. For the separate process test, run `MessengerProcessTest#prime` with the instrumentation argument `-e messengerProcess prime`, force-stop the Messenger package, verify it has no process, then run `MessengerProcessTest#verify` with `-e messengerProcess verify`. Both phases must pass. The second phase checks the new process start time and removes its synthetic data.
+
+See [validation evidence](VALIDATION.md) for the distinction between synthetic checks and live phone acceptance.

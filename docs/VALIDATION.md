@@ -1,5 +1,32 @@
 # Current development validation — audit follow-up
 
+## 14 December 2026 - Private Messenger beta.19
+
+[Trial guide](HERMES_MESSENGER_BETA19.md) · Android 17 · version code 133 · `org.hermesmobile.app.messenger`
+
+The development-signed APK was built from `d336d49636b80114faf6105f3cf8dd9db8cecdf2`.
+Its SHA-256 is `7cdd6e4ea7adf37e09810c4905e8f4bdcbeec9781ce4d51d67c17569194bf983`.
+The verified installer is distributed privately. The experiment has no public release or in-app update channel.
+
+### Physical Xiaomi and live Hermes
+
+| Check | Observed result |
+| --- | --- |
+| Installation and sign-in | The separate install connected to the private API and Webapp. Selecting the owning profile enabled the live view. A signed in-place update retained the connection, profile and draft. The four pre-existing packages kept their APK hashes and package metadata. Their private data was not inspected. |
+| Original conversation | On the first trial build, four existing rows became six. One new prompt produced one matching reply, one completed dispatcher job and one completed native receipt. Earlier row IDs and content hashes matched. |
+| Connection loss on the final APK | A new prompt went to that same conversation. Wi-Fi was disabled immediately after Send with mobile data off. The phone lost access to the host. The server completed one request. After reconnect and a separate reopen, Messenger displayed one copy of each new message and an empty composer. The original six rows were unchanged. The gateway verified the same profile, session, admission and completed result. No resend was used. |
+| New API conversation | The first message and its follow-up produced two user rows and two matching assistant rows in a single API session. The counts stayed unchanged after a cold restart. |
+| Drafts | An unsent draft stayed out of a blank chat. Force-stopping Messenger, observing process exit, opening a new process and reopening the saved conversation restored the draft and both turns. Only the synthetic draft was cleared. |
+
+**Recovery limitation.** Android reported a connected VPN after Wi-Fi returned, but the private host was initially unreachable. The API header retained its earlier connected status while the thread offered Reconnect. Bringing Tailscale to the foreground restored reachability. Messenger recovered on return without a second prompt. The original Wi-Fi, mobile data, airplane mode and VPN state were verified, including private host reachability. This does not establish unattended VPN recovery, mobile-data handover or behavior on other devices.
+
+### Local builds and isolated emulator
+
+- Messenger's debug APK and test companion assembled. Messenger and the standard debug build each passed 1,451 JVM tests with no skips. Android lint reported zero errors, with 63 Messenger warnings and 57 standard-build warnings.
+- On a disposable Android 17 emulator, three Messenger UI checks passed. They covered HTTPS setup, search, stored messages, encrypted drafts and a synthetic two-turn exchange with a lost stream. A mismatched history identity preserved the thread and blocked sending until a matching refresh.
+- Two separate instrumentation processes verified draft persistence across a forced stop. Fourteen Room, cursor, session isolation and operation recovery checks passed. These tests used fixtures.
+- The APK signature was verified, and the installed APK and the phone's Downloads copy matched its SHA-256. The staged source and build inputs matched 794 tracked files after normalizing line endings. This was a targeted private trial. No public-release qualification was performed.
+
 ## 13 December 2026 - Original Hermes reply on Xiaomi trial 132
 
 The signed private trial used the saved API connection and the verified
