@@ -56,6 +56,13 @@ internal class CanonicalResumeReview private constructor(
     private val consumed: AtomicBoolean = AtomicBoolean(false),
     internal val continuingOpen: Boolean = false
 ) {
+    /** Auto-rejoin is opt-in and limited to an exact logical ID, never a local alias. */
+    val exactReconnectAvailable: Boolean
+        get() = CanonicalSessionProtocol.ExactReconnectCapability in expected.binding.capabilities &&
+            expected.binding.authorityEpoch > 0 && expected.binding.instanceId.length <= 512 &&
+            row.sessionId.length <= 512 && !row.sessionId.matches(Regex("local-[0-9a-f]{16}")) &&
+            (row.resolvedId == null || row.resolvedId == row.sessionId)
+
     // A reconnect can require a replay, but it never grants a second use of this review.
     internal fun forLiveReconnect() = CanonicalResumeReview(expected, row, consumed, continuingOpen = true)
 

@@ -204,7 +204,7 @@ internal fun ColumnScope.MessengerSharedThread(
             review != null && controller.reviewCurrent(review) && (!established || resume?.matches(review.approval) != true) ->
                 OpenChatReview(review) {
                     if (started && controller.reviewCurrent(review)) {
-                        resume = MessengerResume(review.approval)
+                        resume = if (review.approval.exactReconnectAvailable) MessengerResume(review.approval) else null
                         established = false
                         // A reviewed opening reads the current transcript and follows new events.
                         // Only automatic reconnects within that opening replay the live cursor.
@@ -338,8 +338,10 @@ private fun OpenChatReview(review: CanonicalViewerReview, confirm: () -> Unit) {
             Text(listOf(row.title, row.sessionId, owner.url, owner.profile, owner.actor)
                 .filter(String::isNotBlank).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
             Text(label(Words.ViewerResumeEffect), style = MaterialTheme.typography.bodyMedium)
+            val automatic = review.approval.exactReconnectAvailable
+            if (!automatic) Text(label(MessengerWords.ReopenReview), style = MaterialTheme.typography.bodySmall)
             Button(confirm, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("messenger-open-live")) {
-                Text(label(MessengerWords.Resume))
+                Text(label(if (automatic) MessengerWords.Resume else MessengerWords.OpenOnce))
             }
         }
     }

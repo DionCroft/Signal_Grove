@@ -45,11 +45,10 @@ internal class MessengerResume(private val previous: CanonicalResumeReview) {
         val row = next.row
         // Stock hosts can still be opened explicitly. Do not silently invoke opening hooks
         // when an alias or lineage change races the reattachment.
-        return CanonicalSessionProtocol.ExactReconnectCapability in next.expected.binding.capabilities &&
+        return previous.exactReconnectAvailable && next.exactReconnectAvailable &&
             previous.expected.binding.sameAuthority(next.expected.binding) &&
             previous.expected.scope == next.expected.scope &&
             prior.sessionId == row.sessionId && prior.id == row.id && prior.resolvedId == row.resolvedId &&
-            (row.resolvedId == null || row.resolvedId == row.sessionId) &&
             prior.startedAt == row.startedAt && prior.source == row.source && prior.model == row.model && prior.title == row.title
     }
 

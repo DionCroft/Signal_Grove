@@ -90,6 +90,10 @@ class MessengerPolicyTest {
 
     @Test fun automaticReattachmentRequiresSameReviewedConversation() {
         val grant = MessengerResume(review())
+        assertFalse(MessengerResume(review(exact = false)).matches(review()))
+        assertFalse(review(id = "local-0123456789abcdef").exactReconnectAvailable)
+        assertFalse(review(id = "x".repeat(513)).exactReconnectAvailable)
+        assertFalse(review(epoch = 0).exactReconnectAvailable)
         assertFalse(grant.matches(review(exact = false)))
         assertTrue(grant.matches(review(count = 12)))
         assertFalse(grant.matches(review(epoch = 2)))

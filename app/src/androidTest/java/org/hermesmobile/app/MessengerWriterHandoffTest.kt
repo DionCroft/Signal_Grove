@@ -46,6 +46,9 @@ class MessengerWriterHandoffTest {
         val held = AtomicBoolean(true)
         val queueHeld = AtomicBoolean(false)
         val probes = AtomicInteger()
+        var canRejoin = false
+        val reconnects = AtomicInteger()
+        val preflight = AtomicReference<Pair<WebSocket, JsonObject>?>()
         val resumes = AtomicInteger()
         val submits = AtomicInteger()
         val receiptReads = AtomicInteger()
@@ -92,7 +95,7 @@ class MessengerWriterHandoffTest {
                     check(params["session_id"] == JsonPrimitive(Session))
                 val body = when (method) {
                     "runtime.describe" -> """{"instance_id":"writer-fixture","profile_id":"/fixture/default",
-                        "authority_epoch":4,"capabilities":["durable-admission-v1","event-replay-v1","session-transcript-v1"],
+                        "authority_epoch":4,"capabilities":["durable-admission-v1","event-replay-v1","session-transcript-v1"${if (canRejoin) ",\"session-reconnect-exact-v1\"" else ""}],
                         "session_create":{"sources":["cli"],"parameters":["title"]}}"""
                     "gateway.ping" -> """{"ok":true}"""
                     "session.list" -> if (params["scope"] == JsonPrimitive("live")) {
@@ -109,9 +112,21 @@ class MessengerWriterHandoffTest {
                             "resolved_id":"$Session","title":"Desktop conversation","source":"cli",
                             "started_at":1.0,"message_count":1,"running":false,"model":null}]}"""
                     }
-                    "session.resume" -> {
-                        check(params == Json.parseToJsonElement("""{"session_id":"$Session","omit_messages":true}"""))
-                        resumes.incrementAndGet()
+                    "session.reconnect_probe" -> {
+                        check(canRejoin && !held.get() && preflight.compareAndSet(null, webSocket to params))
+                        check(params == Json.parseToJsonElement("""{"session_id":"$Session","instance_id":"writer-fixture",
+                            "authority_epoch":4,"replay_epoch":"fixture-ring","last_sequence":0}"""))
+                        """{"events":[],"latest_seq":0,"last_sequence":0,"epoch":"fixture-ring","replay_epoch":"fixture-ring","truncated":false,"snapshot_required":false,"count":0}"""
+                    }
+                    "session.resume", "session.reconnect_exact" -> {
+                        if (method == "session.reconnect_exact") {
+                            val proof = checkNotNull(preflight.getAndSet(null))
+                            check(canRejoin && !held.get() && proof.first === webSocket && proof.second == params)
+                            check(reconnects.incrementAndGet() == 1)
+                        } else {
+                            check(params == Json.parseToJsonElement("""{"session_id":"$Session","omit_messages":true}"""))
+                            resumes.incrementAndGet()
+                        }
                         if (held.get()) {
                             val reason = "runtime_coordination_required"
                             check(webSocket.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,
@@ -190,9 +205,17 @@ class MessengerWriterHandoffTest {
     @Test fun preparingUnverifiedScheduledAlertsKeepsTheAttachedWriterAndApprovalGeneration() =
         handoff(paused = false, previewOnly = true)
 
-    private fun handoff(paused: Boolean, failedTurn: Boolean = false, previewOnly: Boolean = false) {
+    @Test fun exactRejoinRestoresTheDraftWithoutReopeningOrSendingIt() =
+        handoff(false, rejoin = true)
+
+    @Test fun stockConnectionShowsManualReviewAfterNetworkLossAndHoldsTheDraft() =
+        handoff(false, rejoin = false)
+
+    private fun handoff(
+        paused: Boolean, failedTurn: Boolean = false, previewOnly: Boolean = false, rejoin: Boolean? = null
+    ) {
         TodayLiveApprovalUiTest.GatewayFixture().use { fixture ->
-            val writer = WriterGateway(fixture, failedTurn)
+            val writer = WriterGateway(fixture, failedTurn).apply { canRejoin = rejoin == true }
             val activity = compose.activity
             val app = activity.application as HermesApplication
             val management = compose.runOnUiThread { ViewModelProvider(activity)[ManagementViewModel::class.java] }
@@ -246,6 +269,39 @@ class MessengerWriterHandoffTest {
 
             val first = review()
             assertEquals(0, writer.resumes.get())
+            if (rejoin != null) {
+                val action = if (rejoin) MessengerWords.Resume else MessengerWords.OpenOnce
+                compose.onNodeWithTag("messenger-open-live").assertTextEquals(action.en)
+                if (!rejoin) compose.onNodeWithText(MessengerWords.ReopenReview.en).assertExists()
+                writer.held.set(false)
+                accept()
+                ready()
+                compose.onNodeWithTag("messenger-compose").performTextReplacement(Draft)
+                compose.runOnIdle { network.value = MessengerNetwork(false, 2) }
+                compose.waitUntil(10_000) { viewer.state.value.phase == CanonicalViewerPhase.Closed }
+                compose.waitForIdle()
+                compose.runOnIdle { network.value = MessengerNetwork(true, 3) }
+                if (!rejoin) {
+                    assertNotSame(first, review())
+                    compose.onNodeWithTag("messenger-open-live").assertTextEquals(MessengerWords.OpenOnce.en)
+                    assertEquals(1, writer.resumes.get())
+                    assertEquals(0, writer.submits.get())
+                    accept()
+                }
+                ready()
+                compose.onNodeWithTag("messenger-compose").assertTextContains(Draft).performTextClearance()
+                assertEquals(Session, viewer.state.value.workspaceSnapshot?.owner?.sessionId)
+                assertEquals(if (rejoin) 1 else 2, writer.resumes.get())
+                assertEquals(if (rejoin) 1 else 0, writer.reconnects.get())
+                assertNull(writer.preflight.get())
+                assertEquals(0, writer.submits.get())
+                assertEquals(0, writer.receiptReads.get())
+                assertFalse(writer.failed.get())
+                assertTrue(fixture.refused.isEmpty())
+                compose.runOnIdle { open.value = false }
+                compose.waitForIdle()
+                return
+            }
             if (previewOnly) {
                 // Start with an attached writer. No owner, session or receipt has been
                 // verified for the incoming alert at the point the preview is prepared.

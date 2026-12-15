@@ -788,8 +788,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         if (previous == null || previous.owner.sessionId != review.row.sessionId ||
             review.row.resolvedId?.let { it != previous.owner.sessionId } == true) throw CanonicalReviewChanged()
         val authority = requireUnattachedOwner(previous.owner)
-        if (CanonicalSessionProtocol.ExactReconnectCapability !in authority.capabilities ||
-            CanonicalSessionProtocol.ExactReconnectCapability !in review.expected.binding.capabilities)
+        if (CanonicalSessionProtocol.ExactReconnectCapability !in authority.capabilities || !review.exactReconnectAvailable)
             throw CanonicalReviewChanged()
         val replay = try {
             // General replay may adopt an evicted session. The probe can only inspect a live one.

@@ -6,6 +6,8 @@ Use the [15 December implementation plan](P0_IMPLEMENTATION_PLAN.md) for the nex
 
 The full app now includes the Messenger conversation view. Existing chats use the same private Hermes Webapp and profile. The available actions depend on server support. Verify delivery, media and approvals on your own server before relying on them as your only communication channel.
 
+**Development build after beta.19.** If you see **Open this chat**, check the destination again after a disconnect. Automatic reconnection is available only when Hermes advertises the exact-session extension and the chat identity matches. It requires a saved position in the same conversation. A failed check leaves the chat for review. A recovered draft still requires a tap to send.
+
 ## Worker-independent messaging
 
 **Worker combinations tested in isolation · live check open.** With the private connection and Hermes host available, the phone should be able to talk in the original chat regardless of which project computer is awake. Keep the same profile, session, history and project owner. A request to read a local file or operate an application still needs its assigned worker. Explain which operation is waiting and allow the conversation to continue. Never move the work to another computer or replay it on reconnect.
