@@ -134,6 +134,8 @@ internal object SharedChatProtocol {
     const val MaxActivityHealthAgeMs = 86_400_000L
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
+    const val ActionableApproval = "approval.actionable"
+    const val ActionableCapability = "approval-actionable-v1"
     const val AdmissionActivityLimit = 25
     private const val ActivityPhaseStride = 128L
     const val ActivityToolLimit = 64
@@ -151,7 +153,7 @@ internal object SharedChatProtocol {
     )
     private val delegatedHealthFields = healthFields + "device"
     private val deviceLabel = Regex("[A-Z][A-Z0-9-]{0,31}")
-    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, Respond, PendingApproval)
+    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, Respond, PendingApproval, ActionableApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
 

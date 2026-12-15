@@ -412,8 +412,12 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     }
 
     private suspend fun pendingApprovals(owner: CanonicalRuntimeBinding, sessionId: String): List<SharedApprovalNotice>? {
+        // A cancelled waiter may survive in the legacy list until the next session resume.
+        // Use the exact same projection again after replay. Never downgrade a failed filtered read.
+        val method = if (SharedChatProtocol.ActionableCapability in owner.capabilities)
+            SharedChatProtocol.ActionableApproval else SharedChatProtocol.PendingApproval
         val result = try {
-            call(SharedChatProtocol.PendingApproval, buildJsonObject { put("session_id", sessionId) })
+            call(method, buildJsonObject { put("session_id", sessionId) })
         } catch (error: SharedChatRefused) {
             if (error.code == -32601) throw CanonicalNotSupported()
             return null

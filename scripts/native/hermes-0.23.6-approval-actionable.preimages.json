@@ -1,0 +1,14 @@
+{
+  "gateway/session_ancillary.py": {
+    "preimage_sha256": "cde1de6e9340c22a50035460f55b87914dac6f86f6195c4c4b1dc8faceb46968",
+    "candidate_sha256": "972bb59f7f7841cf47956b4c5d59799de18d0d6fbebf66cf85c6717502dcd3fe"
+  },
+  "tui_gateway/contracts/canonical_sessions.py": {
+    "preimage_sha256": "563e34f8a53dbed80fd01a88fac98c65057d9b564fba2a06861e39365fe3df5f",
+    "candidate_sha256": "b7fdebd1286e1ce289be3c30a8df980c11a9ef68b5091dedaaf2a28763fda143"
+  },
+  "gateway/session_controls.py": {
+    "preimage_sha256": "212899e0f843bfd0f7f55698f503a90c5a385ff2b5b281d26482448efd8eb03c",
+    "candidate_sha256": "5af5482d3de0899b0789ef0d4fd5e5e4dea60e1487f3f9569459a9de3969264b"
+  }
+}

@@ -1,0 +1,119 @@
+diff --git a/gateway/session_ancillary.py b/gateway/session_ancillary.py
+--- a/gateway/session_ancillary.py
++++ b/gateway/session_ancillary.py
+@@ -27,6 +27,7 @@
+         'subagent.list': 'subagents', 'subagent.tail': 'tail',
+     }.items()}, 'approval.pending': partial(approvals, connection),
+         'approval.received': partial(approvals, connection, ack=True),
++        'approval.actionable': partial(approvals, connection, actionable=True),
+         'process.stop': partial(stop_processes, connection),
+         'process.kill': partial(kill_process, connection), 'reload.mcp': partial(reload_mcp, connection),
+         'file.attach': partial(attach_file, connection), 'tools.show': partial(show_tools, connection),
+@@ -198,12 +199,43 @@
+         return False
+
+
+-async def approvals(connection, ref, params, *, ack=False):
++def _active_approvals(authority, ref, live):
++    # The caller holds event_stream.lock, as attach does when pairing the handle with its prompts.
++    # A monitor read must not attach a viewer, prune prompts or publish .settled events.
++    from approval.gate import list_gateway_approvals
++
++    if not live.controls.pending:
++        return []
++    handle = authority._handle(ref)
++    if handle.execution_state != 'running' or type(handle.execution_generation) is not int:
++        return []
++    current = []
++    native_ids = {}
++    for prompt_id, (route, prompt) in live.controls.pending.items():
++        if (prompt['kind'] != 'approval' or not prompt_id or prompt.get('prompt_id') != prompt_id
++                or type(prompt.get('execution_generation')) is not int
++                or prompt['execution_generation'] != handle.execution_generation):
++            continue
++        if prompt_id in live.controls.remote_responders:
++            if not callable(live.controls.remote_responders[prompt_id]):
++                continue
++        else:
++            if route not in native_ids:
++                native_ids[route] = {row['request_id'] for row in list_gateway_approvals(route)}
++            if prompt_id not in native_ids[route]:
++                continue
++        current.append((route, prompt))
++    return current
++
++
++async def approvals(connection, ref, params, *, ack=False, actionable=False):
+     """The Desktop's approval replay (``approval.pending``) and card ack (``approval.received``)
+     over the owner's generation-bound prompt projection. Left to the legacy sidecar they answered
+     ``session not found`` for every authority session, which the renderer reads as a reaped
+     runtime and answers with a mid-turn re-resume."""
+     fields = {'session_id', 'profile'} | ({'request_id'} if ack else set())
++    if actionable and (ack or set(params) != {'session_id'}):
++        raise AuthorityRefusal('invalid_params')
+     if (set(params) - fields or not isinstance(ref.session_id, str) or not ref.session_id
+             or (ack and (not isinstance(params.get('request_id'), str) or not params['request_id']))):
+         raise AuthorityRefusal('invalid_params')
+@@ -213,7 +245,10 @@
+     authorize(connection, ref, params, 'session:read')
+     live = authority.sessions[ref.session_id]
+     with live.event_stream.lock:
+-        pending = [(route, prompt) for route, prompt in live.controls.pending.values() if prompt['kind'] == 'approval']
++        if actionable:
++            pending = _active_approvals(authority, ref, live)
++        else:
++            pending = [(route, prompt) for route, prompt in live.controls.pending.values() if prompt['kind'] == 'approval']
+     if ack:
+         from approval.gate import ack_gateway_approval
+         route = next((route for route, prompt in pending if prompt['prompt_id'] == params['request_id']), None)
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -301,6 +301,26 @@
+     title_preview: str | None = None
+
+
++class ActionableApprovalParams(Params):
++    session_id: str
++
++
++class ActionableApproval(Result):
++    request_id: str
++    command: str
++    description: str
++    choices: list[str]
++    allow_permanent: bool
++
++
++class ActionableApprovalResult(Result):
++    approvals: list[ActionableApproval]
++
++
++canonical_method('approval.actionable', params=ActionableApprovalParams, result=ActionableApprovalResult,
++                 doc='Read current approval waiters in an authorized live session without attaching or acting.')
++
++
+ class CanonicalControlParams(CanonicalSessionParams):
+     execution_generation: int
+
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -115,7 +115,7 @@
+ _LATEST_ACTIVITY = 'prompt.activity.latest'
+ _WAITING_ACTIVITY = 'prompt.activity.waiting'
+ _ACTIVITY_HEALTH = 'prompt.activity.health'
+-_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH}
++_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, 'approval.actionable'}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -631,7 +631,7 @@
+                 'authority_epoch': self.authority.epoch,
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2',
+                                  'admission-activity-latest-v1', 'admission-activity-waiting-v1',
+-                                 'admission-activity-health-v1',
++                                 'admission-activity-health-v1', 'approval-actionable-v1',
+                                  'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',

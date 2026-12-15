@@ -101,15 +101,20 @@ class CanonicalGatewayChannelTest {
                                 ]}}""".trimIndent())
                                 return
                             }
-                            JsonPrimitive(SharedChatProtocol.PendingApproval) -> {
+                            JsonPrimitive(SharedChatProtocol.PendingApproval),
+                            JsonPrimitive(SharedChatProtocol.ActionableApproval) -> {
                                 val session = request["params"]?.jsonObject?.get("session_id")
                                 val fields = when {
-                                    mode == "approval-unsupported" ->
+                                    mode == "approval-unsupported" || mode == "approval-filter-missing" ->
                                         """"error":{"code":-32601,"message":"Method not found"}"""
                                     mode == "approval-partial" && session == JsonPrimitive("other") ->
                                         """"error":{"code":4001,"message":"not_found","data":{"reason":"not_found"}}"""
                                     session == JsonPrimitive("desktop") -> {
                                         desktopApprovalReads++
+                                        if (mode == "approval-filter-revoked" && desktopApprovalReads > 1) {
+                                            ws.send("""{"jsonrpc":"2.0","id":$id,"result":{"approvals":[]}}""")
+                                            return
+                                        }
                                         val command = if (mode == "approval-replay-replaced" && desktopApprovalReads > 1)
                                             "different action" else "fixture read"
                                         """"result":{"approvals":[{"request_id":"desktop-request","command":"$command","description":"Read fixture","choices":["once","always","deny"],"allow_permanent":true}]}"""
@@ -250,6 +255,9 @@ class CanonicalGatewayChannelTest {
                             var result = if (mode.startsWith("transcript-") && mode != "transcript-unsupported")
                                 identity.replace("\"event-replay-v1\"", "\"event-replay-v1\",\"session-transcript-v1\"")
                             else identity
+                            if (mode.startsWith("approval-filter-")) result = result.replace(
+                                "\"event-replay-v1\"", "\"event-replay-v1\",\"approval-actionable-v1\""
+                            )
                             result = when (mode) {
                                 "transcript-delivery", "transcript-forward" -> result.replace(
                                     "\"session-transcript-v1\"", "\"session-transcript-v1\",\"session-delivery-identity-v1\""
@@ -417,6 +425,38 @@ class CanonicalGatewayChannelTest {
                 assertTrue(fixture.calls.none { it["method"] in listOf(
                     JsonPrimitive("session.resume"), JsonPrimitive("approval.respond"), JsonPrimitive("approval.received")) })
             }
+        }
+    }
+
+    @Test fun advertisedActionableLookupUsesTheSameReadOnlyFilterAfterReplay() = runBlocking {
+        for (mode in listOf("approval-filter-active", "approval-filter-revoked")) {
+            Fixture(mode).use { fixture ->
+                withTimeout(4000) {
+                    CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                        val observations = channel.pendingApprovalObservations()
+                        if (mode == "approval-filter-active") {
+                            assertEquals("desktop-request", observations.single().request.id)
+                            assertEquals(9L, observations.single().request.generation)
+                        } else assertTrue(observations.isEmpty())
+                    }
+                }
+                assertEquals(listOf("runtime.describe", "session.list", "approval.actionable", "approval.actionable",
+                    "session.events.since", "session.events.since", "approval.actionable"),
+                    fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                assertEquals(buildJsonObject { put("session_id", "desktop") }, fixture.calls.last()["params"])
+            }
+        }
+    }
+
+    @Test fun advertisedFilterFailureCannotFallBackToUnfilteredPrompts() = runBlocking {
+        Fixture("approval-filter-missing").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    assertTrue(runCatching { channel.pendingApprovalInbox() }.exceptionOrNull() is CanonicalNotSupported)
+                }
+            }
+            assertEquals(listOf("runtime.describe", "session.list", "approval.actionable"),
+                fixture.calls.map { it.getValue("method").jsonPrimitive.content })
         }
     }
 
