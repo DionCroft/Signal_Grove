@@ -1,9 +1,15 @@
 package org.hermesmobile.app
 
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -12,10 +18,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.hermesmobile.app.data.CanonicalCompletionMedia
 import org.hermesmobile.app.data.CanonicalReviewChanged
+import org.hermesmobile.app.network.CanonicalReplyVoice
 import org.hermesmobile.app.network.CanonicalReplyVoiceProtocol
 import org.hermesmobile.app.network.CanonicalReplyVoiceStatus
 import org.hermesmobile.app.network.GatewayProtocolException
 import org.hermesmobile.app.network.SharedAdmissionReference
+import org.hermesmobile.app.ui.ReplyVoiceSignals
+import org.hermesmobile.app.ui.ReplyVoiceWords
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -65,6 +74,117 @@ class CanonicalReplyVoiceProtocolTest {
         put("sequence", status.sequence)
         put("status", status.wire)
         put("delivery", attached)
+    }
+
+    private fun confirmed(status: CanonicalReplyVoiceStatus) =
+        CanonicalReplyVoiceProtocol.parse(owner, admission, response(status))
+
+    @Test fun lostVoiceRequestShowsOnlyPhoneTimingAndChecksTheSameReplyWithoutRegenerating() = runTest {
+        var clock = 5_000L
+        val signals = ReplyVoiceSignals(admission) { clock }
+        val calls = mutableListOf<Boolean>()
+        signals.generate()
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Absent) }
+        assertEquals(ReplyVoiceWords.Review, signals.feedback)
+        assertNull(signals.timing())
+        signals.generate()
+        signals.generate()
+        assertEquals(ReplyVoiceWords.Requesting, signals.feedback)
+        assertNull(signals.voice)
+        clock += 3_700
+        assertEquals(ReplyVoiceWords.RequestAge to 3L, signals.timing())
+        signals.observe { calls += it; throw IOException("response lost") }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        assertEquals(ReplyVoiceWords.RequestAge to 3L, signals.timing())
+        signals.generate()
+        signals.observe { throw AssertionError("No automatic retry") }
+        signals.check()
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Absent) }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        signals.generate()
+        assertNull(signals.action)
+        signals.check()
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Ready) }
+        assertEquals(ReplyVoiceWords.Ready, signals.feedback)
+        assertEquals(admission, signals.voice?.admission)
+        assertNotNull(signals.voice?.offer)
+        assertNull(signals.timing())
+        assertEquals(listOf(false, true, false, false), calls)
+    }
+
+    @Test fun onlyAnActualGenerationReportStartsItsClockAndALostPollKeepsHistoricalEvidence() = runTest {
+        var clock = 10L
+        val signals = ReplyVoiceSignals(admission) { clock }
+        val calls = mutableListOf<Boolean>()
+        signals.observe { confirmed(CanonicalReplyVoiceStatus.Absent) }
+        signals.generate()
+        val work = launch(start = CoroutineStart.UNDISPATCHED) {
+            signals.observe { generate ->
+                calls += generate
+                if (generate) {
+                    clock += 9_000
+                    confirmed(CanonicalReplyVoiceStatus.Generating)
+                } else throw IOException("poll lost")
+            }
+        }
+        assertEquals(ReplyVoiceWords.Generating, signals.feedback)
+        assertEquals(ReplyVoiceWords.ReportAge to 0L, signals.timing())
+        signals.observe { throw AssertionError("Concurrent observer must not issue a request") }
+        clock += 2_500
+        work.join()
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        assertEquals(ReplyVoiceWords.PreviousReportAge to 2L, signals.timing())
+        signals.check()
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Unavailable) }
+        assertEquals(ReplyVoiceWords.Unavailable, signals.feedback)
+        assertNull(signals.timing())
+        assertEquals(listOf(true, false, false), calls)
+    }
+
+    @Test fun openingDuringSomeoneElsesGenerationDoesOnlyBoundedStatusReads() = runTest {
+        var clock = 5_000L
+        val signals = ReplyVoiceSignals(admission) { clock }
+        val calls = mutableListOf<Boolean>()
+        signals.observe {
+            calls += it
+            clock += 2_500
+            confirmed(CanonicalReplyVoiceStatus.Generating)
+        }
+        assertEquals(List(9) { false }, calls)
+        assertNull(signals.action)
+        clock += 90_000
+        assertEquals(ReplyVoiceWords.ReportAge to 90L, signals.timing())
+        signals.generate()
+        signals.observe { throw AssertionError("Polling budget exhausted") }
+        signals.check()
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Absent) }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        signals.generate()
+        assertNull(signals.action)
+        assertEquals(List(10) { false }, calls)
+    }
+
+    @Test fun cancellationAndForeignReportsCannotArmASecondGeneration() = runTest {
+        val signals = ReplyVoiceSignals(admission) { 1L }
+        signals.observe { confirmed(CanonicalReplyVoiceStatus.Absent) }
+        signals.generate()
+        val action = launch(start = CoroutineStart.UNDISPATCHED) {
+            signals.observe {
+                assertTrue(it)
+                awaitCancellation()
+            }
+        }
+        action.cancelAndJoin()
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        signals.check()
+        signals.observe {
+            assertFalse(it)
+            CanonicalReplyVoice(admission.copy(sequence = 8), CanonicalReplyVoiceStatus.Generating, null)
+        }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        assertEquals(ReplyVoiceWords.RequestAge to 0L, signals.timing())
+        signals.generate()
+        assertNull(signals.action)
     }
 
     @Test fun repliesBindToTheExactOwnerAndAdmissionWithoutSendingTextOrProviderFields() {

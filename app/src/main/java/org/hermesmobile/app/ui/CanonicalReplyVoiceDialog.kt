@@ -1,5 +1,6 @@
 package org.hermesmobile.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -22,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.hermesmobile.app.background.ApprovalNetworkChanges
 import org.hermesmobile.app.data.CanonicalCompletionMedia
@@ -39,18 +39,37 @@ internal enum class ReplyVoiceWords(
     Generate("Generate voice note", "生成语音", "Shēngchéng yǔyīn"),
     Check("Check voice note status", "查看语音状态", "Chákàn yǔyīn zhuàngtài"),
     Checking("Checking voice note status…", "正在查看语音状态…", "Zhèngzài chákàn yǔyīn zhuàngtài…"),
-    Generating("Hermes is generating the voice note.", "Hermes 正在生成语音。", "Hermes zhèngzài shēngchéng yǔyīn."),
+    Requesting("Requesting a voice note. Waiting for Hermes to confirm.",
+        "已发起语音请求，等待 Hermes 确认。", "Yǐ fāqǐ yǔyīn qǐngqiú, děngdài Hermes quèrèn."),
+    RequestAge("Requested from this phone {seconds} s ago.", "本机于 {seconds} 秒前发起请求。", "Běnjī yú {seconds} miǎo qián fāqǐ qǐngqiú."),
+    Generating("Hermes reported voice generation in progress.",
+        "Hermes 报告正在生成语音。", "Hermes bàogào zhèngzài shēngchéng yǔyīn."),
+    ReportAge("This phone received that status {seconds} s ago.",
+        "本机于 {seconds} 秒前收到此状态。", "Běnjī yú {seconds} miǎo qián shōudào cǐ zhuàngtài."),
+    PreviousReportAge("This phone last received a generation report {seconds} s ago.",
+        "本机上次收到语音生成报告是在 {seconds} 秒前。", "Běnjī shàngcì shōudào yǔyīn shēngchéng bàogào shì zài {seconds} miǎo qián."),
     Ready("Hermes prepared this voice note for the completed reply. The text stays in the chat.",
         "Hermes 已为这条完整回复准备好语音，文字会保留在对话中。",
         "Hermes yǐ wèi zhè tiáo wánzhěng huífù zhǔnbèi hǎo yǔyīn, wénzì huì bǎoliú zài duìhuà zhōng."),
     Play("Play Hermes voice", "播放 Hermes 语音", "Bōfàng Hermes yǔyīn"),
-    Unavailable("Hermes could not produce a voice note for this reply.",
-        "Hermes 无法为此回复生成语音。", "Hermes wúfǎ wèi cǐ huífù shēngchéng yǔyīn."),
-    Unconfirmed("Voice note status could not be confirmed. Check again when connected.",
-        "无法确认语音状态。请在连接后重试。", "Wúfǎ quèrèn yǔyīn zhuàngtài. Qǐng zài liánjiē hòu chóngshì.")
+    Unavailable("Hermes reports that the voice note is unavailable for this reply.",
+        "Hermes 报告此回复的语音不可用。", "Hermes bàogào cǐ huífù de yǔyīn bù kěyòng."),
+    Unconfirmed("Voice note status is unconfirmed. Checking status won’t request another note.",
+        "无法确认语音状态。检查状态不会再次请求生成语音。", "Wúfǎ quèrèn yǔyīn zhuàngtài. Jiǎnchá zhuàngtài bú huì zàicì qǐngqiú shēngchéng yǔyīn.")
 }
 
-private enum class ReplyVoiceAction { Check, Generate }
+@Composable
+private fun ReplyVoiceTiming(signals: ReplyVoiceSignals) {
+    val initial = signals.timing() ?: return
+    var age by remember(signals, initial.first) { mutableStateOf(initial) }
+    LaunchedEffect(signals, initial.first) {
+        while (true) {
+            age = signals.timing() ?: break
+            delay(1_000)
+        }
+    }
+    Text(label(age.first).replace("{seconds}", age.second.toString()), Modifier.testTag("canonical-reply-voice-timing"))
+}
 
 @Composable
 internal fun CanonicalReplyVoiceDialog(
@@ -62,8 +81,8 @@ internal fun CanonicalReplyVoiceDialog(
 ) {
     val onClose by rememberUpdatedState(close)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var action by remember(review) { mutableStateOf<ReplyVoiceAction?>(ReplyVoiceAction.Check) }
-    var status by remember(review) { mutableStateOf<CanonicalReplyVoice?>(null) }
+    val signals = remember(review) { ReplyVoiceSignals(review.admission, SystemClock::elapsedRealtime) }
+    val action = signals.action
     var playback by remember(review) { mutableStateOf<CanonicalReplyVoice?>(null) }
 
     DisposableEffect(lifecycle, review) {
@@ -83,30 +102,9 @@ internal fun CanonicalReplyVoiceDialog(
         awaitCompletionGrantExpiry(review.access.tokens.expiresAt)
         onClose()
     }
-    LaunchedEffect(review, action) {
-        val operation = action ?: return@LaunchedEffect
-        val generate = operation == ReplyVoiceAction.Generate
-        if (generate && status?.status != CanonicalReplyVoiceStatus.Absent) {
-            action = null
-            return@LaunchedEffect
-        }
-        try {
-            status = routes.observe(routeRevision) {
-                controller.checkReplyVoice(review, generate)
-            }
-            repeat(8) {
-                if (status?.status != CanonicalReplyVoiceStatus.Generating) return@LaunchedEffect
-                delay(2_500)
-                status = routes.observe(routeRevision) {
-                    controller.checkReplyVoice(review, generate = false)
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            status = null
-        } finally {
-            action = null
+    LaunchedEffect(signals, action) {
+        signals.observe { generate ->
+            routes.observe(routeRevision) { controller.checkReplyVoice(review, generate) }
         }
     }
 
@@ -130,27 +128,21 @@ internal fun CanonicalReplyVoiceDialog(
         return
     }
 
-    val voice = status
-    val feedback = when (voice?.status) {
-        CanonicalReplyVoiceStatus.Absent -> if (action == ReplyVoiceAction.Generate) ReplyVoiceWords.Generating else ReplyVoiceWords.Review
-        CanonicalReplyVoiceStatus.Generating -> ReplyVoiceWords.Generating
-        CanonicalReplyVoiceStatus.Ready -> ReplyVoiceWords.Ready
-        CanonicalReplyVoiceStatus.Unavailable -> ReplyVoiceWords.Unavailable
-        null -> if (action == null) ReplyVoiceWords.Unconfirmed else ReplyVoiceWords.Checking
-    }
+    val voice = signals.voice
     AlertDialog(
         onDismissRequest = close,
         title = { Text(label(ReplyVoiceWords.Title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(label(feedback))
+                Text(label(signals.feedback), Modifier.testTag("canonical-reply-voice-status"))
+                ReplyVoiceTiming(signals)
                 if (action != null) QuietProgress()
             }
         },
         confirmButton = {
             when (voice?.status) {
                 CanonicalReplyVoiceStatus.Absent -> TextButton(
-                    { action = ReplyVoiceAction.Generate },
+                    signals::generate,
                     Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice-generate"),
                     enabled = action == null
                 ) { Text(label(ReplyVoiceWords.Generate)) }
@@ -160,7 +152,7 @@ internal fun CanonicalReplyVoiceDialog(
                     enabled = action == null && voice.offer != null
                 ) { Text(label(ReplyVoiceWords.Play)) }
                 CanonicalReplyVoiceStatus.Generating, null -> TextButton(
-                    { action = ReplyVoiceAction.Check },
+                    signals::check,
                     Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice-check"),
                     enabled = action == null
                 ) { Text(label(ReplyVoiceWords.Check)) }
