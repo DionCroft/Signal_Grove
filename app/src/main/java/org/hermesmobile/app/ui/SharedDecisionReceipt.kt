@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.hermesmobile.app.data.ProjectActionBinding
+import org.hermesmobile.app.data.ProjectActionJournal
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedPromptStatus
@@ -41,6 +43,13 @@ internal class SharedDecisionReceipt(
 /** Both the alert viewer and the Messenger chat spend the same pre-existing, private marker. */
 internal class SharedDecisionStore(root: File, private val io: CoroutineDispatcher = Dispatchers.IO) {
     private val guard = MessengerDecisionGuard(root)
+
+    private val projects = ProjectActionJournal(root)
+
+    suspend fun projectReservation(claim: ProjectActionBinding) = withContext(io) { projects.lookup(claim) }
+
+    suspend fun reserveProject(claim: ProjectActionBinding, actionId: String) =
+        withContext(io) { projects.reserve(claim, actionId) }
 
     private val questions = MessengerDecisionGuard(File(root, "questions"))
 

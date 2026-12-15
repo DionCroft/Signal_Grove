@@ -23,6 +23,14 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun readLatestWaitingActivity(): SharedAdmissionReference? = throw CanonicalNotSupported()
     suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity =
         throw CanonicalNotSupported()
+    val projectActionsAvailable: Boolean get() = false
+    suspend fun currentProjectAction(binding: ProjectActionBinding): ProjectActionReview? = throw CanonicalNotSupported()
+    suspend fun decideProjectAction(
+        review: ProjectActionReview, choice: ConfirmedChoice, permitted: () -> Boolean
+    ): ProjectActionReceipt = throw CanonicalNotSupported()
+    suspend fun projectReceipt(
+        binding: ProjectActionBinding, actionId: String, previous: ProjectActionReceipt?
+    ): ProjectActionReceipt = throw CanonicalNotSupported()
     val exactQuestionAvailable: Boolean get() = false
     suspend fun reviewQuestion(q: ExactQuestion): QuestionReview? = throw CanonicalNotSupported()
     suspend fun answerQuestion(review: QuestionReview, answer: String): Boolean = throw CanonicalNotSupported()

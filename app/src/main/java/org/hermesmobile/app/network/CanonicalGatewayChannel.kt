@@ -317,8 +317,18 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         }
     }
 
-    private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
-        val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods || method in MessengerFileProtocol.methods
+    private class ProjectDecision(
+        val snapshot: CanonicalSessionSnapshot, val review: ProjectActionReview,
+        val choice: ConfirmedChoice, val permitted: () -> Boolean, val nowMs: () -> Long
+    )
+
+    private suspend fun call(
+        method: String, params: JsonObject, sharedReplay: Boolean = false, decision: ProjectDecision? = null
+    ): JsonObject = requests.withLock {
+        check((method == ProjectActionProtocol.Decide) == (decision != null))
+        val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods ||
+            method in MessengerFileProtocol.methods || method == ProjectActionProtocol.Current ||
+            method == ProjectActionProtocol.Decide || method == ProjectActionProtocol.Receipt
         require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
@@ -328,13 +338,21 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         synchronized(this) {
             if (stopped.get()) throw firstFailure.get() ?: GatewayUnavailable()
             check(verified != null && pending == null && nextId < Long.MAX_VALUE)
+            // A heartbeat or a file read can hold the queue past the review deadline.
+            // Sample authority and consume the exact review only after acquiring the socket slot.
+            val outbound = if (decision == null) params else {
+                if (resuming || snapshot !== decision.snapshot || feed == null || !projectActionsAvailable ||
+                    !decision.permitted()) throw CanonicalReviewChanged()
+                ProjectActionProtocol.decide(decision.review.binding, decision.review, decision.choice,
+                    decision.nowMs())
+            }
             request = Pending((++nextId).toString(), method, CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
                 sharedMethod || sharedReplay, method == "session.transcript",
                 method in CanonicalCompletionMedia.RangeMethods || method == CanonicalReplyVoiceProtocol.Read)
             pending = request
-            val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",params) }
+            val frame = buildJsonObject { put("jsonrpc","2.0"); put("id",request.id); put("method",method); put("params",outbound) }
             if (socket?.send(frame.toString()) != true) {
                 fail(GatewayUnavailable()); throw GatewayUnavailable()
             }
@@ -943,6 +961,47 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val params = buildJsonObject { put("session_id", expected.owner.sessionId) }
         val result = sharedCall(expected, SharedChatProtocol.WaitingActivity, params)
         return SharedChatProtocol.latestWaitingActivity(expected.owner, result)
+    }
+
+    internal val projectActionsAvailable get() = verified?.let {
+        it.target.url.startsWith("https://") && ProjectActionProtocol.Capability in it.capabilities &&
+            admissionActivityVersion == SharedAdmissionActivityVersion.V2
+    } == true
+
+    private fun requireProject(expected: CanonicalSessionSnapshot, claim: ProjectActionBinding) {
+        if (!projectActionsAvailable) throw CanonicalNotSupported()
+        if (expected.owner != claim.owner || expected.requestedSessionId != claim.owner.sessionId)
+            throw CanonicalReviewChanged()
+    }
+
+    internal suspend fun currentProjectAction(
+        expected: CanonicalSessionSnapshot, claim: ProjectActionBinding,
+        nowMs: () -> Long = SystemClock::elapsedRealtime
+    ): ProjectActionReview? {
+        requireProject(expected, claim)
+        val started = nowMs()
+        val result = sharedCall(expected, ProjectActionProtocol.Current, ProjectActionProtocol.current(claim))
+        return ProjectActionProtocol.review(claim, result, started)
+    }
+
+    internal suspend fun decideProjectAction(
+        expected: CanonicalSessionSnapshot, review: ProjectActionReview, choice: ConfirmedChoice, permitted: () -> Boolean,
+        nowMs: () -> Long = SystemClock::elapsedRealtime
+    ): ProjectActionReceipt {
+        val identity = binding
+        requireProject(expected, review.binding)
+        val result = call(ProjectActionProtocol.Decide, JsonObject(emptyMap()),
+            decision = ProjectDecision(expected, review, choice, permitted, nowMs))
+        if (binding !== identity) throw CanonicalScopeChanged()
+        return ProjectActionProtocol.outcome(review.binding, review.actionId, result)
+    }
+
+    internal suspend fun projectReceipt(
+        expected: CanonicalSessionSnapshot, claim: ProjectActionBinding, actionId: String, previous: ProjectActionReceipt?
+    ): ProjectActionReceipt {
+        requireProject(expected, claim)
+        val result = sharedCall(expected, ProjectActionProtocol.Receipt, ProjectActionProtocol.receipt(claim, actionId))
+        return ProjectActionProtocol.outcome(claim, actionId, result, previous)
     }
 
     internal val exactQuestionAvailable get() = verified?.let {

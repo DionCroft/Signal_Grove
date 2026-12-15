@@ -21,6 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -181,6 +184,29 @@ internal fun MessengerActivityPanel(
         text = {
             LazyColumn(Modifier.heightIn(max = 460.dp).testTag("messenger-activity-detail"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val binding = controller.projectBinding()?.takeIf {
+                    it.owner == owner && it.admission == activity?.admission
+                }
+                if (binding != null) item(key = 1) {
+                    val lifecycle = LocalLifecycleOwner.current.lifecycle
+                    val stage by lifecycle.currentStateAsState()
+                    val current by rememberUpdatedState(stillCurrent)
+                    val connected by rememberUpdatedState(online)
+                    if (stage == Lifecycle.State.RESUMED && online && current()) {
+                        val project = remember(controller, snapshot, binding, lifecycle) {
+                            controller.projectActions(binding) {
+                                details && approval == null && connected && current() &&
+                                    lifecycle.currentState == Lifecycle.State.RESUMED
+                            }
+                        }
+                        if (project != null) {
+                            DisposableEffect(project) { onDispose { project.close() } }
+                            val view by project.state.collectAsState()
+                            ProjectActionPanel(view, view.review == null || project.reviewable(),
+                                project::read, project::decide, project::dismiss)
+                        }
+                    }
+                }
                 items(approvals, key = { it.id }) { request ->
                     OutlinedButton({ if (online && stillCurrent()) approval = request },
                         enabled = online && !live.busy, modifier = Modifier.fillMaxWidth()) {

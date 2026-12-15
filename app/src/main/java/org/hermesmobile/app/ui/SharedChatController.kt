@@ -102,7 +102,8 @@ internal data class SharedChatState(
     // A receipt identifies the operation. It does not identify a display row in the transcript.
     val terminalAdmission: SharedAdmissionReference? = null,
     val decision: SharedDecisionReceipt? = null,
-    val queueHeld: Boolean = false
+    val queueHeld: Boolean = false,
+    val activeProjectRun: SharedAdmissionReference? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -200,6 +201,9 @@ internal class SharedChatController(
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isNotEmpty()
         waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
+            activeProjectRun = if (notice == null && link.projectActionsAvailable && snapshot.reportedRunning)
+                SharedChatProtocol.activeAdmission(snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration)
+            else null,
             available = true, supportsFiles = notice == null && link.privateFilesAvailable, queueHeld = snapshot.queueHeld,
             questions = questions,
             approvals = candidates.filterNot { (it.id to it.generation) in spent }, pending = pending, decision = receipt,
@@ -299,9 +303,18 @@ internal class SharedChatController(
             if (event.type == "session.info" && event.payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
                 event.payload["authority_epoch"] == JsonPrimitive(owner.authorityEpoch)) {
                 val generation = event.payload["execution_generation"]
+                val next = (generation as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                if (link.projectActionsAvailable && exact == null) {
+                    // A mere activity event, a command or the latest workspace never authorizes a write.
+                    val pending = event.payload["pending"] as? JsonArray
+                    val run = if (event.payload["desktop_protocol"] == JsonPrimitive("hermes-gateway-v1") &&
+                        event.payload["running"] == JsonPrimitive(true) && pending != null &&
+                        next != null && next >= minimumApprovalGeneration)
+                        SharedChatProtocol.activeAdmission(owner, pending, next) else null
+                    state.value = state.value.copy(activeProjectRun = run)
+                }
                 // A new execution can overtake the previous approval's settlement. Retire its
                 // controls without inferring an answer, even if the old request is replayed.
-                val next = (generation as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
                 if (event.payload["desktop_protocol"] == JsonPrimitive("hermes-gateway-v1") &&
                     next != null && next > minimumApprovalGeneration) {
                     minimumApprovalGeneration = next
@@ -694,6 +707,39 @@ internal class SharedChatController(
     }
 
     /** Recheck after the durable reservation as the viewer, grant or prompt can change during I/O. */
+    fun projectBinding(): ProjectActionBinding? {
+        val link = attached ?: return null
+        val live = state.value
+        val snapshot = link.attachment.snapshot
+        if (!ready || !live.available || !current(link) || !decisionFresh() || decisions == null ||
+            approvalOnly != null || !link.projectActionsAvailable ||
+            link.admissionActivityVersion != SharedAdmissionActivityVersion.V2 ||
+            snapshot.owner.sessionId != snapshot.requestedSessionId) return null
+        val activity = live.activity ?: return null
+        if (activity.version != SharedAdmissionActivityVersion.V2 || activity.unavailable ||
+            activity.checkedAt == null || activity.status !in listOf(SharedPromptStatus.Started, SharedPromptStatus.Terminal))
+            return null
+        val claim = activity.events.lastOrNull()?.execution ?: return null
+        if ((claim.generation ?: 0) <= 0 || (claim.epoch ?: 0) !in 1L..snapshot.owner.authorityEpoch) return null
+        return ProjectActionBinding(snapshot.owner, activity.admission, claim)
+    }
+
+    fun projectActions(
+        binding: ProjectActionBinding, foreground: () -> Boolean
+    ): ProjectActionController? {
+        val link = attached ?: return null
+        if (projectBinding() != binding) return null
+        return ProjectActionController(scope, link, checkNotNull(decisions), binding, elapsedNow,
+            visible = { attached === link && projectBinding() == binding && foreground() },
+            canReview = {
+                val live = state.value
+                binding.execution.epoch == binding.owner.authorityEpoch &&
+                    binding.execution.generation == minimumApprovalGeneration &&
+                    live.activity?.status == SharedPromptStatus.Started && !live.queueHeld && !live.busy &&
+                    live.activeProjectRun == binding.admission
+            })
+    }
+
     fun decisionOwner(request: SharedApproval): CanonicalFeedOwner? {
         val link = attached ?: return null
         val live = state.value

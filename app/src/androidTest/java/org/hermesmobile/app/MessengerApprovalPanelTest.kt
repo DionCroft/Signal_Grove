@@ -51,10 +51,34 @@ class MessengerApprovalPanelTest {
         put("choices", buildJsonArray { add("once"); add("deny"); add("always") })
     }
 
+    private var projectTest = false
+    private val admission = SharedAdmissionReference("a".repeat(32), 50)
+    private val execution = SharedAdmissionExecution(owner.authorityEpoch, 3)
+    private val claim = ProjectActionBinding(owner, admission, execution)
+    private val actionId = "c".repeat(32)
+    private val writes = CopyOnWriteArrayList<ConfirmedChoice>()
+    private var checks = 0
+    private var lookups = 0
+    private val pending = buildJsonArray {
+        add(buildJsonObject {
+            put("input_id", "9".repeat(32))
+            put("steering", false)
+            put("ref", buildJsonObject { put("session_id", session); put("profile_id", profile) })
+            put("admission_id", admission.id)
+            put("sequence", admission.sequence)
+            put("authority_epoch", execution.epoch)
+            put("execution_generation", execution.generation)
+            put("status", "started")
+            put("outcome", JsonNull)
+        })
+    }
+
     private inner class Transport : CanonicalViewerLink, CanonicalViewerRepository {
         override val sharedChatAvailable = true
         private val snapshot = CanonicalSessionSnapshot(owner, session, session, "subscription", cursor, 2, 3,
-            true, 2, true, CanonicalWorkspaceDirectory.Reported("/fixture/server"), JsonArray(listOf(request(3))))
+            true, 2, true, CanonicalWorkspaceDirectory.Reported("/fixture/server"),
+            if (projectTest) JsonArray(emptyList()) else JsonArray(listOf(request(3))),
+            if (projectTest) pending else JsonArray(emptyList()))
         override val attachment = CanonicalGatewayChannel.Attachment(snapshot,
             CanonicalFeedDelivery(CanonicalFeedStatus(CanonicalFeedPhase.Following, cursor, null, 0), emptyList()))
         override val receipt = ManagementOperation("test-resume", target.resourceScope, target.apiScope,
@@ -82,6 +106,42 @@ class MessengerApprovalPanelTest {
             assertNull(entry)
             return AttachedWorkerListing("", listOf(AttachedWorkerEntry("fixture.txt", "fixture.txt", false,
                 "c".repeat(64))), false, 0)
+        }
+        override val projectActionsAvailable = projectTest
+        override val admissionActivityVersion = SharedAdmissionActivityVersion.V2.takeIf { projectTest }
+        override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity {
+            assertEquals(claim.admission, admission)
+            val steps = listOf(SharedAdmissionEvent(1, SharedAdmissionEventKind.Admitted, 1_000),
+                SharedAdmissionEvent(2, SharedAdmissionEventKind.Claimed, 1_010, execution))
+            return SharedAdmissionActivity(SharedPromptStatus.Started, steps.filter { it.sequence > after },
+                SharedAdmissionActivityVersion.V2, execution)
+        }
+        override suspend fun currentProjectAction(binding: ProjectActionBinding): ProjectActionReview {
+            assertEquals(claim, binding)
+            checks++
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            return ProjectActionReview(claim, actionId, "b".repeat(64),
+                CronRunOnceScope("fixture-project", "test-worktree", "review/fixture", "WORKER-A",
+                    "11111111-2222-4333-8444-555555555555", true, "Write one test marker", "f".repeat(40)),
+                elapsed, elapsed + 90_000)
+        }
+        override suspend fun decideProjectAction(
+            review: ProjectActionReview, choice: ConfirmedChoice, permitted: () -> Boolean
+        ): ProjectActionReceipt {
+            assertTrue(permitted())
+            assertEquals(actionId, ProjectActionJournal(markers.root).lookup(claim))
+            ProjectActionProtocol.decide(claim, review, choice, android.os.SystemClock.elapsedRealtime())
+            writes.add(choice)
+            throw GatewayUnavailable()
+        }
+        override suspend fun projectReceipt(
+            binding: ProjectActionBinding, actionId: String, previous: ProjectActionReceipt?
+        ): ProjectActionReceipt {
+            assertEquals(claim, binding)
+            assertEquals(this@MessengerApprovalPanelTest.actionId, actionId)
+            lookups++
+            return ProjectActionReceipt(binding, actionId, ConfirmedChoice.Once, ProjectActionExecution.Completed,
+                "f".repeat(32))
         }
         override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean {
             decisions.add(approval to choice)
@@ -231,6 +291,30 @@ class MessengerApprovalPanelTest {
         compose.onNodeWithText(old.command).assertDoesNotExist()
         compose.onNodeWithText(project.root).assertDoesNotExist()
         compose.runOnIdle { live.decide(old, "deny") }
+        assertTrue(decisions.isEmpty())
+    }
+
+    @Test fun activeChatLosesTheProjectDecisionResponseThenLooksUpTheOriginalReceipt() {
+        projectTest = true
+        install()
+        compose.waitUntil(5_000) { live.state.value.activity?.checkedAt != null }
+        compose.onNodeWithTag("messenger-activity").performClick()
+        assertEquals(0, checks)
+        val read = compose.onNodeWithTag("project-action-read")
+        read.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("project-action-check").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("test-worktree").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("project-action-check").performScrollTo().performClick()
+        compose.onNodeWithTag("project-action-once").performScrollTo().performClick()
+        compose.waitUntil(5_000) { writes.isNotEmpty() }
+        compose.onNodeWithTag("project-action-status").assertTextContains("Decision unconfirmed", substring = true)
+        compose.onNodeWithTag("project-action-once").assertDoesNotExist()
+        read.assertTextContains("Check project receipt", substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("project-action-outcome").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("project-action-outcome").assertTextContains("Worker completed", substring = true)
+        assertEquals(1, checks)
+        assertEquals(1, lookups)
+        assertEquals(listOf(ConfirmedChoice.Once), writes.toList())
         assertTrue(decisions.isEmpty())
     }
 
