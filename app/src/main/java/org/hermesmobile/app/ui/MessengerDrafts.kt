@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.hermesmobile.app.HermesApplication
+import org.hermesmobile.app.data.ManagementOperation
+import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.SharedPromptSummary
 import org.hermesmobile.app.network.SharedChatProtocol
 
 private val Context.messengerDrafts by preferencesDataStore("messenger_drafts_v1")
@@ -39,6 +42,25 @@ private val draftSecret by lazy {
     }.generateKey()
 }
 
+private const val FailedForReview = "failed-for-text-review"
+
+internal class FailedDraftReview(internal val encryptedClaim: String) {
+    override fun toString() = "FailedDraftReview(redacted)"
+}
+
+internal fun messengerClaimState(key: String, submission: String, row: ManagementOperation?): String? {
+    if (row == null || row.key != submission || row.action != "SharedChatPrompt" ||
+        row.projectHome.isBlank() || row.target.isBlank()) return null
+    val owner = runCatching { ManagementTarget(row.apiScope, row.url, row.profile, row.actor) }.getOrNull() ?: return null
+    val selection = CanonicalViewerSelection(owner, row.projectHome, 0, row.target)
+    if (row.resourceScope != owner.resourceScope || key != messengerDraftKey(row.apiScope, row.target, selection)) return null
+    return when (row.state) {
+        "confirmed" -> if (SharedPromptSummary.failed(row.resultSummary)) FailedForReview else "confirmed"
+        "reviewed", "refused" -> row.state
+        else -> null // Sending, unknown and acknowledged all keep the edit hidden.
+    }
+}
+
 /** Callers supply the complete, unambiguous account + profile + conversation identity. */
 @Composable
 internal fun rememberMessengerDraft(key: String): MessengerDraft {
@@ -46,8 +68,7 @@ internal fun rememberMessengerDraft(key: String): MessengerDraft {
     val store = remember(app) { MessengerDraftStore(app.messengerDrafts) { draftSecret } }
     val draft = remember(store, key) {
         MessengerDraft(key, store, draftScope, lookup = { id ->
-            (app as HermesApplication).database.dao().managementOperation(id)
-                ?.takeIf { it.action == "SharedChatPrompt" }?.state
+            messengerClaimState(key, id, (app as HermesApplication).database.dao().managementOperation(id))
         })
     }
     LaunchedEffect(draft) { draft.open() }
@@ -67,6 +88,8 @@ internal class MessengerDraft(
         private set
     var error by mutableStateOf(false)
         private set
+    var failedReview by mutableStateOf<FailedDraftReview?>(null)
+        private set
 
     // Serialize both loads and edits across screen recreation. Accepted edits outlive the composition.
     private fun enqueue(work: suspend () -> Unit) = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -84,6 +107,7 @@ internal class MessengerDraft(
 
     internal fun open() = enqueue {
         text = withContext(io) { store.resume(key, lookup) }
+        failedReview = withContext(io) { store.failedReview(key, lookup) }
         ready = true
     }
 
@@ -107,6 +131,21 @@ internal class MessengerDraft(
     fun reconcileClaim() = enqueue {
         val restored = withContext(io) { store.settleClaim(key, lookup) }
         if (restored != null && text.isEmpty()) text = restored
+        failedReview = withContext(io) { store.failedReview(key, lookup) }
+    }
+
+    // Only an explicit review may release failed text. This path cannot submit a message.
+    fun resolveFailure(expected: FailedDraftReview, restore: Boolean) {
+        if (!ready || error || text.isNotEmpty() || failedReview !== expected) return
+        ready = false
+        failedReview = null
+        enqueue {
+            try {
+                text = withContext(io) { store.resolveFailure(key, expected, restore, lookup) }
+            } finally {
+                ready = true
+            }
+        }
     }
 
     // Collapse bursts of keystrokes behind an in-flight write, never across an explicit send or move.
@@ -115,6 +154,7 @@ internal class MessengerDraft(
 
     fun edit(text: String) {
         if (!ready || text.length > SharedChatProtocol.MaxPrompt) return
+        failedReview = null
         this.text = text
         queuedEdit?.let { it.value = text; return }
         val next = PendingEdit(text)
@@ -208,7 +248,8 @@ internal class MessengerDraftStore(
         val marker = claimSlot(key)
         val claimed = data.data.first()[marker] ?: return null
         val state = lookup(decrypt(marker, claimed))
-        if (state !in setOf("confirmed", "acknowledged", "refused", "reviewed")) return null
+        // Acceptance is not completion. Preserve the encrypted text behind its marker until settlement.
+        if (state !in setOf("confirmed", "refused", "reviewed")) return null
         val id = slot(key)
         var unsent: String? = null
         data.edit {
@@ -219,6 +260,31 @@ internal class MessengerDraftStore(
             it.remove(marker)
         }
         return unsent
+    }
+
+    suspend fun failedReview(key: String, lookup: suspend (String) -> String?): FailedDraftReview? {
+        val current = data.data.first()
+        val marker = claimSlot(key)
+        val claimed = current[marker] ?: return null
+        if (current[slot(key)] == null || lookup(decrypt(marker, claimed)) != FailedForReview) return null
+        return FailedDraftReview(claimed)
+    }
+
+    suspend fun resolveFailure(
+        key: String, expected: FailedDraftReview, restore: Boolean, lookup: suspend (String) -> String?
+    ): String {
+        val marker = claimSlot(key)
+        val id = slot(key)
+        val claimed = expected.encryptedClaim
+        if (data.data.first()[marker] != claimed || lookup(decrypt(marker, claimed)) != FailedForReview) return ""
+        var released = ""
+        data.edit {
+            // A later edit has priority, even when the text happens to be identical.
+            if (it[marker] != claimed) return@edit
+            if (restore) released = decrypt(id, checkNotNull(it[id])) else it.remove(id)
+            it.remove(marker)
+        }
+        return released
     }
 
     suspend fun save(key: String, value: String) {

@@ -109,10 +109,28 @@ internal class SharedChatOperations(
         return null
     }
 
-    private fun summary(receipt: SharedPromptReceipt?) = buildJsonObject {
+    private fun summary(receipt: SharedPromptReceipt?) = SharedPromptSummary.encode(receipt)
+}
+
+/** Store only receipt metadata. A failed turn may have performed work, so this never authorizes a resend. */
+internal object SharedPromptSummary {
+    fun encode(receipt: SharedPromptReceipt?) = buildJsonObject {
         if (receipt != null) {
             put("admission_id", receipt.id)
             put("sequence", receipt.sequence)
+            if (receipt.status == SharedPromptStatus.Terminal && receipt.outcome == "failed") {
+                put("terminal_failure", true)
+            }
         }
     }.toString()
+
+    fun failed(summary: String): Boolean {
+        val data = runCatching { Json.parseToJsonElement(summary) }.getOrNull() as? JsonObject ?: return false
+        if (data.keys != setOf("admission_id", "sequence", "terminal_failure") ||
+            data["terminal_failure"] != JsonPrimitive(true)) return false
+        val id = data["admission_id"] as? JsonPrimitive ?: return false
+        val sequence = data["sequence"] as? JsonPrimitive ?: return false
+        return id.isString && id.content.isNotBlank() && id.content.length <= 256 && id.content.none(Char::isISOControl) &&
+            !sequence.isString && (sequence.longOrNull ?: -1L) >= 0L
+    }
 }

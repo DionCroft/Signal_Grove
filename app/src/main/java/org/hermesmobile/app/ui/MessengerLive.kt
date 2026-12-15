@@ -163,7 +163,7 @@ internal fun ColumnScope.MessengerSharedThread(
         DisposableEffect(batch) { onDispose { batch.dispose() } }
         fun clearComposer() = draft.ready && !draft.error && draft.text.isEmpty() && batch.files.isEmpty() &&
             inbox?.pending == null && inbox?.selection == null
-        val allowRegenerate = started && network.online && !account.busy && clearComposer() &&
+        val allowRegenerate = started && network.online && !account.busy && draft.failedReview == null && clearComposer() &&
             canRegenerateShared(viewer, live, selected.sessionId)
         MessengerMediaHost(controller, selected) {
             MessageTimeline(bubbles, chat.key, older = if (page?.nextCursor != null && !read.reading)
@@ -174,7 +174,7 @@ internal fun ColumnScope.MessengerSharedThread(
                 regenerate = if (!allowRegenerate) null else { prompt ->
                     val current = controller.state.value
                     val shared = controller.sharedChat
-                    if (started && clearComposer() && !management.state.value.busy &&
+                    if (started && draft.failedReview == null && clearComposer() && !management.state.value.busy &&
                         management.sharedChatSelection(chat.scope, chat.remoteId) == selected &&
                         current.transcript.page === page && current.workspaceSnapshot === viewer.workspaceSnapshot &&
                         canRegenerateShared(current, shared.state.value, selected.sessionId)) {
@@ -258,6 +258,10 @@ internal fun ColumnScope.MessengerSharedThread(
                 if (!read.older) {
                     live.uploadPercent?.let { TransferProgress(it, controller.sharedChat::cancelUpload) }
                     if (live.queueHeld) ThreadNotice(label(SharedSendWords.QueueHeld))
+                    if (started && live.pending == null && live.approvals.isEmpty() && !live.busy &&
+                        !live.checking && !account.busy && !viewer.workspaceChanging && clearComposer()) {
+                        draft.failedReview?.let { MessengerFailedDraft(draft, it) }
+                    }
                     val attachmentsLabel = label(TransferWords.Files)
                     MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !live.queueHeld && !viewer.workspaceChanging && live.pending == null && !live.busy &&
                         live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles, batch) { raw, files ->

@@ -41,7 +41,7 @@ class MessengerWriterHandoffTest {
         const val Admission = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
 
-    private class WriterGateway(fixture: TodayLiveApprovalUiTest.GatewayFixture) : WebSocketListener() {
+    private class WriterGateway(fixture: TodayLiveApprovalUiTest.GatewayFixture, val failedTurn: Boolean) : WebSocketListener() {
         val held = AtomicBoolean(true)
         val queueHeld = AtomicBoolean(false)
         val resumes = AtomicInteger()
@@ -71,7 +71,9 @@ class MessengerWriterHandoffTest {
         }
 
         private fun receipt(terminal: Boolean): String {
-            val state = if (terminal)
+            val state = if (terminal && failedTurn)
+                """"status":"terminal","outcome":"failed","result":null"""
+            else if (terminal)
                 """"status":"terminal","outcome":"completed","result":{"final_response":"$Reply"}"""
             else """"status":"started","outcome":null"""
             return """{"ref":{"session_id":"$Session","profile_id":"/fixture/default"},
@@ -119,7 +121,9 @@ class MessengerWriterHandoffTest {
                     }
                     "session.transcript" -> {
                         check(!held.get())
-                        val more = if (receiptReads.get() == 0) "" else """
+                        val more = if (receiptReads.get() == 0) ""
+                        else if (failedTurn) """,{"row_kind":"message","row_id":2,"role":"user","text":"$Draft"}"""
+                        else """
                             ,{"row_kind":"message","row_id":2,"role":"user","text":"$Draft"}
                             ,{"row_kind":"message","row_id":3,"role":"assistant","text":"$Reply"}"""
                         """{"session_id":"$Session","reset":true,"next_cursor":null,"rows":[
@@ -152,9 +156,11 @@ class MessengerWriterHandoffTest {
 
     @Test fun pausedQueueAfterHandoffKeepsDraftAndBlocksSend() = handoff(true)
 
-    private fun handoff(paused: Boolean) {
+    @Test fun acknowledgedThenFailedOffersTheOriginalTextForReviewWithoutRetry() = handoff(false, failedTurn = true)
+
+    private fun handoff(paused: Boolean, failedTurn: Boolean = false) {
         TodayLiveApprovalUiTest.GatewayFixture().use { fixture ->
-            val writer = WriterGateway(fixture)
+            val writer = WriterGateway(fixture, failedTurn)
             val activity = compose.activity
             val app = activity.application as HermesApplication
             val management = compose.runOnUiThread { ViewModelProvider(activity)[ManagementViewModel::class.java] }
@@ -262,6 +268,26 @@ class MessengerWriterHandoffTest {
                 return
             }
             send().assertIsEnabled().performClick()
+            if (failedTurn) {
+                compose.waitUntil(20_000) {
+                    compose.onAllNodesWithTag("messenger-failed-draft-review").fetchSemanticsNodes().size == 1 &&
+                        viewer.state.value.transcript.page?.messages?.lastOrNull()?.text == Draft
+                }
+                send().assertIsNotEnabled()
+                compose.onNodeWithTag("messenger-failed-draft-review").performClick()
+                compose.onNodeWithTag("messenger-failed-draft-restore").assertIsEnabled().performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("messenger-compose") and hasText(Draft)).fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithTag("messenger-failed-draft-review").assertDoesNotExist()
+                assertEquals(listOf(Prior, Draft), viewer.state.value.transcript.page?.messages?.map { it.text })
+                assertEquals(1, writer.submits.get())
+                assertEquals(1, writer.receiptReads.get())
+                assertFalse(writer.failed.get())
+                compose.runOnIdle { open.value = false }
+                compose.waitForIdle()
+                return
+            }
             compose.waitUntil(20_000) {
                 viewer.state.value.transcript.page?.messages?.lastOrNull()?.text == Reply &&
                     viewer.sharedChat.state.value.pending == null && !viewer.sharedChat.state.value.busy
