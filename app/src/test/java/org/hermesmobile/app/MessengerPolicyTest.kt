@@ -54,8 +54,10 @@ class MessengerPolicyTest {
     }
 
     private fun review(epoch: Long = 1, title: String = "test", model: String = "model", id: String = "session",
-        count: Long = 1, resolved: String = id, who: ManagementTarget = target, started: Double? = null) : CanonicalResumeReview {
-        val binding = CanonicalRuntimeBinding(who, "home", "profileId", "instance", epoch)
+        count: Long = 1, resolved: String = id, who: ManagementTarget = target, started: Double? = null,
+        exact: Boolean = true) : CanonicalResumeReview {
+        val capabilities = if (exact) setOf("session-reconnect-exact-v1") else emptySet()
+        val binding = CanonicalRuntimeBinding(who, "home", "profileId", "instance", epoch, capabilities)
         val row = CanonicalStoredSession(id, id, resolved, title, "cli", model, count, started,
             reportedRunning = count > 1, fingerprint = "proof-$count")
         return CanonicalSessionInventory(binding, listOf(row)).review(id)
@@ -88,6 +90,7 @@ class MessengerPolicyTest {
 
     @Test fun automaticReattachmentRequiresSameReviewedConversation() {
         val grant = MessengerResume(review())
+        assertFalse(grant.matches(review(exact = false)))
         assertTrue(grant.matches(review(count = 12)))
         assertFalse(grant.matches(review(epoch = 2)))
         assertFalse(grant.matches(review(started = 10.0)))

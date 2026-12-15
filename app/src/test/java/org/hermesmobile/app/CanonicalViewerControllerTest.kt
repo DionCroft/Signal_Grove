@@ -2075,7 +2075,9 @@ class CanonicalViewerControllerTest {
         assertEquals(1,guards.size);assertEquals(listOf(repo.link.receipt.key),repo.savedKeys)
         viewer.close();runCurrent();assertEquals(1,repo.link.closes);assertTrue(guards.isEmpty());assertEquals(CanonicalViewerPhase.Closed,viewer.state.value.phase)
     }}
-    private fun Harness.exactInventory(scope: CanonicalSessionScope) = CanonicalSessionInventory(f.binding, listOf(
+    private fun Harness.exactInventory(scope: CanonicalSessionScope) = CanonicalSessionInventory(f.binding.run {
+        CanonicalRuntimeBinding(target, homeId, profileId, instanceId, authorityEpoch, setOf("session-reconnect-exact-v1"))
+    }, listOf(
         CanonicalStoredSession(f.owner.sessionId, f.owner.sessionId, f.owner.sessionId, "Fixture",
             "cli", "fixture-model", 2, 1.0, false, "fixture")
     ), scope)

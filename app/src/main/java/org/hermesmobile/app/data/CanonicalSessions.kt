@@ -114,6 +114,9 @@ internal class CanonicalSessionSnapshot(
 }
 
 internal object CanonicalSessionProtocol {
+    const val ExactReconnectCapability = "session-reconnect-exact-v1"
+    const val ExactReconnectProbe = "session.reconnect_probe"
+    const val ExactReconnectMethod = "session.reconnect_exact"
     const val ListLimit = 200
     const val ListCursorCapability = "session-list-cursor-v1"
 

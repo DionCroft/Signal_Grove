@@ -14,6 +14,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CanonicalAttachmentWireTest {
+    private companion object {
+        fun exactRefusal(attached: Boolean) = buildJsonObject {
+            put("code", 4001)
+            put("message", "exact_reconnect_refused")
+            put("data", buildJsonObject { put("reason", "exact_reconnect_refused"); put("attached", attached) })
+        }
+    }
+
     private class Fixture(val mode: String = "normal", private val submitError: JsonObject? = null) : Closeable {
         val server=MockWebServer()
         val http=OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false).build()
@@ -114,6 +122,8 @@ class CanonicalAttachmentWireTest {
                             val description = Json.parseToJsonElement("""{"instance_id":"instance","profile_id":"/fixture/home","authority_epoch":7,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject
                             val features = description.getValue("capabilities").jsonArray
                             val extra = when {
+                                mode.startsWith("reattach-") && mode != "reattach-stock" ->
+                                    listOf("session-reconnect-exact-v1")
                                 mode.startsWith("paged-") -> listOf("session-list-cursor-v1")
                                 mode == "admission-journal" -> listOf("admission-activity-v1")
                                 mode == "admission-journal-v2" -> listOf("admission-activity-v1", "admission-activity-v2")
@@ -151,7 +161,14 @@ class CanonicalAttachmentWireTest {
                                 put("running",mode=="activity-changed" && catalogs>1);put("model",if(changed) "changed-model" else "fixture-model")
                             })})})
                         }
-                        "session.resume"->{
+                        "session.resume", "session.reconnect_exact"->{
+                            if (mode == "reattach-declined" || mode == "reattach-ambiguous") {
+                                val error = exactRefusal(attached = mode == "reattach-ambiguous")
+                                ws.send(buildJsonObject {
+                                    put("jsonrpc", "2.0"); put("id", q.getValue("id")); put("error", error)
+                                }.toString())
+                                return
+                            }
                             if (mode == "resume-lease" && submitError != null) {
                                 ws.send(buildJsonObject {
                                     put("jsonrpc", "2.0"); put("id", q.getValue("id")); put("error", submitError)
@@ -178,13 +195,13 @@ class CanonicalAttachmentWireTest {
                                 put("info",buildJsonObject {put("desktop_protocol","hermes-gateway-v1")})
                             })
                         }
-                        "session.events.since"->{
+                        "session.events.since", "session.reconnect_probe"->{
                             if (mode == "host-empty") {
                                 for (kind in listOf("groups.changed","model_catalog.changed")) {
                                     ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"$kind","session_id":"","payload":{}}}""")
                                 }
                             }
-                            if (mode.startsWith("reattach-") && calls.none { it["method"] == JsonPrimitive("session.resume") }) {
+                            if (q["method"] == JsonPrimitive("session.reconnect_probe")) {
                                 if (mode == "reattach-refused") {
                                     ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"not_found"}}""")
                                     return
@@ -953,12 +970,17 @@ class CanonicalAttachmentWireTest {
                     val attached = channel.resumeReviewed(review.forLiveReconnect(), fixture.prior(), beforeSend = {
                         claims++
                         assertEquals(4, fixture.calls.size)
-                        assertEquals(reads, fixture.calls.last()["params"])
+                        assertEquals("session.reconnect_probe", fixture.calls.last()["method"]?.jsonPrimitive?.content)
                     }, acknowledged = { acknowledgements++ })
                     assertEquals(1, claims)
                     assertEquals(1, acknowledgements)
-                    assertEquals(listOf("runtime.describe", "session.list", "session.list", "session.events.since",
-                        "session.resume", "session.events.since"), fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                    assertEquals(listOf("runtime.describe", "session.list", "session.list", "session.reconnect_probe",
+                        "session.reconnect_exact", "session.events.since"), fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                    assertEquals(buildJsonObject {
+                        put("session_id", "history"); put("instance_id", "instance"); put("authority_epoch", 7)
+                        put("last_sequence", 1); put("replay_epoch", "ring")
+                    }, fixture.calls[4]["params"])
+                    assertEquals(fixture.calls[3]["params"], fixture.calls[4]["params"])
                     assertEquals(reads, fixture.calls.last()["params"])
                     assertEquals(listOf(2L, 3L), attached.initial.events.map { it.sequence })
                     assertEquals(3L, attached.initial.status.cursor.sequence)
@@ -970,8 +992,33 @@ class CanonicalAttachmentWireTest {
         }
     }
 
+    @Test fun reconnectRefusalNeverFallsBackToOpeningAndOnlyExactFailureReleasesTheClaim() = runBlocking {
+        for (mode in listOf("reattach-declined", "reattach-ambiguous")) Fixture(mode).use { fixture ->
+            withTimeout(6_000) {
+                fixture.connect().use { channel ->
+                    val approval = channel.sessionInventory().review("history").forLiveReconnect()
+                    var claims = 0
+                    val failure = runCatching {
+                        channel.resumeReviewed(approval, fixture.prior(), beforeSend = { claims++ },
+                            acknowledged = { error("Refusal cannot acknowledge an attachment") })
+                    }.exceptionOrNull()
+                    assertTrue(failure is GatewayRpcException)
+                    assertEquals(mode == "reattach-declined", failure is CanonicalReconnectRefused)
+                    assertEquals(1, claims)
+                    assertEquals(listOf("runtime.describe", "session.list", "session.list", "session.reconnect_probe",
+                        "session.reconnect_exact"), fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                }
+            }
+        }
+        val error = exactRefusal(false)
+        assertNull(CanonicalReconnectRefused.parse("session.resume", error))
+        assertNull(CanonicalReconnectRefused.parse("session.reconnect_exact", JsonObject(error - "data")))
+        assertNull(CanonicalReconnectRefused.parse("session.reconnect_exact",
+            JsonObject(error + ("details" to JsonPrimitive("untrusted")))))
+    }
+
     @Test fun unsafeLiveReplayCannotOpenAChatOrReserveAResume() = runBlocking {
-        for (failure in listOf("absent", "other-chat", "foreign", "gap", "rotated", "truncated", "refused")) {
+        for (failure in listOf("absent", "other-chat", "foreign", "gap", "rotated", "truncated", "refused", "stock")) {
             Fixture("reattach-$failure").use { fixture ->
                 withTimeout(6_000) {
                     fixture.connect().use { channel ->
@@ -987,8 +1034,8 @@ class CanonicalAttachmentWireTest {
                         }.exceptionOrNull()
                         assertTrue(failure, failureResult is CanonicalReviewChanged)
                         val methods = listOf("runtime.describe", "session.list", "session.list")
-                        val expected = if (failure == "absent" || failure == "other-chat") methods
-                            else methods + "session.events.since"
+                        val expected = if (failure in setOf("absent", "other-chat", "stock")) methods
+                            else methods + "session.reconnect_probe"
                         assertEquals(expected, fixture.calls.map { it.getValue("method").jsonPrimitive.content })
                         assertThrows(CanonicalApprovalUsed::class.java) { review.consume(review.expected) }
                     }
@@ -1012,7 +1059,8 @@ class CanonicalAttachmentWireTest {
                         else error is GatewayProtocolException)
                     assertEquals(1, claimed)
                     assertEquals(1, acknowledged)
-                    assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive("session.resume") })
+                    assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive("session.reconnect_exact") })
+                    assertFalse(fixture.calls.any { it["method"] == JsonPrimitive("session.resume") })
                 }
             }
         }

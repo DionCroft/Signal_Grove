@@ -43,7 +43,10 @@ internal class MessengerResume(private val previous: CanonicalResumeReview) {
     fun matches(next: CanonicalResumeReview): Boolean {
         val prior = previous.row
         val row = next.row
-        return previous.expected.binding.sameAuthority(next.expected.binding) &&
+        // Stock hosts can still be opened explicitly. Do not silently invoke opening hooks
+        // when an alias or lineage change races the reattachment.
+        return CanonicalSessionProtocol.ExactReconnectCapability in next.expected.binding.capabilities &&
+            previous.expected.binding.sameAuthority(next.expected.binding) &&
             previous.expected.scope == next.expected.scope &&
             prior.sessionId == row.sessionId && prior.id == row.id && prior.resolvedId == row.resolvedId &&
             (row.resolvedId == null || row.resolvedId == row.sessionId) &&

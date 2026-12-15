@@ -53,6 +53,7 @@ class CanonicalSessionAttachmentContractTest {
         val failures=AtomicInteger()
         val acceptedSubmission = CompletableDeferred<String>()
         val recoveredAdmissionId = "a".repeat(32)
+        val exactAttempts = AtomicInteger()
         val promptReceiptReads = AtomicInteger()
         val promptSubmissions = AtomicInteger()
         val refusedSubmission = CompletableDeferred<String>()
@@ -62,6 +63,7 @@ class CanonicalSessionAttachmentContractTest {
         private val code="project-code-"+UUID.randomUUID().toString().replace("-","")
         private val envelope="""{"access_token":"project-access-fixture","refresh_token":"project-refresh-fixture","provider":"stub","user_id":"stub-user-1","expires_at":4102444800,"token_type":"Bearer"}"""
         private fun json(body:String,status:Int=200)=MockResponse().setHeader("Content-Type","application/json").setBody(body).setResponseCode(status)
+        private fun resumeSnapshot() = Json.parseToJsonElement("""{"session_id":"shared-fixture","stored_session_id":"shared-fixture","messages":[],"messages_omitted":true,"message_count":2,"running":false,"authority_epoch":1,"replay_epoch":"fixture-ring","last_sequence":0,"subscription_id":"fixture-subscription","revision":0,"execution_generation":0,"pending":[],"prompts":[],"info":{"desktop_protocol":"hermes-gateway-v1","profile_id":"/fixture/homes/default"}}""").jsonObject
         private fun activity(sequence:Int):JsonObject=buildJsonObject {
             val type=when(sequence) {1,4->"status.update";2->"reasoning.delta";3->"message.delta";else->error("Unreviewed fixture sequence.")}
             val text=when(sequence) {1->"Fixture public status one";2->"fixture-private-reasoning-sentinel";3->"Fixture public reply three";4->"Fixture public live status four";else->error("Unreviewed fixture sequence.")}
@@ -114,7 +116,11 @@ class CanonicalSessionAttachmentContractTest {
                         }
                         "runtime.describe"->{
                             check(params.isEmpty())
-                            reply(Json.parseToJsonElement("""{"instance_id":"fixture-native-default","profile_id":"/fixture/homes/default","authority_epoch":1,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject)
+                            val base = Json.parseToJsonElement("""{"instance_id":"fixture-native-default","profile_id":"/fixture/homes/default","authority_epoch":1,"capabilities":["durable-admission-v1","event-replay-v1"],"session_create":{"sources":["cli"],"parameters":["title"]}}""").jsonObject
+                            if (mode.startsWith("exact-")) {
+                                val capabilities = base.getValue("capabilities").jsonArray + JsonPrimitive("session-reconnect-exact-v1")
+                                reply(JsonObject(base + ("capabilities" to JsonArray(capabilities))))
+                            } else reply(base)
                         }
                         CronExecutionHistory.Method -> {
                             check(mode.startsWith("cron-"))
@@ -167,12 +173,27 @@ class CanonicalSessionAttachmentContractTest {
                             val row=Json.parseToJsonElement("""{"id":"shared-fixture","session_id":"shared-fixture","resolved_id":"shared-fixture","title":"Fixture legacy history","source":"cli","started_at":1.0,"message_count":2,"running":false,"model":null}""")
                             reply(buildJsonObject {put("scope",scope);put("sessions",if(mode in setOf("workspace-roundtrip","workspace-drop-roundtrip","workspace-refusal-turn-lease","workspace-refusal-compression-lock") && scope=="stored") JsonArray(emptyList()) else JsonArray(listOf(if(mode in setOf("workspace-roundtrip","workspace-drop-roundtrip","workspace-refusal-turn-lease","workspace-refusal-compression-lock")) JsonObject(row.jsonObject+mapOf("message_count" to JsonPrimitive(0))) else row)))})
                         }
+                        "session.reconnect_probe" -> {
+                            check(mode.startsWith("exact-") && replays.incrementAndGet() == 1)
+                            check(params == Json.parseToJsonElement("""{"session_id":"shared-fixture","last_sequence":0,"replay_epoch":"fixture-ring","instance_id":"fixture-native-default","authority_epoch":1}"""))
+                            reply(Json.parseToJsonElement("""{"events":[],"latest_seq":0,"last_sequence":0,"epoch":"fixture-ring","replay_epoch":"fixture-ring","truncated":false,"snapshot_required":false,"count":0}""").jsonObject)
+                        }
+                        "session.reconnect_exact" -> {
+                            check(mode.startsWith("exact-") && replays.get() == 1 && exactAttempts.incrementAndGet() == 1)
+                            check(params == Json.parseToJsonElement("""{"session_id":"shared-fixture","last_sequence":0,"replay_epoch":"fixture-ring","instance_id":"fixture-native-default","authority_epoch":1}"""))
+                            when (mode) {
+                                "exact-drop" -> ws.close(1000, "fixture-drop")
+                                "exact-refused" -> ws.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"exact_reconnect_refused","data":{"reason":"exact_reconnect_refused","attached":false}}}""")
+                                "exact-accepted" -> reply(resumeSnapshot())
+                                else -> error("Unreviewed exact scenario")
+                            }
+                        }
                         "session.resume"->{
                             check(params==Json.parseToJsonElement("""{"session_id":"shared-fixture","omit_messages":true}"""))
                             resumes.incrementAndGet()
                             if(mode=="drop-resume") {ws.close(1000,"fixture-drop");return}
                             ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","session_id":"","payload":{}}}""")
-                            val raw=Json.parseToJsonElement("""{"session_id":"shared-fixture","stored_session_id":"shared-fixture","messages":[],"messages_omitted":true,"message_count":2,"running":false,"authority_epoch":1,"replay_epoch":"fixture-ring","last_sequence":0,"subscription_id":"fixture-subscription","revision":0,"execution_generation":0,"pending":[],"prompts":[],"info":{"desktop_protocol":"hermes-gateway-v1","profile_id":"/fixture/homes/default"}}""").jsonObject
+                            val raw = resumeSnapshot()
                             if (mode == "viewer-lost-prompt-ack") {
                                 reply(JsonObject(raw + mapOf(
                                     "last_sequence" to JsonPrimitive(2),
@@ -669,6 +690,49 @@ class CanonicalSessionAttachmentContractTest {
                     put("workerOrExecutionClaim",false);put("completedAtMillis",System.currentTimeMillis())
                 }.toString())
             } finally {fixture?.close()}
+        }
+    }
+
+    @Test fun exactReconnectSeparatesRefusalFromLostAcknowledgementWithoutReopening() {
+        for (mode in listOf("exact-accepted", "exact-refused", "exact-drop")) {
+            Fixture(mode).use { f -> withDatabase { db -> runBlocking { withTimeout(60_000) {
+                val api = ManagementClient(base(f), true, true)
+                val tokens = signIn(api)
+                val owner = target(api, tokens)
+                val home = home(api, tokens)
+                val repo = CanonicalSessionsRepository(db.dao(), CompletableDeferred(Unit))
+                val inventory = repo.prepare(owner, home, api, tokens)
+                val review = inventory.review("shared-fixture").forLiveReconnect()
+                val identity = inventory.binding
+                val previous = CanonicalReplayCheckpoint(
+                    CanonicalFeedOwner(owner, home, identity.profileId, identity.instanceId, "shared-fixture", 1),
+                    CanonicalReplayCursor("fixture-ring", 0)
+                )
+                val result = runCatching { repo.adopt(review, api, tokens, previous) }
+                when (mode) {
+                    "exact-accepted" -> {
+                        val link = result.getOrThrow()
+                        try { assertEquals(previous.owner, link.attachment.snapshot.owner) }
+                        finally { link.close() }
+                    }
+                    "exact-refused" -> assertTrue(result.exceptionOrNull() is CanonicalReconnectRefused)
+                    else -> assertTrue(result.isFailure)
+                }
+                db.dao().recoverManagementOperations()
+                val saved = db.dao().managementOperations(owner.apiScope).first().single()
+                assertEquals(when (mode) {
+                    "exact-accepted" -> "confirmed"
+                    "exact-refused" -> "refused"
+                    else -> "unknown"
+                }, saved.state)
+                assertEquals(mode == "exact-drop",
+                    db.dao().unresolvedManagementOperations(owner.resourceScope, owner.url, home).isNotEmpty())
+                assertEquals(1, f.exactAttempts.get())
+                assertEquals(if (mode == "exact-accepted") 2 else 1, f.replays.get())
+                assertEquals(0, f.resumes.get())
+                assertEquals(0, f.promptSubmissions.get())
+                assertEquals(0, f.failures.get())
+            } } } }
         }
     }
 

@@ -40,6 +40,21 @@ internal class CanonicalOpenInUse private constructor() : GatewayRpcException(40
     }
 }
 
+/** Only the opt-in extension's exact pre-subscription refusal is definitive. */
+internal class CanonicalReconnectRefused private constructor() : GatewayRpcException(4001) {
+    companion object {
+        private const val reason = "exact_reconnect_refused"
+        fun parse(method: String, error: JsonObject): CanonicalReconnectRefused? {
+            if (method != CanonicalSessionProtocol.ExactReconnectMethod || error != buildJsonObject {
+                    put("code", 4001)
+                    put("message", reason)
+                    put("data", buildJsonObject { put("reason", reason); put("attached", false) })
+                }) return null
+            return CanonicalReconnectRefused()
+        }
+    }
+}
+
 /** Runtime identity only. Features are protocol support, never actor grants or execution state. */
 internal class CanonicalRuntimeBinding(
     val target: ManagementTarget,
@@ -267,6 +282,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                 val refusal = when {
                     handshake || current == null -> null
                     current.workspace -> CanonicalWorkspaceRefused.parse(code, error)
+                    current.method == CanonicalSessionProtocol.ExactReconnectMethod ->
+                        CanonicalReconnectRefused.parse(current.method, error)
                     else -> CanonicalOpenInUse.parse(current.method, error)
                 } ?: GatewayRpcException(code)
                 waiter.completeExceptionally(refusal)
@@ -329,7 +346,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             method == SharedReplyPhases.Method ||
             method in MessengerFileProtocol.methods || method == ProjectActionProtocol.Current ||
             method == ProjectActionProtocol.Decide || method == ProjectActionProtocol.Receipt
-        require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
+        require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume",
+            CanonicalSessionProtocol.ExactReconnectProbe, CanonicalSessionProtocol.ExactReconnectMethod, "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
             ) || method in CanonicalCompletionMedia.RangeMethods ||
@@ -751,9 +769,17 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return NativeFileChatReview.created(authority, call("session.create", params))
     }
 
+    private fun reconnectParams(proof: CanonicalReplayCheckpoint) = buildJsonObject {
+        put("session_id", proof.owner.sessionId)
+        put("instance_id", proof.owner.instanceId)
+        put("authority_epoch", proof.owner.authorityEpoch)
+        put("last_sequence", proof.cursor.sequence)
+        put("replay_epoch", proof.cursor.epoch)
+    }
+
     /**
-     * On a new socket Hermes distinguishes a reconnect from a new local opening by a prior
-     * session.events.since on that socket. Do not publish this read or advance the checkpoint.
+     * Establish one-use replay evidence on this socket without an opening or a new checkpoint.
+     * A general session.resume may resolve to an alias between this read and the attach.
      * Only the reconciled replay after the acknowledged attachment may reach the viewer.
      */
     private suspend fun reconnectPrefix(
@@ -762,12 +788,12 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         if (previous == null || previous.owner.sessionId != review.row.sessionId ||
             review.row.resolvedId?.let { it != previous.owner.sessionId } == true) throw CanonicalReviewChanged()
         val authority = requireUnattachedOwner(previous.owner)
+        if (CanonicalSessionProtocol.ExactReconnectCapability !in authority.capabilities ||
+            CanonicalSessionProtocol.ExactReconnectCapability !in review.expected.binding.capabilities)
+            throw CanonicalReviewChanged()
         val replay = try {
-            call("session.events.since", buildJsonObject {
-                put("session_id", previous.owner.sessionId)
-                put("last_sequence", previous.cursor.sequence)
-                put("replay_epoch", previous.cursor.epoch)
-            })
+            // General replay may adopt an evicted session. The probe can only inspect a live one.
+            call(CanonicalSessionProtocol.ExactReconnectProbe, reconnectParams(previous))
         } catch (_: GatewayRpcException) {
             // A vanished or inaccessible session needs a new review, never an automatic opening.
             throw CanonicalReviewChanged()
@@ -805,7 +831,11 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             resuming = true; resumed = true
         }
         try {
-            val result = call("session.resume", buildJsonObject {
+            val result = if (review.continuingOpen) {
+                // Use the original cursor. The server checks the same replay and stream again
+                // while attaching. Never fall through to an ordinary opening on any failure.
+                call(CanonicalSessionProtocol.ExactReconnectMethod, reconnectParams(checkNotNull(previous)))
+            } else call("session.resume", buildJsonObject {
                 put("session_id",review.row.sessionId); put("omit_messages",true)
             })
             val accepted = CanonicalSessionProtocol.snapshot(result, current.binding, review.row.sessionId)

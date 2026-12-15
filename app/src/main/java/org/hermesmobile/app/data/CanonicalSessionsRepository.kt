@@ -361,8 +361,8 @@ internal class CanonicalSessionsRepository(
             val receipt = withContext(NonCancellable) {
                 // A cancelled claim may have committed. Only sending/unknown states can change here;
                 // an acknowledged adoption is never rewritten as an unknown mutation by replay failure.
-                // A live desktop lease refuses adoption before Hermes commits the opening.
-                val outcome = if (error is CanonicalOpenInUse) "refused" else "unknown"
+                // Both exact refusals precede subscription. All ambiguous outcomes stay held.
+                val outcome = if (error is CanonicalOpenInUse || error is CanonicalReconnectRefused) "refused" else "unknown"
                 dao.managementOperation(record.key)?.let { dao.finishManagementOperation(it.key, outcome, "") }
                 dao.managementOperation(record.key)
             }
