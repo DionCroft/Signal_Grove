@@ -13,11 +13,11 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
 | 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four simulated worker states, unavailable API model and reviewed failed text | Real writer release, inference loss on a shared session and live worker routing |
-| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation | Full alert and file-grant recovery after restart |
+| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, revoked grant on recreation and notification profile change across process loss | End-to-end System UI entry and file-grant loss after process death |
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
-| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript | Full transfer matrix, supported new-chat attachments, actual microphone and p239 delivery |
+| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Full transfer matrix, model use, actual microphone and p239 delivery |
 | 5 | Swipe and retap, sign-in revocation, generation checks, lost clarification response, workspace and scheduler receipt simulation | Exact choice recovery, shared-chat clarification, real workers and background delivery |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Handler review, full test union, signed upgrades, rollout and release |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Remaining handler review, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
 

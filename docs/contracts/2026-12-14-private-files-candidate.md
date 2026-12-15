@@ -12,6 +12,19 @@ The receipt must name one empty, idle local session in the reviewed authority. O
 
 The [isolated creation fixture](../../scripts/native/hermes_0236_create_file_chat_fixture.py) extends the existing private-files fixture. Run it with the composed 0.23.6 candidate, temporary home, explicit isolated persistence and disabled external I/O. The three synthetic checks covered exact creation, HTTP bearer listing, separate live selection and first attachment admission, plus refusal and partial-success cases. The handler returned a simulated result. Model processing, live Webapp policy and real device access remain open.
 
+## Android transport check
+
+On 15 December, the Android 8 and Android 17 emulators each reached the isolated 0.23.6 candidate using a separate synthetic account. An instrumented debug build from `7d13143` trusted a short-lived test issuer only for loopback in that scratch build. The app's production trust settings and both Android trust stores were unchanged. The guests had no default network. Two temporary loopback routes carried HTTPS and secure WebSockets to the fixture. Unsigned identity, history, capability and ticket requests were refused.
+
+1. Perform native PKCE sign-in, check profile and runtime identity, and read capabilities with the separate bearer client. Use fresh single-use tickets for gateway connections.
+2. Create one empty GUI chat. Confirm its exact ID in API history, verify how the empty conversation is listed and review it on a separate live connection.
+3. Transfer one captionless synthetic text file. Require its exact byte count and SHA-256 at the handler. Poll the original receipt and read the two stored messages from an independent authenticated connection.
+4. Compare the client proof with server state. Both successful trials saw one create, one resume, one write, one submission, one handler invocation, two receipt reads, one completed admission and one matching transcript. All three host listeners closed and the temporary routes were removed.
+
+An earlier Android 8 trial reached completion before the test server rejected a transcript read on the independent socket. An immutable database inspection found one completed admission, one user row and one matching reply. That submission was never repeated. The fixture now permits one separate read on the exact session after completion. A fresh isolated run passed. An earlier test-browser redirect failure had produced zero submissions.
+
+The transport check used Android repositories and a simulated browser and handler. It does not establish UI navigation, model comprehension, mixed media processing, signed production behavior or live deployment. The loopback driver and disposable certificates are outside the repository. Use the tracked native fixture above for repeatable server checks.
+
 ## Transfer and admission
 
 1. A verified HTTPS gateway advertises `session-private-files-v1`. A local direct chat must already have an authenticated viewer. The owner needs read and submit privileges. An account, profile, session, instance or epoch change invalidates the upload scope.

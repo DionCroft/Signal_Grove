@@ -4,6 +4,8 @@
 
 Resume from the [P0 plan](docs/P0_IMPLEMENTATION_PLAN.md) and [latest validation](docs/VALIDATION.md#p0-messaging-implementation). On a fresh launch with a saved Hermes connection the new build opens Messenger. Use Back for Home and classic Chat. Settings can restore Home startup. On-device startup keeps priority. External shares require review, destination selection and an explicit send. Unknown outcomes must be checked against the original receipt. Never submit a prompt to recreate a missing acknowledgement. A confirmed failed turn can offer **Restore draft text** in the original account and chat. Check for partial actions before any new send. If Hermes paused a queue, review it in Hermes and reopen the chat before sending.
 
+For a first attachment on a compatible test host, review [creating a shared file chat](docs/contracts/2026-12-14-private-files-candidate.md#start-a-shared-file-chat). Check the original creation receipt if the viewer fails to open. A cancelled or interrupted transfer can require reselecting the same files. Always review the destination again.
+
 See the [storage and picker procedures](docs/VALIDATION.md#storage-picker-and-installer-checks). The successful installer check used matching debug signatures. Keep the public preview and the current live gateway in place until the release and host acceptance checks are complete. The private dispatcher overlay has its own review and rollout steps. Before applying any scheduler changes, review [automatic job policy and rollback](docs/contracts/2026-12-15-project-schedule-proof.md). Reconcile ambiguous decisions separately from worker effects.
 
 ## Integrated Messenger — 14 December 2026
