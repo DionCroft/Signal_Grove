@@ -42,6 +42,7 @@ internal fun Intent.forMessengerShare(appId: String) =
  * Mirror the existing monitor authority so renewal of the same login can keep a review, while a
  * new sign-in to the very same URL, account and profile cannot inherit it. No tokens are retained.
  */
+@ConsistentCopyVisibility
 internal data class ShareProfile private constructor(
     val scope: String, private val authority: String?, private val revision: Long?
 ) {

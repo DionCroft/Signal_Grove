@@ -38,6 +38,7 @@ private enum class ActivityWords(
 ) : LocalizedText {
     GatewayLate("Still waiting for Hermes to accept", "仍在等待 Hermes 接收", "Réng zài děngdài Hermes jiēshōu"),
     PickupLate("Accepted · waiting for pickup", "已接收，等待处理", "Yǐ jiēshōu, děngdài chǔlǐ"),
+    ProgressLate("No progress update for a minute or more", "已至少一分钟没有进度更新", "Yǐ zhìshǎo yì fēnzhōng méiyǒu jìndù gēngxīn"),
     WorkerLate("Worker heartbeat delayed", "工作端心跳延迟", "Gōngzuòduān xīntiào yánchí"),
     NoOutput("No recent model output", "模型最近没有输出", "Móxíng zuìjìn méiyǒu shūchū"),
     Recovered("Updates resumed", "已恢复更新", "Yǐ huīfù gēngxīn"),
@@ -83,7 +84,9 @@ private fun MessengerActivitySignal.summary(live: SharedChatState): LocalizedTex
     MessengerActivitySignal.PickupDelayed -> ActivityWords.PickupLate
     MessengerActivitySignal.WorkerQuiet -> ActivityWords.WorkerLate
     MessengerActivitySignal.ProviderQuiet -> ActivityWords.NoOutput
-    MessengerActivitySignal.WorkerRecovered, MessengerActivitySignal.ProviderRecovered -> ActivityWords.Recovered
+    MessengerActivitySignal.ProgressQuiet -> ActivityWords.ProgressLate
+    MessengerActivitySignal.WorkerRecovered, MessengerActivitySignal.ProviderRecovered,
+    MessengerActivitySignal.ProgressResumed -> ActivityWords.Recovered
     MessengerActivitySignal.Unconfirmed -> SharedActivityWords.ReceiptUnknown
     MessengerActivitySignal.Ended -> Words.HermesActivity
     MessengerActivitySignal.Active -> live.activity?.events?.lastOrNull()?.stage() ?: Words.HermesActivity
@@ -115,16 +118,22 @@ internal fun MessengerActivityPanel(
     var details by remember(owner, id, timing?.startedAt) { mutableStateOf(false) }
     var approval by remember(snapshot) { mutableStateOf<SharedApproval?>(null) }
     val running = timing?.endedAt == null && activity?.status != SharedPromptStatus.Terminal &&
-        (timing != null || activity?.health != null)
-    var clock by remember(timing?.startedAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(timing?.startedAt, running, online) {
+        (timing != null || activity?.status == SharedPromptStatus.Started)
+    var clock by remember(owner, id, timing?.startedAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(owner, id, timing?.startedAt, running, online) {
         while (running && online) {
             clock = SystemClock.elapsedRealtime()
             delay(1_000L)
         }
     }
     val now = System.currentTimeMillis()
-    val signal = live.messengerSignal(now, clock)
+    val confirmed = live.messengerSignal(now, clock)
+    val point = if (running && online) live.progressPoint(confirmed) else null
+    var watch by remember(owner, id) { mutableStateOf<MessengerProgressWatch?>(null) }
+    LaunchedEffect(owner, id, point) {
+        watch = point?.observe(watch, SystemClock.elapsedRealtime())
+    }
+    val signal = watch?.takeIf { it.point == point }?.signal(clock) ?: confirmed
     val step = activity?.events?.lastOrNull()
     val summary = label(signal.summary(live)).replace("{time}", step?.let { date(it.recordedAtMs) }.orEmpty())
     val elapsed = timing?.takeIf { running && now >= it.startedAt && signal != MessengerActivitySignal.Ended }
@@ -135,8 +144,18 @@ internal fun MessengerActivityPanel(
         if (approvals.size == 1 && online && stillCurrent()) approval = approvals.single()
         else details = true
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("messenger-activity")) {
-        Text(caption, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(caption, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (approvals.isEmpty() && (signal == MessengerActivitySignal.ProgressQuiet ||
+                signal == MessengerActivitySignal.WorkerQuiet || signal == MessengerActivitySignal.ProviderQuiet)) {
+                val lastStep = if (step == null) label(SharedActivityWords.ReceiptClaimed)
+                    else label(step.stage()).replace("{time}", date(step.recordedAtMs))
+                Text(lastStep,
+                    Modifier.testTag("messenger-last-confirmed-step"), style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
         elapsed?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
         Icon(Icons.Outlined.ExpandMore, contentDescription = null)
     }
