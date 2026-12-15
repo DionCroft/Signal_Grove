@@ -25,6 +25,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.io.RandomAccessFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import org.hermesmobile.app.BuildConfig
+import org.hermesmobile.app.local.CAPTURE_MAX_RECORDING_SECONDS
+import org.hermesmobile.app.local.VoiceNoteTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -40,6 +46,20 @@ private enum class NoteWords(
     Grant("Allow microphone access", "允许使用麦克风", "Yǔnxǔ shǐyòng màikèfēng"),
     Recording("Recording", "录音中", "Lùyīn zhōng"),
     Interrupted("Recording was interrupted and discarded.", "录音已中断并丢弃。", "Lùyīn yǐ zhōngduàn bìng diūqì."),
+    VoiceOnly("Add voice only", "仅添加语音", "Jǐn tiānjiā yǔyīn"),
+    Transcribe("Transcribe on this phone", "在本机转写", "Zài běnjī zhuǎnxiě"),
+    Transcribing("Transcribing on this phone…", "正在本机转写…", "Zhèngzài běnjī zhuǎnxiě…"),
+    English("English · up to 20 seconds. Check the transcript before adding it to your draft.",
+        "支持 20 秒内的英语录音。添加到草稿前请检查文字稿。",
+        "Zhīchí èrshí miǎo nèi de Yīngyǔ lùyīn. Tiānjiā dào cǎogǎo qián qǐng jiǎnchá wénzìgǎo."),
+    LongNote("Offline transcription supports up to 20 seconds. You can type a transcript for this note.",
+        "离线转写最长支持 20 秒。你可以手动输入这条录音的文字稿。",
+        "Líxiàn zhuǎnxiě zuìcháng zhīchí èrshí miǎo. Nǐ kěyǐ shǒudòng shūrù zhè tiáo lùyīn de wénzìgǎo."),
+    NeedsPack("For offline English transcription, install the speech pack in Quick Capture → Record a voice note.",
+        "如需离线英语转写，请在快速收集 → 录制语音笔记中安装语音包。",
+        "Rú xū líxiàn Yīngyǔ zhuǎnxiě, qǐng zài kuàisù shōují → lùzhì yǔyīn bǐjì zhōng ānzhuāng yǔyīn bāo."),
+    Unclear("Couldn’t transcribe this note. Listen again or type the words here.",
+        "无法转写这条录音。请再次试听或手动输入文字。", "Wúfǎ zhuǎnxiě zhè tiáo lùyīn. Qǐng zàicì shìtīng huò shǒudòng shūrù wénzì."),
     Transcript("Optional transcript", "可选文字稿", "Kěxuǎn wénzìgǎo"),
     Note("Type what you said. The text goes into your editable message. The recording stays separate until you send it.",
         "输入你说的话。文字将添加到可编辑的消息中。录音在发送前保持独立。",
@@ -202,6 +222,69 @@ internal fun VoiceTranscriptEditor(text: String, valid: Boolean, change: (String
         isError = !valid, supportingText = { Text(label(if (valid) NoteWords.Note else NoteWords.Shorten)) })
 }
 
+/** Foreground, one recording and one edit at a time. A late result can never replace manual input. */
+@Composable
+internal fun VoiceTranscriptAction(
+    file: File, duration: Long, text: String, installed: suspend () -> Boolean,
+    recognize: suspend (File) -> String, accept: (String) -> Unit
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestText by rememberUpdatedState(text)
+    val latestAccept by rememberUpdatedState(accept)
+    val short = duration in 1L..CAPTURE_MAX_RECORDING_SECONDS * 1_000L
+    var ready by remember(file) { mutableStateOf<Boolean?>(null) }
+    var failed by remember(file) { mutableStateOf(false) }
+    var job by remember(file, text) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(file, short) {
+        if (short) ready = try { installed() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+    DisposableEffect(lifecycle, file, text) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                job?.cancel()
+                job = null
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            job?.cancel()
+        }
+    }
+    if (text.isNotEmpty()) return
+    val status = when {
+        !short -> NoteWords.LongNote
+        ready == null -> return
+        ready != true -> NoteWords.NeedsPack
+        failed -> NoteWords.Unclear
+        else -> NoteWords.English
+    }
+    Text(label(status), Modifier.testTag("voice-note-local-info"), style = MaterialTheme.typography.bodySmall)
+    if (ready != true || !short) return
+    OutlinedButton({
+        if (job != null || lifecycle.currentState != Lifecycle.State.RESUMED || latestText.isNotEmpty()) return@OutlinedButton
+        failed = false
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val value = recognize(file)
+                ensureActive()
+                if (lifecycle.currentState == Lifecycle.State.RESUMED && latestText.isEmpty()) {
+                    if (value.isBlank()) failed = true else latestAccept(value)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+            catch (_: LinkageError) { failed = true }
+            finally { if (job === coroutineContext[kotlinx.coroutines.Job]) job = null }
+        }
+        job?.start()
+    }, Modifier.fillMaxWidth().testTag("voice-note-transcribe"), enabled = job == null) {
+        Text(label(if (job == null) NoteWords.Transcribe else NoteWords.Transcribing))
+    }
+}
+
 /** Only explicit draft insertion transfers a recording. Text alone never retains an audio file. */
 @Composable
 internal fun MessengerVoiceNote(
@@ -331,6 +414,17 @@ private fun VoiceNoteReview(
                     Text(label(if (playback.hasPreview) Words.Stop else NoteWords.Preview))
                 }
                 CanonicalPlaybackControls(player, playback, "messenger-voice")
+                if (!BuildConfig.MESSENGER) take?.let { active ->
+                    active.preview()?.let { file ->
+                        val engine = remember(context) { VoiceNoteTranscriber(context) }
+                        key(active) {
+                            VoiceTranscriptAction(file, active.duration, transcript, engine::available, engine::transcribe) { value ->
+                                if (foreground() && take === active && active.preview() == file && transcript.isEmpty())
+                                    transcript = value
+                            }
+                        }
+                    }
+                }
                 VoiceTranscriptEditor(transcript, caption != null) { transcript = it }
                 if (transcript.isNotBlank()) {
                     OutlinedButton({
@@ -354,7 +448,7 @@ private fun VoiceNoteReview(
                 dismiss()
                 onRecorded(file, text)
             }, Modifier.testTag("messenger-voice-add"), enabled = caption != null) {
-                Text(label(if (transcript.isBlank()) OutgoingWords.Insert else NoteWords.WithText))
+                Text(label(if (caption.isNullOrBlank()) NoteWords.VoiceOnly else NoteWords.WithText))
             }
             recording -> Button({ take?.stop() }, Modifier.testTag("messenger-voice-stop")) { Text(label(Words.Stop)) }
             else -> Button(::startRecording, Modifier.testTag("messenger-voice-start")) {
