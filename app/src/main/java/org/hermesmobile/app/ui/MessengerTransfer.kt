@@ -11,9 +11,9 @@ internal enum class TransferWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
     Upload("Uploading privately", "正在私密上传", "Zhèngzài sīmì shàngchuán"),
-    Stopped("Upload stopped before sending. Select the same files to resume while Hermes retains the transfer.",
-        "上传在发送前已停止。服务器保留传输时可重新选择相同文件继续。",
-        "Shàngchuán zài fāsòng qián yǐ tíngzhǐ. Fúwùqì bǎoliú chuánshū shí kě chóngxīn xuǎnzé xiāngtóng wénjiàn jìxù."),
+    Stopped("Upload stopped before sending. To resume while Hermes retains the transfer, select the same files in the same order with the same size setting.",
+        "上传在发送前已停止。服务器保留传输时，可按原顺序选择相同文件并使用相同的大小设置继续。",
+        "Shàngchuán zài fāsòng qián yǐ tíngzhǐ. Fúwùqì bǎoliú chuánshū shí, kě àn yuán shùnxù xuǎnzé xiāngtóng wénjiàn bìng shǐyòng xiāngtóng de dàxiǎo shèzhì jìxù."),
     Files("Attachments", "附件", "Fùjiàn")
 }
 

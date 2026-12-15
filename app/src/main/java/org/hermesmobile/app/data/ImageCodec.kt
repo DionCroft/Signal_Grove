@@ -13,11 +13,23 @@ object ImageCodec {
         while(true) {val count=input.read(buffer);if(count<0) break;require(output.size()+count<=ImageContent.MAX_SOURCE_BYTES) {"Choose an image smaller than 8 MB."};output.write(buffer,0,count)}
         return output.toByteArray()
     }
-    fun normalize(bytes:ByteArray):NormalizedImage {
+    const val COMPACT_IMAGE_BYTES = 500_000
+    const val COMPACT_SIDE = 1024
+
+    fun normalize(bytes:ByteArray):NormalizedImage = normalize(bytes, compact = false)
+
+    /** Standard retains the original JPEG policy. Compact is opt-in for this selection only. */
+    internal fun normalize(bytes: ByteArray, compact: Boolean): NormalizedImage {
+        val limit = if (compact) COMPACT_IMAGE_BYTES else ImageContent.MAX_IMAGE_BYTES
         require(bytes.size in 1..ImageContent.MAX_SOURCE_BYTES)
         val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
         require(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth.toLong()*bounds.outHeight<=100_000_000) {"This image cannot be decoded within mobile limits."}
-        var sample=1;while(bounds.outWidth/sample>1536 || bounds.outHeight/sample>1536) sample*=2
+        var sample = 1
+        if (compact) {
+            while (maxOf(bounds.outWidth, bounds.outHeight).toLong() > COMPACT_SIDE.toLong() * sample) sample *= 2
+        } else {
+            while (bounds.outWidth / sample > 1536 || bounds.outHeight / sample > 1536) sample *= 2
+        }
         val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply {inSampleSize=sample}) ?: error("This image format is unavailable.")
         val orientation=runCatching {ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL)}.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
         val matrix=Matrix().apply {when(orientation) {
@@ -29,9 +41,14 @@ object ImageCodec {
         val opaque=Bitmap.createBitmap(oriented.width,oriented.height,Bitmap.Config.ARGB_8888)
         Canvas(opaque).apply {drawColor(Color.WHITE);drawBitmap(oriented,0f,0f,null)}
         return try {
-            var output=ByteArrayOutputStream();check(opaque.compress(Bitmap.CompressFormat.JPEG,85,output))
-            if(output.size()>ImageContent.MAX_IMAGE_BYTES) {output=ByteArrayOutputStream();check(opaque.compress(Bitmap.CompressFormat.JPEG,60,output))}
-            require(output.size()<=ImageContent.MAX_IMAGE_BYTES) {"This image is too large after resizing."}
+            require(!compact || maxOf(opaque.width, opaque.height) <= COMPACT_SIDE)
+            var output = ByteArrayOutputStream()
+            check(opaque.compress(Bitmap.CompressFormat.JPEG, if (compact) 75 else 85, output))
+            if (output.size() > limit) {
+                output = ByteArrayOutputStream()
+                check(opaque.compress(Bitmap.CompressFormat.JPEG, if (compact) 50 else 60, output))
+            }
+            require(output.size() <= limit) { "This image is too large after resizing." }
             NormalizedImage(output.toByteArray(),opaque.width,opaque.height)
         } finally {opaque.recycle();if(oriented!==decoded) oriented.recycle();decoded.recycle()}
     }

@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.hermesmobile.app.data.*
 
-@Composable fun ImageAttachments(media:ImageMedia,scope:String,conversation:String,raw:String) {
+@Composable fun ImageAttachments(media:ImageMedia,scope:String,conversation:String,raw:String,privateZoom:Boolean=false) {
     val refs=remember(raw) {runCatching {ImageContent.refs(raw)}.getOrDefault(listOf(ImageRef(unavailable=true)))}
     val uri=LocalUriHandler.current
     var openFailed by remember(raw) {mutableStateOf(false)}
@@ -38,7 +38,12 @@ import org.hermesmobile.app.data.*
                 else -> {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val height=(maxWidth*(bitmap.height.toFloat()/bitmap.width)).coerceIn(80.dp,240.dp)
-                        Image(bitmap.asImageBitmap(),label(Words.ImagePreview)+" ${index+1}",Modifier.fillMaxWidth().height(height).testTag("image-preview-$index").clickable(onClickLabel=label(Words.EnlargeImage)) {expanded=true},contentScale=ContentScale.Fit)
+                        val title = label(Words.ImagePreview) + " " + (index + 1)
+                        val preview = Modifier.fillMaxWidth().height(height).testTag("image-preview-$index")
+                        if (privateZoom) MessengerPicture(bitmap, title, preview)
+                        else Image(bitmap.asImageBitmap(), title,
+                            preview.clickable(onClickLabel = label(Words.EnlargeImage)) { expanded = true },
+                            contentScale = ContentScale.Fit)
                     }
                     if(expanded) AlertDialog(onDismissRequest={expanded=false},title={Text(label(Words.ImagePreview))},text={
                         BoxWithConstraints(Modifier.fillMaxWidth()) {

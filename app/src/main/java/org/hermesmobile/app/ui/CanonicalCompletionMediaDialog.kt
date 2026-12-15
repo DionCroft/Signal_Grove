@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +27,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -380,13 +377,9 @@ internal fun CanonicalCompletionMediaDialog(
                         failed -> Text(label(CompletionPlaybackWords.PictureUnavailable))
                         fetching -> Text(label(CompletionPlaybackWords.Checking))
                         else -> picture?.let { preview ->
-                            Image(
-                                bitmap = preview.asImageBitmap(),
-                                contentDescription = label(Words.ImagePreview),
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
-                                    .testTag("canonical-completion-picture"),
-                                contentScale = ContentScale.Fit
-                            )
+                            MessengerPicture(preview, label(Words.ImagePreview),
+                                Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                                    .testTag("canonical-completion-picture"), ::current)
                         }
                     }
                 } else {

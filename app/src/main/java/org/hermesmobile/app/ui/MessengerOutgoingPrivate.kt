@@ -38,10 +38,8 @@ internal class MessengerPrivateFiles {
         private set
     private var disposed = false
 
-    fun attach(batch: List<MessengerReviewedFile>): Boolean {
-        if (disposed || files.isNotEmpty() || batch.size !in 1..MessengerFilePolicy.MaxFiles ||
-            batch.any { it.closed || it.size !in 1..MessengerFilePolicy.MaxFile } ||
-            batch.sumOf { it.size } > MessengerFilePolicy.MaxBatch) {
+    fun attach(batch: List<MessengerReviewedFile>, compact: Boolean = false): Boolean {
+        if (disposed || files.isNotEmpty() || !MessengerAttachmentBudget.accepts(batch, compact)) {
             batch.forEach { it.close() }
             return false
         }
@@ -132,12 +130,12 @@ internal fun MessengerPrivateComposer(
                 MessengerFileReview(owner, available, share, consumeShare = {
                     if (inbox.pending === share) inbox.pending = null
                     review = false
-                }) { reviewed ->
+                }) { reviewed, compact ->
                     val caption = if (share.text.isEmpty()) draft.text else MessengerOutgoingPolicy.append(draft.text, share.text)
                     if (!host.allows(share) || !current() || caption == null || !draft.ready) {
                         reviewed.forEach { it.close() }
                         inbox.prompt = Words.ImageContextChanged
-                    } else if (batch.attach(reviewed) && caption != draft.text) {
+                    } else if (batch.attach(reviewed, compact) && caption != draft.text) {
                         draft.edit(caption)
                     }
                 }
@@ -166,21 +164,23 @@ internal fun MessengerPrivateComposer(
             }
         }
         if (menu && incoming == null) {
+            var compact by remember(destination) { mutableStateOf(false) }
             val voiceDestination = remember(destination) { UUID.randomUUID().toString() }
             AlertDialog(onDismissRequest = { menu = false }, title = { Text(label(OutgoingWords.Attachment)) },
                 text = {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(label(OutgoingFileWords.Description))
+                        MessengerAttachmentOptions(true, compact) { compact = it }
                         Button({
                             menu = false
-                            host.request(OutgoingSource.Files, destination)
+                            host.request(OutgoingSource.Files, destination, compact)
                         }, Modifier.fillMaxWidth().testTag("messenger-files"), enabled = idle) {
                             Text(label(OutgoingFileWords.Pick))
                         }
                         OutlinedButton({
                             menu = false
-                            host.request(OutgoingSource.Camera, destination)
+                            host.request(OutgoingSource.Camera, destination, compact)
                         }, Modifier.fillMaxWidth().testTag("messenger-camera"), enabled = idle) {
                             Text(label(OutgoingWords.Capture))
                         }

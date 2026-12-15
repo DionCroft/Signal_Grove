@@ -2,16 +2,12 @@ package org.hermesmobile.app.ui
 
 import android.net.ConnectivityManager
 import android.text.format.Formatter
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -225,14 +221,14 @@ internal fun MessengerIncomingContent(bubble: MessengerBubble, thread: String) {
         is MessengerIncoming.Stored -> if (thread == incoming.thread) {
             incoming.local?.let {
                 val app = context.applicationContext as HermesApplication
-                key(thread, it) { ImageAttachments(app.images, thread.substringBefore(':'), thread, it) }
+                key(thread, it) { ImageAttachments(app.images, thread.substringBefore(':'), thread, it, privateZoom = true) }
             }
             incoming.remote.forEach { link -> key(thread, link.address) { ReviewedLink(link, remoteImage = true) } }
         }
         is MessengerIncoming.Live -> if (host != null && host.contains(thread, incoming.message)) {
             val message = incoming.message
             if (message.role == TranscriptRole.Assistant) message.images.forEachIndexed { index, image ->
-                key(image) { MessengerInlineImage(image, index) }
+                key(image) { MessengerInlineImage(image, index) { host.contains(thread, message) } }
             }
             message.completionMedia.forEach { offer ->
                 key(offer.id) {
@@ -262,11 +258,10 @@ internal fun MessengerIncomingContent(bubble: MessengerBubble, thread: String) {
 private class InlinePreview(val bitmap: android.graphics.Bitmap?)
 
 @Composable
-private fun MessengerInlineImage(image: CanonicalTranscriptImage, index: Int) {
+private fun MessengerInlineImage(image: CanonicalTranscriptImage, index: Int, current: () -> Boolean) {
     val result by produceState<InlinePreview?>(null, image) {
         value = withContext(Dispatchers.Default) { InlinePreview(decodeCanonicalTranscriptImage(image)) }
     }
-    var expanded by remember(image) { mutableStateOf(false) }
     val title = label(Words.ImagePreview) + " " + (index + 1)
     if (result == null) {
         QuietProgress()
@@ -277,16 +272,6 @@ private fun MessengerInlineImage(image: CanonicalTranscriptImage, index: Int) {
         Text(label(Words.ImageUnavailable), style = MaterialTheme.typography.bodySmall)
         return
     }
-    Image(preview.asImageBitmap(), title,
-        Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("messenger-inline-image")
-            .clickable(onClickLabel = label(Words.EnlargeImage)) { expanded = true },
-        contentScale = ContentScale.Fit)
-    if (expanded) AlertDialog(
-        onDismissRequest = { expanded = false },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(title) },
-        text = { Image(preview.asImageBitmap(), title, Modifier.fillMaxWidth().heightIn(max = 440.dp),
-            contentScale = ContentScale.Fit) },
-        confirmButton = { TextButton({ expanded = false }) { Text(label(Words.Close)) } }
-    )
+    MessengerPicture(preview, title,
+        Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("messenger-inline-image"), current)
 }

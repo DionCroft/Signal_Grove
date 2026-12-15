@@ -310,7 +310,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         }
         return true
     }
-    fun importImages(uris:List<android.net.Uri>,expectedScope:String,expectedConversation:String,caption:String?=null,permit:()->Boolean={true}):Boolean {
+    fun importImages(uris:List<android.net.Uri>,expectedScope:String,expectedConversation:String,caption:String?=null,compact:Boolean=false,permit:()->Boolean={true}):Boolean {
         if(uris.isEmpty()) return false
         val distinct=uris.distinct()
         if(distinct.size>ImageContent.MAX_IMAGES) {error.value=Words.ImageInputLimit.localized(preferences.value);return false}
@@ -319,7 +319,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 require(uri.scheme=="content")
                 val mime=graph.contentResolver.getType(uri);require(mime==null || mime.startsWith("image/"))
                 val bytes=graph.contentResolver.openInputStream(uri)?.use(ImageCodec::readBounded) ?: error("Image access unavailable")
-                val image=ImageCodec.normalize(bytes)
+                val image=try { ImageCodec.normalize(bytes, compact) } finally { bytes.fill(0) }
                 graph.imageDrafts.write(expectedScope,namespace,image.bytes,image.width,image.height)
             }.distinctBy {it.hash}}
             DraftPayload(refs,caption?.takeIf {it.isNotBlank()},append=true)

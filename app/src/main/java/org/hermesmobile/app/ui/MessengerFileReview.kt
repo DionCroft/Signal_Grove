@@ -33,6 +33,7 @@ import java.io.InterruptedIOException
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.*
+import org.hermesmobile.app.data.ImageCodec
 import org.hermesmobile.app.network.MessengerFileProtocol
 
 /** The caller owns the bytes only after the last explicit review. Never log a file name or URI. */
@@ -289,13 +290,31 @@ private class ReviewedSource(private val file: MessengerReviewedFile) : MediaDat
 
 private class FilePreview(val bitmap: Bitmap? = null, val info: String = "")
 
+private fun imageBounds(file: MessengerReviewedFile): BitmapFactory.Options {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(file.bytes, 0, file.size, options)
+    val w = options.outWidth
+    val h = options.outHeight
+    require(options.outMimeType == file.mime && w in 1..8192 && h in 1..8192 && w.toLong() * h <= 32_000_000)
+    return options
+}
+
+/** Convert the already validated bytes once, keeping the provider out of the preview-to-send path. */
+internal fun compactMessengerPhoto(original: MessengerReviewedFile): MessengerReviewedFile {
+    require(!original.closed && original.mime.startsWith("image/"))
+    imageBounds(original)
+    val name = original.name.substringBeforeLast('.') + ".jpg"
+    val jpeg = ImageCodec.normalize(original.bytes, compact = true).bytes
+    return try {
+        MessengerFilePolicy.read(name, "image/jpeg", jpeg.size.toLong(), 0) { jpeg.inputStream() }
+    } finally { jpeg.fill(0) }
+}
+
 private fun inspectMedia(file: MessengerReviewedFile): FilePreview {
     if (file.mime.startsWith("image/")) {
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(file.bytes, 0, file.size, options)
+        val options = imageBounds(file)
         val w = options.outWidth
         val h = options.outHeight
-        require(options.outMimeType == file.mime && w in 1..8192 && h in 1..8192 && w.toLong() * h <= 32_000_000)
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
         while (maxOf(w, h) / options.inSampleSize > 512) options.inSampleSize *= 2
@@ -329,14 +348,23 @@ private fun inspectMedia(file: MessengerReviewedFile): FilePreview {
 
 private class PendingFile(val file: MessengerReviewedFile, val preview: FilePreview)
 
+private fun hasReadGrant(context: Context, uri: Uri): Boolean =
+    try {
+        MessengerFilePolicy.sourceAllowed(uri.scheme, uri.authority, uri.path, uri.fragment, context.packageName) &&
+            context.checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    } catch (_: RuntimeException) {
+        false
+    }
+
 private fun loadPending(
-    context: Context, uri: Uri, share: MessengerShare, used: Int
+    context: Context, uri: Uri, share: MessengerShare, used: Int, compact: Boolean
 ): PendingFile {
     // Only the object created for our own camera request can read that exact private file.
     // Incoming ACTION_SEND and document picker URIs still pass through the external grant checks.
     share.camera?.let { capture ->
         require(used == 0 && share.files == listOf(uri) && uri == capture.uri && share.destination?.selection != null)
-        val photo = capture.review(context)
+        val photo = capture.review(context, compact)
         return try {
             PendingFile(photo, inspectMedia(photo))
         } catch (failure: Throwable) {
@@ -344,11 +372,9 @@ private fun loadPending(
             throw failure
         }
     }
-    require(MessengerFilePolicy.sourceAllowed(uri.scheme, uri.authority, uri.path, uri.fragment, context.packageName))
+    // A grant can be revoked between the batch review and this individual read.
+    require(hasReadGrant(context, uri))
     if (share.fromPicker) require(DocumentsContract.isDocumentUri(context, uri))
-    require(context.checkUriPermission(
-        uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION
-    ) == android.content.pm.PackageManager.PERMISSION_GRANTED)
     val resolver = context.contentResolver
     val mime = requireNotNull(resolver.getType(uri))
     val (name, size) = requireNotNull(resolver.query(
@@ -360,11 +386,15 @@ private fun loadPending(
         val size = if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index)
         name to size
     }
-    val file = MessengerFilePolicy.read(name, mime, size, used) { requireNotNull(resolver.openInputStream(uri)) }
+    var file = MessengerFilePolicy.read(name, mime, size, used) { requireNotNull(resolver.openInputStream(uri)) }
     try {
         val envelope = share.type.substringBefore(';').trim().lowercase(Locale.ROOT)
         require(envelope == "*/*" || envelope == file.mime.substringBefore('/') + "/*" ||
             MessengerFilePolicy.acceptsType(file.mime, envelope))
+        if (compact && file.mime.startsWith("image/")) {
+            val source = file
+            file = try { compactMessengerPhoto(source) } finally { source.close() }
+        }
         val preview = when {
             MessengerFilePolicy.isText(file.mime) -> FilePreview(info = MessengerFilePolicy.scanText(file.bytes))
             file.mime.startsWith("application/") -> FilePreview()
@@ -428,17 +458,49 @@ private fun ReviewAudio(file: MessengerReviewedFile, enabled: Boolean) {
 @Composable
 internal fun MessengerFileReview(
     owner: CanonicalViewerSelection, enabled: Boolean, share: MessengerShare, consumeShare: () -> Unit,
-    onReviewed: (List<MessengerReviewedFile>) -> Unit
+    onReviewed: (List<MessengerReviewedFile>, Boolean) -> Unit
 ) {
-    key(owner, share) { FileReviewDialog(owner, enabled, share, consumeShare, onReviewed) }
+    key(owner, share) {
+        // Picker and camera selections already carry the choice through the activity result.
+        // External Android shares get the same options before any provider content is read.
+        var compact by remember { mutableStateOf(share.compact) }
+        var ready by remember { mutableStateOf(share.destination != null) }
+        if (ready) {
+            FileReviewDialog(owner, enabled, share, compact, consumeShare, onReviewed)
+        } else {
+            AlertDialog(onDismissRequest = consumeShare,
+                properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+                title = { Text(label(OutgoingWords.Attachment)) },
+                text = {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(owner.target.url, style = MaterialTheme.typography.bodySmall)
+                        Text(owner.target.profile + " · " + owner.sessionId, style = MaterialTheme.typography.bodySmall)
+                        MessengerAttachmentOptions(true, compact) { compact = it }
+                    }
+                },
+                confirmButton = {
+                    TextButton({ ready = true }, Modifier.testTag("messenger-file-preview"), enabled = enabled) {
+                        Text(label(AttachmentWords.Preview))
+                    }
+                },
+                dismissButton = { TextButton(consumeShare) { Text(label(Words.Cancel)) } })
+        }
+    }
 }
 
 @Composable
 private fun FileReviewDialog(
-    owner: CanonicalViewerSelection, enabled: Boolean, share: MessengerShare, consumeShare: () -> Unit,
-    onReviewed: (List<MessengerReviewedFile>) -> Unit
+    owner: CanonicalViewerSelection, enabled: Boolean, share: MessengerShare, compact: Boolean,
+    consumeShare: () -> Unit, onReviewed: (List<MessengerReviewedFile>, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    // Validate the whole batch before showing progress or opening any provider.
+    // The private camera handle has its own exact URI check in loadPending.
+    val missingGrant = remember(share) {
+        share.camera == null && share.files.size in 1..MessengerFilePolicy.MaxFiles &&
+            share.files.any { !hasReadGrant(context, it) }
+    }
     var pending by remember { mutableStateOf<List<PendingFile>>(emptyList()) }
     var failed by remember { mutableStateOf(false) }
     var index by remember { mutableIntStateOf(0) }
@@ -447,6 +509,7 @@ private fun FileReviewDialog(
         onDispose { pending.forEach { it.file.close() } }
     }
     LaunchedEffect(Unit) {
+        if (missingGrant) return@LaunchedEffect
         val staged = mutableListOf<PendingFile>()
         var retained = false
         try {
@@ -458,9 +521,10 @@ private fun FileReviewDialog(
             require(uris.size in 1..MessengerFilePolicy.MaxFiles && uris.distinct().size == uris.size)
             runInterruptible(Dispatchers.IO) {
                 for (uri in uris) {
-                    staged += loadPending(context, uri, share, staged.sumOf { it.file.size })
+                    staged += loadPending(context, uri, share, staged.sumOf { it.file.size }, compact)
+                    val batch = staged.map { it.file }
+                    require(MessengerFilePolicy.distinctNames(batch) && MessengerAttachmentBudget.accepts(batch, compact))
                 }
-                require(MessengerFilePolicy.distinctNames(staged.map { it.file }))
             }
             ensureActive()
             if (!done) {
@@ -483,6 +547,11 @@ private fun FileReviewDialog(
         consumeShare()
     }
     if (done) return
+    val problem = when {
+        missingGrant -> AttachmentWords.AccessLost
+        failed -> if (compact) AttachmentWords.CompactFailed else FileWords.Failed
+        else -> null
+    }
     val selected = pending.getOrNull(index)
     val last = index == pending.lastIndex
     val reviewingIndex = index
@@ -497,7 +566,8 @@ private fun FileReviewDialog(
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("messenger-file-review"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
-                        failed -> Text(label(FileWords.Failed), color = MaterialTheme.colorScheme.error)
+                        problem != null -> Text(label(problem), Modifier.testTag("messenger-file-problem"),
+                            color = MaterialTheme.colorScheme.error)
                         selected == null -> QuietProgress()
                         else -> {
                             val file = selected.file
@@ -515,7 +585,13 @@ private fun FileReviewDialog(
                             else if (file.mime.startsWith("application/")) Text(label(FileWords.Document))
                             if (preview.info.isNotEmpty()) Text(preview.info)
                             if (file.mime.startsWith("audio/")) ReviewAudio(file, enabled)
-                            Text(label(FileWords.Disclosure))
+                            val converted = file.mime.startsWith("image/") && (compact || share.camera != null)
+                            Text(label(if (converted) AttachmentWords.Converted else FileWords.Disclosure))
+                            if (index == 0) {
+                                Text(label(AttachmentWords.FileSupport), style = MaterialTheme.typography.bodySmall)
+                                Text(label(TransferWords.Files) + " · " + Formatter.formatFileSize(context,
+                                    pending.sumOf { it.file.size.toLong() }), Modifier.testTag("messenger-file-total"))
+                            }
                             if (index == 0 && share.text.isNotBlank()) {
                                 Text(label(FileWords.Caption))
                                 Text(share.text, Modifier.testTag("messenger-file-caption"))
@@ -533,7 +609,7 @@ private fun FileReviewDialog(
                         val batch = pending.map { it.file }
                         done = true
                         pending = emptyList()
-                        onReviewed(batch)
+                        onReviewed(batch, compact)
                         consumeShare()
                     }
                 }

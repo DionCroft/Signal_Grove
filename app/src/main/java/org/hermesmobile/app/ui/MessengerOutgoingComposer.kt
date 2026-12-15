@@ -30,9 +30,9 @@ internal enum class OutgoingWords(
     Shared("This live Hermes chat accepts text and links. You can insert text from a document. Image, PDF, audio and video uploads are unavailable here.",
         "此实时 Hermes 对话支持文本和链接。可插入文档文字。此处无法上传图片、PDF、音频和视频。",
         "Cǐ shíshí Hermes duìhuà zhīchí wénběn hé liànjiē. Kě chārù wéndàng wénzì. Cǐchù wúfǎ shàngchuán túpiàn, PDF, yīnpín hé shìpín."),
-    Photos("Choose up to three photos under 8 MB each. Review the resized JPEGs before sending. A vision model is required. Changing chats or restarting clears unsent pictures.",
-        "最多选择三张小于 8 MB 的照片。发送前请预览缩放后的 JPEG。需要视觉模型。切换对话或重启会清除未发送的图片。",
-        "Zuìduō xuǎnzé sān zhāng xiǎoyú 8 MB de zhàopiàn. Fāsòng qián qǐng yùlǎn suōfàng hòu de JPEG. Xūyào shìjué móxíng. Qiēhuàn duìhuà huò chóngqǐ huì qīngchú wèi fāsòng de túpiàn."),
+    Photos("Choose up to 3 photos, 8 MB each. Review the JPEGs before sending. Changing chats or restarting clears unsent photos.",
+        "最多选择 3 张照片，每张不超过 8 MB。发送前请预览 JPEG。切换对话或重启会清除未发送的照片。",
+        "Zuìduō xuǎnzé 3 zhāng zhàopiàn, měi zhāng bù chāoguò 8 MB. Fāsòng qián qǐng yùlǎn JPEG. Qiēhuàn duìhuà huò chóngqǐ huì qīngchú wèi fāsòng de zhàopiàn."),
     Binary("This API accepts pictures and text. PDF, audio and video uploads are unavailable.",
         "此 API 支持图片和文本。无法上传 PDF、音频和视频。", "Cǐ API zhīchí túpiàn hé wénběn. Wúfǎ shàngchuán PDF, yīnpín hé shìpín."),
     NoCamera("No camera app is available. Choose a saved image instead.", "没有可用的相机应用，请选择已保存的图片。",
@@ -101,9 +101,10 @@ internal fun MessengerOutgoingComposer(
         }
     }
     if (choices) {
+        var compact by remember(dest) { mutableStateOf(false) }
         fun pick(source: OutgoingSource) {
             choices = false
-            host.request(source, dest)
+            host.request(source, dest, compact)
         }
         AlertDialog(onDismissRequest = { choices = false }, title = { Text(label(OutgoingWords.Attachment)) }, text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
@@ -111,6 +112,7 @@ internal fun MessengerOutgoingComposer(
                 if (api != null) {
                     Text(label(OutgoingWords.Photos))
                     if (pictures == null) {
+                        MessengerAttachmentOptions(false, compact) { compact = it }
                         Button({ pick(OutgoingSource.Photos) }, Modifier.fillMaxWidth().testTag("messenger-photos"), enabled = idle) {
                             Text(label(Words.ChooseImages))
                         }
@@ -152,6 +154,7 @@ internal fun OutgoingShareReview(
     val resolver = LocalContext.current.contentResolver
     val chat by host.vm.selectedConversation.collectAsStateWithLifecycle()
     val prefs by host.vm.preferences.collectAsStateWithLifecycle()
+    var compact by remember(dest, share) { mutableStateOf(false) }
     val hasImages = share.pictures.isNotEmpty()
     val unsupported = share.files.isNotEmpty() && !hasImages && share.document == null
     var text by remember(share) { mutableStateOf(share.text.takeIf { share.document == null }) }
@@ -193,7 +196,10 @@ internal fun OutgoingShareReview(
                 hasImages && !api -> Text(label(OutgoingWords.Shared))
                 !idle -> Text(label(OutgoingWords.Existing))
                 else -> {
-                    if (hasImages) Text(share.pictures.size.toString() + " · " + label(OutgoingWords.Photos))
+                    if (hasImages) {
+                        Text(share.pictures.size.toString() + " · " + label(OutgoingWords.Photos))
+                        MessengerAttachmentOptions(false, compact) { compact = it }
+                    }
                     if (text?.isNotEmpty() == true && edited == null)
                         Text(label(OutgoingWords.TooLong), color = MaterialTheme.colorScheme.error)
                     Text(label(OutgoingWords.ReviewNote), style = MaterialTheme.typography.bodySmall)
@@ -205,7 +211,7 @@ internal fun OutgoingShareReview(
         TextButton({
             if (allowed && host.allows(share) && dest.current(host.vm, host.management) && draft.ready) {
                 if (hasImages) {
-                    host.inbox.prepare(host.vm, host.management, dest, share.pictures, draft = draft, caption = share.text)
+                    host.inbox.prepare(host.vm, host.management, dest, share.pictures, draft = draft, caption = share.text, compact = compact)
                 } else {
                     val combined = MessengerOutgoingPolicy.append(draft.text, text.orEmpty()) ?: return@TextButton
                     draft.edit(combined)

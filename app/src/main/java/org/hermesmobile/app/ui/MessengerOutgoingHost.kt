@@ -32,7 +32,8 @@ internal class MessengerShare(
     val files: List<Uri> = pictures.ifEmpty { listOfNotNull(document) },
     val type: String = "*/*",
     val fromPicker: Boolean = false,
-    val camera: CameraDraft? = null
+    val camera: CameraDraft? = null,
+    val compact: Boolean = false
 ) {
     override fun toString() = "MessengerShare(redacted)"
 }
@@ -94,14 +95,14 @@ internal enum class OutgoingSource { Camera, Photos, Document, Files }
 
 internal class CameraDraft(val file: File, val uri: Uri) {
     /** This object can only originate from a locally issued capture, never an external Intent. */
-    fun review(context: Context): MessengerReviewedFile {
+    fun review(context: Context, compact: Boolean = false): MessengerReviewedFile {
         val root = File(context.cacheDir, "messenger-camera")
         require(file.parentFile == root && file.name.startsWith("capture-") && file.extension == "jpg")
         require(!Files.isSymbolicLink(root.toPath()) && !Files.isSymbolicLink(file.toPath()) &&
             file.isFile && file.length() in 1..ImageContent.MAX_SOURCE_BYTES.toLong())
         require(FileProvider.getUriForFile(context, context.packageName + ".camera", file) == uri)
         val original = file.inputStream().use(ImageCodec::readBounded)
-        val normalized = try { ImageCodec.normalize(original).bytes } finally { original.fill(0) }
+        val normalized = try { ImageCodec.normalize(original, compact).bytes } finally { original.fill(0) }
         return try {
             MessengerFilePolicy.read("camera-photo.jpg", "image/jpeg", normalized.size.toLong(), 0) {
                 normalized.inputStream()
@@ -112,7 +113,9 @@ internal class CameraDraft(val file: File, val uri: Uri) {
     override fun toString() = "CameraDraft(redacted)"
 }
 
-internal class OutgoingSelection(val source: OutgoingSource, val location: OutgoingDestination, val camera: CameraDraft?)
+internal class OutgoingSelection(
+    val source: OutgoingSource, val location: OutgoingDestination, val camera: CameraDraft?, val compact: Boolean = false
+)
 
 /** In memory across rotation. A process restart deliberately forgets all unreviewed share grants. */
 internal class MessengerOutgoingInbox : ViewModel() {
@@ -191,20 +194,20 @@ internal class MessengerOutgoingInbox : ViewModel() {
                 return
             }
             pending = MessengerShare(files = listOf(capture.uri), type = "image/jpeg",
-                destination = dest, camera = capture)
+                destination = dest, camera = capture, compact = from.compact)
         } else if (source == OutgoingSource.Files) {
-            pending = MessengerShare(files = uris.distinct(), destination = dest, fromPicker = true)
+            pending = MessengerShare(files = uris.distinct(), destination = dest, fromPicker = true, compact = from.compact)
         } else if (source == OutgoingSource.Document) {
             pending = MessengerShare(document = uris.single(), destination = dest)
         } else {
-            prepare(vm, management, dest, uris, from.camera)
+            prepare(vm, management, dest, uris, from.camera, compact = from.compact)
         }
     }
 
     /** Caption is added only after a complete import into the same still-empty picture slot. */
     fun prepare(
         vm: HermesViewModel, management: ManagementViewModel, dest: OutgoingDestination, uris: List<Uri>,
-        camera: CameraDraft? = null, draft: MessengerDraft? = null, caption: String = ""
+        camera: CameraDraft? = null, draft: MessengerDraft? = null, caption: String = "", compact: Boolean = false
     ) {
         // Capture before the composer consumes its pending share. Normalization can
         // finish after a Webapp account change, even with the same API token.
@@ -215,7 +218,7 @@ internal class MessengerOutgoingInbox : ViewModel() {
                 vm.connecting.first { !it }
                 if (!dest.current(vm, management) || dest.owner != null || vm.imageDraft.value != null ||
                     vm.busy.value || vm.controlBusy.value || !permitted() ||
-                    !vm.importImages(uris, dest.scope, dest.thread, permit = ::permitted)) {
+                    !vm.importImages(uris, dest.scope, dest.thread, compact = compact, permit = ::permitted)) {
                     prompt = Words.ImageImportFailed
                     return@launch
                 }
@@ -247,7 +250,7 @@ internal fun OutgoingDestination.current(vm: HermesViewModel, management: Manage
 
 internal class OutgoingHostState(
     val vm: HermesViewModel, val management: ManagementViewModel, val inbox: MessengerOutgoingInbox,
-    val request: (OutgoingSource, OutgoingDestination) -> Unit
+    val request: (OutgoingSource, OutgoingDestination, Boolean) -> Unit
 ) {
     fun allows(share: MessengerShare) = inbox.allows(share, management.currentShareProfile(vm.profileScope.value))
 }
@@ -312,11 +315,11 @@ internal fun MessengerOutgoingHost(
         inbox.receive(OutgoingSource.Camera, listOfNotNull(source?.uri?.takeIf { success }), vm, management)
     }
     val host = remember(vm, management, inbox, context) {
-        OutgoingHostState(vm, management, inbox) { source, dest ->
+        OutgoingHostState(vm, management, inbox) { source, dest, compact ->
             if (inbox.selection == null && inbox.pending == null && dest.current(vm, management)) {
                 try {
                     val file = if (source == OutgoingSource.Camera) cameraDraft(context) else null
-                    inbox.selection = OutgoingSelection(source, dest, file)
+                    inbox.selection = OutgoingSelection(source, dest, file, compact)
                     when (source) {
                         OutgoingSource.Camera -> camera.launch(checkNotNull(file).uri)
                         OutgoingSource.Photos -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
