@@ -1,6 +1,11 @@
 package org.hermesmobile.app
 
 import java.nio.ByteBuffer
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import org.hermesmobile.app.data.CompletionMediaReader
+import org.hermesmobile.app.data.readWithReconnect
+import org.hermesmobile.app.network.GatewayUnavailable
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Base64
@@ -282,6 +287,88 @@ class CanonicalCompletionMediaTest {
             val request = checkNotNull(transfer.nextRequest(owner))
             transfer.accept(owner, request, reply(request, mp4))
             checkNotNull(transfer.takeVerified(owner)).close()
+        }
+    }
+
+    @Test fun aBrokenReadReauthenticatesAndResumesTheSameRangeOnly() = runBlocking<Unit> {
+        val chunk = CanonicalCompletionMedia.MaxChunkBytes
+        val bytes = validWave(chunk)
+        val media = offer(bytes)
+        val offsets = mutableListOf<Int>()
+        val checks = mutableListOf<Int>()
+        var attempts = 0
+        var closes = 0
+        var missing: CanonicalCompletionMediaRead? = null
+        val result = media.readWithReconnect {
+            val attempt = ++attempts
+            assertEquals(attempt - 1, closes)
+            object : CompletionMediaReader {
+                override suspend fun checkAccess() { checks += attempt }
+                override suspend fun read(request: CanonicalCompletionMediaRead): JsonObject {
+                    assertTrue(request.belongsTo(owner))
+                    offsets += request.offset
+                    if (attempt == 1 && request.offset > 0) {
+                        missing = request
+                        throw GatewayUnavailable()
+                    }
+                    if (attempt == 2) assertTrue(missing === request)
+                    return reply(request, bytes)
+                }
+                override fun close() { closes++ }
+            }
+        }
+        result.use {
+            val output = ByteArray(bytes.size)
+            assertEquals(bytes.size, it.readAt(0L, output, 0, output.size))
+            assertArrayEquals(bytes, output)
+        }
+        assertEquals(listOf(0, chunk, chunk), offsets)
+        assertEquals(listOf(1, 2, 2), checks)
+        assertEquals(2, closes)
+    }
+
+    @Test fun noReconnectAfterCancelDenialOrCorruptionAndNoThirdConnection() = runBlocking<Unit> {
+        val bytes = validWave(CanonicalCompletionMedia.MaxChunkBytes)
+        val media = offer(bytes)
+        for (scenario in listOf("cancel", "initial", "wrong delivery", "drop twice", "revoked", "digest")) {
+            var attempts = 0
+            var reads = 0
+            var closes = 0
+            val exception = runCatching {
+                media.readWithReconnect {
+                    val attempt = ++attempts
+                    object : CompletionMediaReader {
+                        override suspend fun checkAccess() {
+                            if (scenario == "revoked" && attempt == 2) throw CanonicalReviewChanged()
+                        }
+                        override suspend fun read(request: CanonicalCompletionMediaRead): JsonObject {
+                            reads++
+                            if (scenario == "initial") throw GatewayUnavailable()
+                            if (request.offset == 0) return reply(request, bytes)
+                            if (scenario == "cancel") throw CancellationException()
+                            if (scenario == "wrong delivery") {
+                                return JsonObject(reply(request, bytes) + ("delivery_id" to JsonPrimitive("e".repeat(64))))
+                            }
+                            if (attempt == 1 || scenario == "drop twice") throw GatewayUnavailable()
+                            return reply(request, bytes.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() })
+                        }
+                        override fun close() { closes++ }
+                    }
+                }.close()
+            }.exceptionOrNull()
+            assertEquals(scenario, when (scenario) {
+                "initial", "drop twice" -> GatewayUnavailable::class.java
+                "cancel" -> CancellationException::class.java
+                "revoked" -> CanonicalReviewChanged::class.java
+                else -> GatewayProtocolException::class.java
+            }, exception?.javaClass)
+            assertEquals(scenario, if (scenario in listOf("cancel", "initial", "wrong delivery")) 1 else 2, attempts)
+            assertEquals(scenario, attempts, closes)
+            assertEquals(scenario, when (scenario) {
+                "initial" -> 1
+                "drop twice", "digest" -> 3
+                else -> 2
+            }, reads)
         }
     }
 }

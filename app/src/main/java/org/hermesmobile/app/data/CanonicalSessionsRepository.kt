@@ -435,20 +435,21 @@ internal class CanonicalSessionsRepository(
                 ready.await()
                 scope(owner.target, owner.homeId, api, tokens)
                 withTimeoutOrNull(120_000) {
-                    api.canonicalGateway(tokens, owner.target, owner.homeId).use { channel ->
-                        api.identity(tokens)
-                        home(owner.target, owner.homeId, api, tokens)
-                        offer.startTransfer(owner).use { transfer ->
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val request = transfer.nextRequest(owner) ?: break
-                                transfer.accept(owner, request, channel.readCompletionMedia(owner, request))
+                    offer.readWithReconnect {
+                        scope(owner.target, owner.homeId, api, tokens)
+                        val channel = api.canonicalGateway(tokens, owner.target, owner.homeId)
+                        object : CompletionMediaReader {
+                            override suspend fun checkAccess() {
+                                api.identity(tokens)
+                                home(owner.target, owner.homeId, api, tokens)
                             }
-                            api.identity(tokens)
-                            home(owner.target, owner.homeId, api, tokens)
-                            checkNotNull(transfer.takeVerified(owner)).also { verified = it }
+
+                            override suspend fun read(request: CanonicalCompletionMediaRead) =
+                                channel.readCompletionMedia(owner, request)
+
+                            override fun close() = channel.close()
                         }
-                    }
+                    }.also { verified = it }
                 } ?: throw GatewayUnavailable()
             }
             verified = null
