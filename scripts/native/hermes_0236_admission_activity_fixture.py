@@ -188,6 +188,8 @@ async def test_unknown_durable_recovery_and_resolution_not_replayed(tmp_path, mo
         after = await activity(reader, input_id='lost-owner', activity_after=0)
         assert kinds(after) == ['admitted', 'claimed', 'unknown', 'terminal']
         assert [entry['sequence'] for entry in after['activity']] == [1, 2, 3, 4]
+        from gateway.session_runtime_workers import join_authority_work
+        await asyncio.wait_for(join_authority_work(recovered, timeout=5), 10)
 
 
 
