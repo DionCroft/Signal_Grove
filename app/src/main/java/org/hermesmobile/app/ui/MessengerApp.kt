@@ -215,26 +215,40 @@ private fun MessengerConversations(
     val archiveCount = remember(rows, labels) { labels.ordered(rows, archive = true).size }
     val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     Column(Modifier.fillMaxSize().testTag("messenger-conversations")) {
-        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (exit == null) {
-                PixelIcon("Home", Modifier.size(30.dp), colors.primary)
-                Spacer(Modifier.width(12.dp))
-            } else IconButton(exit, Modifier.testTag("messenger-exit")) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, label(MessengerWords.BackToApp))
+        // Four icon targets can leave too little width for a translated title. Extra lines then
+        // consume the list and clip New chat. Give the heading the full width on narrow screens.
+        val title = label(MessengerWords.Threads)
+        val status = label(connection)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val stack = maxWidth < 216.dp + 156.dp * scale && ('\n' in title || scale > 1.1f)
+            val heading: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier) {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    Text(status, color = colors.primary, style = MaterialTheme.typography.bodySmall)
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(label(MessengerWords.Threads), style = MaterialTheme.typography.titleLarge)
-                Text(label(connection), color = colors.primary, style = MaterialTheme.typography.bodySmall)
-            }
-            if (configured) IconButton(alerts, Modifier.testTag("messenger-inbox")) {
-                Icon(Icons.Outlined.Notifications, label(AlertWords.Inbox))
-            }
-            if (configured) IconButton(vm::refresh, Modifier.testTag("messenger-refresh"), enabled && !loading) {
-                Icon(Icons.Outlined.Refresh, label(Words.Refresh))
-            }
-            IconButton(settings, Modifier.testTag("messenger-open-settings")) {
-                Icon(Icons.Outlined.Settings, label(Words.Settings))
+            Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp,
+                top = if (stack) 4.dp else 12.dp, bottom = if (stack) 8.dp else 14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (exit == null) {
+                        PixelIcon("Home", Modifier.size(30.dp), colors.primary)
+                        Spacer(Modifier.width(12.dp))
+                    } else IconButton(exit, Modifier.testTag("messenger-exit")) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, label(MessengerWords.BackToApp))
+                    }
+                    if (stack) Spacer(Modifier.weight(1f)) else heading(Modifier.weight(1f))
+                    if (configured) IconButton(alerts, Modifier.testTag("messenger-inbox")) {
+                        Icon(Icons.Outlined.Notifications, label(AlertWords.Inbox))
+                    }
+                    if (configured) IconButton(vm::refresh, Modifier.testTag("messenger-refresh"), enabled && !loading) {
+                        Icon(Icons.Outlined.Refresh, label(Words.Refresh))
+                    }
+                    IconButton(settings, Modifier.testTag("messenger-open-settings")) {
+                        Icon(Icons.Outlined.Settings, label(Words.Settings))
+                    }
+                }
+                if (stack) heading(Modifier.fillMaxWidth().padding(end = 12.dp))
             }
         }
         error?.let { ErrorBanner(it, vm::dismissError) }
