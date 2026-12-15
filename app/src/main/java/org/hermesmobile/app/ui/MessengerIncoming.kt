@@ -11,6 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -45,7 +48,9 @@ private enum class IncomingWords(
 
 /** Metadata stays with the exact stored chat or verified foreground transcript page. */
 internal sealed class MessengerIncoming {
-    class Stored(val thread: String, val local: String?, val remote: List<MessengerDestination>) : MessengerIncoming()
+    class Stored(
+        val thread: String, val local: String?, val remote: List<MessengerDestination>, val unavailableImage: Boolean
+    ) : MessengerIncoming()
     class Live(val message: CanonicalTranscriptMessage) : MessengerIncoming()
     final override fun toString() = "MessengerIncoming(redacted)"
 }
@@ -60,8 +65,14 @@ internal fun messengerStoredIncoming(message: ChatMessage): MessengerIncoming.St
     val local = available.filter { it.hash.isNotBlank() && it.url.isBlank() }
     val remote = available.filter { it.hash.isBlank() }.mapNotNull { MessengerDestination.parse(it.url) }
         .distinctBy { it.address }
-    if (local.isEmpty() && remote.isEmpty()) return null
-    return MessengerIncoming.Stored(message.sessionKey, local.takeIf { it.isNotEmpty() }?.let(ImageContent::encode), remote)
+    // Only the empty marker written by ImageMedia may stand in for a missing image.
+    // The legacy reader accepts omitted/coerced fields, so require the locally encoded shape.
+    val unavailable = ImageRef(unavailable = true) in refs &&
+        runCatching { ImageContent.encode(refs) }.getOrNull() == message.imagesJson
+    if (local.isEmpty() && remote.isEmpty() && !unavailable) return null
+    return MessengerIncoming.Stored(
+        message.sessionKey, local.takeIf { it.isNotEmpty() }?.let(ImageContent::encode), remote, unavailable
+    )
 }
 
 internal fun messengerLiveIncoming(message: CanonicalTranscriptMessage): MessengerIncoming.Live? =
@@ -201,6 +212,36 @@ internal fun MessengerMediaHost(
     }
 }
 
+internal enum class VoiceProgressWords(
+    override val en: String, override val zh: String, override val pin: String
+) : LocalizedText {
+    Requested("Awaiting confirmation", "等待确认", "Děngdài quèrèn"),
+    Generating("Generating at last check", "上次检查时正在生成语音", "Shàng cì jiǎnchá shí zhèngzài shēngchéng yǔyīn"),
+    Ready("Ready at last check", "上次检查时已就绪", "Shàng cì jiǎnchá shí yǐ jiùxù"),
+    Unavailable("Unavailable at last check", "上次检查时不可用", "Shàng cì jiǎnchá shí bù kě yòng"),
+    Unknown("Status unconfirmed", "状态未确认", "Zhuàngtài wèi quèrèn")
+}
+
+@Composable
+internal fun MessengerVoiceAction(signals: ReplyVoiceSignals?, open: () -> Unit) {
+    val line = when (signals?.feedback) {
+        ReplyVoiceWords.Checking -> ReplyVoiceWords.Checking
+        ReplyVoiceWords.Requesting -> VoiceProgressWords.Requested
+        ReplyVoiceWords.Generating -> VoiceProgressWords.Generating
+        ReplyVoiceWords.Ready -> VoiceProgressWords.Ready
+        ReplyVoiceWords.Unavailable -> VoiceProgressWords.Unavailable
+        ReplyVoiceWords.Unconfirmed -> VoiceProgressWords.Unknown
+        else -> null
+    }
+    TextButton(open, Modifier.heightIn(min = 48.dp).testTag("messenger-reply-voice")) {
+        Column {
+            Text(label(ReplyVoiceWords.Title))
+            if (line != null) Text(label(line), Modifier.testTag("messenger-reply-voice-status")
+                .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
 @Composable
 internal fun MessengerReplyVoice(controller: CanonicalViewerController) {
     val candidate = controller.reviewReplyVoice() ?: return
@@ -209,18 +250,20 @@ internal fun MessengerReplyVoice(controller: CanonicalViewerController) {
         WatchRoute(routes)
         var request by remember { mutableStateOf<CanonicalReplyVoiceReview?>(null) }
         var revision by remember { mutableLongStateOf(0L) }
-        TextButton({
-            controller.reviewReplyVoice()?.takeIf {
-                it.admission == candidate.admission && it.owner == candidate.owner &&
-                    it.viewerGeneration == candidate.viewerGeneration
-            }?.let {
-                revision = routes.current
-                request = it
+        val active = request
+        if (active != null) {
+            CanonicalReplyVoiceDialog(controller, active, routes, revision, keepProgress = true) { request = null }
+        } else {
+            MessengerVoiceAction(null) {
+                controller.reviewReplyVoice()?.takeIf {
+                    it.admission == candidate.admission && it.owner == candidate.owner &&
+                        it.viewerGeneration == candidate.viewerGeneration
+                }?.let {
+                    revision = routes.current
+                    request = it
+                }
             }
-        }, Modifier.heightIn(min = 48.dp).testTag("messenger-reply-voice")) {
-            Text(label(ReplyVoiceWords.Title))
         }
-        request?.let { CanonicalReplyVoiceDialog(controller, it, routes, revision) { request = null } }
     }
 }
 
@@ -242,6 +285,10 @@ internal fun MessengerIncomingContent(bubble: MessengerBubble, thread: String) {
                 key(thread, it) { ImageAttachments(app.images, thread.substringBefore(':'), thread, it, privateZoom = true) }
             }
             incoming.remote.forEach { link -> key(thread, link.address) { ReviewedLink(link, remoteImage = true) } }
+            if (incoming.unavailableImage) {
+                Text(label(Words.ImageUnavailable), Modifier.testTag("messenger-image-unavailable"),
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
         is MessengerIncoming.Live -> if (host != null && host.contains(thread, incoming.message)) {
             val message = incoming.message

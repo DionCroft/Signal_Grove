@@ -77,6 +77,7 @@ internal fun CanonicalReplyVoiceDialog(
     review: CanonicalReplyVoiceReview,
     routes: ApprovalNetworkChanges,
     routeRevision: Long,
+    keepProgress: Boolean = false,
     close: () -> Unit
 ) {
     val onClose by rememberUpdatedState(close)
@@ -128,9 +129,37 @@ internal fun CanonicalReplyVoiceDialog(
         return
     }
 
+    ReplyVoiceOptions(signals, keepProgress,
+        current = { routes.current == routeRevision && controller.replyVoiceCurrent(review) },
+        play = { playback = it }, close = close)
+}
+
+/** Only an already reviewed voice request can keep an inline status in Messages.
+ * The original observer owns its finite polling budget. The line starts no work. */
+@Composable
+internal fun ReplyVoiceOptions(
+    signals: ReplyVoiceSignals,
+    keepProgress: Boolean,
+    current: () -> Boolean,
+    play: (CanonicalReplyVoice) -> Unit,
+    close: () -> Unit
+) {
+    var expanded by remember(signals) { mutableStateOf(true) }
+    if (keepProgress) {
+        MessengerVoiceAction(if (expanded) null else signals) {
+            if (!current()) close()
+            else if (!expanded) {
+                signals.reopen()
+                expanded = true
+            }
+        }
+        if (!expanded) return
+    }
+    val dismiss: () -> Unit = { if (keepProgress && current()) expanded = false else close() }
+    val action = signals.action
     val voice = signals.voice
     AlertDialog(
-        onDismissRequest = close,
+        onDismissRequest = dismiss,
         title = { Text(label(ReplyVoiceWords.Title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,23 +171,23 @@ internal fun CanonicalReplyVoiceDialog(
         confirmButton = {
             when (voice?.status) {
                 CanonicalReplyVoiceStatus.Absent -> TextButton(
-                    signals::generate,
+                    { if (current()) signals.generate() else close() },
                     Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice-generate"),
                     enabled = action == null
                 ) { Text(label(ReplyVoiceWords.Generate)) }
                 CanonicalReplyVoiceStatus.Ready -> TextButton(
-                    { playback = voice },
+                    { if (current()) play(voice) else close() },
                     Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice-play"),
                     enabled = action == null && voice.offer != null
                 ) { Text(label(ReplyVoiceWords.Play)) }
                 CanonicalReplyVoiceStatus.Generating, null -> TextButton(
-                    signals::check,
+                    { if (current()) signals.check() else close() },
                     Modifier.heightIn(min = 48.dp).testTag("canonical-reply-voice-check"),
                     enabled = action == null
                 ) { Text(label(ReplyVoiceWords.Check)) }
                 CanonicalReplyVoiceStatus.Unavailable -> Unit
             }
         },
-        dismissButton = { TextButton(close, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Close)) } }
+        dismissButton = { TextButton(dismiss, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Close)) } }
     )
 }

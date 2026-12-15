@@ -79,6 +79,41 @@ class CanonicalReplyVoiceProtocolTest {
     private fun confirmed(status: CanonicalReplyVoiceStatus) =
         CanonicalReplyVoiceProtocol.parse(owner, admission, response(status))
 
+    @Test fun reopeningReusesTheBoundedReadAndNeverRearmsAnAlreadyReportedNote() = runTest {
+        val signals = ReplyVoiceSignals(admission) { 1L }
+        val calls = mutableListOf<Boolean>()
+        val poll = launch(start = CoroutineStart.UNDISPATCHED) {
+            signals.observe { generate ->
+                calls += generate
+                if (calls.size == 1) confirmed(CanonicalReplyVoiceStatus.Generating)
+                else confirmed(CanonicalReplyVoiceStatus.Ready)
+            }
+        }
+        signals.reopen()
+        signals.observe { throw AssertionError("Reopen cannot start a parallel read") }
+        poll.join()
+        assertEquals(listOf(false, false), calls)
+        assertEquals(ReplyVoiceWords.Ready, signals.feedback)
+        signals.reopen()
+        assertNull(signals.voice)
+        assertEquals(ReplyVoiceWords.Checking, signals.feedback)
+        signals.observe { calls += it; confirmed(CanonicalReplyVoiceStatus.Absent) }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        signals.generate()
+        assertNull(signals.action)
+        assertEquals(listOf(false, false, false), calls)
+    }
+
+    @Test fun aReadyNoteRecoveredOnASecondClientCannotBecomeANewGenerationAfterReopen() = runTest {
+        val signals = ReplyVoiceSignals(admission) { 1L }
+        signals.observe { assertFalse(it); confirmed(CanonicalReplyVoiceStatus.Ready) }
+        signals.reopen()
+        signals.observe { assertFalse(it); confirmed(CanonicalReplyVoiceStatus.Absent) }
+        assertEquals(ReplyVoiceWords.Unconfirmed, signals.feedback)
+        signals.generate()
+        assertNull(signals.action)
+    }
+
     @Test fun lostVoiceRequestShowsOnlyPhoneTimingAndChecksTheSameReplyWithoutRegenerating() = runTest {
         var clock = 5_000L
         val signals = ReplyVoiceSignals(admission) { clock }

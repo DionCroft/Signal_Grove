@@ -25,6 +25,7 @@ internal class ReplyVoiceSignals(
     private var requestedAt by mutableStateOf<Long?>(null)
     private var observedGeneratingAt by mutableStateOf<Long?>(null)
     private var reading = false
+    private var observedNote = false
 
     val feedback: ReplyVoiceWords get() = when (voice?.status) {
         CanonicalReplyVoiceStatus.Absent -> ReplyVoiceWords.Review
@@ -59,6 +60,14 @@ internal class ReplyVoiceSignals(
         action = Action.Generate
     }
 
+    // A tap on the collapsed control refreshes the same reviewed admission. During a
+    // bounded read it simply expands the dialog without replacing or restarting the job.
+    fun reopen() {
+        if (action != null || reading) return
+        voice = null
+        action = Action.Check
+    }
+
     fun check() {
         if (action == null && (voice == null || voice?.status == CanonicalReplyVoiceStatus.Generating)) {
             action = Action.Check
@@ -75,8 +84,9 @@ internal class ReplyVoiceSignals(
             currentCoroutineContext().ensureActive()
             voice = response?.takeIf {
                 it.admission == admission &&
-                    (it.status != CanonicalReplyVoiceStatus.Absent || requestedAt == null && observedGeneratingAt == null)
+                    (it.status != CanonicalReplyVoiceStatus.Absent || requestedAt == null && !observedNote)
             }
+            if (voice != null && voice?.status != CanonicalReplyVoiceStatus.Absent) observedNote = true
             if (voice?.status == CanonicalReplyVoiceStatus.Generating) observedGeneratingAt = elapsed()
         }
         try {

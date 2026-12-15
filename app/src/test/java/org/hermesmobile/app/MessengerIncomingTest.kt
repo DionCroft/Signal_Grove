@@ -11,7 +11,7 @@ import org.junit.Test
 class MessengerIncomingTest {
     private val chat = "fixture:test"
 
-    @Test fun onlyUsableAttachmentsCanStandInForAnEmptyStoredMessage() {
+    @Test fun invalidReferencesCannotStandInForAnEmptyStoredMessage() {
         val local = ImageRef("a".repeat(64), "image/jpeg", 2, 2)
         val remote = ImageRef(url = "https://example.invalid/photo?private=1")
         val message = ChatMessage("m", chat, "assistant", "", imagesJson = ImageContent.encode(listOf(local, remote)))
@@ -26,7 +26,11 @@ class MessengerIncomingTest {
         assertTrue(storedBubbles(chat, listOf(message.copy(role = "tool"))).isEmpty())
         assertNotNull(storedBubbles(chat, listOf(message.copy(role = "user"))).single().incoming)
         for (images in listOf(
-            "[]", "[ ]", "", "[null]", "{}", "not-json", ImageContent.encode(listOf(ImageRef(unavailable = true))),
+            "[]", "[ ]", "", "[null]", "{}", "not-json",
+            """[{"mime":"image/jpeg","unavailable":true}]""",
+            ImageContent.encode(listOf(ImageRef(unavailable = true))).replace("true", "\"true\""),
+            ImageContent.encode(listOf(remote.copy(unavailable = true))),
+            ImageContent.encode(listOf(local.copy(unavailable = true))),
             ImageContent.encode(listOf(local.copy(url = remote.url))),
             ImageContent.encode(listOf(ImageRef(url = "http://example.invalid/photo")))
         )) {
@@ -35,6 +39,37 @@ class MessengerIncomingTest {
             assertEquals("Caption", kept.text)
             assertNull(kept.incoming)
         }
+    }
+
+    @Test fun unavailableImagesKeepTheOriginalRowWithoutCreatingTextOrActions() {
+        val missing = ImageRef(unavailable = true)
+        val refs = ImageContent.encode(listOf(missing, missing))
+        val row = ChatMessage("m", chat, "assistant", "", timestamp = 1_700_000_000_000L, imagesJson = refs)
+        for (role in listOf("assistant", "user", HermesActivityChatRole)) {
+            val bubble = storedBubbles(chat, listOf(row.copy(role = role))).single()
+            assertEquals("", bubble.text)
+            assertEquals(row.timestamp, bubble.time)
+            assertNull(bubble.regenerationText())
+            val incoming = bubble.incoming as MessengerIncoming.Stored
+            assertEquals(chat, incoming.thread)
+            assertTrue(incoming.unavailableImage)
+            assertNull(incoming.local)
+            assertTrue(incoming.remote.isEmpty())
+        }
+        assertTrue(storedBubbles("other:test", listOf(row)).isEmpty())
+        assertTrue(storedBubbles(chat, listOf(row.copy(role = "tool"))).isEmpty())
+        assertTrue(storedBubbles(chat, listOf(row.copy(imagesJson = "[]"))).isEmpty())
+        val local = ImageRef("a".repeat(64), "image/jpeg", 2, 2)
+        val remote = ImageRef(url = "https://example.invalid/project")
+        val mixed = row.copy(content = "Caption", imagesJson = ImageContent.encode(listOf(missing, local, remote)))
+        val bubble = storedBubbles(chat, listOf(mixed)).single()
+        assertEquals("Caption", bubble.text)
+        val incoming = bubble.incoming as MessengerIncoming.Stored
+        assertTrue(incoming.unavailableImage)
+        assertEquals(listOf(local), ImageContent.refs(checkNotNull(incoming.local)))
+        assertEquals(remote.url, incoming.remote.single().address)
+        val valid = row.copy(imagesJson = ImageContent.encode(listOf(local, remote)))
+        assertFalse(checkNotNull(messengerStoredIncoming(valid)).unavailableImage)
     }
 
     @Test fun linksAreReviewedByActualDestinationAndIgnoreImagesLabelsAndCode() {
