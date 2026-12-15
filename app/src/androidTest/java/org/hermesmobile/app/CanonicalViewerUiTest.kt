@@ -40,6 +40,9 @@ import org.junit.Test
 /** Actual Compose consent/lifecycle/installation-guard wiring; no owner data or real backend. */
 class CanonicalViewerUiTest {
     @get:Rule val compose=createComposeRule()
+    @get:Rule val decisionFiles = org.junit.rules.TemporaryFolder(
+        InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+    )
     private val target=ManagementTarget("c".repeat(64),"https://hermes.test/dashboard/","default","fixture · owner")
     private val profile="/fixture/viewer-home"
     private val home=checkNotNull(PluginHome.project(JsonPrimitive(profile))).identity()
@@ -469,7 +472,8 @@ class CanonicalViewerUiTest {
     private val grantRevision = MutableStateFlow(1L)
     private val viewer by lazy {
         CanonicalViewerController(scope, repo, { access }, guard::set,
-            heartbeatDelay = if (journalV2) 250 else 15_000, managementGrantRevision = grantRevision)
+            heartbeatDelay = if (journalV2) 250 else 15_000, managementGrantRevision = grantRevision,
+            decisions = SharedDecisionStore(decisionFiles.root))
     }
     private var shown by mutableStateOf(true)
     private var available by mutableStateOf(true)
@@ -1046,6 +1050,8 @@ class CanonicalViewerUiTest {
         compose.onNodeWithTag("shared-chat-approval-fixture-read").assertDoesNotExist()
         scroll("canonical-viewer-list", "shared-chat-approval-fixture-skip").performClick()
         compose.onNodeWithText("fixture-skip").assertIsDisplayed()
+        compose.onNodeWithTag("shared-decision-conversation").assertTextEquals(owner.sessionId)
+        compose.onNodeWithTag("shared-decision-profile").assertTextEquals(target.profile + " · " + target.actor)
         compose.onNodeWithTag("shared-approval-deny").performClick()
         compose.waitUntil(5000) { decisions.size == 1 }
         assertEquals(listOf("fixture-skip" to "deny"), decisions)
@@ -1507,45 +1513,36 @@ class CanonicalViewerUiTest {
         val play = scroll("canonical-viewer-list", "canonical-completion-play")
         compose.runOnIdle { assertEquals(0, repo.completionReads) }
 
-        // Android decoder callbacks use elapsed time; advance UI frames without jumping the test clock.
-        compose.mainClock.autoAdvance = false
-        try {
-            play.assertIsEnabled().performClick()
-            val settledStates = listOf("Playing", "Playback finished", "This attachment could not be played.")
-            var observed: String? = null
-            compose.waitUntil(10_000) {
-                compose.mainClock.advanceTimeByFrame()
-                observed = settledStates.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
-                observed != null
-            }
-            assertEquals("Observed preview state", "Playing", observed)
-            compose.onNodeWithTag("canonical-completion-keep").performScrollTo().assertIsEnabled().performClick()
-            compose.waitUntil(5_000) {
-                compose.mainClock.advanceTimeByFrame()
-                compose.onAllNodesWithTag("canonical-completion-remove").fetchSemanticsNodes().size == 1
-            }
-            compose.onNodeWithTag("canonical-completion-remove").performScrollTo().assertIsEnabled().performClick()
-            compose.waitUntil(5_000) {
-                compose.mainClock.advanceTimeByFrame()
-                compose.onAllNodesWithTag("canonical-completion-keep").fetchSemanticsNodes().size == 1
-            }
-            compose.runOnIdle {
-                assertEquals("Keep and Remove must reuse the verified bytes", 1, repo.completionReads)
-                val asset = checkNotNull(repo.verifiedCompletion)
-                assertEquals(1, asset.readAt(0L, ByteArray(1), 0, 1))
-                access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), tokens)
-                grantRevision.value = 2L
-            }
-            compose.waitUntil(5_000) {
-                compose.mainClock.advanceTimeByFrame()
-                compose.onAllNodesWithText("Playing", substring = true).fetchSemanticsNodes().isEmpty()
-            }
-            compose.runOnIdle {
-                assertEquals(1, repo.completionReads)
-                assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
-            }
-        } finally {
-            compose.mainClock.autoAdvance = true
+        // Keep normal frame scheduling while Android prepares and plays the real WAV.
+        // Freezing the Compose clock across scroll and retention actions can prevent layout progress.
+        play.assertIsEnabled().performClick()
+        val settledStates = listOf("Playing", "Playback finished", "This attachment could not be played.")
+        var observed: String? = null
+        compose.waitUntil(10_000) {
+            observed = settledStates.firstOrNull { compose.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
+            observed != null
+        }
+        assertEquals("Observed preview state", "Playing", observed)
+        val keep = "canonical-completion-keep"
+        val remove = "canonical-completion-remove"
+        compose.onNodeWithTag(keep).performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl(remove)
+        compose.onNodeWithTag(remove).performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl(keep)
+        compose.runOnIdle {
+            assertEquals("Keep and Remove must reuse the verified bytes", 1, repo.completionReads)
+            val asset = checkNotNull(repo.verifiedCompletion)
+            assertEquals(1, asset.readAt(0L, ByteArray(1), 0, 1))
+            access = CanonicalViewerAccess(target, home, 2, ManagementClient(target.url, false), tokens)
+            grantRevision.value = 2L
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Playing", substring = true).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("canonical-completion-close").fetchSemanticsNodes().isEmpty()
+        }
+        compose.runOnIdle {
+            assertEquals(1, repo.completionReads)
+            assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
         }
     }
 

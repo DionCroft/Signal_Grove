@@ -16,6 +16,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.DateFormat
@@ -288,16 +290,34 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                     }
                 }, dismissButton = { TextButton({ unknownReview = false }) { Text(label(Words.Cancel)) } })
         }
+        s.decision?.takeIf { s.available }?.let { receipt ->
+            Column(Modifier.testTag("shared-decision-receipt"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(label(Words.TodayApprovalRequestId) + " · " + receipt.requestId)
+                Text(label(Words.TodayApprovalGeneration) + " · " + receipt.generation)
+                if (s.status != receipt.status) Text(label(receipt.status),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (receipt.status == Words.SharedApprovalUnknown || receipt.status == DecisionWords.Closed)
+                    Text(label(DecisionWords.Inspect))
+                Text(label(DecisionWords.Execution), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         for (approval in s.approvals) {
-            TextButton({ if (approvalMayPresent()) review = approval }, enabled = !s.busy, modifier = Modifier.heightIn(min = 48.dp)
+            TextButton({ if (approvalMayPresent() && controller.decisionOwner(approval) != null) review = approval },
+                enabled = !s.busy && controller.decisionOwner(approval) != null, modifier = Modifier.heightIn(min = 48.dp)
                 .testTag("shared-chat-approval-" + approval.id)) {
-                Text(label(Words.SharedApprovalReview) + " · " + approval.description.ifBlank { approval.command }.take(80),
+                Text(label(Words.SharedApprovalReview) + " · " + approval.id.take(80),
                     maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
     }
-    review?.takeIf { it in s.approvals }?.let { approval ->
+    review?.let { approval ->
+        val owner = controller.decisionOwner(approval)
+        if (owner == null || !approvalMayPresent()) {
+            LaunchedEffect(approval) { review = null }
+            return@let
+        }
         AlertDialog(onDismissRequest = { review = null }, title = { Text(label(Words.Approval)) },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             text = {
                 SelectionContainer {
                     Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
@@ -310,6 +330,15 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                         }
                         if (approval.description.isNotBlank()) Text(approval.description)
                         if (approval.command.isNotBlank() && approval.command != approval.description) Text(approval.command)
+                        if (!showApprovalIdentity) {
+                            Text(label(Words.TodayApprovalRequestId) + " · " + approval.id)
+                            Text(label(Words.TodayApprovalGeneration) + " · " + approval.generation)
+                        }
+                        HorizontalDivider()
+                        Text(owner.target.profile + " · " + owner.target.actor, Modifier.testTag("shared-decision-profile"))
+                        Text(owner.sessionId, Modifier.testTag("shared-decision-conversation"))
+                        Text(label(DecisionWords.Scope))
+                        Text(label(DecisionWords.NoWorker), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
@@ -317,7 +346,7 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 if ("once" in approval.choices) TextButton({
                     if (approvalMayPresent()) {
                         review = null
-                        controller.decide(approval, "once")
+                        controller.decide(approval, "once", approvalMayPresent)
                     }
                 },
                     enabled = !s.busy, modifier = Modifier.testTag("shared-approval-once")) { Text(label(Words.AllowOnce)) }
@@ -328,7 +357,7 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                     if ("deny" in approval.choices) TextButton({
                         if (approvalMayPresent()) {
                             review = null
-                            controller.decide(approval, "deny")
+                            controller.decide(approval, "deny", approvalMayPresent)
                         }
                     },
                         enabled = !s.busy, modifier = Modifier.testTag("shared-approval-deny")) { Text(label(Words.Deny)) }

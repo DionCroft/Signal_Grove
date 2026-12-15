@@ -95,7 +95,8 @@ internal data class SharedChatState(
     val supportsFiles: Boolean = false,
     val uploadPercent: Int? = null,
     // A receipt identifies the operation. It does not identify a display row in the transcript.
-    val terminalAdmission: SharedAdmissionReference? = null
+    val terminalAdmission: SharedAdmissionReference? = null,
+    val decision: SharedDecisionReceipt? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -111,7 +112,9 @@ internal class SharedChatController(
     private val guard: (Any, Boolean) -> Unit,
     private val pollDelay: Long = 2_500,
     private val now: () -> Long = System::currentTimeMillis,
-    private val elapsedNow: () -> Long = SystemClock::elapsedRealtime
+    private val elapsedNow: () -> Long = SystemClock::elapsedRealtime,
+    private val decisions: SharedDecisionStore? = null,
+    private val decisionFresh: () -> Boolean = { true }
 ) {
     val state = MutableStateFlow(SharedChatState())
     private var attached: CanonicalViewerLink? = null
@@ -128,6 +131,13 @@ internal class SharedChatController(
     val activityReadInFlight get() = activityRead?.isActive == true
     private var ready = false
     private var approvalOnly: SharedApproval? = null
+    private var retainedDecision: SharedDecisionReceipt? = null
+    private val spent = linkedSetOf<Pair<String, Long>>()
+
+    private fun rememberSpent(id: String, generation: Long) {
+        spent.add(id to generation)
+        if (spent.size > 256) spent.remove(spent.first())
+    }
 
     suspend fun attach(link: CanonicalViewerLink, notice: CanonicalApprovalNotice? = null, current: () -> Boolean) {
         if (attached != null) close()
@@ -150,6 +160,22 @@ internal class SharedChatController(
         val exact = notice?.let { selected ->
             approvals.singleOrNull { selected.matches(snapshot, it) } ?: throw CanonicalReviewChanged()
         }
+        val candidates = exact?.let(::listOf) ?: approvals.filter { it.generation == snapshot.executionGeneration }
+        val replayed = link.attachment.initial.events.mapNotNull {
+            if (it.sequence > snapshot.cursor.sequence && it.type == "approval.request")
+                SharedChatProtocol.approval(it.payload) else null
+        }.filter { exact == null || it.id == exact.id && it.generation == exact.generation }
+        val blocked = decisions?.blocked(snapshot.owner, (candidates + replayed).distinctBy { it.id to it.generation }).orEmpty()
+        if (!current()) return
+        val previous = retainedDecision?.takeIf {
+            notice == null && snapshot.owner == it.owner && snapshot.requestedSessionId == it.owner.sessionId
+        }
+        retainedDecision = null
+        previous?.let { rememberSpent(it.requestId, it.generation) }
+        blocked.forEach { rememberSpent(it.id, it.generation) }
+        val receipt = previous ?: blocked.firstOrNull()?.let {
+            SharedDecisionReceipt(snapshot.owner, it.id, it.generation, Words.SharedApprovalUnknown)
+        }
         attached = link
         isCurrent = current
         approvalOnly = exact
@@ -160,7 +186,8 @@ internal class SharedChatController(
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isNotEmpty()
         waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
-            available = true, supportsFiles = notice == null && link.privateFilesAvailable, approvals = exact?.let(::listOf) ?: approvals, pending = pending,
+            available = true, supportsFiles = notice == null && link.privateFilesAvailable,
+            approvals = candidates.filterNot { (it.id to it.generation) in spent }, pending = pending, decision = receipt,
             status = pending?.let {
                 if (it.admissionId == null) Words.SharedPromptUnknown else SharedSendWords.AcceptedEarlier
             },
@@ -241,6 +268,7 @@ internal class SharedChatController(
         val snapshotSequence = link.attachment.snapshot.cursor.sequence
         val before = state.value.approvals
         var approvals = before
+        var decision = state.value.decision
         val exact = approvalOnly
         val owner = link.attachment.snapshot.owner
         var discovered = liveObservedAdmission
@@ -248,14 +276,25 @@ internal class SharedChatController(
         for (event in events) {
             if (event.sequence <= snapshotSequence) continue
             when (event.type) {
-                "approval.request" -> SharedChatProtocol.approval(event.payload)?.let { approval ->
-                    if (exact == null) {
-                        approvals = (approvals.filterNot { it.id == approval.id } + approval).takeLast(64)
-                    } else if (approval.id == exact.id && approval != exact) {
-                        approvals = emptyList()
+                "approval.request" -> {
+                    val approval = SharedChatProtocol.approval(event.payload)
+                    if (approval == null) {
+                        // A replacement without a supported action must retire the old review.
+                        approvals = approvals.filterNot { event.payload["prompt_id"] == JsonPrimitive(it.id) }
+                    } else if ((approval.id to approval.generation) !in spent) {
+                        if (exact == null) {
+                            approvals = (approvals.filterNot { it.id == approval.id } + approval).takeLast(64)
+                        } else if (approval.id == exact.id && approval != exact) {
+                            approvals = emptyList()
+                        }
                     }
                 }
-                "approval.settled" -> approvals = approvals.filterNot { SharedChatProtocol.settled(it, event.payload) }
+                "approval.settled" -> {
+                    approvals = approvals.filterNot {
+                        SharedChatProtocol.settled(it, event.payload).also { closed -> if (closed) rememberSpent(it.id, it.generation) }
+                    }
+                    decision = decision?.settled(event.payload)
+                }
                 "session.info" -> if (exact == null && link.admissionActivityVersion != null) {
                     val payload = event.payload
                     if (payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
@@ -289,8 +328,14 @@ internal class SharedChatController(
                 }
             }
         }
-        if (approvals != before) state.value = state.value.copy(approvals = approvals,
-            status = if (exact != null && approvals.isEmpty()) Words.ManagementReviewChanged else state.value.status)
+        val previous = state.value
+        if (approvals != before || decision !== previous.decision) {
+            state.value = previous.copy(approvals = approvals, decision = decision, status = when {
+                decision !== previous.decision && previous.status == previous.decision?.status -> decision?.status
+                exact != null && before.isNotEmpty() && approvals.isEmpty() -> Words.ManagementReviewChanged
+                else -> previous.status
+            })
+        }
         if (confirmedPendingRows) {
             if (discovered == null) {
                 liveObservedAdmission?.let { finalObservedReads = FinalObservedActivityReads(it) }
@@ -550,15 +595,49 @@ internal class SharedChatController(
         if (pending?.admissionId != null && receipt?.status != SharedPromptStatus.Unknown) watch(link, pending)
     }
 
-    fun decide(approval: SharedApproval, choice: String) {
-        val exact = approvalOnly
-        if (approval !in state.value.approvals || choice !in approval.choices ||
-            (exact != null && exact !== approval)) return
+    /** Recheck after the durable reservation as the viewer, grant or prompt can change during I/O. */
+    fun decisionOwner(request: SharedApproval): CanonicalFeedOwner? {
+        val link = attached ?: return null
+        val live = state.value
+        if (!ready || !live.available || !current(link) || !decisionFresh() || decisions == null ||
+            live.approvals.singleOrNull { it.id == request.id } !== request ||
+            (approvalOnly != null && approvalOnly !== request) || (request.id to request.generation) in spent) return null
+        return link.attachment.snapshot.owner
+    }
+
+    fun decide(approval: SharedApproval, choice: String, foreground: () -> Boolean = { true }) {
+        val store = decisions ?: return
+        val owner = decisionOwner(approval) ?: return
+        if (choice !in setOf("once", "deny") || choice !in approval.choices || !foreground()) return
         run(Words.SharedApprovalUnknown) { link ->
-            if (exact != null) state.value = state.value.copy(approvals = emptyList())
-            val resolved = link.answerApproval(approval, choice)
-            if (current(link)) state.value = state.value.copy(approvals = state.value.approvals - approval,
-                status = if (resolved) Words.SharedApprovalRecorded else Words.SharedApprovalAlreadyResolved)
+            if (decisionOwner(approval) != owner || !foreground()) return@run
+            val blocked = store.reserve(owner, approval)
+            if (!current(link)) return@run
+            val allowed = decisionOwner(approval) == owner && foreground()
+            rememberSpent(approval.id, approval.generation)
+            fun publish(status: LocalizedText) {
+                val live = state.value
+                state.value = live.copy(
+                    approvals = live.approvals.filterNot { it.id == approval.id && it.generation == approval.generation },
+                    decision = SharedDecisionReceipt(owner, approval.id, approval.generation, status),
+                    status = if (live.pending != null || live.timing != null || live.activity != null) live.status else status
+                )
+            }
+            if (blocked != null || !allowed) {
+                publish(blocked ?: Words.ManagementReviewChanged)
+                return@run
+            }
+            publish(DecisionWords.Waiting)
+            val outcome: LocalizedText = try {
+                if (link.answerApproval(approval, choice)) Words.SharedApprovalRecorded else Words.SharedApprovalAlreadyResolved
+            } catch (cancelled: CancellationException) {
+                if (current(link) && state.value.decision?.status == DecisionWords.Waiting) publish(Words.SharedApprovalUnknown)
+                throw cancelled
+            } catch (_: Exception) {
+                // The exact settled event may have arrived before a lost RPC reply.
+                if (state.value.decision?.status == DecisionWords.Closed) DecisionWords.Closed else Words.SharedApprovalUnknown
+            }
+            if (current(link)) publish(outcome)
         }
     }
 
@@ -573,7 +652,11 @@ internal class SharedChatController(
             retainedActivity = null
         }
         state.value = state.value.copy(
-            busy = true, status = if (sending) SharedSendWords.Preparing else null,
+            busy = true, status = when {
+                sending -> SharedSendWords.Preparing
+                uncertain == Words.SharedApprovalUnknown -> state.value.status
+                else -> null
+            },
             terminalAdmission = if (sending) null else state.value.terminalAdmission,
             timing = if (sending) SharedChatTiming(now()) else state.value.timing,
             activity = if (sending) null else state.value.activity
@@ -647,9 +730,12 @@ internal class SharedChatController(
     fun hold(retainActivity: Boolean = false) {
         val before = state.value
         val owner = attached?.attachment?.snapshot?.owner
+        spent.clear()
         if (!retainActivity) {
             retainedActivity = null
+            retainedDecision = null
         } else if (owner != null) {
+            retainedDecision = before.decision?.takeIf { approvalOnly == null && it.owner == owner }?.interrupted()
             retainedActivity = before.activity
                 ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
                 ?.let { RetainedChatActivity(owner,
@@ -668,12 +754,13 @@ internal class SharedChatController(
         waitingDiscoveryDue = false
         liveObservedAdmission = null
         finalObservedReads = null
-        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(), uploadPercent = null, supportsFiles = false,
+        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(), decision = null, uploadPercent = null, supportsFiles = false,
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
             activity = before.activity?.copy(reading = false, healthEvidence = null))
     }
 
     fun discardRetainedActivity() {
+        retainedDecision = null
         retainedActivity = null
     }
 

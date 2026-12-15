@@ -144,10 +144,16 @@ internal class CanonicalViewerController(
     private val heartbeatDelay:Long=15_000,
     private val heartbeatDeadline:Long=20_000,
     private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> },
-    private val managementGrantRevision: StateFlow<Long>? = null
+    private val managementGrantRevision: StateFlow<Long>? = null,
+    decisions: SharedDecisionStore? = null
 ) {
     val state=MutableStateFlow(CanonicalViewerState())
-    val sharedChat = SharedChatController(scope, guard)
+    val sharedChat = SharedChatController(scope, guard, decisions = decisions, decisionFresh = {
+        val viewer = state.value
+        val beat = viewer.heartbeatAt
+        viewer.phase == CanonicalViewerPhase.Following && !viewer.workspaceChanging &&
+            beat != null && now() - beat in 0L until MessengerWaitMs
+    })
     private var continuing = false
     private var approvalNotice: CanonicalApprovalNotice? = null
     @Volatile private var generation=0L

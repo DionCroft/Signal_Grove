@@ -159,17 +159,20 @@ class CanonicalViewerControllerTest {
         override suspend fun lastApplied(target:ManagementTarget,homeId:String,requested:String):CanonicalReplayCheckpoint? {cursorReads++;return savedPrevious}
         override suspend fun recordApplied(key:String,owner:CanonicalFeedOwner,cursor:CanonicalReplayCursor) {save();savedKeys+=key;saves+=CanonicalReplayCheckpoint(owner,cursor)}
     }
-    private class Harness(val tests:TestScope) {
+    @get:org.junit.Rule val decisionFiles = org.junit.rules.TemporaryFolder()
+
+    private class Harness(val tests:TestScope, val decisionRoot: java.io.File) {
+        val decisions = SharedDecisionStore(decisionRoot, StandardTestDispatcher(tests.testScheduler))
         val f=CanonicalViewerFixtures;val repo=Repo();val guards=mutableSetOf<Any>()
         val gates=mutableListOf<CompletableDeferred<Unit>>()
         var access:CanonicalViewerAccess?=CanonicalViewerAccess(f.target,f.home,1,ManagementClient(f.target.url,false),f.tokens)
         val viewer=CanonicalViewerController(tests,repo,{access},{owner,busy->if(busy) guards.add(owner) else guards.remove(owner)},
-            now={tests.testScheduler.currentTime},heartbeatDelay=100,heartbeatDeadline=200)
+            now={tests.testScheduler.currentTime},heartbeatDelay=100,heartbeatDeadline=200,decisions=decisions)
         suspend fun loaded(scope:CanonicalSessionScope=CanonicalSessionScope.Live) {viewer.load(scope);tests.runCurrent();assertEquals(CanonicalViewerPhase.Inventory,viewer.state.value.phase)}
         suspend fun opened(fresh:Boolean=false) {loaded();viewer.review("history");viewer.approve(checkNotNull(viewer.state.value.review),fresh);tests.runCurrent()}
     }
     private suspend fun TestScope.exercise(block:suspend Harness.()->Unit) {
-        val h=Harness(this)
+        val h=Harness(this, decisionFiles.newFolder())
         try {block(h)} finally {h.repo.prepareGate?.complete(Unit);h.repo.adoptGate?.complete(Unit);h.viewer.close();h.gates.forEach {it.complete(Unit)};runCurrent()}
         assertTrue(h.guards.isEmpty())
     }
@@ -1696,6 +1699,141 @@ class CanonicalViewerControllerTest {
             assertTrue(viewer.sharedChat.state.value.approvals.isEmpty())
             assertEquals(if (choice == "deny") Words.SharedApprovalUnknown else Words.SharedApprovalRecorded,
                 viewer.sharedChat.state.value.status)
+        }
+    }
+
+    private fun decisionEvent(type: String, offset: Long, generation: Long = 3,
+                              id: String = "exact-approval", kind: String = "approval") =
+        CanonicalFeedEvent.parse(buildJsonObject {
+            put("session_id", "history")
+            put("replay_epoch", CanonicalViewerFixtures.cursor.epoch)
+            put("seq", CanonicalViewerFixtures.cursor.sequence + offset)
+            put("type", type)
+            put("payload", buildJsonObject {
+                put("prompt_id", id)
+                put("execution_generation", generation)
+                if (type == "approval.request") {
+                    put("kind", kind)
+                    put("command", "read fixture")
+                    put("description", "Reviewed action")
+                    put("choices", buildJsonArray { add("once"); add("deny") })
+                }
+            })
+        }, CanonicalViewerFixtures.owner.copy(sessionId = "history"), CanonicalViewerFixtures.cursor, 65_536)
+
+    @Test fun lostChatDecisionRecoversOnlyExactClosureWithoutReissuingTheDecision() = runTest {
+        exercise {
+            serveApprovals()
+            val link = repo.link
+            val chat = SharedChatController(tests, { _, _ -> }, decisions = decisions)
+            try {
+                chat.attach(link) { true }
+                chat.start()
+                val request = chat.state.value.approvals.first()
+                link.decisionFailure = IOException("Lost response")
+                chat.decide(request.copy(), "once")
+                chat.decide(request, "always")
+                chat.decide(request, "deny")
+                chat.decide(request, "once")
+                runCurrent()
+                assertEquals(listOf(request to "deny"), link.decisions)
+                assertEquals("different-approval", chat.state.value.approvals.single().id)
+                assertEquals(Words.SharedApprovalUnknown, chat.state.value.decision?.status)
+                chat.apply(listOf(decisionEvent("approval.settled", 1, generation = 4),
+                    decisionEvent("approval.settled", 2, id = "other"), decisionEvent("approval.request", 3)))
+                assertEquals(Words.SharedApprovalUnknown, chat.state.value.decision?.status)
+                chat.close(retainActivity = true)
+                chat.attach(link) { true }
+                chat.start()
+                assertEquals("different-approval", chat.state.value.approvals.single().id)
+                chat.apply(listOf(decisionEvent("approval.settled", 4), decisionEvent("approval.request", 5)))
+                val receipt = checkNotNull(chat.state.value.decision)
+                assertTrue(receipt.matches(request))
+                assertEquals(DecisionWords.Closed, receipt.status)
+                assertEquals("SharedDecisionReceipt(redacted)", receipt.toString())
+                assertEquals("different-approval", chat.state.value.approvals.single().id)
+                chat.decide(request, "deny")
+                runCurrent()
+                assertEquals(listOf(request to "deny"), link.decisions)
+                assertEquals(0, link.submissions)
+            } finally { chat.close() }
+        }
+    }
+
+    @Test fun phoneAndAlertShareTheSameReservationAfterControllerRecreation() = runTest {
+        exercise {
+            serveApprovals()
+            val link = repo.link
+            val chat = SharedChatController(tests, { _, _ -> }, decisions = decisions)
+            chat.attach(link) { true }
+            chat.start()
+            val request = chat.state.value.approvals.first()
+            chat.decide(request, "once")
+            runCurrent()
+            assertEquals(Words.SharedApprovalRecorded, chat.state.value.decision?.status)
+            chat.close()
+            val restored = SharedDecisionStore(decisionRoot, StandardTestDispatcher(testScheduler))
+            val fromAlert = SharedChatController(tests, { _, _ -> }, decisions = restored)
+            try {
+                fromAlert.attach(link, approvalSelection().approval) { true }
+                fromAlert.start()
+                assertTrue(fromAlert.state.value.approvals.isEmpty())
+                // A marker is deliberately insufficient to assert success after process loss.
+                assertEquals(Words.SharedApprovalUnknown, fromAlert.state.value.decision?.status)
+                fromAlert.decide(request, "deny")
+                runCurrent()
+                assertEquals(listOf(request to "once"), link.decisions)
+            } finally { fromAlert.close() }
+        }
+    }
+
+    @Test fun onlyTheVerifiedChatWorkspaceCanBeShownAlongsideThisDecision() {
+        val snapshot = CanonicalViewerFixtures.snapshot(CanonicalWorkspaceDirectory.Reported("/fixture/server"))
+        val project = AttachedWorkerProject("fixture", "WORKER", "D:/fixture", "verified-instance")
+        val verified = VerifiedWorkerWorkspace(project, 123)
+        val owner = snapshot.owner
+        val live = CanonicalViewerState(phase = CanonicalViewerPhase.Following, sessionId = owner.sessionId,
+            workspaceSnapshot = snapshot, workspace = snapshot.workspace, verifiedWorkspace = verified)
+        val generation = snapshot.executionGeneration
+        assertSame(verified, live.workspaceForDecision(owner, generation))
+        assertNull(live.workspaceForDecision(owner, generation + 1))
+        assertNull(live.workspaceForDecision(owner.copy(profileId = "/fixture/other"), generation))
+        val unavailable = VerifiedWorkerWorkspace(AttachedWorkerProject("fixture", "WORKER", "D:/fixture", null), 124)
+        listOf(live.copy(sessionId = "other"), live.copy(workspaceChanging = true), live.copy(projectReading = true),
+            live.copy(phase = CanonicalViewerPhase.Held), live.copy(workspaceSnapshot = null),
+            live.copy(verifiedWorkspace = null), live.copy(verifiedWorkspace = unavailable)).forEach {
+            assertNull(it.workspaceForDecision(owner, generation))
+        }
+    }
+
+    @Test fun staleReviewReplacedActionAndGrantLossAfterReservationCannotDispatch() = runTest {
+        exercise {
+            serveApprovals()
+            var fresh = false
+            val link = repo.link
+            val chat = SharedChatController(tests, { _, _ -> }, decisions = decisions, decisionFresh = { fresh })
+            try {
+                chat.attach(link) { true }
+                chat.start()
+                val old = chat.state.value.approvals.first()
+                chat.decide(old, "once")
+                runCurrent()
+                assertTrue(link.decisions.isEmpty())
+                fresh = true
+                chat.apply(listOf(decisionEvent("approval.request", 1, kind = "clarification")))
+                chat.decide(old, "once")
+                runCurrent()
+                assertTrue(link.decisions.isEmpty())
+                val other = chat.state.value.approvals.single()
+                val guard = MessengerDecisionGuard(decisionRoot)
+                val owner = link.attachment.snapshot.owner
+                chat.decide(other, "deny") { !guard.blocked(owner, other) }
+                runCurrent()
+                assertTrue(guard.blocked(owner, other))
+                assertEquals(Words.ManagementReviewChanged, chat.state.value.decision?.status)
+                assertTrue(chat.state.value.approvals.isEmpty())
+                assertTrue(link.decisions.isEmpty())
+            } finally { chat.close() }
         }
     }
 

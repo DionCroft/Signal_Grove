@@ -92,11 +92,20 @@ internal fun SharedChatState.progressPoint(signal: MessengerActivitySignal): Mes
     return MessengerProgressPoint(admission, remote?.cursor ?: 0L)
 }
 
+/** Only an actual root listing in the current attachment can identify a worker. */
+internal fun CanonicalViewerState.workspaceForDecision(owner: CanonicalFeedOwner, generation: Long?): VerifiedWorkerWorkspace? {
+    val snapshot = workspaceSnapshot ?: return null
+    if (phase != CanonicalViewerPhase.Following || sessionId != owner.sessionId || snapshot.owner != owner ||
+        workspaceChanging || projectReading || generation != null && snapshot.executionGeneration != generation) return null
+    return verifiedWorkspace?.takeIf { !it.project.instance.isNullOrBlank() }
+}
+
 /** This is a request review, not a grant for a chat, profile or future generation. */
 internal fun messengerApprovalCurrent(
     live: SharedChatState, approval: SharedApproval, choice: String,
     selection: CanonicalViewerSelection, owner: CanonicalFeedOwner
-): Boolean = live.available && !live.busy && live.status != Words.SharedApprovalUnknown &&
+): Boolean = live.available && !live.busy &&
+    (live.status != Words.SharedApprovalUnknown || live.decision?.matches(approval) == false) &&
     owner.target == selection.target && owner.homeId == selection.home && owner.sessionId == selection.sessionId &&
     live.approvals.singleOrNull { it.id == approval.id } === approval &&
     choice in setOf("once", "deny") && choice in approval.choices

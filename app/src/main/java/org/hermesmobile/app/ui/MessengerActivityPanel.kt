@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -22,13 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
-import java.io.File
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalWorkspaceDirectory
 import org.hermesmobile.app.network.*
@@ -50,12 +45,7 @@ private enum class ActivityWords(
     NoEvents("Detailed activity is unavailable for this request.", "此请求暂无详细活动。", "Cǐ qǐngqiú zàn wú xiángxì huódòng."),
     Context("These details describe the chat. The request does not independently verify the execution host or project.",
         "以下是对话信息。此请求未独立验证执行主机或项目。", "Yǐxià shì duìhuà xìnxī. Cǐ qǐngqiú wèi dúlì yànzhèng zhíxíng zhǔjī huò xiàngmù."),
-    Reviewed("I checked this request and its destination.", "我已核对此请求和目标。", "Wǒ yǐ héduì cǐ qǐngqiú hé mùbiāo."),
-    Inspect("Check the outcome in Hermes. This phone will not repeat a decision.", "请在 Hermes 中核查结果。此手机不会重复提交决定。",
-        "Qǐng zài Hermes zhōng héchá jiéguǒ. Cǐ shǒujī bù huì chóngfù tíjiāo juédìng."),
-    ReceiptNote("Recording a decision does not prove that the task finished.", "已记录决定不代表任务已完成。", "Yǐ jìlù juédìng bù dàibiǎo rènwù yǐ wánchéng."),
-    StorageError("Cannot protect this decision from repeat submission. Check device storage.", "无法防止重复提交。请检查设备存储空间。",
-        "Wúfǎ fángzhǐ chóngfù tíjiāo. Qǐng jiǎnchá shèbèi cúnchǔ kōngjiān.")
+    Reviewed("I checked this request and its destination.", "我已核对此请求和目标。", "Wǒ yǐ héduì cǐ qǐngqiú hé mùbiāo.")
 }
 
 private val PrivateDialog = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
@@ -112,7 +102,7 @@ internal fun MessengerActivityPanel(
     val activity = live.activity
     val approvals = live.approvals
     val timing = if (activity?.originatedHere == false) activity.recordedTiming else live.timing ?: activity?.recordedTiming
-    val hasDecision = live.status in listOf(Words.SharedApprovalRecorded, Words.SharedApprovalUnknown, Words.SharedApprovalAlreadyResolved)
+    val hasDecision = live.decision != null || live.status in listOf(Words.SharedApprovalRecorded, Words.SharedApprovalUnknown, Words.SharedApprovalAlreadyResolved)
     if (timing == null && activity == null && approvals.isEmpty() && !hasDecision) return
     val id = activity?.admission?.id ?: live.pending?.admissionId
     var details by remember(owner, id, timing?.startedAt) { mutableStateOf(false) }
@@ -138,8 +128,11 @@ internal fun MessengerActivityPanel(
     val summary = label(signal.summary(live)).replace("{time}", step?.let { date(it.recordedAtMs) }.orEmpty())
     val elapsed = timing?.takeIf { running && now >= it.startedAt && signal != MessengerActivitySignal.Ended }
         ?.let { DateUtils.formatElapsedTime(it.elapsedAt(now) / 1_000) }
-    val caption = if (approvals.isNotEmpty()) label(Words.TodayApprovalCount).replace("{count}", approvals.size.toString())
-        else summary
+    val caption = when {
+        approvals.isNotEmpty() -> label(Words.TodayApprovalCount).replace("{count}", approvals.size.toString())
+        live.decision != null && timing == null && activity == null -> label(live.decision.status)
+        else -> summary
+    }
     TextButton({
         if (approvals.size == 1 && online && stillCurrent()) approval = approvals.single()
         else details = true
@@ -183,7 +176,6 @@ internal fun MessengerActivityPanel(
                     // raw event payloads and approval commands in a progress feed.
                     SharedChatStatus(live.copy(reply = "", replyTruncated = false, pending = null,
                         approvals = emptyList(), available = online), controller)
-                    if (hasDecision) Text(label(ActivityWords.ReceiptNote))
                 }
                 val earlier = activity?.events.orEmpty().dropLast(4)
                 if (earlier.isNotEmpty()) {
@@ -213,7 +205,7 @@ internal fun MessengerActivityPanel(
 }
 
 @Composable
-private fun MessengerActivityContext(viewer: CanonicalViewerState, owner: CanonicalFeedOwner) {
+private fun MessengerActivityContext(viewer: CanonicalViewerState, owner: CanonicalFeedOwner, requestGeneration: Long? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label(ActivityWords.Bound), style = MaterialTheme.typography.titleSmall)
         Text(owner.target.url)
@@ -226,10 +218,13 @@ private fun MessengerActivityContext(viewer: CanonicalViewerState, owner: Canoni
             Text(label(Words.WorkspaceDirectory))
             Text(dir.path)
         }
-        viewer.verifiedWorkspace?.let { verified ->
+        val verified = viewer.workspaceForDecision(owner, requestGeneration)
+        if (verified != null) {
+            Text(label(Words.ViewerVerifiedWorkspace).replace("{time}", date(verified.observedAt)))
             Text(verified.project.projectId + " · " + verified.project.device)
             Text(verified.project.root)
-            Text(date(verified.observedAt))
+        } else if (requestGeneration != null) {
+            Text(label(DecisionWords.NoWorker), style = MaterialTheme.typography.bodySmall)
         }
         Text(label(ActivityWords.Context), style = MaterialTheme.typography.bodySmall)
     }
@@ -246,40 +241,17 @@ private fun MessengerDecisionDialog(
     stillCurrent: () -> Boolean,
     close: () -> Unit
 ) {
-    val context = LocalContext.current.applicationContext
-    val guard = remember(context) { MessengerDecisionGuard(File(context.noBackupFilesDir, "messenger-decisions-v1")) }
-    val scope = rememberCoroutineScope()
-    var blocked by remember { mutableStateOf<Boolean?>(null) }
     var checked by remember { mutableStateOf(false) }
-    var submitting by remember { mutableStateOf(false) }
-    var storageFailure by remember { mutableStateOf(false) }
     val bound by rememberUpdatedState(stillCurrent)
-    val lastPing by rememberUpdatedState(viewer.heartbeatAt)
-    LaunchedEffect(owner, request) {
-        blocked = withContext(Dispatchers.IO) { guard.blocked(owner, request) }
-    }
-    fun allowed(choice: String): Boolean {
-        val ping = lastPing ?: return false
-        return System.currentTimeMillis() - ping in 0L until MessengerWaitMs && bound() &&
-            messengerApprovalCurrent(controller.state.value, request, choice, selected, owner)
-    }
+    fun allowed(choice: String): Boolean = bound() && controller.decisionOwner(request) == owner &&
+        messengerApprovalCurrent(controller.state.value, request, choice, selected, owner)
     fun answer(choice: String) {
-        if (!checked || submitting || blocked != false || !allowed(choice)) return
-        submitting = true
-        scope.launch {
-            val reserved = withContext(Dispatchers.IO) { guard.reserve(owner, request) }
-            blocked = true
-            if (!reserved) {
-                storageFailure = !withContext(Dispatchers.IO) { guard.blocked(owner, request) }
-                submitting = false
-                return@launch
-            }
-            if (allowed(choice)) controller.decide(request, choice)
-            close()
-        }
+        if (!checked || !allowed(choice)) return
+        controller.decide(request, choice) { bound() }
+        close()
     }
     AlertDialog(
-        onDismissRequest = { if (!submitting) close() }, properties = PrivateDialog,
+        onDismissRequest = close, properties = PrivateDialog,
         title = { Text(label(Words.SharedApprovalReview)) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
@@ -290,12 +262,11 @@ private fun MessengerDecisionDialog(
                 if (request.description.isNotBlank()) Text(request.description)
                 if (request.command.isNotBlank() && request.command != request.description) Text(request.command)
                 HorizontalDivider()
-                MessengerActivityContext(viewer, owner)
-                Text(label(ActivityWords.ReceiptNote), style = MaterialTheme.typography.bodySmall)
+                MessengerActivityContext(viewer, owner, request.generation)
+                Text(label(DecisionWords.Scope))
+                Text(label(DecisionWords.Execution), style = MaterialTheme.typography.bodySmall)
                 when {
-                    storageFailure -> Text(label(ActivityWords.StorageError))
-                    blocked == true || live.status == Words.SharedApprovalUnknown -> Text(label(ActivityWords.Inspect))
-                    blocked == null || submitting -> QuietProgress()
+                    live.busy -> QuietProgress()
                     request.choices.none(::allowed) -> Text(label(Words.TodayApprovalCached))
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked, { checked = it }, Modifier.testTag("messenger-approval-checked"))
@@ -307,14 +278,14 @@ private fun MessengerDecisionDialog(
         confirmButton = {
             if ("once" in request.choices) {
                 TextButton({ answer("once") }, Modifier.testTag("messenger-approval-once"),
-                    enabled = checked && !submitting && blocked == false && allowed("once")) { Text(label(Words.AllowOnce)) }
+                    enabled = checked && allowed("once")) { Text(label(Words.AllowOnce)) }
             }
         },
         dismissButton = {
-            TextButton(close, enabled = !submitting) { Text(label(Words.Cancel)) }
+            TextButton(close) { Text(label(Words.Cancel)) }
             if ("deny" in request.choices) {
                 TextButton({ answer("deny") }, Modifier.testTag("messenger-approval-deny"),
-                    enabled = checked && !submitting && blocked == false && allowed("deny")) { Text(label(Words.Deny)) }
+                    enabled = checked && allowed("deny")) { Text(label(Words.Deny)) }
             }
         }
     )
