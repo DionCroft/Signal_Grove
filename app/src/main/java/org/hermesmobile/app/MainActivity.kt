@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -31,6 +32,7 @@ import org.hermesmobile.app.background.ScheduledInboxAlert
 import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.background.ScheduledInboxAlertOpen
 import org.hermesmobile.app.data.AppPreferences
+import org.hermesmobile.app.data.LaunchTarget
 import org.hermesmobile.app.ui.*
 
 class MainActivity : ComponentActivity() {
@@ -51,8 +53,28 @@ class MainActivity : ComponentActivity() {
     private var launcherRouting: Job? = null
     private var hermesOpened = false
 
+    // The share alias addresses this single task without giving a sender control of
+    // notebook handoff, alerts, conversation selection or the classic image route.
+    private fun receiveMessengerShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val models = ViewModelProvider(this)
+        val vm = models[HermesViewModel::class.java]
+        models[MainShareIntake::class.java].receive(this, intent, vm, models[ManagementViewModel::class.java])
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A share, widget or alert always takes precedence over pending startup navigation.
+        if (!intent.isLauncherEntry() && destination.value == "Messenger") destination.value = null
+        if (intent.forMessengerShare(packageName)) {
+            if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                launcherRouting?.cancel()
+                receiveMessengerShare(intent)
+                openHermes()
+            }
+            return
+        }
         if (intent.isLauncherEntry()) return
         ScheduledInboxAlert.read(intent)?.let { hint ->
             approvalAlert.value = null
@@ -95,6 +117,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.forMessengerShare(packageName)) {
+            val source = intent
+            setIntent(Intent())
+            // Rotation retains the in-memory candidate. A process restart never replays the grant.
+            if (savedInstanceState == null) receiveMessengerShare(source)
+        }
         val incomingScheduled = if (savedInstanceState == null) ScheduledInboxAlert.read(intent) else null
         scheduledInboxAlert.value = incomingScheduled
             ?: ScheduledInboxAlertKey.parse(savedInstanceState?.getString(PENDING_SCHEDULED_INBOX_ALERT))
@@ -154,20 +182,25 @@ class MainActivity : ComponentActivity() {
     private fun Intent.isLauncherEntry(): Boolean =
         action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER) &&
             data == null && type == null && clipData == null &&
-            !hasExtra("destination") && !hasExtra(Intent.EXTRA_STREAM)
+            !hasExtra("destination") && !hasExtra(Intent.EXTRA_STREAM) && !hasExtra(NOTEBOOK_HANDOFF_TOKEN)
 
     private fun routeLauncher() {
         launcherRouting = lifecycleScope.launch {
             val preferences = (application as HermesApplication).preferences
-            val startOnPhone = try {
-                withTimeoutOrNull(5_000) { preferences.phoneStartup.first() }
+            val target = try {
+                withTimeoutOrNull(5_000) { preferences.launchTarget.first() }
             } catch (_: IOException) {
                 null
             }
             lifecycle.withResumed {
-                when (startOnPhone) {
-                    true -> openPhone()
-                    false -> openHermes()
+                when (target) {
+                    LaunchTarget.Phone -> openPhone()
+                    LaunchTarget.Home -> openHermes()
+                    LaunchTarget.Messenger -> {
+                        // This internal route cannot be supplied by an intent extra.
+                        destination.value = "Messenger"
+                        openHermes()
+                    }
                     null -> setContent {
                         HermesAppTheme(AppPreferences(), window) { PhoneStartupUnavailable(::openPhone, ::openHermes) }
                     }

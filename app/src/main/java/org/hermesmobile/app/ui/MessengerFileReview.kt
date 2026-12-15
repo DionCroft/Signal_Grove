@@ -502,6 +502,9 @@ private fun FileReviewDialog(
                         else -> {
                             val file = selected.file
                             val preview = selected.preview
+                            Text(owner.target.url, style = MaterialTheme.typography.bodySmall)
+                            Text(owner.target.profile + " · " + owner.sessionId,
+                                Modifier.testTag("messenger-file-destination"), style = MaterialTheme.typography.bodySmall)
                             Text(file.name, style = MaterialTheme.typography.titleMedium)
                             Text(file.mime + " · " + Formatter.formatFileSize(context, file.size.toLong()))
                             preview.bitmap?.let { bitmap ->

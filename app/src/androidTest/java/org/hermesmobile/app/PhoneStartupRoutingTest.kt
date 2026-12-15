@@ -16,6 +16,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.hermesmobile.app.data.ImageContent
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.hermesmobile.app.data.ServerConfig
+import org.hermesmobile.app.data.LaunchTarget
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -48,6 +55,68 @@ class PhoneStartupRoutingTest {
             created.asReversed().forEach { if (!it.isFinishing) it.finish() }
         }
         original?.let(::setStartup)
+    }
+
+    @Test fun savedAccountStartsInMessengerAndRemembersHomeChoiceWithoutWriting() {
+        val before = runBlocking { app.preferences.flow.first() }
+        val writes = AtomicInteger()
+        setStartup(false)
+        try {
+            MockWebServer().use { server ->
+                val token = credentials.uniqueToken("launch")
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.method != "GET") {
+                            writes.incrementAndGet()
+                            return MockResponse().setResponseCode(405)
+                        }
+                        if (request.getHeader("Authorization") != "Bearer $token") return MockResponse().setResponseCode(401)
+                        val body = when (request.requestUrl?.encodedPath) {
+                            "/launch/v1/capabilities" -> """{"features":{"session_resources":true,"session_chat":true}}"""
+                            "/launch/api/jobs" -> """{"jobs":[]}"""
+                            "/launch/api/sessions" -> """{"data":[],"has_more":false}"""
+                            else -> return MockResponse().setResponseCode(404)
+                        }
+                        return MockResponse().setBody(body)
+                    }
+                }
+                val config = ServerConfig(server.url("launch/").toString(), token, true)
+                app.credentials.writeConfig(config)
+                runBlocking {
+                    app.preferences.patchUserSettings(before.copy(openMessenger = true), before)
+                    app.preferences.connection(config.url, false, true)
+                    assertEquals(LaunchTarget.Messenger, app.preferences.launchTarget.first())
+                }
+                start(launcher())
+                val first = awaitActivity<MainActivity>()
+                awaitNode("messenger-conversations").assertIsDisplayed()
+                instrumentation.runOnMainSync { first.recreate() }
+                awaitActivity<MainActivity> { it !== first }
+                awaitNode("messenger-conversations").assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                selected("home")
+                start(launcher(), fresh = false)
+                selected("home")
+                awaitNode("nav-chat").performClick()
+                selected("chat")
+                awaitNode("nav-settings").performClick()
+                awaitNode("open-messenger-startup").performScrollTo().assertIsOn().performClick()
+                runBlocking { withTimeout(10_000) { app.preferences.launchTarget.first { it == LaunchTarget.Home } } }
+                start(launcher())
+                awaitActivity<MainActivity>()
+                selected("home")
+                // Untrusted destination extras cannot select the internal startup route.
+                start(launcher().putExtra("destination", "Messenger"))
+                awaitActivity<MainActivity>()
+                selected("home")
+                assertEquals(0, writes.get())
+            }
+        } finally {
+            runBlocking {
+                val current = app.preferences.flow.first()
+                app.preferences.patchUserSettings(current.copy(openMessenger = before.openMessenger), current)
+            }
+        }
     }
 
     @Test fun defaultLauncherAndRecreatedHermesRemainOnHermes() {

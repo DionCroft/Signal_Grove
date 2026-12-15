@@ -40,6 +40,10 @@ internal enum class MessengerWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
     Messenger("Messenger", "即时消息", "Jíshí xiāoxi"),
+    OpenMessenger("Open Messenger when Signal Grove starts", "启动 Signal Grove 时打开即时消息", "Qǐdòng Signal Grove shí dǎkāi jíshí xiāoxi"),
+    OpenMessengerHelp("With a saved Hermes connection, start in Conversations. Turn this off to start on Home. On-device AI takes priority if you set it to open first.",
+        "保存 Hermes 连接后，启动时显示对话列表。关闭后显示主页。若已设置优先打开本机 AI，则先打开本机 AI。",
+        "Bǎocún Hermes liánjiē hòu, qǐdòng shí xiǎnshì duìhuà lièbiǎo. Guānbì hòu xiǎnshì zhǔyè. Ruò yǐ shèzhì yōuxiān dǎkāi běnjī AI, zé xiān dǎkāi běnjī AI."),
     BackToApp("Back to Signal Grove", "返回 Signal Grove", "Fǎnhuí Signal Grove"),
     FinishDraft("Finish your Chat draft before opening Messenger.", "请先完成聊天草稿，再打开即时消息。", "Qǐng xiān wánchéng liáotiān cǎogǎo, zài dǎkāi jíshí xiāoxi."),
     Threads("Conversations", "对话列表", "Duìhuà lièbiǎo"),

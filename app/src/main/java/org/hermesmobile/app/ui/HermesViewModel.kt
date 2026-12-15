@@ -279,7 +279,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         val refs=current.refs.filterNot {it.hash.ifBlank {it.url}==hash}
         if(refs.isEmpty()) clearDraftImages() else imageDraft.value=current.copy(refs=refs)
     }
-    private fun stageImages(expectedScope:String,expectedConversation:String,attemptedTurn:Boolean=false,producer:suspend (String)->DraftPayload):Boolean {
+    private fun stageImages(expectedScope:String,expectedConversation:String,attemptedTurn:Boolean=false,permit:()->Boolean={true},producer:suspend (String)->DraftPayload):Boolean {
         if(busy.value || controlBusy.value || connecting.value) return false
         if(expectedScope!=scope.value || expectedConversation!=selected.value) {error.value=Words.ImageContextChanged.localized(preferences.value);return false}
         val generation=++imageGeneration;val namespace="draft_${UUID.randomUUID()}"
@@ -291,7 +291,7 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 val payload=withTimeout(20_000) {withContext(Dispatchers.IO) {producer(namespace)}}
                 ensureActive()
                 require(payload.refs.size<=ImageContent.MAX_IMAGES)
-                if(generation!=imageGeneration || expectedScope!=scope.value || expectedConversation!=selected.value) throw DraftProblem(Words.ImageContextChanged)
+                if(generation!=imageGeneration || expectedScope!=scope.value || expectedConversation!=selected.value || !permit()) throw DraftProblem(Words.ImageContextChanged)
                 val text=payload.text?.let {if(payload.append && draft.value.isNotBlank()) draft.value+"\n"+it else it}
                 if(text!=null && text.length>64000) throw DraftProblem(Words.MessageTooLong)
                 val previous=imageDraft.value
@@ -310,11 +310,11 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         }
         return true
     }
-    fun importImages(uris:List<android.net.Uri>,expectedScope:String,expectedConversation:String,caption:String?=null):Boolean {
+    fun importImages(uris:List<android.net.Uri>,expectedScope:String,expectedConversation:String,caption:String?=null,permit:()->Boolean={true}):Boolean {
         if(uris.isEmpty()) return false
         val distinct=uris.distinct()
         if(distinct.size>ImageContent.MAX_IMAGES) {error.value=Words.ImageInputLimit.localized(preferences.value);return false}
-        return stageImages(expectedScope,expectedConversation) {namespace ->
+        return stageImages(expectedScope,expectedConversation,permit=permit) {namespace ->
             val refs=runInterruptible {distinct.map {uri ->
                 require(uri.scheme=="content")
                 val mime=graph.contentResolver.getType(uri);require(mime==null || mime.startsWith("image/"))

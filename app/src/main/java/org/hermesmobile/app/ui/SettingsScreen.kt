@@ -41,6 +41,12 @@ import org.hermesmobile.app.BuildConfig
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
         Word(Words.Settings,heading=true)
         HermesCard {Word(Words.PhoneAi);Text(label(Words.PhoneEntry));LocalAiEntry()}
+        if (!p.demo && p.url.isNotBlank()) HermesCard {
+            Toggle(MessengerWords.OpenMessenger, p.openMessenger, tag = "open-messenger-startup") {
+                vm.updatePreferences(p.copy(openMessenger = it), p)
+            }
+            Text(label(MessengerWords.OpenMessengerHelp), style = MaterialTheme.typography.bodySmall)
+        }
         AppUpdateSettings(busy || connecting)
         HermesCard {
             Word(Words.Server)
@@ -123,9 +129,9 @@ import org.hermesmobile.app.BuildConfig
     }
 }
 
-@Composable private fun Toggle(word: Words, checked: Boolean, enabled: Boolean=true, change: (Boolean)->Unit) {
+@Composable private fun Toggle(word: LocalizedText, checked: Boolean, enabled: Boolean=true, tag: String?=null, change: (Boolean)->Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Text(label(word),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-        Switch(checked,change,enabled=enabled)
+        Switch(checked,change,enabled=enabled, modifier = if (tag == null) Modifier else Modifier.testTag(tag))
     }
 }

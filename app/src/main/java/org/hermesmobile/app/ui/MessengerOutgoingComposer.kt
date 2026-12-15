@@ -77,7 +77,7 @@ internal fun MessengerOutgoingComposer(
     val safe = (api != null || owner != null) && dest.current(host.vm, host.management)
     val idle = safe && canEdit && draft.ready && !control && !loading && inbox.selection == null
     var choices by remember(dest) { mutableStateOf(false) }
-    val share = inbox.pending?.takeIf { it.destination == null || it.destination == dest }
+    val share = inbox.pending?.takeIf { host.allows(it) && (it.destination == null || it.destination == dest) }
     LaunchedEffect(inbox.pending, dest) {
         val pending = inbox.pending ?: return@LaunchedEffect
         if (pending.destination != null && pending.destination != dest) {
@@ -157,6 +157,7 @@ internal fun OutgoingShareReview(
     var text by remember(share) { mutableStateOf(share.text.takeIf { share.document == null }) }
     var failed by remember(share) { mutableStateOf(false) }
     LaunchedEffect(share) {
+        if (!host.allows(share) || !dest.current(host.vm, host.management)) return@LaunchedEffect
         val uri = share.document ?: return@LaunchedEffect
         try {
             val fromFile = withTimeout(20_000L) {
@@ -166,7 +167,9 @@ internal fun OutgoingShareReview(
                     resolver.openInputStream(uri)?.use(MessengerOutgoingPolicy::document) ?: error("File unavailable")
                 }
             }
-            text = requireNotNull(MessengerOutgoingPolicy.append(share.text, fromFile))
+            if (host.allows(share) && dest.current(host.vm, host.management)) {
+                text = requireNotNull(MessengerOutgoingPolicy.append(share.text, fromFile))
+            }
         } catch (_: TimeoutCancellationException) {
             failed = true
         } catch (cancelled: CancellationException) {
@@ -200,7 +203,7 @@ internal fun OutgoingShareReview(
         }
     }, confirmButton = {
         TextButton({
-            if (allowed && host.inbox.pending === share && dest.current(host.vm, host.management) && draft.ready) {
+            if (allowed && host.allows(share) && dest.current(host.vm, host.management) && draft.ready) {
                 if (hasImages) {
                     host.inbox.prepare(host.vm, host.management, dest, share.pictures, draft = draft, caption = share.text)
                 } else {

@@ -409,6 +409,22 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         }
     }
 
+    // A cold share may arrive before local credential restoration. Never sign in, renew,
+    // fetch a profile or open a chat on the sender's behalf.
+    internal suspend fun restoredShareProfile(scope: String): ShareProfile? {
+        if (!scope.matches(Regex("[a-f0-9]{64}"))) return null
+        if (state.value.apiScope != scope &&
+            (state.value.busy || state.value.signedIn || storedLogin != null)) return null
+        bind(scope)
+        val id = generation
+        credentialRestore?.join()
+        if (id != generation) return null
+        return currentShareProfile(scope)
+    }
+
+    internal fun currentShareProfile(scope: String): ShareProfile? =
+        if (credentialRestore?.isActive == true) null else ShareProfile.from(scope, state.value, storedLogin)
+
     private fun useLogin(login: StoredManagementLogin?) {
         storedLogin = login
         tokens = login?.tokens

@@ -19,7 +19,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private val Context.dataStore by preferencesDataStore("preferences")
-data class AppPreferences(val theme: String = "STARHAVEN", val chinese: Boolean = true, val pinyin: Boolean = true, val reducedMotion: Boolean = false, val demo: Boolean = true, val url: String = "", val debugHttp: Boolean = false, val onDeviceSpeechOnly: Boolean = true, val allowNetworkSpeech: Boolean = false, val speechRate: Float = 1f, val notifications: Boolean = false, val monitorRuns: Boolean = false, val automationScope: String = "",val runtimeChoices: String="{}", val preferKokoro: Boolean = false, val kokoroEnglish: Int = 0, val kokoroMandarin: Int = 3)
+data class AppPreferences(val theme: String = "STARHAVEN", val chinese: Boolean = true, val pinyin: Boolean = true, val reducedMotion: Boolean = false, val demo: Boolean = true, val url: String = "", val debugHttp: Boolean = false, val onDeviceSpeechOnly: Boolean = true, val allowNetworkSpeech: Boolean = false, val speechRate: Float = 1f, val notifications: Boolean = false, val monitorRuns: Boolean = false, val automationScope: String = "",val runtimeChoices: String="{}", val preferKokoro: Boolean = false, val kokoroEnglish: Int = 0, val kokoroMandarin: Int = 3, val openMessenger: Boolean = true)
+internal enum class LaunchTarget { Phone, Messenger, Home }
+
 class PreferenceStore(context: Context) {
     private val store = context.dataStore
     private val theme = stringPreferencesKey("theme")
@@ -40,6 +42,16 @@ class PreferenceStore(context: Context) {
     private val automation=stringPreferencesKey("automation_scope")
     private val runtimes=stringPreferencesKey("runtime_choices")
     private val openPhoneAtLaunch = booleanPreferencesKey("open_phone_at_launch")
+    private val openMessengerAtLaunch = booleanPreferencesKey("open_messenger_at_launch")
+    // One DataStore snapshot. Phone-only startup must never initialize a remote view model.
+    internal val launchTarget = store.data.map { values ->
+        when {
+            values[openPhoneAtLaunch] == true -> LaunchTarget.Phone
+            values[demo] == false && !values[url].isNullOrBlank() &&
+                values[openMessengerAtLaunch] != false -> LaunchTarget.Messenger
+            else -> LaunchTarget.Home
+        }
+    }.distinctUntilChanged()
     internal val phoneStartup = store.data.map { it[openPhoneAtLaunch] ?: false }.distinctUntilChanged()
 
     internal suspend fun setPhoneStartup(enabled: Boolean) {
@@ -84,9 +96,10 @@ class PreferenceStore(context: Context) {
         }
     }
 
-    val flow = store.data.map { p -> AppPreferences(p[theme] ?: "STARHAVEN", p[chinese] ?: true, p[pinyin] ?: true, p[motion] ?: false, p[demo] ?: true, p[url].orEmpty(), p[http] ?: false,p[localSpeech] ?: true,p[networkSpeech] ?: false,(p[rate] ?: 1f).coerceIn(.75f,1.25f),p[notify] ?: false,p[monitor] ?: false,p[automation].orEmpty(),p[runtimes] ?: "{}",p[kokoro] ?: false,p[kokoroEnglish] ?: 0,p[kokoroMandarin] ?: 3) }.distinctUntilChanged()
-    suspend fun update(p: AppPreferences) { store.edit { it[theme]=p.theme; it[chinese]=p.chinese; it[pinyin]=p.pinyin; it[motion]=p.reducedMotion; it[demo]=p.demo; it[url]=p.url; it[http]=p.debugHttp;it[localSpeech]=p.onDeviceSpeechOnly;it[networkSpeech]=p.allowNetworkSpeech;it[rate]=p.speechRate.coerceIn(.75f,1.25f);it[notify]=p.notifications;it[monitor]=p.monitorRuns;it[automation]=p.automationScope;it[kokoro]=p.preferKokoro;it[kokoroEnglish]=p.kokoroEnglish;it[kokoroMandarin]=p.kokoroMandarin } }
+    val flow = store.data.map { p -> AppPreferences(p[theme] ?: "STARHAVEN", p[chinese] ?: true, p[pinyin] ?: true, p[motion] ?: false, p[demo] ?: true, p[url].orEmpty(), p[http] ?: false,p[localSpeech] ?: true,p[networkSpeech] ?: false,(p[rate] ?: 1f).coerceIn(.75f,1.25f),p[notify] ?: false,p[monitor] ?: false,p[automation].orEmpty(),p[runtimes] ?: "{}",p[kokoro] ?: false,p[kokoroEnglish] ?: 0,p[kokoroMandarin] ?: 3,p[openMessengerAtLaunch] ?: true) }.distinctUntilChanged()
+    suspend fun update(p: AppPreferences) { store.edit { it[theme]=p.theme; it[chinese]=p.chinese; it[pinyin]=p.pinyin; it[motion]=p.reducedMotion; it[demo]=p.demo; it[url]=p.url; it[http]=p.debugHttp;it[localSpeech]=p.onDeviceSpeechOnly;it[networkSpeech]=p.allowNetworkSpeech;it[rate]=p.speechRate.coerceIn(.75f,1.25f);it[notify]=p.notifications;it[monitor]=p.monitorRuns;it[automation]=p.automationScope;it[kokoro]=p.preferKokoro;it[kokoroEnglish]=p.kokoroEnglish;it[kokoroMandarin]=p.kokoroMandarin;it[openMessengerAtLaunch]=p.openMessenger } }
     suspend fun patchUserSettings(next: AppPreferences,base: AppPreferences) {store.edit {p ->
+        if(next.openMessenger!=base.openMessenger) p[openMessengerAtLaunch]=next.openMessenger
         if(next.theme!=base.theme) p[theme]=next.theme
         if(next.chinese!=base.chinese) p[chinese]=next.chinese
         if(next.pinyin!=base.pinyin) p[pinyin]=next.pinyin

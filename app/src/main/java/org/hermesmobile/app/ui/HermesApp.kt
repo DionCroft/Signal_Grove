@@ -28,8 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.*
+import kotlinx.coroutines.flow.first
 
 data class Destination(val word: Words, val icon: ImageVector) { val route get()=word.name }
 val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(Words.Chat,Icons.Outlined.ChatBubbleOutline),Destination(Words.Tasks,Icons.Outlined.CheckCircleOutline),Destination(Words.Automation,Icons.Outlined.Schedule),Destination(Words.Voice,Icons.Outlined.MicNone),Destination(Words.Settings,Icons.Outlined.Tune))
@@ -71,6 +73,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
         confirmButton = { TextButton({ draftWarning.value = false }) { Text(label(Words.Close)) } }
     )
     fun go(route: String) {
+        if (requestedRoute == "Messenger") handled()
         if (route == "Messenger") {
             if (vm.busy.value || vm.controlBusy.value || vm.connecting.value) return
             if (vm.draft.value.isNotEmpty() || vm.imageDraft.value != null || vm.imageLoading.value ||
@@ -87,8 +90,26 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
         UiRouteObservation.record(AppRouteEvent.NavigationReturned,owner,nav.currentDestination?.route)
     }
     val navigationReady = back != null
+    if (navigationReady && requestedRoute == null && sharedImages == null &&
+        scheduledAlert == null && approvalAlert == null) {
+        MainMessengerShareGate(vm, management, messaging) {
+            if (nav.currentDestination?.route != "Messenger") go("Messenger")
+            nav.currentBackStackEntry?.takeIf { it.destination.route == "Messenger" }?.let {
+                ViewModelProvider(it)[MessengerOutgoingInbox::class.java]
+            }
+        }
+    }
     LaunchedEffect(requestedRoute, navigationReady) {
-        if (navigationReady && (requestedRoute == "Tasks" || requestedRoute == "Chat")) {
+        if (navigationReady && requestedRoute == "Messenger") {
+            // Wait for local credentials and scope. A configured offline account may read its cache.
+            // A route chosen by the user in the meantime cancels this one-shot request.
+            vm.connecting.first { !it }
+            val scope = vm.profileScope.value
+            if (nav.currentDestination?.route == "Home" && scope.isNotBlank() &&
+                scope != "demo" && scope != "unconfigured" && !vm.busy.value && !vm.controlBusy.value) {
+                go("Messenger")
+            } else handled()
+        } else if (navigationReady && (requestedRoute == "Tasks" || requestedRoute == "Chat")) {
             go(requestedRoute)
             handled()
         }

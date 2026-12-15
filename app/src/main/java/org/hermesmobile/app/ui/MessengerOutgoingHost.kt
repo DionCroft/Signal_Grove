@@ -76,7 +76,9 @@ internal fun messengerShare(intent: Intent, packageName: String): MessengerShare
     }
     val document = MessengerOutgoingPolicy.acceptsDocument(type)
     val image = type.startsWith("image/")
-    if (!document && !image && !MessengerOutgoingPolicy.acceptsBinary(type)) return null
+    // Android uses */* for a mixed set. Each file still needs its own verified
+    // provider MIME, extension, size and content before it can join a private draft.
+    if (!document && !image && !MessengerOutgoingPolicy.acceptsBinary(type) && !(multiple && type == "*/*")) return null
     MessengerShare(text, pictures = if (image) files else emptyList(),
         document = files.singleOrNull()?.takeIf { document }, files = files, type = type)
 }.getOrNull()
@@ -120,10 +122,31 @@ internal class MessengerOutgoingInbox : ViewModel() {
         get() = candidate
         set(value) {
             if (candidate?.camera !== value?.camera) candidate?.camera?.discard()
+            if (value !== candidate) externalProfile = null
             candidate = value
         }
     var prompt by mutableStateOf<LocalizedText?>(null)
     private var account: String? = null
+    private var externalProfile: ShareProfile? = null
+
+    /** The main app already obtained a Choose chat confirmation before navigating. */
+    fun offerExternal(offer: MainShareOffer, current: ShareProfile?) {
+        if (selection != null || pending != null) {
+            prompt = OutgoingWords.Existing
+            return
+        }
+        if (!offer.matches(current) || offer.profile == null || offer.share == null) {
+            prompt = MainShareWords.ProfileChanged
+            return
+        }
+        pending = offer.share
+        account = offer.profile.scope
+        externalProfile = offer.profile
+    }
+
+    /** A tap can race the lifecycle collection that clears the old connection. */
+    fun allows(share: MessengerShare, current: ShareProfile?) =
+        pending === share && (externalProfile == null || externalProfile == current)
 
     fun accept(intent: Intent, packageName: String) {
         if (intent.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) ||
@@ -137,7 +160,11 @@ internal class MessengerOutgoingInbox : ViewModel() {
         prompt = if (share == null) OutgoingWords.Unsupported else OutgoingWords.ChooseChat
     }
 
-    fun bind(scope: String, thread: String) {
+    fun bind(scope: String, thread: String, current: ShareProfile? = null) {
+        if (externalProfile != null && externalProfile != current) {
+            pending = null
+            prompt = MainShareWords.ProfileChanged
+        }
         if (scope != account && account != null) {
             pending = null
             prompt = null
@@ -179,16 +206,21 @@ internal class MessengerOutgoingInbox : ViewModel() {
         vm: HermesViewModel, management: ManagementViewModel, dest: OutgoingDestination, uris: List<Uri>,
         camera: CameraDraft? = null, draft: MessengerDraft? = null, caption: String = ""
     ) {
+        // Capture before the composer consumes its pending share. Normalization can
+        // finish after a Webapp account change, even with the same API token.
+        val profile = externalProfile
+        fun permitted() = profile == null || management.currentShareProfile(vm.profileScope.value) == profile
         viewModelScope.launch {
             try {
                 vm.connecting.first { !it }
                 if (!dest.current(vm, management) || dest.owner != null || vm.imageDraft.value != null ||
-                    vm.busy.value || vm.controlBusy.value || !vm.importImages(uris, dest.scope, dest.thread)) {
+                    vm.busy.value || vm.controlBusy.value || !permitted() ||
+                    !vm.importImages(uris, dest.scope, dest.thread, permit = ::permitted)) {
                     prompt = Words.ImageImportFailed
                     return@launch
                 }
                 vm.imageLoading.first { !it }
-                if (caption.isNotEmpty() && draft != null && draft.ready && dest.current(vm, management) &&
+                if (caption.isNotEmpty() && draft != null && draft.ready && permitted() && dest.current(vm, management) &&
                     dest.accepts(vm.imageDraft.value)) {
                     MessengerOutgoingPolicy.append(draft.text, caption)?.let(draft::edit)
                         ?: run { prompt = OutgoingWords.TooLong }
@@ -216,7 +248,9 @@ internal fun OutgoingDestination.current(vm: HermesViewModel, management: Manage
 internal class OutgoingHostState(
     val vm: HermesViewModel, val management: ManagementViewModel, val inbox: MessengerOutgoingInbox,
     val request: (OutgoingSource, OutgoingDestination) -> Unit
-)
+) {
+    fun allows(share: MessengerShare) = inbox.allows(share, management.currentShareProfile(vm.profileScope.value))
+}
 
 internal val LocalOutgoingHost = staticCompositionLocalOf<OutgoingHostState?> { null }
 
@@ -241,7 +275,12 @@ internal fun MessengerOutgoingHost(
     val scope by vm.profileScope.collectAsStateWithLifecycle()
     val thread by vm.selected.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    LaunchedEffect(scope, thread) { inbox.bind(scope, thread) }
+    val account by management.state.collectAsStateWithLifecycle()
+    val generation by management.reviewGeneration.collectAsStateWithLifecycle()
+    LaunchedEffect(scope, thread, account.apiScope, account.signedIn, account.url, account.profile,
+        account.identity, generation, inbox.pending) {
+        inbox.bind(scope, thread, management.currentShareProfile(scope))
+    }
     LaunchedEffect(Unit) {
         val keep = inbox.selection?.camera?.file ?: inbox.pending?.camera?.file
         withContext(Dispatchers.IO) {

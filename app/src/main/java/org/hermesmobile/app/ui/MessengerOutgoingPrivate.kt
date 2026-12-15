@@ -85,7 +85,7 @@ internal fun MessengerPrivateComposer(
         val files = batch.files
         val inbox = host.inbox
         val incoming = inbox.pending
-        val share = incoming?.takeIf { it.destination == null || it.destination == destination }
+        val share = incoming?.takeIf { host.allows(it) && (it.destination == null || it.destination == destination) }
         val tasks = rememberCoroutineScope()
         var converting by remember { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
@@ -134,7 +134,7 @@ internal fun MessengerPrivateComposer(
                     review = false
                 }) { reviewed ->
                     val caption = if (share.text.isEmpty()) draft.text else MessengerOutgoingPolicy.append(draft.text, share.text)
-                    if (inbox.pending !== share || !current() || caption == null || !draft.ready) {
+                    if (!host.allows(share) || !current() || caption == null || !draft.ready) {
                         reviewed.forEach { it.close() }
                         inbox.prompt = Words.ImageContextChanged
                     } else if (batch.attach(reviewed) && caption != draft.text) {
