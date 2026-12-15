@@ -2,6 +2,8 @@
 
 ## P0 feature branch · 15 December 2026
 
+Use the private APK built from `b4154f5` for evidence comparison. Check the exact signed hash against [validation](docs/VALIDATION.md#p0-messaging-implementation). All earlier rehearsals are superseded. On Android 8 the archive can regain a keyboard. Verify the row in the actual visible viewport before opening it.
+
 The latest monitor binds each status update and notification Stop action to one run. After stopping and restarting, a delayed callback must leave the new status intact. Check the full source and both APKs again. The keyboard can obscure Save on the personal task editor. Dismiss it before saving. Do not infer that a synthetic task or alert establishes real personal data retention.
 
 Check the source and both APK hashes before combining device results. At `5a0cf96` both local inventories passed. At `c447bf5` only the test package changed. Verify the new matrix separately. The [optional reconnect extension](docs/contracts/2026-12-15-exact-reconnect.md) is off by default. Preserve the manual path on other servers. Do not resend an uncertain prompt or decision. Live activation requires a separate approval, runtime comparison, verified encrypted backup and rollback procedure.

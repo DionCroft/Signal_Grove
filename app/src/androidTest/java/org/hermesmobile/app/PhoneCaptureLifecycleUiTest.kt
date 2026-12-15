@@ -1,6 +1,8 @@
 package org.hermesmobile.app
 
 import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -51,8 +53,13 @@ class PhoneCaptureLifecycleUiTest {
             awaitText("capture-archive-action", "Move back to captures")
             compose.onNodeWithTag("capture-back-to-inbox").performClick()
             await("capture-list")
-            compose.onNodeWithTag("capture-search").performTextInput(editedText)
-            compose.onNodeWithTag("capture-search").performImeAction()
+            val search = compose.onNodeWithTag("capture-search")
+            // Android 8 can deliver the initial keyboard after a fast synthetic Search.
+            // Observe it first so a "hidden" sample cannot be from before it opened.
+            search.performClick().assertIsFocused()
+            compose.waitUntil(8_000) { focusedDialogViewport(requireKeyboard = false)?.keyboardVisible == true }
+            search.performTextInput(editedText)
+            search.performImeAction()
             closeDialogKeyboard()
             // The lazy list must scroll against the restored dialog viewport.
             compose.waitUntil(8_000) { focusedDialogViewport(requireKeyboard = false)?.keyboardVisible == false }
@@ -72,8 +79,44 @@ class PhoneCaptureLifecycleUiTest {
             await(rowTag)
             val archived = compose.onNodeWithTag(rowTag)
             archived.performScrollTo()
-            // The lazy row can exist before the restored dialog viewport displays it.
-            compose.waitUntil(8_000) { archived.isDisplayed() }
+            // The search keyboard can reappear as the archive list is remeasured.
+            // A displayed sample alone can be transient. Require the entire target above
+            // the real keyboard boundary and a settled viewport before the single click.
+            data class Frame(val viewport: FocusedDialogViewport, val list: Rect, val button: Rect)
+            fun observe(): Frame? {
+                val viewport = focusedDialogViewport(requireKeyboard = false) ?: return null
+                if (!archived.isDisplayed()) return null
+                val container = compose.onAllNodesWithTag("capture-list").fetchSemanticsNodes().singleOrNull()
+                    ?: return null
+                val index = container.config.getOrNull(SemanticsProperties.IndexForKey) ?: return null
+                if (index(note.id) < 0) return null
+                val row = compose.onAllNodesWithTag(rowTag).fetchSemanticsNodes().singleOrNull() ?: return null
+                val bounds = row.boundsInWindow
+                val area = container.boundsInWindow
+                if (bounds.isEmpty || bounds.left < area.left || bounds.top < area.top ||
+                    bounds.right > area.right || bounds.bottom > area.bottom ||
+                    bounds.left + viewport.screenOffsetX < viewport.visible.left ||
+                    bounds.top + viewport.screenOffsetY < viewport.visible.top ||
+                    bounds.right + viewport.screenOffsetX > viewport.visible.right ||
+                    bounds.bottom + viewport.screenOffsetY > viewport.visible.bottom) return null
+                return Frame(viewport, area, bounds)
+            }
+            var previous: Frame? = null
+            var stableAt = SystemClock.uptimeMillis()
+            val deadline = stableAt + 8_000
+            compose.waitUntil(8_000) {
+                val current = observe()
+                val now = SystemClock.uptimeMillis()
+                if (current == null || current != previous) {
+                    previous = current
+                    stableAt = now
+                    false
+                } else if (now - stableAt < 250) false
+                else if (observe() != current) {
+                    previous = null
+                    false
+                } else SystemClock.uptimeMillis() < deadline
+            }
             archived.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
                 .performSemanticsAction(SemanticsActions.OnClick) {
                     assertTrue("Archived capture row accepted the click action", it())

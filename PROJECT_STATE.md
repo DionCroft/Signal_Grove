@@ -2,7 +2,7 @@
 
 ## Private messaging · 15 December 2026
 
-**Next action.** Verify both full inventories and the original-key Demo upgrade after the approval monitor ownership fix. The [second local matrix](docs/VALIDATION.md#p0-messaging-implementation) at `334a508` passed 2,895 standard cases. The previous signed rehearsal predates the service change. Beta.20 remains private.
+**Next action.** Check the full Android 8 and 17 inventories using the revised archived-capture test. The [private signed rehearsal](docs/VALIDATION.md#p0-messaging-implementation) at `b4154f5` passed both in-place Demo upgrades. The standard suite recorded one Android 8 archive visibility failure. The subsequent change affects the instrumentation package only. Keep beta.20 private pending acceptance.
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 
