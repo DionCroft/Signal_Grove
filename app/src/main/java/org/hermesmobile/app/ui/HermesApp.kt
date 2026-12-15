@@ -53,7 +53,9 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     val connection by vm.connectionStatus.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val reduced=LocalReducedMotion.current
-    val keyboardOpen=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
+    // A legacy IME inset can include the system bar even when no keyboard covers the content.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val keyboardOpen = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     DisposableEffect(nav) {
         val owner=System.identityHashCode(nav)
         UiRouteObservation.record(AppRouteEvent.CompositionEntered,owner,nav.currentDestination?.route)

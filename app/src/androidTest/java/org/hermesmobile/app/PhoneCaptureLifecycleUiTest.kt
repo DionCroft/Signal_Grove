@@ -70,8 +70,11 @@ class PhoneCaptureLifecycleUiTest {
             }
             compose.onNodeWithTag("capture-list").performScrollToKey(note.id)
             await(rowTag)
-            compose.onNodeWithTag(rowTag).performScrollTo()
-                .assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+            val archived = compose.onNodeWithTag(rowTag)
+            archived.performScrollTo()
+            // The lazy row can exist before the restored dialog viewport displays it.
+            compose.waitUntil(8_000) { archived.isDisplayed() }
+            archived.assertIsDisplayed().assertIsEnabled().assertHasClickAction()
                 .performSemanticsAction(SemanticsActions.OnClick) {
                     assertTrue("Archived capture row accepted the click action", it())
                 }
