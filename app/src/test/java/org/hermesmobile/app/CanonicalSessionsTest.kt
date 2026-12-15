@@ -103,6 +103,17 @@ class CanonicalSessionsTest {
         assertEquals("reported-history",value.reportedStoredId);assertEquals(7L,value.owner.authorityEpoch)
         assertEquals(2L,value.revision);assertEquals(3L,value.executionGeneration);assertTrue(value.messagesOmitted)
     }
+    @Test fun legacySnapshotsAllowDraftSubmissionButPresentUnknownHoldsFailClosed() {
+        fun held(value: JsonElement) = CanonicalSessionProtocol.snapshot(
+            change(snapshot(), "queue_held", value), binding(), "history"
+        ).queueHeld
+        assertFalse(CanonicalSessionProtocol.snapshot(snapshot(), binding(), "history").queueHeld)
+        assertFalse(held(JsonPrimitive(false)))
+        assertTrue(held(JsonPrimitive(true)))
+        assertTrue(held(JsonPrimitive("false")))
+        assertTrue(held(JsonNull))
+    }
+
     @Test fun falseRunningDoesNotProduceIdleTerminalOrAWriterGrant() {
         val value=CanonicalSessionProtocol.snapshot(snapshot(),binding(),"history")
         assertFalse(value.reportedRunning)

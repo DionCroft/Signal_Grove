@@ -96,7 +96,8 @@ internal data class SharedChatState(
     val uploadPercent: Int? = null,
     // A receipt identifies the operation. It does not identify a display row in the transcript.
     val terminalAdmission: SharedAdmissionReference? = null,
-    val decision: SharedDecisionReceipt? = null
+    val decision: SharedDecisionReceipt? = null,
+    val queueHeld: Boolean = false
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -186,7 +187,7 @@ internal class SharedChatController(
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isNotEmpty()
         waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
-            available = true, supportsFiles = notice == null && link.privateFilesAvailable,
+            available = true, supportsFiles = notice == null && link.privateFilesAvailable, queueHeld = snapshot.queueHeld,
             approvals = candidates.filterNot { (it.id to it.generation) in spent }, pending = pending, decision = receipt,
             status = pending?.let {
                 if (it.admissionId == null) Words.SharedPromptUnknown else SharedSendWords.AcceptedEarlier
@@ -275,6 +276,11 @@ internal class SharedChatController(
         var confirmedPendingRows = false
         for (event in events) {
             if (event.sequence <= snapshotSequence) continue
+            // Prompt submission can restart paused work. Hold until a fresh attachment,
+            // even on gateways without the optional activity journal.
+            if (event.type == "session.info" && CanonicalSessionProtocol.holdsQueue(event.payload)) {
+                state.value = state.value.copy(queueHeld = true)
+            }
             when (event.type) {
                 "approval.request" -> {
                     val approval = SharedChatProtocol.approval(event.payload)
@@ -512,10 +518,17 @@ internal class SharedChatController(
 
     internal fun sendTracked(onClaimed: (suspend (String) -> Unit)?) = sendWithFiles(emptyList(), onClaimed)
 
+    private class QueueHeld : Exception()
+
+    private fun verifySubmission(link: CanonicalViewerLink) {
+        if (!current(link)) throw CanonicalReviewChanged()
+        if (state.value.queueHeld) throw QueueHeld()
+    }
+
     internal fun sendWithFiles(files: List<PrivateUpload>, onClaimed: (suspend (String) -> Unit)?) {
         val before = state.value
         val hasFiles = files.isNotEmpty()
-        if (approvalOnly != null || before.pending != null || before.busy ||
+        if (approvalOnly != null || before.queueHeld || before.pending != null || before.busy ||
             (hasFiles && (!before.supportsFiles || !MessengerFileProtocol.valid(files) || before.approvals.isNotEmpty())) ||
             !(SharedChatProtocol.validPrompt(before.draft) || hasFiles && before.draft.isEmpty())) {
             files.forEach(PrivateUpload::close)
@@ -537,9 +550,16 @@ internal class SharedChatController(
                 if (failure is CancellationException) throw failure
                 return@run
             } finally { files.forEach(PrivateUpload::close) }
+            verifySubmission(link)
             val claimed: suspend () -> Unit = {
-                if (onClaimed != null) onClaimed(checkNotNull(link.pendingPrompt()).key)
-                if (current(link)) state.value = state.value.copy(status = SharedSendWords.AwaitingConfirmation)
+                verifySubmission(link)
+                if (onClaimed != null) {
+                    val key = checkNotNull(link.pendingPrompt()).key
+                    verifySubmission(link)
+                    onClaimed(key)
+                    verifySubmission(link)
+                }
+                state.value = state.value.copy(status = SharedSendWords.AwaitingConfirmation)
             }
             val receipt = if (staged == null) link.sendPrompt(before.draft, claimed)
                 else link.sendFiles(before.draft, staged, claimed)
@@ -677,6 +697,7 @@ internal class SharedChatController(
                         draft = if (pending?.admissionId == null && pending != null) "" else state.value.draft,
                         timing = if (sending && pending == null) state.value.timing?.finish(now()) else state.value.timing,
                         status = when (e) {
+                            is QueueHeld -> null // The composer shows the persistent hold notice.
                             is SharedChatRefused -> if (e.runtimeDraining) Words.SharedChatMaintenance else Words.SharedChatRefused
                             is ManagementOutcomePending -> Words.ManagementOutcomePending
                             else -> uncertain

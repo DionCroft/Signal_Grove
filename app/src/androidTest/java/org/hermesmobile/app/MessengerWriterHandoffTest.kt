@@ -43,6 +43,7 @@ class MessengerWriterHandoffTest {
 
     private class WriterGateway(fixture: TodayLiveApprovalUiTest.GatewayFixture) : WebSocketListener() {
         val held = AtomicBoolean(true)
+        val queueHeld = AtomicBoolean(false)
         val resumes = AtomicInteger()
         val submits = AtomicInteger()
         val receiptReads = AtomicInteger()
@@ -108,7 +109,7 @@ class MessengerWriterHandoffTest {
                         """{"session_id":"$Session","stored_session_id":"$Session","messages":[],"messages_omitted":true,
                             "message_count":1,"running":false,"authority_epoch":4,"replay_epoch":"fixture-ring",
                             "last_sequence":0,"subscription_id":"writer-subscription","revision":2,"execution_generation":3,
-                            "pending":[],"prompts":[],"info":{"desktop_protocol":"hermes-gateway-v1",
+                            "queue_held":${queueHeld.get()},"pending":[],"prompts":[],"info":{"desktop_protocol":"hermes-gateway-v1",
                             "profile_id":"/fixture/default","cwd":"$Workspace"}}"""
                     }
                     "session.events.since" -> {
@@ -147,7 +148,11 @@ class MessengerWriterHandoffTest {
         }
     }
 
-    @Test fun refusedWriterKeepsHistoryAndDraftUntilReviewedReopenThenSendsExactlyOnce() {
+    @Test fun refusedWriterKeepsHistoryAndDraftUntilReviewedReopenThenSendsExactlyOnce() = handoff(false)
+
+    @Test fun pausedQueueAfterHandoffKeepsDraftAndBlocksSend() = handoff(true)
+
+    private fun handoff(paused: Boolean) {
         TodayLiveApprovalUiTest.GatewayFixture().use { fixture ->
             val writer = WriterGateway(fixture)
             val activity = compose.activity
@@ -213,6 +218,7 @@ class MessengerWriterHandoffTest {
             assertEquals(0, writer.submits.get())
 
             writer.held.set(false)
+            writer.queueHeld.set(paused)
             compose.onNodeWithText(MessengerWords.Connect.en).performClick()
             val abandoned = review()
             assertNotSame(first, abandoned)
@@ -242,6 +248,19 @@ class MessengerWriterHandoffTest {
             assertEquals(CanonicalWorkspaceDirectory.Reported(Workspace), snapshot.workspace)
             compose.onNodeWithTag("messenger-compose").assertTextContains(Draft)
             assertEquals(0, writer.submits.get())
+            if (paused) {
+                assertTrue(snapshot.queueHeld)
+                compose.onNodeWithText(SharedSendWords.QueueHeld.en).assertIsDisplayed()
+                send().assertIsNotEnabled()
+                compose.runOnIdle { viewer.sharedChat.send() }
+                compose.waitForIdle()
+                assertEquals(0, writer.submits.get())
+                assertEquals(0, writer.receiptReads.get())
+                assertFalse(writer.failed.get())
+                compose.runOnIdle { open.value = false }
+                compose.waitForIdle()
+                return
+            }
             send().assertIsEnabled().performClick()
             compose.waitUntil(20_000) {
                 viewer.state.value.transcript.page?.messages?.lastOrNull()?.text == Reply &&

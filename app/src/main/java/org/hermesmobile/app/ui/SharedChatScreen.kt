@@ -94,11 +94,12 @@ internal fun SharedChatContinuation(
 }
 
 @Composable internal fun SharedChatComposer(s: SharedChatState, controller: SharedChatController) {
+    if (s.queueHeld) Text(label(SharedSendWords.QueueHeld))
     OutlinedTextField(s.draft, controller::edit, Modifier.fillMaxWidth().testTag("shared-chat-draft"),
         enabled = !s.busy && s.pending == null, maxLines = 3,
         placeholder = { Text(label(Words.SharedChatPrompt)) },
         trailingIcon = {
-            IconButton(controller::send, enabled = !s.busy && s.pending == null && SharedChatProtocol.validPrompt(s.draft),
+            IconButton(controller::send, enabled = !s.queueHeld && !s.busy && s.pending == null && SharedChatProtocol.validPrompt(s.draft),
                 modifier = Modifier.testTag("shared-chat-send")) {
                 Icon(Icons.AutoMirrored.Outlined.Send, label(Words.Send))
             }

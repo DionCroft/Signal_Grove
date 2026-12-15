@@ -257,12 +257,13 @@ internal fun ColumnScope.MessengerSharedThread(
                 }
                 if (!read.older) {
                     live.uploadPercent?.let { TransferProgress(it, controller.sharedChat::cancelUpload) }
+                    if (live.queueHeld) ThreadNotice(label(SharedSendWords.QueueHeld))
                     val attachmentsLabel = label(TransferWords.Files)
-                    MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !viewer.workspaceChanging && live.pending == null && !live.busy &&
+                    MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !live.queueHeld && !viewer.workspaceChanging && live.pending == null && !live.busy &&
                         live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles, batch) { raw, files ->
                         val textToSend = if (files.isNotEmpty() && raw.isBlank()) "" else raw
                         val shared = controller.sharedChat
-                        if (started && controller.state.value.sessionId == selected.sessionId && !controller.state.value.workspaceChanging &&
+                        if (started && !shared.state.value.queueHeld && controller.state.value.sessionId == selected.sessionId && !controller.state.value.workspaceChanging &&
                             management.sharedChatSelection(chat.scope, chat.remoteId) == selected) {
                             shared.edit(textToSend)
                             if (shared.state.value.draft == textToSend) {

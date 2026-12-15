@@ -2641,6 +2641,7 @@ internal enum class SharedSendWords(
 ) : LocalizedText {
     FollowServingNoneReady("Hermes reports no ready model for Automatic. Nothing was sent. Check the model host.","Hermes 报告自动模式下没有就绪的模型。未发送任何内容。请检查模型主机。","Hermes bàogào zìdòng móshì xià méiyǒu jiùxù de móxíng. Wèi fāsòng rènhé nèiróng. Qǐng jiǎnchá móxíng zhǔjī."),
     Preparing("Signal Grove received your message on this phone. Preparing to send…","Signal Grove 已在此手机上收到你的消息，正在准备发送…","Signal Grove yǐ zài cǐ shǒujī shàng shōudào nǐ de xiāoxī, zhèngzài zhǔnbèi fāsòng…"),
+    QueueHeld("Sending could restart paused work. Check the queue in Hermes, then reopen this chat.","发送可能会重启已暂停的任务。请在 Hermes 中检查队列后重新打开此对话。","Fāsòng kěnéng huì chóngqǐ yǐ zàntíng de rènwù. Qǐng zài Hermes zhōng jiǎnchá duìliè hòu chóngxīn dǎkāi cǐ duìhuà."),
     AwaitingConfirmation("Waiting for Hermes to confirm receipt…","正在等待 Hermes 确认收到消息…","Zhèngzài děngdài Hermes quèrèn shōudào xiāoxī…"),
     ConfirmationDelayed("Hermes hasn’t confirmed receipt yet.","Hermes 尚未确认收到消息。","Hermes shàngwèi quèrèn shōudào xiāoxī."),
     AcceptedEarlier("Hermes accepted this message earlier. Checking its receipt…","Hermes 此前已接收这条消息。正在检查回执…","Hermes cǐqián yǐ jiēshōu zhè tiáo xiāoxī. Zhèngzài jiǎnchá huízhí…"),

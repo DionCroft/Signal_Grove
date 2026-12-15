@@ -93,7 +93,8 @@ internal class CanonicalSessionSnapshot(
     val messagesOmitted: Boolean,
     val workspace:CanonicalWorkspaceDirectory=CanonicalWorkspaceDirectory.NotReported,
     val approvalRows: JsonArray = JsonArray(emptyList()),
-    val pendingPromptRows: JsonArray = JsonArray(emptyList())
+    val pendingPromptRows: JsonArray = JsonArray(emptyList()),
+    val queueHeld: Boolean = false
 ) {
     override fun toString() = "CanonicalSessionSnapshot(redacted)"
     internal fun receiptSummary() = buildJsonObject {
@@ -171,6 +172,9 @@ internal object CanonicalSessionProtocol {
         return CanonicalSessionInventory(binding, parsed, scope, cursor)
     }
 
+    // Legacy gateways omit this field. A non-boolean value is unsafe to treat as a release.
+    fun holdsQueue(j: JsonObject) = j["queue_held"]?.let { it != JsonPrimitive(false) } ?: false
+
     fun snapshot(j: JsonObject, binding: CanonicalRuntimeBinding, requested: String): CanonicalSessionSnapshot {
         val epoch = number(j, "authority_epoch")
         if (epoch != binding.authorityEpoch) throw CanonicalReviewChanged()
@@ -191,6 +195,6 @@ internal object CanonicalSessionProtocol {
         return CanonicalSessionSnapshot(owner,requested,text(j,"stored_session_id"),text(j,"subscription_id",256),
             CanonicalReplayCursor(text(j,"replay_epoch",256),number(j,"last_sequence")),number(j,"revision"),
             number(j,"execution_generation"),flag(j,"running"),count,omitted,CanonicalWorkspaceDirectory.parse(info["cwd"]),
-            j["prompts"]!!.jsonArray, SharedChatProtocol.pendingPromptMetadata(j["pending"]!!.jsonArray))
+            j["prompts"]!!.jsonArray, SharedChatProtocol.pendingPromptMetadata(j["pending"]!!.jsonArray), holdsQueue(j))
     }
 }

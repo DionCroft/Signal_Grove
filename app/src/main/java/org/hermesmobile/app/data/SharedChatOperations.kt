@@ -47,7 +47,7 @@ internal class SharedChatOperations(
     private fun identity() = buildJsonObject { put("profile_id", owner.profileId) }.toString()
 
     suspend fun send(text: String, onClaimed: suspend () -> Unit, files: UploadedBatch? = null): SharedPromptReceipt? {
-        require(available && (SharedChatProtocol.validPrompt(text) || files != null && text.isEmpty()))
+        require(available && !snapshot.queueHeld && (SharedChatProtocol.validPrompt(text) || files != null && text.isEmpty()))
         if (files != null && !channel.privateFilesAvailable) throw CanonicalNotSupported()
         verifyScope()
         val key = UUID.randomUUID().toString()

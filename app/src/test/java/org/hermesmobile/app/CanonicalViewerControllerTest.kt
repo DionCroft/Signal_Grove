@@ -201,7 +201,7 @@ class CanonicalViewerControllerTest {
         repo.link.sharedChatAvailable = true
     }
 
-    private fun admissionUpdate(owner: CanonicalFeedOwner, sequence: Long, admission: SharedAdmissionReference?) =
+    private fun admissionUpdate(owner: CanonicalFeedOwner, sequence: Long, admission: SharedAdmissionReference?, held: JsonElement? = null) =
         CanonicalFeedEvent.parse(buildJsonObject {
             put("type", "session.info")
             put("session_id", owner.sessionId)
@@ -212,6 +212,7 @@ class CanonicalViewerControllerTest {
                 put("desktop_protocol", "hermes-gateway-v1")
                 put("authority_epoch", owner.authorityEpoch)
                 put("execution_generation", 3)
+                held?.let { put("queue_held", it) }
                 put("running", admission != null)
                 put("pending", buildJsonArray {
                     if (admission != null) add(buildJsonObject {
@@ -535,6 +536,52 @@ class CanonicalViewerControllerTest {
                 second.close()
             }
         }
+    }
+
+    @Test fun liveHoldBlocksPromptEvenWithoutActivityExtensionUntilFreshAttachment() = runTest {
+        val link = Link().apply { sharedChatAvailable = true }
+        val owner = link.attachment.snapshot.owner
+        val chat = SharedChatController(this, { _, _ -> })
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.edit("Unsent")
+            chat.apply(listOf(admissionUpdate(owner, 5, null, JsonPrimitive(true))))
+            chat.apply(listOf(admissionUpdate(owner, 6, null), admissionUpdate(owner, 7, null, JsonPrimitive(false))))
+            chat.send()
+            runCurrent()
+            assertTrue(chat.state.value.queueHeld)
+            assertEquals(0, link.submissions)
+            assertEquals("Unsent", chat.state.value.draft)
+            chat.close()
+            chat.attach(link) { true }
+            chat.start()
+            assertFalse(chat.state.value.queueHeld)
+            chat.apply(listOf(admissionUpdate(owner, 8, null, JsonNull)))
+            assertTrue(chat.state.value.queueHeld)
+        } finally { chat.close() }
+    }
+
+    @Test fun holdDuringClaimPreventsDispatchAndDoesNotReportAnUncertainSend() = runTest {
+        val chat = SharedChatController(this, { _, _ -> })
+        var dispatched = false
+        val link = Link().apply {
+            sharedChatAvailable = true
+            submit = { dispatched = true; null }
+            beforeClaim = { chat.apply(listOf(admissionUpdate(attachment.snapshot.owner, 5, null, JsonPrimitive(true)))) }
+        }
+        try {
+            chat.attach(link) { true }
+            chat.start()
+            chat.edit("Waiting draft")
+            chat.send()
+            runCurrent()
+            assertTrue(chat.state.value.queueHeld)
+            assertFalse(dispatched)
+            assertNull(chat.state.value.status)
+            assertFalse(chat.state.value.busy)
+            assertEquals("Waiting draft", chat.state.value.draft)
+        } finally { chat.close() }
     }
 
     @Test fun reviewedFollowUpSendsOnceAndNeverReplaysAfterLostReceipt() = runTest {
