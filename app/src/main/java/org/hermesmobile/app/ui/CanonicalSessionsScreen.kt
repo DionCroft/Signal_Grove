@@ -443,7 +443,8 @@ import java.util.Date
 ) {
     var review by remember(receipt.key,s?.apiScope,s?.url,s?.profile,s?.identity) {mutableStateOf<ReviewedManagementUncertainty?>(null)}
     Column(Modifier.fillMaxWidth().testTag("canonical-receipt-"+receipt.key),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceChange else Words.ViewerOpen));Text(receipt.target)
+        val creation = receipt.action == NativeFileChatReview.Action
+        Text(label(if (creation) FileChatWords.Confirm else if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceChange else Words.ViewerOpen));Text(receipt.target)
         val workspace=receipt.action==CanonicalWorkspaceAction.Id
         Text(label(when {
             !workspace && receipt.action == CanonicalResumeAction.Id && receipt.state == "refused" -> ChatInUse
@@ -454,10 +455,11 @@ import java.util.Date
             Text(label(Words.WorkspaceRequestId))
             SelectionContainer {Text(receipt.key,Modifier.testTag("workspace-receipt-request-id"))}
         }
-        Text(label(Words.ViewerSnapshotNote))
-        if(receipt.state=="acknowledged") Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceAcknowledged else Words.ViewerAdoptionKnown))
+        if (!creation) Text(label(Words.ViewerSnapshotNote))
+        if (creation && receipt.state == "acknowledged") Text(label(FileChatWords.Missing))
+        else if(receipt.state=="acknowledged") Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceAcknowledged else Words.ViewerAdoptionKnown))
         if(receipt.state=="unknown") {
-            Text(label(if(workspace) Words.WorkspaceUncertain else openingNote),Modifier.testTag("canonical-receipt-unknown-note"))
+            Text(label(if (creation) FileChatWords.Unknown else if(workspace) Words.WorkspaceUncertain else openingNote),Modifier.testTag("canonical-receipt-unknown-note"))
             if(vm!=null && s!=null) TextButton({review=vm.prepareManagementUncertainty(receipt.key)},enabled=!s.busy && vm.prepareManagementUncertainty(receipt.key)!=null,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-receipt-review")) {Text(label(Words.ManagementReview))}
         }
     }
@@ -465,8 +467,8 @@ import java.util.Date
         var consent by remember(frozen) {mutableStateOf(false)}
         AlertDialog(onDismissRequest={review=null},title={Text(label(Words.ManagementReview))},text={
             LazyColumn(Modifier.heightIn(max=360.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                item {Text(frozen.target.url);Text(frozen.target.profile);Text(receipt.target);Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceLocalReviewEffect else Words.ViewerLocalReviewEffect))}
-                item {Row {Checkbox(consent,{consent=it},modifier=Modifier.testTag("canonical-local-review-consent"));Text(label(if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceLocalReviewConsent else Words.ViewerLocalReviewConsent))}}
+                item {Text(frozen.target.url);Text(frozen.target.profile);Text(receipt.target);Text(label(if(receipt.action==NativeFileChatReview.Action) FileChatWords.Unknown else if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceLocalReviewEffect else Words.ViewerLocalReviewEffect))}
+                item {Row {Checkbox(consent,{consent=it},modifier=Modifier.testTag("canonical-local-review-consent"));Text(label(if(receipt.action==NativeFileChatReview.Action) FileChatWords.Reviewed else if(receipt.action==CanonicalWorkspaceAction.Id) Words.WorkspaceLocalReviewConsent else Words.ViewerLocalReviewConsent))}}
             }
         },confirmButton={TextButton({vm!!.reviewReceipt(receipt.key,frozen.target,frozen.projectHome);review=null},enabled=consent && s?.busy!=true && vm?.managementUncertaintyCurrent(frozen)==true,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-local-review-confirm")) {Text(label(Words.Confirm))}},
             dismissButton={TextButton({review=null},modifier=Modifier.heightIn(min=48.dp)) {Text(label(Words.Cancel))}})

@@ -207,6 +207,59 @@ internal class CanonicalSessionsRepository(
         scope: CanonicalSessionScope
     ): CanonicalSessionInventory = prepareInventory(target, homeId, api, tokens, scope)
 
+    suspend fun prepareFileChat(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, generation: Long
+    ): NativeFileChatReview {
+        ready.await()
+        scope(target, homeId, api, tokens)
+        if (!api.base.isHttps) throw CanonicalNotSupported()
+        if (dao.unresolvedManagementOperations(target.resourceScope, target.url, homeId).isNotEmpty()) {
+            throw ManagementOutcomePending()
+        }
+        api.identity(tokens)
+        home(target, homeId, api, tokens)
+        return api.canonicalGateway(tokens, target, homeId).use { channel ->
+            val review = NativeFileChatReview.prepare(channel.binding, generation)
+            channel.verifyFileChatReader()
+            review
+        }
+    }
+
+    suspend fun createFileChat(
+        review: NativeFileChatReview, api: ManagementClient, tokens: ManagementTokens,
+        requireCurrent: suspend () -> Unit
+    ): CanonicalSessionSnapshot {
+        val target = review.binding.target
+        val homeId = review.binding.homeId
+        ready.await()
+        scope(target, homeId, api, tokens)
+        requireCurrent()
+        val record = review.receipt()
+        var claiming = false
+        try {
+            val created = api.canonicalGateway(tokens, target, homeId).use { channel ->
+                channel.createFileChat(review) {
+                    api.identity(tokens)
+                    home(target, homeId, api, tokens)
+                    requireCurrent()
+                    claiming = true
+                    dao.claimManagementOperation(record)
+                    requireCurrent()
+                }
+            }
+            withContext(NonCancellable) {
+                dao.finishManagementOperation(record.key, "acknowledged", created.receiptSummary())
+            }
+            return created
+        } catch (error: Exception) {
+            // A lost reply can follow a committed creation. Never retry the mutation.
+            if (claiming) withContext(NonCancellable) {
+                dao.finishManagementOperation(record.key, "unknown", "")
+            }
+            throw error
+        }
+    }
+
     override suspend fun prepareStoredSelection(
         target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens, sessionId: String
     ): CanonicalSessionInventory = prepareInventory(target, homeId, api, tokens, CanonicalSessionScope.Stored, sessionId)

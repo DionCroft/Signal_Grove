@@ -38,6 +38,10 @@ class MainMessengerAttachmentTest {
 
     private fun checkMenu() {
         ready("messenger-attach").performClick()
+        val native = compose.onNodeWithTag("messenger-new-files")
+        if (vm.selected.value.isEmpty()) native.assertIsNotEnabled()
+        else native.assertDoesNotExist()
+        compose.onNodeWithTag("messenger-create-files").assertDoesNotExist()
         val option = ready("messenger-attachment-compact")
         option.assertIsOff()
         compose.onNodeWithTag("messenger-attachment-limits").assertTextContains("1.5 MB", substring = true)

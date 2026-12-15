@@ -227,6 +227,17 @@ object RunStates {
     suspend fun updateMetadata(key: String,title: String,updatedAt: Long)
     @Query("UPDATE sessions SET title = :title, updatedAt = MAX(updatedAt, :updatedAt), detailsJson = :details WHERE `key` = :key")
     suspend fun updateRemoteMetadata(key:String,title:String,updatedAt:Long,details:String)
+    @Transaction suspend fun rememberCreatedFileChat(scope: String, row: RemoteSession): String? {
+        if (NativeFileChatReview.exactHistory(row.id, listOf(row)) == null) return null
+        val key = scope + ":" + row.id
+        val prior = byRemoteId(scope, row.id)
+        if (prior != null) return prior.key.takeIf {
+            it == key && SessionOrigin.source(prior) == row.source && !prior.hidden
+        }
+        if (conversation(key) != null) return null
+        mergeRemoteSession(scope, row, System.currentTimeMillis())
+        return key
+    }
     @Transaction suspend fun mergeRemoteSession(scope: String,remote: RemoteSession,fallbackTime: Long) {
         val current=byRemoteId(scope,remote.id)
         val details=SessionOrigin.retain(current?.detailsJson.orEmpty(),remote.source)

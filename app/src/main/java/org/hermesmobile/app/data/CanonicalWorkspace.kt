@@ -35,7 +35,7 @@ internal sealed class CanonicalWorkspaceDirectory {
 
 internal object CanonicalWorkspaceAction {
     const val Id="CanonicalWorkspace"
-    fun receipt(action:String)=action==Id || action==CanonicalResumeAction.Id
+    fun receipt(action:String)=action==Id || action==CanonicalResumeAction.Id || action==NativeFileChatReview.Action
 }
 
 /** Exact-value one-use approval. The server still checks permissions, idleness and both fences. */

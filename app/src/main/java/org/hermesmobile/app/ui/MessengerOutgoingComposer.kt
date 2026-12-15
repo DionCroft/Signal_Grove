@@ -110,6 +110,7 @@ internal fun MessengerOutgoingComposer(
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (api != null) {
+                    if (thread.isEmpty()) NewFileChatOption(host, scope, draft, idle && canSend)
                     Text(label(OutgoingWords.Photos))
                     if (pictures == null) {
                         MessengerAttachmentOptions(false, compact) { compact = it }

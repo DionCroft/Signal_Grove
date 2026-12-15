@@ -44,6 +44,7 @@ class MessengerWriterHandoffTest {
     private class WriterGateway(fixture: TodayLiveApprovalUiTest.GatewayFixture, val failedTurn: Boolean) : WebSocketListener() {
         val held = AtomicBoolean(true)
         val queueHeld = AtomicBoolean(false)
+        val probes = AtomicInteger()
         val resumes = AtomicInteger()
         val submits = AtomicInteger()
         val receiptReads = AtomicInteger()
@@ -93,7 +94,15 @@ class MessengerWriterHandoffTest {
                         "authority_epoch":4,"capabilities":["durable-admission-v1","event-replay-v1","session-transcript-v1"],
                         "session_create":{"sources":["cli"],"parameters":["title"]}}"""
                     "gateway.ping" -> """{"ok":true}"""
-                    "session.list" -> {
+                    "session.list" -> if (params["scope"] == JsonPrimitive("live")) {
+                        check(params.keys == setOf("scope","limit") && params["limit"] == JsonPrimitive(1))
+                        if (probes.incrementAndGet() == 1) """{"scope":"live","sessions":[]}"""
+                        else {
+                            check(webSocket.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,
+                                "message":"permission_denied","data":{"reason":"permission_denied"}}}"""))
+                            return
+                        }
+                    } else {
                         check(params["scope"] == JsonPrimitive("stored"))
                         """{"scope":"stored","sessions":[{"id":"$Session","session_id":"$Session",
                             "resolved_id":"$Session","title":"Desktop conversation","source":"cli",
@@ -149,6 +158,25 @@ class MessengerWriterHandoffTest {
                 failed.set(true)
                 webSocket.close(1011, "Invalid fixture call")
             }
+        }
+    }
+
+    @Test fun emptyLiveListAllowsPreflightAndRevokedReadRefusesItWithoutCreating() = runBlocking<Unit> {
+        TodayLiveApprovalUiTest.GatewayFixture().use { fixture ->
+            val writer = WriterGateway(fixture, false)
+            val target = ManagementTarget("a".repeat(64), fixture.dashboard, "default", "password · today-owner")
+            val home = checkNotNull(PluginHome.project(JsonPrimitive("/fixture/default"))).identity()
+            val client = org.hermesmobile.app.network.ManagementClient(fixture.dashboard, true, true)
+            client.canonicalGateway(fixture.tokens, target, home).use { it.verifyFileChatReader() }
+            val denied = client.canonicalGateway(fixture.tokens, target, home).use { channel ->
+                runCatching { channel.verifyFileChatReader() }
+            }
+            assertTrue(denied.isFailure)
+            assertEquals(2, writer.probes.get())
+            assertEquals(0, writer.resumes.get())
+            assertEquals(0, writer.submits.get())
+            assertFalse(writer.failed.get())
+            assertTrue(fixture.refused.isEmpty())
         }
     }
 

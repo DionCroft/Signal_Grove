@@ -579,6 +579,25 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
     fun acknowledgeJobOperation(key: String) {if(jobBusy.value) return;viewModelScope.launch {
         if(dao.unresolvedOperations(scope.value).any {it.key==key && it.state=="unknown"}) dao.jobOperationState(key,"reviewed")
     }}
+    /** Cross-check the canonical ID against this API's ordinary inventory before using
+     * the existing shared thread flow. Never adopt the newest chat or infer an API origin. */
+    internal suspend fun selectCreatedFileChat(
+        snapshot: CanonicalSessionSnapshot, requireCurrent: suspend () -> Unit
+    ): Boolean {
+        val operation = context()
+        val id = snapshot.owner.sessionId
+        fun empty() = !switchingBlocked() && current(operation) && selected.value.isEmpty() &&
+            operation.partition == snapshot.owner.target.apiScope && capabilities.value?.sessions == true
+        if (!empty()) return false
+        val page = operation.client.sessionPage(0, 50)
+        val row = NativeFileChatReview.exactHistory(id, page.rows) ?: return false
+        requireCurrent()
+        if (!empty()) return false
+        val key = dao.rememberCreatedFileChat(operation.partition, row) ?: return false
+        requireCurrent()
+        return empty() && select(key) != null
+    }
+
     fun newChat() { if(busy.value || controlBusy.value) return; invalidateHistoryRead();error.value=null;clearDraftImages(); selected.value=""; runStatus.value="idle"; activity.value=""; resetDraft() }
     fun select(key: String):Job? {
         if(busy.value || controlBusy.value || connecting.value) return null

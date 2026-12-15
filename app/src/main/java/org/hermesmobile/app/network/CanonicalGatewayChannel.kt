@@ -48,7 +48,9 @@ internal class CanonicalRuntimeBinding(
     val profileId: String,
     val instanceId: String,
     val authorityEpoch: Long,
-    val capabilities: Set<String> = emptySet()
+    val capabilities: Set<String> = emptySet(),
+    val createSources: Set<String> = emptySet(),
+    val createParameters: Set<String> = emptySet()
 ) {
     fun sameAuthority(other: CanonicalRuntimeBinding): Boolean =
         target == other.target && homeId == other.homeId && profileId == other.profileId &&
@@ -81,12 +83,13 @@ internal class CanonicalRuntimeBinding(
             val features = strings(result["capabilities"], 128)
             if (!features.containsAll(setOf("durable-admission-v1", "event-replay-v1"))) throw CanonicalNotSupported()
             val create = result["session_create"] as? JsonObject ?: throw GatewayProtocolException()
-            strings(create["sources"], 128); strings(create["parameters"], 256)
+            val sources = strings(create["sources"], 128)
+            val parameters = strings(create["parameters"], 256)
             if (result["skin"] != null && result["skin"] != JsonNull && result["skin"] !is JsonObject) throw GatewayProtocolException()
             // Validate the complete descriptor before permitting a different ticket handshake.
             // No session/adoption/mutation has been sent on this unverified channel.
             if (actualHome != homeId) throw CanonicalTicketProfileMismatch()
-            return CanonicalRuntimeBinding(target, homeId, profile, instance, epoch, features)
+            return CanonicalRuntimeBinding(target, homeId, profile, instance, epoch, features, sources, parameters)
         }
     }
 }
@@ -316,7 +319,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
 
     private suspend fun call(method: String, params: JsonObject, sharedReplay: Boolean = false): JsonObject = requests.withLock {
         val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods || method in MessengerFileProtocol.methods
-        require(method in setOf("session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
+        require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
             ) || method in CanonicalCompletionMedia.RangeMethods ||
@@ -644,6 +647,38 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
 
     internal class Attachment(val snapshot: CanonicalSessionSnapshot, val initial: CanonicalFeedDelivery) {
         override fun toString() = "CanonicalAttachment(redacted)"
+    }
+
+    /** Hermes may commit a chat before discovering that the caller cannot read it.
+     * Check read access first. Even an empty live inventory is a valid response. */
+    internal suspend fun verifyFileChatReader() {
+        val authority = binding
+        val result = call("session.list", buildJsonObject {
+            put("scope", CanonicalSessionScope.Live.wire)
+            put("limit", 1)
+        })
+        if (binding !== authority) throw CanonicalScopeChanged()
+        val page = CanonicalSessionProtocol.inventory(result, authority, CanonicalSessionScope.Live)
+        if (page.rows.size > 1) throw GatewayProtocolException()
+    }
+
+    /** session.create opens a viewer as part of creation. This single-use channel is closed
+     * by the caller immediately after the ACK. An independent review must precede any prompt. */
+    internal suspend fun createFileChat(
+        review: NativeFileChatReview, beforeSend: suspend () -> Unit
+    ): CanonicalSessionSnapshot {
+        val authority = binding
+        val params = review.consume(authority)
+        verifyFileChatReader()
+        synchronized(this) {
+            check(!resuming && !resumed)
+            resuming = true
+            resumed = true
+        }
+        beforeSend()
+        currentCoroutineContext().ensureActive()
+        if (binding !== authority) throw CanonicalScopeChanged()
+        return NativeFileChatReview.created(authority, call("session.create", params))
     }
 
     /** Caller must persist a durable sending receipt in beforeSend, after fresh review validation. */

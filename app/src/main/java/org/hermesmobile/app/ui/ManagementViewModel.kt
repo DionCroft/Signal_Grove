@@ -206,6 +206,46 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         val access = canonicalAccess() ?: return null
         return RetainedMediaProfile(access.target, access.home, access.generation, access.tokens.expiresAt)
     }
+    private suspend fun requireFileChatAccess(access: CanonicalViewerAccess) {
+        val origin = storedLogin ?: throw CanonicalScopeChanged()
+        val active = app.managementRenewal.current(origin)
+        if (state.value.busy || active == null || active.awaitingSignIn || origin != active ||
+            origin.tokens !== access.tokens || !access.same(canonicalAccess())) throw CanonicalScopeChanged()
+    }
+
+    internal suspend fun prepareFileChat(scope: String): NativeFileChatReview {
+        val access = canonicalAccess()?.takeIf { it.target.apiScope == scope } ?: throw CanonicalScopeChanged()
+        requireFileChatAccess(access)
+        val review = canonicalOperations.prepareFileChat(access.target, access.home, access.api, access.tokens, access.generation)
+        requireFileChatAccess(access)
+        return review
+    }
+
+    internal suspend fun createFileChat(
+        review: NativeFileChatReview, phone: HermesViewModel, available: () -> Boolean
+    ): Boolean {
+        val access = canonicalAccess() ?: throw CanonicalScopeChanged()
+        if (access.generation != review.generation || access.target != review.binding.target ||
+            access.home != review.binding.homeId) throw CanonicalReviewChanged()
+        suspend fun checkScope() {
+            requireFileChatAccess(access)
+            currentCoroutineContext().ensureActive()
+            if (!available()) throw CanonicalReviewChanged()
+        }
+        app.updateWorkGuard.set(review, true)
+        try {
+            val created = canonicalOperations.createFileChat(review, access.api, access.tokens, ::checkScope)
+            checkScope()
+            val opened = phone.selectCreatedFileChat(created, ::checkScope)
+            if (opened) withContext(NonCancellable) {
+                app.database.dao().confirmManagementOperation(review.requestId, created.receiptSummary())
+            }
+            return opened
+        } finally {
+            app.updateWorkGuard.set(review, false)
+        }
+    }
+
     internal fun sharedChatSelection(apiScope: String, sessionId: String): CanonicalViewerSelection? {
         val access = canonicalAccess() ?: return null
         if (state.value.busy || access.target.apiScope != apiScope || sessionId.isBlank()) return null

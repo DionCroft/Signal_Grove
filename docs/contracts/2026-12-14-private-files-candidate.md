@@ -2,6 +2,16 @@
 
 This is a development candidate for the staged Hermes 0.23.6 owner runtime. The live Pi did not advertise these methods during the 14 December 2026 capability check. The public [Hermes API reference](https://hermesagent.com/docs/user-guide/features/api-server) covers the HTTP client. The opted-in Webapp extension below uses the authenticated session gateway and its native admission ledger.
 
+## Start a shared file chat
+
+On the P0 branch, start a blank chat in Messages, open the attachment menu, then choose **New chat for files and voice**. Check the private Webapp address, owner and profile. **Create empty chat** can run configured host hooks and briefly opens a viewer. No draft, file or message is submitted. An existing API conversation keeps its original attachment options.
+
+The app checks the signed-in home and runtime, an authenticated HTTPS gateway, `local-cli-create-v1`, admission, replay, transcript and file capabilities. Both `gui` and the exact create parameters must be advertised. A live list read with limit one checks read access before review and again before the one-shot creation. Only the count matters here. Empty results are valid. The request sends `source=gui` and a fresh `request_id`. It omits the title because Hermes can use one to reopen an older session. Profile defaults apply.
+
+The receipt must name one empty, idle local session in the reviewed authority. Only that exact ID in the selected API’s first 50 sessions can open the conversation. If it is missing, refresh Conversations and check the original profile. An empty GUI session may appear only in the live gateway inventory. The viewer still needs a separate opening review before file selection and Send. An uncertain creation stays in management receipts. Check the host before clearing the local hold. A refused initial viewer can follow a committed creation.
+
+The [isolated creation fixture](../../scripts/native/hermes_0236_create_file_chat_fixture.py) extends the existing private-files fixture. Run it with the composed 0.23.6 candidate, temporary home, explicit isolated persistence and disabled external I/O. The three synthetic checks covered exact creation, HTTP bearer listing, separate live selection and first attachment admission, plus refusal and partial-success cases. The handler returned a simulated result. Model processing, live Webapp policy and real device access remain open.
+
 ## Transfer and admission
 
 1. A verified HTTPS gateway advertises `session-private-files-v1`. A local direct chat must already have an authenticated viewer. The owner needs read and submit privileges. An account, profile, session, instance or epoch change invalidates the upload scope.
