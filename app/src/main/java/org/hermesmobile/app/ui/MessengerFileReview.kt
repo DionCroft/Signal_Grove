@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.Closeable
@@ -497,14 +499,26 @@ private fun FileReviewDialog(
     val context = LocalContext.current
     // Validate the whole batch before showing progress or opening any provider.
     // The private camera handle has its own exact URI check in loadPending.
-    val missingGrant = remember(share) {
-        share.camera == null && share.files.size in 1..MessengerFilePolicy.MaxFiles &&
-            share.files.any { !hasReadGrant(context, it) }
-    }
+    fun lostAccess() = share.camera == null && share.files.size in 1..MessengerFilePolicy.MaxFiles &&
+        share.files.any { !hasReadGrant(context, it) }
+    var missingGrant by remember(share) { mutableStateOf(lostAccess()) }
     var pending by remember { mutableStateOf<List<PendingFile>>(emptyList()) }
     var failed by remember { mutableStateOf(false) }
     var index by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
+    // A share may be revoked after preview, including a file on a previous page.
+    // Check permissions only. Never reopen or replace the exact bytes under review.
+    fun stillReadable(): Boolean {
+        if (done || missingGrant) return false
+        if (!lostAccess()) return true
+        missingGrant = true
+        pending.forEach { it.file.close() }
+        pending = emptyList()
+        return false
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (pending.isNotEmpty()) stillReadable()
+    }
     DisposableEffect(Unit) {
         onDispose { pending.forEach { it.file.close() } }
     }
@@ -527,14 +541,14 @@ private fun FileReviewDialog(
                 }
             }
             ensureActive()
-            if (!done) {
+            if (stillReadable()) {
                 pending = staged
                 retained = true
             }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            failed = true
+            if (stillReadable()) failed = true
         } finally {
             if (!retained) staged.forEach { it.file.close() }
         }
@@ -603,7 +617,7 @@ private fun FileReviewDialog(
         },
         confirmButton = {
             if (selected != null) TextButton({
-                if (enabled && !done && reviewingIndex == index && pending.getOrNull(index) === selected) {
+                if (enabled && reviewingIndex == index && pending.getOrNull(index) === selected && stillReadable()) {
                     if (!last) index++
                     else {
                         val batch = pending.map { it.file }

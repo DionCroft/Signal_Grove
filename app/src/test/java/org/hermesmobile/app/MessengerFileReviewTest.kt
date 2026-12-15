@@ -6,6 +6,7 @@ import java.util.zip.ZipOutputStream
 import org.hermesmobile.app.network.MessengerFileProtocol
 import org.hermesmobile.app.network.PrivateUpload
 import org.hermesmobile.app.ui.MessengerFilePolicy
+import org.hermesmobile.app.ui.MessengerPrivateFiles
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -137,6 +138,31 @@ class MessengerFileReviewTest {
         assertTrue(runCatching { read("Plan.xlsx", "application/zip", document()) }.isFailure)
         for (extra in listOf("word/vbaProject.bin", "../outside", "word/embeddings/inside", "word/DOCUMENT.XML")) {
             assertTrue(runCatching { read("Plan.docx", word, document(extra)) }.isFailure)
+        }
+    }
+
+    @Test fun mixedDraftOwnsTheReviewedBytesAndRevokesStaleSendSelections() {
+        // Header checks exercise the local format gates only. Device decoding is separate.
+        val voice = read("comment.opus", "audio/opus", "OggSfixture".toByteArray())
+        val clip = read("clip.mp4", "video/mp4", "0000ftypisom".toByteArray())
+        val project = read("board.kicad_sch", "text/plain", "(kicad_sch)".toByteArray())
+        val draft = MessengerPrivateFiles()
+        try {
+            assertTrue(draft.attach(listOf(voice, clip, project)))
+            val first = draft.files
+            assertEquals(listOf("audio/ogg", "video/mp4", "text/plain"), first.map { it.mime })
+            assertTrue(MessengerFileProtocol.valid(first.map { PrivateUpload(it.name, it.mime, it.bytes) }))
+            draft.remove(voice)
+            assertTrue(voice.closed && voice.bytes.all { it == 0.toByte() })
+            assertNull(draft.handOff(first))
+            val reviewed = draft.files
+            val outgoing = checkNotNull(draft.handOff(reviewed))
+            assertEquals(listOf(clip, project), outgoing)
+            assertNull(draft.handOff(reviewed))
+            assertTrue(outgoing.none { it.closed })
+        } finally {
+            draft.dispose()
+            listOf(voice, clip, project).forEach { it.close() }
         }
     }
 
