@@ -4,6 +4,8 @@
 
 [Development validation](docs/VALIDATION.md#p0-messaging-implementation) records receipt recovery after process loss, dual-device inbox and System UI results, worker isolation and unresolved cases. [Host notices](docs/contracts/2026-12-15-private-watch.md) documents trusted producer inputs and bounds on recovery. [Implementation plan](docs/P0_IMPLEMENTATION_PLAN.md) keeps emulator and live gates distinct.
 
+Additional evidence covers [storage privacy](docs/P0_PRIVACY_REVIEW.md), [workspace scheduling](docs/contracts/2026-12-15-project-schedule-proof.md), [cross-device progress](scripts/paired_activity.py) and [upstream paths](docs/contracts/2026-12-15-upstream-paths.md).
+
 ## Integrated Messenger — 14 December 2026
 
 [Main app beta.19](docs/VALIDATION.md#main-app-beta19) records the original-key upgrades, local regression results, media isolation and remaining physical and live-server checks.

@@ -4,7 +4,7 @@
 
 Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Keep the private worker changes separate from this repository.
 
-Next, verify the integrated media and decision flows on both API levels, then compare exact case inventories. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
+Review the [integrated CI matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49525238559) and compare exact case inventories. The [upstream contract report](docs/contracts/2026-12-15-upstream-paths.md) now distinguishes moved modules from a retired catalog. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
 
 ## Main application beta.19 — 14 December 2026
 

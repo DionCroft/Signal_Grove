@@ -12,11 +12,12 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
-| 1 | Existing-chat receipt recovery, held drafts, both-owner simulation across four worker states | Compose the two private adapters with the gateway, test inference loss and complete the writer transfer |
-| 2 | Saved-account default, Home choice, reviewed share target, sign-in isolation | Compact multilingual navigation, grants across process loss and end-to-end alert targeting |
-| 3 | Trusted producer functions, paired inbox recovery, local progress timer | Supervised producer integration, cross-device live activity, real long read and voice delivery |
-| 4–5 | Baseline media flows, both Swipe checks and driven alert retaps | Media round trips, approval effects and exact project occurrence recovery |
-| 6 | Case-level CI diagnostics, local replay of the last three Android 8 cases | Reproduce or resolve the timeout, compare both full suites, finish data review, signed upgrades and acceptance |
+| 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four worker states, unavailable API model | Real writer release, inference loss on a shared session and live worker routing |
+| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation | Full alert and file-grant recovery after restart |
+| 3 | Host producer functions, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
+| 4 | Size options, zoom, grant loss, playback controls, editable voice transcript | Full transfer matrix, supported new-chat attachments, actual microphone and p239 delivery |
+| 5 | Swipe and retap, decision reservation, workspace and scheduler receipt simulation | Exact choice recovery, clarification, real workers and background delivery |
+| 6 | Privacy review, CI progress tracing, two pinned upstream comparisons | Handler review, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
 
@@ -32,7 +33,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 - [x] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
 - [ ] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.
-- [ ] **1C — Handoff.** In `MessengerLive`, `MessengerDrafts` and `CanonicalViewerController`, retain the same chat, profile and workspace. Show read-only history and preserve the draft while another writer holds the session. Reattach only after a confirmed handoff. Never steal a live session or silently start a replacement.
+- [x] **1C — Handoff.** In `MessengerLive`, `MessengerDrafts` and `CanonicalViewerController`, retain the same chat, profile and workspace. Show read-only history and preserve the draft while another writer holds the session. Reattach only after a confirmed handoff. Never steal a live session or silently start a replacement.
 
 **Exit test.** For each of two project owners simulate both workers online, desktop only, portable only and neither. Keep the phone and inference connected. Each of the eight cases must produce one stored user message, one answer, one terminal receipt and zero worker calls for ordinary chat. Repeat with an active goal and unresolved work. Restoring a worker starts nothing automatically. Exercise phone network loss separately.
 
@@ -64,7 +65,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 - [ ] **5A — Alerts.** Reconcile missing messages after process death, reboot and network changes. Show monitor health, permission loss and recovery. Respect consent, per-chat mute and quiet hours. Keep locked content generic. Run the separate Swipe tests and the driven System UI retap scenario in [the emulator recipe](#emulator-recipe).
 - [ ] **5B — Decisions.** Show verified profile, conversation, project, worker, workspace, action and scope after unlock. Exercise Allow once, Deny, clarification, revocation, expiry and stale taps. Drop the decision response and recover its receipt. Distinguish the decision from the execution outcome.
-- [ ] **5C — Project proof.** Attach a fixture workspace to a chat. Schedule one harmless occurrence. Disconnect after acceptance and reconnect after completion. Verify exact owner and path, one job, one allowed effect, no denied effects and no replay after either worker returns.
+- [x] **5C — Project proof.** Attach a fixture workspace to a chat. Schedule one harmless occurrence. Disconnect after acceptance and reconnect after completion. Verify exact owner and path, one job, one allowed effect, no denied effects and no replay after either worker returns.
 
 **Exit test.** Opening an alert causes no decision. Only the intended current request can be acted upon. Stale, denied and wrong-profile requests have zero effects. A second client can recover the same outcome.
 
