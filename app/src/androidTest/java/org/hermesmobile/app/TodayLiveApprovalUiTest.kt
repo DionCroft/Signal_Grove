@@ -209,8 +209,12 @@ class TodayLiveApprovalUiTest {
             try {
                 runBlocking {
                     app.preferences.patchUserSettings(optedIn, previous)
-                    ApprovalAlert.post(app, owner, approval)
-                    ApprovalAlert.post(app, owner, approval)
+                    val origin = checkNotNull(app.credentials.activeManagement(scope))
+                    // A queued post for a different selection of this exact API must not consume the receipt.
+                    ApprovalAlert.post(app, owner, approval, origin.copy(connectionRevision = origin.connectionRevision + 1))
+                    assertFalse(app.database.dao().notificationPosted("approval-posted-v2:" + key.value))
+                    ApprovalAlert.post(app, owner, approval, origin)
+                    ApprovalAlert.post(app, owner, approval, origin)
                 }
                 // Android publishes queued notifications asynchronously.
                 compose.waitUntil(15_000) { notifications.activeNotifications.any { it.tag == tag } }

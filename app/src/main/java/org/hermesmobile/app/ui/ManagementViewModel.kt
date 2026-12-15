@@ -184,10 +184,12 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     )
     private val canonicalDelegate=lazy {
         CanonicalViewerController(viewModelScope,canonicalOperations,::canonicalAccess,
-            {owner,busy->app.updateWorkGuard.set(owner,busy)}, alertApproval = { owner, request ->
+            {owner,busy->app.updateWorkGuard.set(owner,busy)}, alertApproval = alert@ { owner, request ->
+                // Capture the selection while the viewer attachment is still current, before dispatching.
+                val origin = storedLogin ?: return@alert
                 viewModelScope.launch {
                     try {
-                        org.hermesmobile.app.background.ApprovalAlert.post(app, owner, request)
+                        org.hermesmobile.app.background.ApprovalAlert.post(app, owner, request, origin)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {

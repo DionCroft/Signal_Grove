@@ -162,7 +162,7 @@ internal class ApprovalMonitorService : Service() {
                 val (home, approvals) = observed
                 profileHome = home
                 for (observation in approvals) {
-                    ApprovalAlert.post(app, observation.owner, observation.request, monitorCurrent = {
+                    ApprovalAlert.post(app, observation.owner, observation.request, current, monitorCurrent = {
                         coroutine.isActive && routes.current == revision && sameSignIn() && freshTokens()
                     })
                 }

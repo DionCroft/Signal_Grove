@@ -5,6 +5,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.StoredManagementLogin
+import org.hermesmobile.app.network.ManagementTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +37,67 @@ class ApprovalAlertDeliveryTest {
             recordPosted = save,
             withdraw = { withdrawn++ }
         )
+    }
+
+    private val target = ManagementTarget("a".repeat(64), "https://fixture.invalid/dashboard/", "default", "password · owner")
+
+    private fun login(
+        scope: String = target.apiScope, url: String = target.url.trimEnd('/'), profile: String = target.profile,
+        user: String = "owner", grant: String = "first", revision: Long = 4, expiry: Long = 300
+    ) = StoredManagementLogin(scope, revision, buildJsonObject {
+        put("url", url)
+        put("profile", profile)
+        put("native_login_id", grant)
+        put("tokens", ManagementTokens("fixture", "fixture-refresh", "password", user, expiry).json())
+    })
+
+    @Test fun alertRequiresTheExactActiveSelectionAndAllowsItsTokenRotation() {
+        val origin = login()
+        fun current(active: StoredManagementLogin?, expected: ManagementTarget = target) =
+            approvalSignInCurrent(expected, origin, active, nowSeconds = 100, debugBuild = false)
+        assertTrue(current(origin))
+        assertFalse(current(null))
+        assertFalse(current(login(grant = "reauthenticated")))
+        assertFalse(current(login(revision = 5)))
+        assertFalse(current(login(user = "other")))
+        assertFalse(current(login(profile = "other")))
+        assertFalse(current(login(expiry = 100)))
+        assertFalse(current(origin, target.copy(apiScope = "b".repeat(64))))
+        assertFalse(current(origin, target.copy(url = "https://fixture.invalid/other/")))
+        assertFalse(current(origin, target.copy(profile = "other")))
+        assertFalse(current(origin, target.copy(actor = "password · other")))
+        val renewing = origin.copy(row = origin.reserveRenewal())
+        assertFalse(current(renewing))
+        val rotated = ManagementTokens("rotated", "new-refresh", "password", "owner", 400)
+        assertTrue(current(renewing.copy(row = renewing.refreshed(rotated))))
+    }
+
+    @Test fun sameServerSignInChangeAtPostWithdrawsWithoutClaimingTheApproval() = runBlocking {
+        val monitor = Monitor()
+        val origin = login()
+        var selected = origin
+        monitor.additionalGuard = { approvalSignInCurrent(target, origin, selected, 100, false) }
+        monitor.afterNotify = { selected = login(grant = "another-login") }
+        monitor.post()
+        assertEquals(1, monitor.withdrawn)
+        assertFalse(monitor.receipt)
+        monitor.post()
+        assertEquals(1, monitor.attempts)
+        selected = origin
+        monitor.afterNotify = {}
+        monitor.post()
+        monitor.post()
+        assertEquals(2, monitor.attempts)
+        assertTrue(monitor.receipt)
+    }
+
+    @Test fun failureToVerifyAfterPostingWithdrawsWithoutClaimingTheApproval() = runBlocking {
+        val monitor = Monitor()
+        monitor.afterNotify = { monitor.additionalGuard = { error("selection unavailable") } }
+        val failure = runCatching { monitor.post() }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(1, monitor.withdrawn)
+        assertFalse(monitor.receipt)
     }
 
     @Test fun blockedChannelAndRejectedPostRetryWithoutDuplicate() = runBlocking {

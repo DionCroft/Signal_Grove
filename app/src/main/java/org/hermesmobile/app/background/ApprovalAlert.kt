@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
 import org.hermesmobile.app.R
@@ -16,6 +17,8 @@ import org.hermesmobile.app.data.CanonicalApprovalNotice
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.NotificationReceipt
 import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.StoredManagementLogin
+import org.hermesmobile.app.network.OkHttpHermesApiClient
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
 import org.hermesmobile.app.ui.Words
@@ -64,6 +67,25 @@ internal data class ApprovalAlertKey(val digest: String, val generation: Long) {
 /** Each notification open needs a fresh lookup, even when its request key matches. */
 internal class ApprovalAlertOpen(val key: ApprovalAlertKey)
 
+/** The API connection alone can outlive several different management sign-ins.
+ * Token rotation may keep the original grant, but a fresh sign-in to the same profile may not.
+ */
+internal fun approvalSignInCurrent(
+    target: ManagementTarget, origin: StoredManagementLogin, active: StoredManagementLogin?,
+    nowSeconds: Long, debugBuild: Boolean
+): Boolean {
+    if (active == null || origin.awaitingSignIn || active.awaitingSignIn ||
+        !origin.sameSelection(active) || active.tokens.expiresAt <= nowSeconds ||
+        target.apiScope != active.scope || target.profile != active.profile ||
+        target.actor != active.tokens.provider + " · " + active.tokens.userId) return false
+    val base = try {
+        OkHttpHermesApiClient.validateBaseUrl(active.url, active.debugHttp, debugBuild)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return target.url == base.toString()
+}
+
 internal object ApprovalAlert {
     private val delivery = ApprovalAlertDelivery()
     private const val action = "org.hermesmobile.app.action.REVIEW_APPROVAL"
@@ -81,11 +103,15 @@ internal object ApprovalAlert {
 
     suspend fun post(
         app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval,
-        monitorCurrent: (() -> Boolean)? = null
+        origin: StoredManagementLogin, monitorCurrent: (() -> Boolean)? = null
     ): Unit = withContext(Dispatchers.IO) {
         fun allowed(prefs: AppPreferences) =
-            messengerCanNotify(app, owner) && prefs.notifications && !prefs.demo && (monitorCurrent?.invoke() ?: prefs.monitorRuns) &&
-                BackgroundChecks.permitted(app) && app.credentials.readConfig()?.scope == owner.target.apiScope
+            messengerCanNotify(app, owner) && prefs.notifications && !prefs.demo &&
+                (monitorCurrent?.invoke() ?: prefs.monitorRuns) && BackgroundChecks.permitted(app) &&
+                approvalSignInCurrent(
+                    owner.target, origin, app.credentials.activeManagement(owner.target.apiScope),
+                    System.currentTimeMillis() / 1_000, BuildConfig.DEBUG
+                )
 
         val preferences = app.preferences.flow.first()
         if (!allowed(preferences)) return@withContext

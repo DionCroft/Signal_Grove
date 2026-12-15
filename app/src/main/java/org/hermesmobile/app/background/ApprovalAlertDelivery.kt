@@ -1,6 +1,5 @@
 package org.hermesmobile.app.background
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,9 +19,10 @@ internal class ApprovalAlertDelivery {
         if (!allowed() || alreadyPosted() || !allowed() || !notify()) return@withLock
         val keep = try {
             allowed()
-        } catch (cancelled: CancellationException) {
+        } catch (failure: Exception) {
+            // Cancellation or a failed credential read must not leave an unverified post in the shade.
             withdraw()
-            throw cancelled
+            throw failure
         }
         if (!keep) {
             withdraw()

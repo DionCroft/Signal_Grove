@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -95,7 +96,7 @@ class MessengerInferenceUnavailableTest {
                 val chat = vm.conversations.value.single { it.key == key }
                 assertTrue(vm.requestedRuntime.value.followServing)
                 compose.setContent {
-                    HermesAppTheme(vm.preferences.value) {
+                    HermesAppTheme(vm.preferences.collectAsStateWithLifecycle().value) {
                         if (visible.value) MessengerThread(vm, management, chat, config.scope, key,
                             MessengerNetwork(true, 0), Words.Connected, back = {}, settings = {})
                     }

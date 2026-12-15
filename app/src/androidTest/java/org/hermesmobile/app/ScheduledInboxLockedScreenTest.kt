@@ -323,7 +323,7 @@ class ScheduledInboxLockedScreenTest {
                 notificationTag = tag
                 runBlocking {
                     app.preferences.patchUserSettings(enabled, previous)
-                    ApprovalAlert.post(app, owner, request) { true }
+                    ApprovalAlert.post(app, owner, request, checkNotNull(app.credentials.activeManagement(scope))) { true }
                 }
                 compose.waitUntil(15_000) { notifications.activeNotifications.any { it.tag == tag } }
                 val posted = notifications.activeNotifications.single { it.tag == tag }.notification
