@@ -32,7 +32,8 @@ import kotlinx.coroutines.withContext
 private enum class NoteWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
-    Title("Voice note", "语音消息", "Yǔyīn xiāoxī"),
+    Title("Record a voice note", "录制语音消息", "Lùzhì yǔyīn xiāoxī"),
+    Preview("Preview my microphone recording", "试听我的麦克风录音", "Shìtīng wǒ de màikèfēng lùyīn"),
     Consent("Record up to two minutes here. Leaving the app while recording discards the take. Listen before adding it to your draft.",
         "最长录制两分钟。录制时离开应用会丢弃录音。添加到草稿前可试听。",
         "Zuìcháng lùzhì liǎng fēnzhōng. Lùzhì shí líkāi yìngyòng huì diūqì lùyīn. Tiānjiā dào cǎogǎo qián kě shìtīng."),
@@ -212,7 +213,6 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
     var started by remember { mutableLongStateOf(0L) }
     val player = remember(context, lifecycle) { CanonicalAttachmentPlayback(context, lifecycle) }
     val playback by player.status.collectAsState()
-    val playing = playback == CanonicalPlaybackStatus.Playing || playback == CanonicalPlaybackStatus.Preparing
     val recording = take?.phase == MessengerVoiceTake.Phase.Recording
     val ready = take?.phase == MessengerVoiceTake.Phase.Review
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -291,7 +291,7 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
                 if (playback == CanonicalPlaybackStatus.Failed)
                     Text(label(NoteWords.PlaybackFailed), color = MaterialTheme.colorScheme.error)
                 OutlinedButton({
-                    if (playing) player.stop()
+                    if (playback.hasPreview) player.stop()
                     else {
                         val active = take ?: return@OutlinedButton
                         val file = active.preview() ?: return@OutlinedButton
@@ -302,8 +302,9 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
                         } catch (_: Exception) { error = NoteWords.PlaybackFailed }
                     }
                 }, Modifier.fillMaxWidth().testTag("messenger-voice-play")) {
-                    Text(label(if (playing) Words.Stop else ReplyVoiceWords.Play))
+                    Text(label(if (playback.hasPreview) Words.Stop else NoteWords.Preview))
                 }
+                CanonicalPlaybackControls(player, playback, "messenger-voice")
                 TextButton(::discard, Modifier.testTag("messenger-voice-discard")) { Text(label(Words.MediaDiscardRecording)) }
             }
         }

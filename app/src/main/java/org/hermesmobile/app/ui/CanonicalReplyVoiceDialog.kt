@@ -32,7 +32,7 @@ import org.hermesmobile.app.network.CanonicalReplyVoiceStatus
 internal enum class ReplyVoiceWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
-    Title("Reply voice note", "回复语音", "Huífù yǔyīn"),
+    Title("Hermes voice reply", "Hermes 语音回复", "Hermes yǔyīn huífù"),
     Review("Generate a voice note for this completed reply using the private voice configured on Hermes.",
         "用 Hermes 上配置的私密语音朗读这条已完成的回复。",
         "Yòng Hermes shàng pèizhì de sīmì yǔyīn lǎngdú zhè tiáo yǐ wánchéng de huífù."),
@@ -40,8 +40,10 @@ internal enum class ReplyVoiceWords(
     Check("Check voice note status", "查看语音状态", "Chákàn yǔyīn zhuàngtài"),
     Checking("Checking voice note status…", "正在查看语音状态…", "Zhèngzài chákàn yǔyīn zhuàngtài…"),
     Generating("Hermes is generating the voice note.", "Hermes 正在生成语音。", "Hermes zhèngzài shēngchéng yǔyīn."),
-    Ready("The voice note is ready to play.", "语音可以播放了。", "Yǔyīn kěyǐ bōfàng le."),
-    Play("Play voice note", "播放语音", "Bōfàng yǔyīn"),
+    Ready("Hermes prepared this voice note for the completed reply. The text stays in the chat.",
+        "Hermes 已为这条完整回复准备好语音，文字会保留在对话中。",
+        "Hermes yǐ wèi zhè tiáo wánzhěng huífù zhǔnbèi hǎo yǔyīn, wénzì huì bǎoliú zài duìhuà zhōng."),
+    Play("Play Hermes voice", "播放 Hermes 语音", "Bōfàng Hermes yǔyīn"),
     Unavailable("Hermes could not produce a voice note for this reply.",
         "Hermes 无法为此回复生成语音。", "Hermes wúfǎ wèi cǐ huífù shēngchéng yǔyīn."),
     Unconfirmed("Voice note status could not be confirmed. Check again when connected.",

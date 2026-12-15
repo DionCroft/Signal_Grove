@@ -16,7 +16,12 @@ import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal enum class CanonicalPlaybackStatus { Idle, Preparing, Playing, Paused, Completed, Failed }
+internal enum class CanonicalPlaybackStatus {
+    Idle, Preparing, Playing, Paused, Completed, Failed;
+
+    val hasPreview: Boolean get() = this == Preparing || canControl
+    val canControl: Boolean get() = this == Playing || this == Paused
+}
 
 internal data class CanonicalPlaybackPosition(val elapsedMs: Int, val durationMs: Int, val speed: Float) {
     fun seekTarget(fraction: Float): Long? {
@@ -145,7 +150,7 @@ internal class CanonicalAttachmentPlayback(
     private inline fun <T> control(action: (Preview) -> T): T? {
         requireMainThread()
         val preview = active ?: return null
-        if (current.value != CanonicalPlaybackStatus.Playing && current.value != CanonicalPlaybackStatus.Paused) return null
+        if (!current.value.canControl) return null
         if (closed || lifecycle.currentState != Lifecycle.State.RESUMED || !preview.isCurrent()) {
             finish(preview, CanonicalPlaybackStatus.Idle)
             return null

@@ -431,7 +431,7 @@ private enum class FileWords(
 }
 
 @Composable
-private fun ReviewAudio(file: MessengerReviewedFile, enabled: Boolean) {
+internal fun MessengerAudioReview(file: MessengerReviewedFile, enabled: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val allowed by rememberUpdatedState(enabled)
@@ -444,13 +444,13 @@ private fun ReviewAudio(file: MessengerReviewedFile, enabled: Boolean) {
     val active = player ?: return
     LaunchedEffect(active, enabled) { if (!enabled) active.stop() }
     val status by active.status.collectAsStateWithLifecycle()
-    val playing = status == CanonicalPlaybackStatus.Preparing || status == CanonicalPlaybackStatus.Playing
     TextButton({
-        if (playing) active.stop()
+        if (status.hasPreview) active.stop()
         else active.play(ReviewedSource(file), video = false) { !file.closed && allowed }
     }, enabled = enabled, modifier = Modifier.testTag("messenger-file-audio")) {
-        Text(label(if (playing) FileWords.Stop else FileWords.Play))
+        Text(label(if (status.hasPreview) FileWords.Stop else FileWords.Play))
     }
+    if (enabled) CanonicalPlaybackControls(active, status, "messenger-file-audio")
     if (status == CanonicalPlaybackStatus.Failed) Text(label(FileWords.AudioFailed))
 }
 
@@ -584,7 +584,7 @@ private fun FileReviewDialog(
                             if (MessengerFilePolicy.isText(file.mime)) Text(label(FileWords.Sample))
                             else if (file.mime.startsWith("application/")) Text(label(FileWords.Document))
                             if (preview.info.isNotEmpty()) Text(preview.info)
-                            if (file.mime.startsWith("audio/")) ReviewAudio(file, enabled)
+                            if (file.mime.startsWith("audio/")) MessengerAudioReview(file, enabled)
                             val converted = file.mime.startsWith("image/") && (compact || share.camera != null)
                             Text(label(if (converted) AttachmentWords.Converted else FileWords.Disclosure))
                             if (index == 0) {

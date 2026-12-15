@@ -87,6 +87,7 @@ private enum class CompletionPlaybackWords(
     Resume("Resume", "继续播放", "Jìxù bōfàng"),
     Seek("Playback position", "播放位置", "Bōfàng wèizhì"),
     Speed("Speed", "倍速", "Bèisù"),
+    ResumeForSpeed("Resume to change speed", "继续播放后可调速", "Jìxù bōfàng hòu kě tiáosù"),
     Stopped("Playback stopped", "播放已停止", "Bōfàng yǐ tíngzhǐ"),
     Completed("Playback finished", "播放完毕", "Bōfàng wánbì"),
     Failed("This attachment could not be played.", "无法播放此附件。", "Wúfǎ bōfàng cǐ fùjiàn.")
@@ -392,9 +393,7 @@ internal fun CanonicalCompletionMediaDialog(
                         status == CanonicalPlaybackStatus.Preparing -> CompletionPlaybackWords.Preparing
                         else -> CompletionPlaybackWords.Stopped
                     }))
-                    if (!failed && !fetching &&
-                        (status == CanonicalPlaybackStatus.Playing || status == CanonicalPlaybackStatus.Paused)
-                    ) PlaybackControls(active, status)
+                    if (!fetching && !failed) CanonicalPlaybackControls(active, status, "canonical-completion")
                 }
                 if (savedCopy == SavedCopy.Kept) Text(label(RetainedMediaWords.Kept))
                 if (savedCopy == SavedCopy.Unavailable) Text(label(RetainedMediaWords.Unavailable))
@@ -425,14 +424,21 @@ internal fun CanonicalCompletionMediaDialog(
     )
 }
 
+/** Foreground controls for the current player only. A paused preview keeps its original source. */
 @Composable
-private fun PlaybackControls(active: CanonicalAttachmentPlayback, status: CanonicalPlaybackStatus) {
+internal fun CanonicalPlaybackControls(
+    active: CanonicalAttachmentPlayback, status: CanonicalPlaybackStatus, tagPrefix: String
+) {
+    if (!status.canControl) return
     var position by remember(active) { mutableStateOf<CanonicalPlaybackPosition?>(null) }
     var scrub by remember(active, status) { mutableStateOf<Float?>(null) }
     LaunchedEffect(active, status) {
-        while (isActive) {
-            position = active.position() ?: break
-            delay(300)
+        // MediaPlayer uses elapsed time. Keep polling on its main looper and independent of frame time.
+        withContext(Dispatchers.Main.immediate) {
+            while (isActive) {
+                position = active.position() ?: break
+                delay(300)
+            }
         }
     }
     val current = position ?: return
@@ -447,7 +453,7 @@ private fun PlaybackControls(active: CanonicalAttachmentPlayback, status: Canoni
                 scrub?.let { active.seek(it) }
                 scrub = null
             },
-            modifier = Modifier.fillMaxWidth().testTag("canonical-completion-seek")
+            modifier = Modifier.fillMaxWidth().testTag("$tagPrefix-seek")
                 .semantics { contentDescription = description }
         )
     }
@@ -455,15 +461,18 @@ private fun PlaybackControls(active: CanonicalAttachmentPlayback, status: Canoni
     Row(Modifier.fillMaxWidth()) {
         TextButton(
             { if (playing) active.pause() else active.resume() },
-            Modifier.weight(1f).heightIn(min = 48.dp).testTag("canonical-completion-pause-resume")
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("$tagPrefix-pause-resume")
         ) {
             Text(label(if (playing) CompletionPlaybackWords.Pause else CompletionPlaybackWords.Resume))
         }
         TextButton(
             { active.cycleSpeed() },
-            Modifier.weight(1f).heightIn(min = 48.dp).testTag("canonical-completion-speed"),
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag("$tagPrefix-speed"),
             enabled = playing
-        ) { Text(label(CompletionPlaybackWords.Speed) + " · " + current.speed + "×") }
+        ) {
+            val speedLabel = if (playing) CompletionPlaybackWords.Speed else CompletionPlaybackWords.ResumeForSpeed
+            Text(label(speedLabel) + " · " + current.speed + "×")
+        }
     }
 }
 
