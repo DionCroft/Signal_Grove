@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -116,6 +117,111 @@ class MainMessengerFlowTest {
                 ready("nav-chat").assertIsSelected()
                 assertEquals(key, vm.selected.value)
                 assertEquals(0, writes.get())
+            } finally {
+                compose.runOnUiThread { vm.forgetServer() }
+                compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
+                runBlocking { dao.deleteConversation(key) }
+            }
+        }
+    }
+
+    @Test fun lostAdmissionShowsReadOnlyHistoryAndNeverReposts() = existingTurn(dropAdmission = true)
+
+    @Test fun knownAdmissionSurvivesStreamLossAndReopen() = existingTurn(dropAdmission = false)
+
+    private fun existingTurn(dropAdmission: Boolean) {
+        val token = credentials.uniqueToken("messenger-admission")
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
+        val unexpected = AtomicInteger()
+        val checked = AtomicInteger()
+        val row = """{"id":"kept","title":"Earlier conversation","source":"api_server","last_active":101}"""
+        val question = "A single message"
+        val answer = "Saved server answer"
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl?.encodedPath
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    if (request.getHeader("Authorization") != "Bearer $token") {
+                        unexpected.incrementAndGet()
+                        return MockResponse().setResponseCode(401)
+                    }
+                    if (request.method == "POST" && path == "/test/v1/runs") {
+                        sent.add(request.getHeader("Idempotency-Key") to request.body.readUtf8())
+                        if (dropAdmission) return MockResponse()
+                            .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                        return json("""{"run_id":"one_run","status":"started"}""").setResponseCode(202)
+                    }
+                    if (request.method != "GET") {
+                        unexpected.incrementAndGet()
+                        return MockResponse().setResponseCode(405)
+                    }
+                    return when (path) {
+                        "/test/v1/capabilities" -> json("""{"features":{"session_resources":true,"session_chat":true,"run_events_sse":true,"run_status":true},"endpoints":{"runs":{"path":"/v1/runs"}}}""")
+                        "/test/api/jobs" -> json("""{"jobs":[]}""")
+                        "/test/api/sessions" -> json("""{"data":[$row],"has_more":false}""")
+                        "/test/api/sessions/kept" -> json("""{"session":$row}""")
+                        "/test/api/sessions/kept/messages" -> {
+                            val newRows = if (sent.isEmpty()) "" else
+                                """,{"id":"u","role":"user","content":"$question","timestamp":3},{"id":"a","role":"assistant","content":"$answer","timestamp":4}"""
+                            json("""{"session_id":"kept","data":[{"id":"old","role":"assistant","content":"Before sending","timestamp":2}$newRows]}""")
+                        }
+                        "/test/v1/runs/one_run/events" -> MockResponse().setHeader("Content-Type","text/event-stream")
+                            .setBody("id: 0\ndata: {\"event\":\"run.started\",\"run_id\":\"one_run\",\"seq\":0}\n\n")
+                        "/test/v1/runs/one_run" -> {
+                            checked.incrementAndGet()
+                            json("""{"run_id":"one_run","session_id":"kept","status":"completed","output":"$answer","pending_controls":[]}""")
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val config = ServerConfig(server.url("test/").toString(), token, true)
+            val key = config.scope + ":kept"
+            val dao = (compose.activity.application as HermesApplication).database.dao()
+            try {
+                compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
+                compose.runOnUiThread { vm.configure(config.url, config.token, true) }
+                compose.waitUntil(15_000) {
+                    !vm.connecting.value && vm.connectionStatus.value == "connected" &&
+                        vm.conversations.value.any { it.key == key }
+                }
+                enterFromHome()
+                ready("messenger-row").performClick()
+                ready("messenger-compose").performTextReplacement(question)
+                ready("messenger-send").performClick()
+                compose.waitUntil(20_000) { sent.isNotEmpty() && !vm.busy.value && vm.selected.value == key }
+                compose.runOnUiThread { vm.dismissError() }
+                if (dropAdmission) {
+                    ready("messenger-check-saved").performClick()
+                    compose.waitUntil(15_000) { compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1 }
+                    ready("messenger-saved-close").performClick()
+                    compose.onNodeWithText(answer).assertDoesNotExist()
+                }
+                ready("messenger-back").performClick()
+                ready("messenger-row").performClick()
+                if (dropAdmission) {
+                    ready("messenger-check-saved").assertIsDisplayed()
+                    compose.onNodeWithTag("messenger-send", useUnmergedTree = true).assertIsNotEnabled()
+                } else {
+                    compose.waitUntil(20_000) { checked.get() > 0 && !vm.historyLoading.value &&
+                        compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1 }
+                }
+                val receipt = runBlocking { checkNotNull(dao.conversation(key)) }
+                val history = runBlocking { dao.history(key) }
+                val (requestKey, body) = sent.single()
+                assertEquals("kept", receipt.remoteId)
+                assertTrue(receipt.pendingKey.isNotBlank())
+                assertEquals(receipt.pendingKey, requestKey)
+                val submitted = Json.parseToJsonElement(body).jsonObject
+                assertEquals("kept", submitted["session_id"]?.jsonPrimitive?.content)
+                assertEquals(question, submitted["input"]?.jsonPrimitive?.content)
+                assertEquals(if (dropAdmission) "unknown" else "completed", receipt.status)
+                assertEquals(if (dropAdmission) "" else "one_run", receipt.runId)
+                assertEquals(1, history.count { it.role == "user" && it.content == question })
+                assertEquals(if (dropAdmission) 0 else 1, history.count { it.role == "assistant" && it.content == answer })
+                if (dropAdmission) assertEquals(0, checked.get())
+                assertEquals(0, unexpected.get())
             } finally {
                 compose.runOnUiThread { vm.forgetServer() }
                 compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }

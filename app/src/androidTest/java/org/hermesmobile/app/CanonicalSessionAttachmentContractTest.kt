@@ -37,7 +37,11 @@ class CanonicalSessionAttachmentContractTest {
         @Synchronized override fun loadForRequest(url:HttpUrl)=values.filter {it.matches(url) && it.expiresAt>System.currentTimeMillis()}
     }
     private data class Pending(val challenge:String,val redirect:HttpUrl,val state:String)
-    private class Fixture(val mode:String="normal"):AutoCloseable {
+    private class Fixture(
+        val mode: String = "normal",
+        val lostPromptId: String = UUID.randomUUID().toString(),
+        port: Int = 0
+    ) : AutoCloseable {
         val mutations=AtomicInteger();var mutationReceived:(JsonObject)->Unit={}
         val resumes=AtomicInteger();val replays=AtomicInteger();val sockets=AtomicInteger();val pings=AtomicInteger()
         val profileReadAttempts=AtomicInteger()
@@ -47,7 +51,7 @@ class CanonicalSessionAttachmentContractTest {
         val projectReads=AtomicInteger()
         val server=MockWebServer()
         val failures=AtomicInteger()
-        val lostPromptId = UUID.randomUUID().toString()
+        val acceptedSubmission = CompletableDeferred<String>()
         val recoveredAdmissionId = "a".repeat(32)
         val promptReceiptReads = AtomicInteger()
         val promptSubmissions = AtomicInteger()
@@ -220,6 +224,16 @@ class CanonicalSessionAttachmentContractTest {
                         }
                         "prompt.submit" -> {
                             promptSubmissions.incrementAndGet()
+                            if (mode == "viewer-drop-submit") {
+                                check(params["session_id"] == JsonPrimitive("shared-fixture"))
+                                check(params["text"] == JsonPrimitive("One existing-chat message"))
+                                val submission = params.getValue("submission_id").jsonPrimitive.content
+                                check(UUID.fromString(submission).toString() == submission)
+                                check(acceptedSubmission.complete(submission))
+                                // Accepted by Hermes, but no JSON-RPC acknowledgement reaches the client.
+                                ws.close(1011, "fixture lost acknowledgement")
+                                return
+                            }
                             check(mode == "viewer-maintenance-refusal")
                             check(params["session_id"] == JsonPrimitive("shared-fixture"))
                             check(params["text"] == JsonPrimitive("Fixture maintenance draft"))
@@ -309,7 +323,7 @@ class CanonicalSessionAttachmentContractTest {
             }
         }
         init {
-            server.start(InetAddress.getByName("127.0.0.1"),0)
+            server.start(InetAddress.getByName("127.0.0.1"), port)
             server.dispatcher=object:MockDispatcher() {
                 override fun dispatch(q:RecordedRequest):MockResponse=try {
                     val url=checkNotNull(q.requestUrl)
@@ -818,11 +832,84 @@ class CanonicalSessionAttachmentContractTest {
         }
     }
 
+    // Capture a real submission through the application's auth, WebSocket and Room layers.
+    // The optional two-run mode persists only synthetic server metadata in the debug sandbox.
+    private suspend fun dropAcknowledgement(dbName: String): Pair<Int, String> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // MockWebServer enables address reuse only with an explicit port. Use a temporary
+        // loopback allocation so the second process can serve the same origin immediately.
+        val firstPort = java.net.ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        return Fixture("viewer-drop-submit", port = firstPort).use { fixture ->
+            withTimeout(30_000) {
+                val api = ManagementClient(base(fixture), true, true)
+                val tokens = signIn(api)
+                val owner = target(api, tokens)
+                val home = home(api, tokens)
+                val session = "shared-fixture"
+                withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) { db ->
+                    val dao = db.dao()
+                    val repo = CanonicalSessionsRepository(dao, CompletableDeferred(Unit))
+                    val inventory = repo.prepare(owner, home, api, tokens)
+                    val checkpoint = CanonicalReplayCheckpoint(
+                        CanonicalFeedOwner(owner, home, "/fixture/homes/default", inventory.binding.instanceId,
+                            session, inventory.binding.authorityEpoch), CanonicalReplayCursor("fixture-ring", 0)
+                    )
+                    repo.adopt(inventory.review(session), api, tokens, checkpoint).use { viewer ->
+                        var claimed: String? = null
+                        val failed = runCatching {
+                            viewer.sendPrompt("One existing-chat message") {
+                                assertEquals(0, fixture.promptSubmissions.get())
+                                claimed = dao.pendingSharedPrompts(home, session).single().also {
+                                    assertEquals("sending", it.state)
+                                }.key
+                            }
+                        }.exceptionOrNull()
+                        assertNotNull(failed)
+                        val submitted = fixture.acceptedSubmission.await()
+                        assertEquals(claimed, submitted)
+                        val row = checkNotNull(dao.managementOperation(submitted))
+                        assertEquals("unknown", row.state)
+                        assertEquals(session, row.target)
+                        // A second tap must stop at the existing durable claim before hitting the socket.
+                        val duplicate = runCatching { viewer.sendPrompt("One existing-chat message") {} }
+                        assertTrue(duplicate.isFailure)
+                        assertEquals(row, dao.managementOperation(submitted))
+                        assertEquals(1, fixture.promptSubmissions.get())
+                        assertEquals(0, fixture.failures.get())
+                        fixture.server.port to submitted
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val dbName = "canonical-lost-prompt-" + UUID.randomUUID() + ".db"
+        val stage = InstrumentationRegistry.getArguments().getString("sharedPromptProcess")
+        val marker = context.getSharedPreferences("p0-shared-prompt-fixture", 0)
+        val started = android.os.Process.getStartElapsedRealtime()
+        if (stage != null) {
+            check(stage in setOf("prime", "verify") && BuildConfig.DEBUG &&
+                context.packageName == "org.hermesmobile.app.debug" &&
+                Build.HARDWARE in setOf("ranchu", "goldfish"))
+        }
+        val fixtureId = if (stage == "verify") {
+            check(started > marker.getLong("started", Long.MAX_VALUE))
+            UUID.fromString(checkNotNull(marker.getString("fixture", null)))
+        } else UUID.randomUUID()
+        val dbName = "canonical-lost-prompt-$fixtureId.db"
+        if (stage == "prime") {
+            check(!marker.contains("fixture"))
+            val (port, key) = dropAcknowledgement(dbName)
+            check(marker.edit().putString("fixture", fixtureId.toString()).putLong("started", started)
+                .putInt("port", port).putString("submission", key).commit())
+            return@runBlocking
+        }
+        val key = if (stage == null) UUID.randomUUID().toString() else checkNotNull(marker.getString("submission", null))
+        val port = if (stage == null) 0 else marker.getInt("port", -1).also { require(it in 1024..65535) }
+        var completed = false
         try {
-            Fixture("viewer-lost-prompt-ack").use { fixture ->
+            Fixture("viewer-lost-prompt-ack", key, port).use { fixture ->
                 withTimeout(30_000) {
                     val api = ManagementClient(base(fixture), true, true)
                     val tokens = signIn(api)
@@ -830,7 +917,7 @@ class CanonicalSessionAttachmentContractTest {
                     val home = home(api, tokens)
                     val session = "shared-fixture"
                     val profileId = "/fixture/homes/default"
-                    val operation = ManagementOperation(
+                    val expected = ManagementOperation(
                         key = fixture.lostPromptId,
                         resourceScope = target.resourceScope,
                         apiScope = target.apiScope,
@@ -845,12 +932,16 @@ class CanonicalSessionAttachmentContractTest {
                         createdAt = System.currentTimeMillis(),
                         projectHome = home
                     )
-                    // Recreate the row left by an interrupted send, then reopen the actual Room file.
-                    withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) { db ->
-                        db.dao().claimSharedPrompt(operation)
+                    // The standard suite models a kill before the failure handler. Two-stage
+                    // emulation must only read the real claim written in the first process.
+                    if (stage == null) withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) {
+                        it.dao().claimSharedPrompt(expected)
                     }
                     withDatabase(Room.databaseBuilder(context, HermesDatabase::class.java, dbName).build()) { db ->
                         val dao = db.dao()
+                        val prior = checkNotNull(dao.managementOperation(key))
+                        val operation = expected.copy(createdAt = prior.createdAt)
+                        assertEquals(operation.copy(state = if (stage == null) "sending" else "unknown"), prior)
                         dao.recoverManagementOperations()
                         assertEquals(operation.copy(state = "unknown"), dao.managementOperation(operation.key))
 
@@ -892,11 +983,15 @@ class CanonicalSessionAttachmentContractTest {
                         assertEquals(1, fixture.promptReceiptReads.get())
                         assertEquals(0, fixture.promptSubmissions.get())
                         assertEquals(0, fixture.failures.get())
+                        completed = true
                     }
                 }
             }
         } finally {
-            context.deleteDatabase(dbName)
+            if (stage == null || completed) {
+                context.deleteDatabase(dbName)
+                if (stage != null) check(marker.edit().clear().commit())
+            }
         }
     }
 

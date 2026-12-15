@@ -84,6 +84,8 @@ internal fun ColumnScope.MessengerSharedThread(
             val requested = manual != lastManual
             lastManual = manual
             val current = controller.state.value
+            // A network change cannot release another writer or authorize a new opening.
+            if (current.error === ChatInUse && !requested) return@LaunchedEffect
             when {
                 current.phase == CanonicalViewerPhase.Following -> {
                     if (requested) {
@@ -276,16 +278,41 @@ internal fun ColumnScope.MessengerSharedThread(
             }
             viewer.busy -> ThreadNotice(label(MessengerWords.Checking))
             else -> {
-                ThreadNotice(label(viewer.error ?: if (!network.online) Words.Offline else Words.SharedChatUnavailable))
+                val draftOnly = canDraftDuringWriterHold(viewer, selected)
+                val notice = if (draftOnly) HeldDraftNotice else viewer.error ?:
+                    if (!network.online) Words.Offline else Words.SharedChatUnavailable
+                ThreadNotice(label(notice))
                 Row(Modifier.padding(horizontal = 12.dp)) {
                     TextButton({ controller.reconnect(selected) }, enabled = network.online && !viewer.busy) {
                         Text(label(MessengerWords.Connect))
                     }
                     TextButton(settings) { Text(label(Words.Settings)) }
                 }
+                if (draftOnly) MessengerHeldDraft(draft)
             }
         }
     }
+}
+
+private object HeldDraftNotice : LocalizedText {
+    override val en = "Draft here while another device has this chat open. Close the chat there, then reconnect and review before sending."
+    override val zh = "其他设备正在使用此对话。可在这里写草稿。在那台设备上关闭此对话后，重新连接并确认，再发送。"
+    override val pin = "Qítā shèbèi zhèngzài shǐyòng cǐ duìhuà. Kě zài zhèlǐ xiě cǎogǎo. Zài nà tái shèbèi shàng guānbì cǐ duìhuà hòu, chóngxīn liánjiē bìng quèrèn, zài fāsòng."
+}
+
+internal fun canDraftDuringWriterHold(viewer: CanonicalViewerState, selected: CanonicalViewerSelection): Boolean {
+    if (viewer.phase != CanonicalViewerPhase.Held || viewer.error !== ChatInUse ||
+        viewer.sessionId != selected.sessionId || selected.sessionId.isBlank() || selected.approval != null) return false
+    val inventory = viewer.inventory ?: return false
+    if (inventory.binding.target != selected.target || inventory.binding.homeId != selected.home) return false
+    val row = inventory.rows.singleOrNull { it.sessionId == selected.sessionId } ?: return false
+    return row.resolvedId == null || row.resolvedId == selected.sessionId
+}
+
+// Reuse the local, encrypted draft. No transfer, attachment or dispatch callback is available here.
+@Composable
+internal fun MessengerHeldDraft(draft: MessengerDraft) {
+    MessageComposer(draft, canEdit = true, canSend = false, submit = {})
 }
 
 @Composable

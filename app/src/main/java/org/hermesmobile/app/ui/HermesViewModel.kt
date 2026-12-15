@@ -654,6 +654,24 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
         submit(text, afterStored = stored, regeneration = regeneration)
     }
 
+    /** A missing admission ID must never cause a POST from Messenger. Inspect only the
+     * original account's text and leave its pending run and local timeline intact. */
+    internal suspend fun inspectUnconfirmed(expected: Conversation): List<MessengerBubble> {
+        val operation = context()
+        val generation = historyReadGeneration
+        suspend fun verify() {
+            val row = dao.conversation(expected.key) ?: throw HistoryReadChanged()
+            if (!currentHistoryRead(operation, expected.key, generation) || switchingBlocked() ||
+                connectionStatus.value != "connected" || capabilities.value?.sessions != true ||
+                !expected.sameSubmission(row) || row.remoteId != expected.remoteId ||
+                !row.canInspectUnconfirmed(selected.value, operation.partition)) throw HistoryReadChanged()
+        }
+        verify()
+        val snapshot = operation.client.history(expected.remoteId)
+        verify()
+        return expected.recentText(snapshot)
+    }
+
     /** Read-only reconciliation. Never invoke execute() for an unacknowledged Messenger request. */
     internal fun checkMessengerReceipt(key: String): Job? {
         if (switchingBlocked() || key != selected.value || key.isBlank()) return null

@@ -134,6 +134,10 @@ internal fun MessengerThread(
                         }
                     })
                 if (notice != null) ThreadNotice(label(notice))
+                if (connected && !busy && !checking && !historyLoading &&
+                    chat?.canInspectUnconfirmed(selected, scope) == true) {
+                    InspectUnconfirmed(vm, chat)
+                }
                 MessengerOutgoingComposer(vm, scope, selected, draft, canEdit = !busy, canSend = enabled) { text ->
                     vm.sendMessengerText(text, scope, selected) { draft.clearIfMatches(text) }
                 }
