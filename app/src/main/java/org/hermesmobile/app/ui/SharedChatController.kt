@@ -819,6 +819,17 @@ internal class SharedChatController(
             })
     }
 
+    /** An open writer can advance to a new execution without taking a new workspace snapshot.
+     * Require a generation confirmed by this attachment or an authoritative session.info event.
+     * A replaced descriptor leaves a null digest and can never authorize a notification review.
+     */
+    fun activeApprovalCurrent(
+        snapshot: CanonicalSessionSnapshot, request: SharedApproval, key: ApprovalAlertKey
+    ): Boolean = approvalOnly == null && attached?.attachment?.snapshot === snapshot &&
+        snapshot.requestedSessionId == snapshot.owner.sessionId &&
+        request.generation == key.generation && request.generation == minimumApprovalGeneration &&
+        approvalAlerts[request.id to request.generation] == key && decisionOwner(request) == snapshot.owner
+
     fun decisionOwner(request: SharedApproval): CanonicalFeedOwner? {
         val link = attached ?: return null
         val live = state.value

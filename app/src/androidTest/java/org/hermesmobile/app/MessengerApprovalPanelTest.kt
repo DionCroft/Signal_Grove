@@ -315,18 +315,80 @@ class MessengerApprovalPanelTest {
         assertRecorded(approval, "once")
     }
 
+    private fun progress(epoch: Long) = buildJsonObject {
+        put("stored_session_id", session)
+        put("authority_epoch", epoch)
+        put("desktop_protocol", "hermes-gateway-v1")
+        put("execution_generation", 4)
+        put("running", true)
+        put("pending", JsonArray(emptyList()))
+    }
+
+    @Test fun alertCanFollowAnAdvancedWriterOnlyAfterMatchingSessionInfoWithoutBorrowingItsWorkspace() {
+        install()
+        listReviewedRoot()
+        val original = checkNotNull(viewer.state.value.workspaceSnapshot)
+        val previous = live.state.value.approvals.single()
+        val oldKey = ApprovalAlertKey.from(owner, previous)
+        deliver(1, "approval.request", request(4))
+        val current = live.state.value.approvals.single()
+        val hint = ApprovalAlertKey.from(owner, current)
+        val verified = reviewed(current)
+        assertEquals(4L, current.generation)
+        assertEquals(3L, original.executionGeneration)
+        // A fresh restricted opening must still supply a matching attachment.
+        assertFalse(checkNotNull(verified.approval).matches(original, current))
+        compose.runOnIdle { assertNull(ActiveApprovalReview.from(hint, verified, viewer, initial)) }
+        deliver(2, "session.info", progress(owner.authorityEpoch - 1))
+        compose.runOnIdle { assertNull(ActiveApprovalReview.from(hint, verified, viewer, initial)) }
+        deliver(3, "session.info", progress(owner.authorityEpoch))
+        compose.runOnIdle {
+            assertNull(ActiveApprovalReview.from(oldKey, reviewed(previous), viewer, initial))
+            assertNull(ActiveApprovalReview.from(hint, verified, viewer, initial.copy(contextGeneration = 2)))
+            assertNull(ActiveApprovalReview.from(hint, reviewed(current.copy(command = "changed")), viewer, initial))
+            val foreign = owner.copy(authorityEpoch = owner.authorityEpoch + 1)
+            val foreignNotice = CanonicalApprovalNotice(
+                CanonicalRuntimeBinding(target, home, profile, foreign.instanceId, foreign.authorityEpoch),
+                inventory.rows.single(), checkNotNull(verified.approval).request
+            ).forAlert(current.generation)
+            assertNull(ActiveApprovalReview.from(ApprovalAlertKey.from(foreign, current),
+                initial.copy(approval = foreignNotice), viewer, initial))
+            forwarded = checkNotNull(ActiveApprovalReview.from(hint, verified, viewer, initial))
+        }
+        compose.onNodeWithText(DecisionWords.NoWorker.en).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(project.root).assertDoesNotExist()
+        compose.onNodeWithText("/fixture/server").assertDoesNotExist()
+        compose.onNodeWithTag(check).performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag(deny).assertIsEnabled().performClick()
+        assertRecorded(current, "deny")
+        assertSame(original, viewer.state.value.workspaceSnapshot)
+        assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+    }
+
+    @Test fun newerExecutionClosesACheckedAlertAndAmbiguousReplacementCannotBeForwarded() {
+        install()
+        val original = live.state.value.approvals.single()
+        val hint = ApprovalAlertKey.from(owner, original)
+        compose.runOnIdle { forwarded = checkNotNull(ActiveApprovalReview.from(hint, reviewed(original), viewer, initial)) }
+        compose.onNodeWithTag(check).performScrollTo().performClick()
+        deliver(1, "session.info", progress(owner.authorityEpoch))
+        compose.waitUntil(5_000) { forwarded == null }
+        compose.onNodeWithTag(once).assertDoesNotExist()
+        deliver(2, "approval.request", request(4))
+        deliver(3, "approval.request", JsonObject(request(4) + ("command" to JsonPrimitive("different request"))))
+        val changed = live.state.value.approvals.single()
+        assertEquals("different request", changed.command)
+        compose.runOnIdle {
+            assertNull(ActiveApprovalReview.from(ApprovalAlertKey.from(owner, changed), reviewed(changed), viewer, initial))
+            assertNull(ActiveApprovalReview.from(hint, reviewed(original), viewer, initial))
+        }
+        assertTrue(decisions.isEmpty())
+    }
+
     @Test fun advancedGenerationWithdrawsCheckedReviewAndCannotBorrowOldWorkspace() {
         install()
         listReviewedRoot()
         val old = openReview(verified = true)
-        fun progress(epoch: Long) = buildJsonObject {
-            put("stored_session_id", session)
-            put("authority_epoch", epoch)
-            put("desktop_protocol", "hermes-gateway-v1")
-            put("execution_generation", 4)
-            put("running", true)
-            put("pending", JsonArray(emptyList()))
-        }
         deliver(1, "session.info", progress(owner.authorityEpoch - 1))
         compose.onNodeWithTag(check).assertIsOn()
         deliver(2, "session.info", progress(owner.authorityEpoch))

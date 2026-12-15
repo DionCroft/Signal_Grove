@@ -22,8 +22,7 @@ internal class ActiveApprovalReview private constructor(
         val notice = reviewed.approval ?: return false
         return viewer.phase == CanonicalViewerPhase.Following && viewer.sessionId == selection.sessionId &&
             !viewer.workspaceChanging && snapshot.owner == owner && key.matches(notice) &&
-            notice.forAlert(key.generation).matches(snapshot, request) &&
-            controller.sharedChat.decisionOwner(request) == owner
+            notice.request.matches(request) && controller.sharedChat.activeApprovalCurrent(snapshot, request, key)
     }
 
     override fun toString() = "ActiveApprovalReview(redacted)"
@@ -34,8 +33,8 @@ internal class ActiveApprovalReview private constructor(
             signedIn: CanonicalViewerSelection?
         ): ActiveApprovalReview? {
             val snapshot = controller.state.value.workspaceSnapshot ?: return null
-            val notice = reviewed.approval?.forAlert(key.generation) ?: return null
-            val request = controller.sharedChat.state.value.approvals.singleOrNull { notice.matches(snapshot, it) }
+            val notice = reviewed.approval ?: return null
+            val request = controller.sharedChat.state.value.approvals.singleOrNull { it.id == notice.request.id }
                 ?: return null
             val owner = snapshot.owner
             if (owner.target != reviewed.target || owner.homeId != reviewed.home ||
@@ -58,7 +57,10 @@ internal fun ActiveApprovalDialog(
         return
     }
     key(review) {
-        MessengerDecisionDialog(review.request, review.owner, review.selection, viewer, live,
+        // Do not attribute the attachment's directory or an earlier worker review to a later execution.
+        val context = if (viewer.workspaceSnapshot?.executionGeneration == review.request.generation) viewer
+            else viewer.copy(workspace = null, verifiedWorkspace = null)
+        MessengerDecisionDialog(review.request, review.owner, review.selection, context, live,
             controller.sharedChat, current, close)
     }
 }
