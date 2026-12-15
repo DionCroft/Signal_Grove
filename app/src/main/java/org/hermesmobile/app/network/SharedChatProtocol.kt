@@ -69,6 +69,11 @@ internal data class SharedAdmissionEvent(
     val toolStep: SharedAdmissionToolStep? = null
 )
 
+internal enum class ConfirmedChoice { Once, Deny }
+internal class ConfirmedApproval(val requestId: String, val choice: ConfirmedChoice) {
+    override fun toString() = "ConfirmedApproval(redacted)"
+}
+
 internal enum class ReportedInferenceEndpoint { Spark, PiHelper }
 
 /** Attached to one completed admission. Never inferred from a saved route or a health observation. */
@@ -145,6 +150,8 @@ internal object SharedChatProtocol {
     const val MaxActivityHealthAgeMs = 86_400_000L
     const val Respond = "approval.respond"
     const val PendingApproval = "approval.pending"
+    const val ApprovalOutcome = "approval.outcome"
+    const val ApprovalOutcomeCapability = "approval-outcome-v1"
     const val ActionableApproval = "approval.actionable"
     const val ActionableCapability = "approval-actionable-v1"
     const val AdmissionActivityLimit = 25
@@ -164,7 +171,7 @@ internal object SharedChatProtocol {
     )
     private val delegatedHealthFields = healthFields + "device"
     private val deviceLabel = Regex("[A-Z][A-Z0-9-]{0,31}")
-    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, ActivityFacts, Respond, PendingApproval, ActionableApproval)
+    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, ActivityFacts, Respond, PendingApproval, ActionableApproval, ApprovalOutcome)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
 
@@ -227,6 +234,40 @@ internal object SharedChatProtocol {
             require(found.outcome == null && row["execution_generation"] == JsonNull)
         }
         return SharedAdmissionReference(found.id, found.sequence)
+    }
+
+    // An approval settlement by itself does not identify the winning choice.
+    fun confirmedApprovals(
+        owner: CanonicalFeedOwner, admission: SharedAdmissionReference,
+        execution: SharedAdmissionExecution, result: JsonObject
+    ): List<ConfirmedApproval> {
+        require(result.keys == setOf("session_id", "admission_id", "authority_epoch",
+            "execution_generation", "status", "decisions"))
+        require(result["session_id"] == JsonPrimitive(owner.sessionId) &&
+            stepIdPattern.matches(admission.id) && result["admission_id"] == JsonPrimitive(admission.id))
+        val epoch = number(result["authority_epoch"])
+        val generation = number(result["execution_generation"])
+        require(epoch in 1L..owner.authorityEpoch && generation > 0L &&
+            execution == SharedAdmissionExecution(epoch, generation))
+        val rows = result["decisions"] as? JsonArray ?: throw GatewayProtocolException()
+        if (result["status"] == JsonPrimitive("unknown")) {
+            require(rows.isEmpty())
+            return emptyList()
+        }
+        require(result["status"] == JsonPrimitive("confirmed") && rows.size in 1..16)
+        val ids = mutableSetOf<String>()
+        return rows.map { item ->
+            val row = item as? JsonObject ?: throw GatewayProtocolException()
+            require(row.keys == setOf("prompt_id", "choice"))
+            val id = identifier(row["prompt_id"])
+            require(stepIdPattern.matches(id) && ids.add(id))
+            val choice = when (row["choice"]) {
+                JsonPrimitive("once") -> ConfirmedChoice.Once
+                JsonPrimitive("deny") -> ConfirmedChoice.Deny
+                else -> throw GatewayProtocolException()
+            }
+            ConfirmedApproval(id, choice)
+        }
     }
 
     private val factKeys = setOf(

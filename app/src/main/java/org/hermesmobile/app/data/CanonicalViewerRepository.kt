@@ -23,6 +23,10 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun readLatestWaitingActivity(): SharedAdmissionReference? = throw CanonicalNotSupported()
     suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity =
         throw CanonicalNotSupported()
+    val approvalOutcomesAvailable: Boolean get() = false
+    suspend fun readApprovalOutcomes(
+        admission: SharedAdmissionReference, execution: SharedAdmissionExecution
+    ): List<ConfirmedApproval> = throw CanonicalNotSupported()
     val replyFactsAvailable: Boolean get() = false
     suspend fun readReplyFacts(admission: SharedAdmissionReference, execution: SharedAdmissionExecution): SharedReplyFacts? =
         throw CanonicalNotSupported()

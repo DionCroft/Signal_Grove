@@ -28,6 +28,7 @@ import org.hermesmobile.app.data.Conversation
 import org.hermesmobile.app.network.SharedAdmissionEventKind
 import org.hermesmobile.app.network.SharedAdmissionHealthSource
 import org.hermesmobile.app.network.SharedAdmissionTool
+import org.hermesmobile.app.network.ConfirmedChoice
 import org.hermesmobile.app.network.SharedApproval
 import org.hermesmobile.app.network.SharedChatProtocol
 import org.hermesmobile.app.network.SharedPromptStatus
@@ -253,19 +254,22 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
 
 @Composable internal fun SharedChatStatus(
     s: SharedChatState, controller: SharedChatController, showApprovalIdentity: Boolean = false,
-    approvalMayPresent: () -> Boolean = { true }
+    approvalMayPresent: () -> Boolean = { true }, showApprovalActions: Boolean = true
 ) {
     var review by remember { mutableStateOf<SharedApproval?>(null) }
+    val decisions = s.recordedDecisions()
+    val covered = s.recoveredDecision(decisions)
+    val feedback = if (covered != null && s.status == covered.status) s.copy(status = null) else s
     var unknownReview by remember(s.pending) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val localActivity = s.activity?.originatedHere == true
         if (s.timing != null || localActivity) {
             HermesCard(Modifier.testTag("shared-chat-request-activity")) {
-                SharedChatRequestFeedback(s)
+                SharedChatRequestFeedback(feedback)
                 if (localActivity) SharedChatRecordedActivity(s, controller)
             }
         } else {
-            SharedChatRequestFeedback(s)
+            SharedChatRequestFeedback(feedback)
         }
         if (s.activity?.originatedHere == false) {
             HermesCard(Modifier.testTag("shared-chat-observed-activity")) {
@@ -291,7 +295,20 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                     }
                 }, dismissButton = { TextButton({ unknownReview = false }) { Text(label(Words.Cancel)) } })
         }
-        s.decision?.takeIf { s.available }?.let { receipt ->
+        if (decisions.isNotEmpty()) {
+            Column(Modifier.testTag("shared-confirmed-decisions"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(label(DecisionWords.Recorded), style = MaterialTheme.typography.titleSmall)
+                for (entry in decisions) {
+                    val choice = when (entry.choice) {
+                        ConfirmedChoice.Once -> Words.AllowOnce
+                        ConfirmedChoice.Deny -> Words.Deny
+                    }
+                    Text(label(choice) + " · " + entry.requestId)
+                }
+                Text(label(DecisionWords.Execution), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        s.decision?.takeIf { s.available && covered == null }?.let { receipt ->
             Column(Modifier.testTag("shared-decision-receipt"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(label(Words.TodayApprovalRequestId) + " · " + receipt.requestId)
                 Text(label(Words.TodayApprovalGeneration) + " · " + receipt.generation)
@@ -302,7 +319,7 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 Text(label(DecisionWords.Execution), style = MaterialTheme.typography.bodySmall)
             }
         }
-        for (approval in s.approvals) {
+        if (showApprovalActions) for (approval in s.approvals) {
             TextButton({ if (approvalMayPresent() && controller.decisionOwner(approval) != null) review = approval },
                 enabled = !s.busy && controller.decisionOwner(approval) != null, modifier = Modifier.heightIn(min = 48.dp)
                 .testTag("shared-chat-approval-" + approval.id)) {

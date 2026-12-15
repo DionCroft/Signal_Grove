@@ -215,6 +215,7 @@ internal fun ColumnScope.MessengerSharedThread(
                 val notice = when {
                     live.approvals.isNotEmpty() -> Words.Approval
                     live.busy -> MessengerWords.Sending
+                    live.status != null && live.recoveredDecision()?.status == live.status -> DecisionWords.Recorded
                     live.status == Words.SharedPromptEnded && !read.older && read.problem == null &&
                         !read.reading && page != null && live.pending == null ->
                         visible.lastOrNull()?.dispatchNotice() ?: Words.SharedPromptEnded

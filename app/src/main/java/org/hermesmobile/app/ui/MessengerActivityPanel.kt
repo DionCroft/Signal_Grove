@@ -208,7 +208,7 @@ internal fun MessengerActivityPanel(
                     // Preserve native health / recorded-at checks. Never repeat the reply or render
                     // raw event payloads and approval commands in a progress feed.
                     SharedChatStatus(live.copy(reply = "", replyTruncated = false, pending = null,
-                        approvals = emptyList(), available = online), controller)
+                        available = online), controller, showApprovalActions = false)
                 }
                 val earlier = activity?.events.orEmpty().dropLast(4)
                 if (earlier.isNotEmpty()) {

@@ -72,6 +72,27 @@ class MessengerCrossDeviceActivityTest {
         private val queued get() = elapsed < 121_000L
         private val cursor = CanonicalReplayCursor("ring", 0)
         override val sharedChatAvailable = true
+        override val approvalOutcomesAvailable = true
+        var outcomeReads = 0
+        override suspend fun readApprovalOutcomes(
+            admission: SharedAdmissionReference, execution: SharedAdmissionExecution
+        ): List<ConfirmedApproval> {
+            assertTrue(terminal)
+            assertEquals(this.admission, admission)
+            assertEquals(SharedAdmissionExecution(owner.authorityEpoch, 3), execution)
+            outcomeReads++
+            return SharedChatProtocol.confirmedApprovals(owner, admission, execution, buildJsonObject {
+                put("session_id", owner.sessionId)
+                put("admission_id", admission.id)
+                put("authority_epoch", owner.authorityEpoch)
+                put("execution_generation", 3)
+                put("status", "confirmed")
+                put("decisions", buildJsonArray {
+                    add(buildJsonObject { put("prompt_id", "a".repeat(32)); put("choice", "once") })
+                    add(buildJsonObject { put("prompt_id", "b".repeat(32)); put("choice", "deny") })
+                })
+            })
+        }
         override val replyFactsAvailable = true
         var factsReads = 0
         override suspend fun readReplyFacts(
@@ -282,6 +303,9 @@ class MessengerCrossDeviceActivityTest {
                 }
             }
             val done = link.terminal
+            assertEquals(done, link.outcomeReads > 0)
+            val choices = if (done) listOf(ConfirmedChoice.Once, ConfirmedChoice.Deny) else emptyList()
+            assertEquals(choices, activity().confirmedApprovals.map { it.choice })
             assertEquals(done, link.factsReads > 0)
             if (!done) assertNull(activity().replyFacts)
             val bubbles = if (done) {

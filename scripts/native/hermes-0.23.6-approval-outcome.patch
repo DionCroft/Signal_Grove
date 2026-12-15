@@ -1,0 +1,520 @@
+diff --git a/approval/gateway_wait.py b/approval/gateway_wait.py
+--- a/approval/gateway_wait.py
++++ b/approval/gateway_wait.py
+@@ -26,7 +26,7 @@
+ class _ApprovalEntry:
+     """One pending dangerous-command approval inside a gateway session."""
+     __slots__ = ("authority", "cancelled", "card_deny_only", "data", "event", "expired", "identity", "observers",
+-                 "owner", "reason", "result", "settle")
++                 "owner", "reason", "result", "settle", "_generated_request_id")
+
+     def __init__(self, data: dict):
+         self.owner = None
+@@ -35,7 +35,8 @@
+         self.identity = _identity_digest(data.get("command", ""))
+         self.event = threading.Event()
+         self.data = dict(data)
+-        self.data.setdefault("request_id", uuid.uuid4().hex)
++        self._generated_request_id = uuid.uuid4().hex if "request_id" not in self.data else None
++        self.data.setdefault("request_id", self._generated_request_id)
+         # Born Deny-only: a card tap may only deny until a renderer proves its card shows the whole
+         # command (#62359), so no tap can approve an entry in the window before its card is drawn.
+         self.card_deny_only = True
+diff --git a/gateway/session_approval_outcomes.py b/gateway/session_approval_outcomes.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_approval_outcomes.py
+@@ -0,0 +1,139 @@
++"""Observe exact native approvals. A receipt confirms a choice, never tool execution."""
++import asyncio
++
++from approval import gate
++from gateway.owner_identity import host_owner_subject
++from persistence.authority.approval_witness import CHOICES, ID, MAX_ANSWERS
++from persistence.core.errors import AuthorityRefusal
++
++
++class _Registration:
++    """The same object must be present on the one native entry both at registration and at response."""
++    def __init__(self):
++        self.winner = None
++        self.resolved = None
++
++    def __call__(self, reason):
++        # gateway_wait invokes this outside its lock. Interrupts may turn a tap into a synthetic denial.
++        with gate._lock:
++            self.resolved = self.resolved is None and reason == 'resolved' and self.winner in CHOICES
++
++
++def _unique(route, prompt_id):
++    entries = [e for e in gate._gateway_queues.get(route, ()) if e.data.get('request_id') == prompt_id]
++    return entries[0] if len(entries) == 1 else None
++
++
++class ApprovalTrace:
++    """One executing claim. Registration, answer and extraction require the session event lock."""
++    def __init__(self, authority, ref, row):
++        self.scope = (authority.profile_id, ref.session_id, authority.epoch, row['generation'], row['admission_id'])
++        self.owner = row.get('principal_id') if row.get('intent') == 'queue' else None
++        self.registrations = {}
++
++    def register(self, authority, session_id, generation, route, data, live):
++        prompt_id = data['request_id']
++        if self.owner is None or type(prompt_id) is not str or not ID.fullmatch(prompt_id):
++            return
++        if prompt_id in self.registrations:
++            self.registrations[prompt_id] = None
++            return
++        if len(self.registrations) >= MAX_ANSWERS:
++            self.owner = None
++            return
++        self.registrations[prompt_id] = None
++        stamp = live.event_stream.execution
++        if (route != live.route or prompt_id in live.controls.remote_responders or
++                authority.executing.get(session_id) != generation or
++                self.scope != (authority.profile_id, session_id, authority.epoch, generation, stamp.get('admission_id'))
++                or stamp.get('execution_generation') != generation or stamp.get('authority_epoch') != authority.epoch):
++            return
++        with gate._lock:
++            entry = _unique(route, prompt_id)
++            if (entry is None or getattr(entry, '_generated_request_id', None) != prompt_id
++                    or entry.data != data or entry.event.is_set()):
++                return
++            marker = _Registration()
++            if gate.observe_gateway_settle(route, prompt_id, marker):
++                self.registrations[prompt_id] = marker
++
++    def resolve(self, resolver, route, prompt_id, choice, actor, generation):
++        marker = self.registrations.get(prompt_id)
++        if (marker is None or actor is None or self.owner is None or actor.subject != self.owner or
++                actor.profile_id != self.scope[0] or generation != self.scope[3] or choice not in CHOICES):
++            return resolver(route, choice, request_id=prompt_id)
++        # Hold the native re-entrant lock only around the existing one-request resolution.
++        # A timeout, another responder or replacement cannot intervene after this final identity check.
++        with gate._lock:
++            entry = _unique(route, prompt_id)
++            exact = (entry is not None and not entry.event.is_set()
++                     and sum(value is marker for value in entry.observers) == 1
++                     and marker.winner is None and marker.resolved is None)
++            count = resolver(route, choice, request_id=prompt_id)
++            if exact and count == 1 and entry.result == choice:
++                marker.winner = choice
++            else:
++                self.registrations[prompt_id] = None
++            return count
++
++    def decisions(self, authority, ref, row):
++        if (not self.registrations or self.owner is None or self.owner != row.get('principal_id')
++                or self.owner != host_owner_subject()
++                or self.scope != (authority.profile_id, ref.session_id, authority.epoch,
++                                  row['generation'], row['admission_id'])):
++            return ()
++        with gate._lock:
++            return tuple((pid, m.winner) for pid, m in self.registrations.items() if m is not None and m.resolved)
++
++
++async def outcome(connection, ref, params):
++    claimed = {'session_id', 'admission_id', 'authority_epoch', 'execution_generation'}
++    one = 'prompt_id' in params
++    if (set(params) != (claimed | {'prompt_id'} if one else claimed) or params['session_id'] != ref.session_id or
++            any(type(params[k]) is not str or not 0 < len(params[k]) <= 256
++                for k in (('session_id', 'prompt_id', 'admission_id') if one else ('session_id', 'admission_id'))) or
++            any(type(params[k]) is not int or not 0 < params[k] < 2**63
++                for k in ('authority_epoch', 'execution_generation'))):
++        raise AuthorityRefusal('invalid_params')
++    authority, actor = connection.authority, connection.actor
++    live = authority.sessions.get(ref.session_id)
++    subscription = connection.subscriptions.get(ref.session_id)
++
++    def check():
++        if (actor is not connection.actor or live is None or authority.sessions.get(ref.session_id) is not live
++                or subscription is None
++                or connection.subscriptions.get(ref.session_id) is not subscription
++                or authority.retiring or actor not in live.subscribers.values()):
++            raise AuthorityRefusal('not_found')
++        for right in ('session:read', 'session:submit', 'session:approve'):
++            authority.authorize(actor, ref, right)
++        if actor.subject != host_owner_subject():
++            raise AuthorityRefusal('permission_denied')
++
++    check()
++    unknown = {**params, 'status': 'unknown'}
++    if not one:
++        unknown['decisions'] = []
++    read = getattr(authority.persistence.admissions, 'approval_outcome', None)
++    if (not callable(read) or params['authority_epoch'] > authority.epoch
++            or (one and not ID.fullmatch(params['prompt_id'])) or not ID.fullmatch(params['admission_id'])):
++        return unknown
++    query = {k: params[k] for k in claimed}
++    decisions = await asyncio.to_thread(read, profile_id=ref.profile_id, principal_id=actor.subject,
++                                        current_epoch=authority.epoch, **query)
++    check()
++    with live.event_stream.lock:
++        if (params['admission_id'] in live.settling or not decisions or len(decisions) > MAX_ANSWERS
++                or len({pid for pid, _ in decisions}) != len(decisions)
++                or any(type(pid) is not str or not ID.fullmatch(pid) or c not in CHOICES for pid, c in decisions)):
++            return unknown
++        confirmed = [{'prompt_id': pid, 'choice': choice} for pid, choice in decisions
++                     if pid not in live.controls.pending]
++        if not confirmed:
++            return unknown
++        if one:
++            matches = [d for d in confirmed if d['prompt_id'] == params['prompt_id']]
++            if len(matches) != 1:
++                return unknown
++            return {**params, 'status': 'confirmed', 'choice': matches[0]['choice']}
++        return {**params, 'status': 'confirmed', 'decisions': confirmed}
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -1304,6 +1304,9 @@
+         live = self.sessions[session_id]
+         with live.event_stream.lock:
+             self.check_approval_generation(session_id, generation)
++            trace = getattr(live.controls, 'approval_trace', None)
++            if trace is not None:
++                trace.register(self, session_id, generation, route, data, live)
+             live.controls.register(session_id, route, generation, data, timeout_s=timeout_s)
+             from gateway.session_prompt_hooks import control_opened
+             control_opened(self, session_id, live.controls, data['request_id'])
+@@ -1330,7 +1333,7 @@
+             self.check_approval_generation(ref.session_id, generation)
+             if not isinstance(prompt_id, str) or not prompt_id:
+                 raise AuthorityRefusal("invalid_params")
+-            return live.controls.respond(ref.session_id, generation, prompt_id, response, kind=kind)
++            return live.controls.respond(ref.session_id, generation, prompt_id, response, kind=kind, actor=actor)
+
+     async def _claim_next(self, ref, live):
+         # False asks the pump to re-read after a queued head changed during preflight.
+@@ -1447,6 +1450,8 @@
+         if row:  # None or False (the head changed under the write) claimed nothing
+             with live.event_stream.lock:
+                 live.model_output = None
++                from gateway.session_approval_outcomes import ApprovalTrace
++                live.controls.approval_trace = ApprovalTrace(self, ref, row)
+                 live.event_stream.execution = {
+                     'authority_epoch': self.epoch, 'execution_generation': row['generation'],
+                     'admission_id': row['admission_id']}
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -116,7 +116,8 @@
+ _WAITING_ACTIVITY = 'prompt.activity.waiting'
+ _ACTIVITY_FACTS = 'prompt.activity.facts'
+ _ACTIVITY_HEALTH = 'prompt.activity.health'
+-_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, _ACTIVITY_FACTS, 'approval.actionable'}
++_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, _ACTIVITY_FACTS,
++                            'approval.actionable', 'approval.outcome'}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -284,6 +285,7 @@
+                     'prompt.cancel': self.cancel,
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
++                    'approval.outcome': self.approval_outcome,
+                     'approval.respond': self.respond, 'clarify.respond': self.respond_clarify}
+         from gateway.session_busy_controls import handlers as busy_handlers
+         handlers.update(busy_handlers(self))
+@@ -634,7 +636,7 @@
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2',
+                                  'admission-activity-latest-v1', 'admission-activity-waiting-v1',
+                                  'admission-activity-facts-v1',
+-                                 'admission-activity-health-v1', 'approval-actionable-v1',
++                                 'admission-activity-health-v1', 'approval-actionable-v1', 'approval-outcome-v1',
+                                  'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+@@ -1125,6 +1127,10 @@
+             what = 'a server request this connection may not settle' if asked else 'unknown server request'
+             logging.getLogger(__name__).debug('dropping response for %s id=%r', what, frame.get('id'))
+
++    async def approval_outcome(self, ref, params):
++        from gateway.session_approval_outcomes import outcome
++        return await outcome(self, ref, params)
++
+     async def respond(self, ref, params):
+         if set(params) != {"session_id", "execution_generation", "prompt_id", "choice"}:
+             raise AuthorityRefusal("invalid_params")
+diff --git a/gateway/session_pending_controls.py b/gateway/session_pending_controls.py
+--- a/gateway/session_pending_controls.py
++++ b/gateway/session_pending_controls.py
+@@ -73,7 +73,7 @@
+                         'execution_generation': prompt['execution_generation']}, event_type=prompt['kind'] + '.settled')
+             return tuple(deepcopy(prompt) for _, prompt in self.pending.values())
+
+-    def respond(self, session_id, generation, prompt_id, response, *, kind="approval"):
++    def respond(self, session_id, generation, prompt_id, response, *, kind="approval", actor=None):
+         with self.events.lock:
+             self.snapshot(session_id, generation)
+             entry = self.pending.get(prompt_id)
+@@ -107,6 +107,10 @@
+                 raise AuthorityRefusal('invalid_params')
+             # The tools lock arbitrates native taps versus attached responders;
+             # an exact request ID can never consume the next FIFO approval.
+-            resolved = resolve_gateway_approval(route, response['choice'], request_id=prompt_id)
++            trace = getattr(self, 'approval_trace', None)
++            if trace is None:
++                resolved = resolve_gateway_approval(route, response['choice'], request_id=prompt_id)
++            else:
++                resolved = trace.resolve(resolve_gateway_approval, route, prompt_id, response['choice'], actor, generation)
+             self.snapshot(session_id, generation)
+             return {'status': 'resolved' if resolved else 'already_resolved', 'prompt_id': prompt_id}
+diff --git a/gateway/session_settlement_recovery.py b/gateway/session_settlement_recovery.py
+--- a/gateway/session_settlement_recovery.py
++++ b/gateway/session_settlement_recovery.py
+@@ -173,11 +173,15 @@
+     # already have dropped it from ``authority.sessions``.
+     with live.event_stream.lock:
+         live.settling[admission_id] = row
++        trace = getattr(live.controls, 'approval_trace', None)
++        decisions = trace.decisions(authority, ref, row) if trace is not None else ()
+     transfers = _transfers(authority, live, row)
+     try:
+-        settlement['settled'], settlement['response'] = finish_result(
+-            authority_persistence(authority), epoch=authority.epoch, row=row, response=response, outcome=outcome,
+-            result=captured, prepared=prepared, transfers=transfers)
++        from persistence.authority.approval_witness import settling
++        with settling(ref.profile_id, row, decisions):
++            settlement['settled'], settlement['response'] = finish_result(
++                authority_persistence(authority), epoch=authority.epoch, row=row, response=response, outcome=outcome,
++                result=captured, prepared=prepared, transfers=transfers)
+         with live.event_stream.lock:
+             live.settling.pop(admission_id, None)
+             _publish_completion(authority, live, ref, row, settlement['settled'], settlement['response'], captured)
+diff --git a/persistence/authority/admissions.py b/persistence/authority/admissions.py
+--- a/persistence/authority/admissions.py
++++ b/persistence/authority/admissions.py
+@@ -365,6 +365,12 @@
+         """Record a trusted local callback while its exact current claim owns the conversation."""
+         ...
+
++    def approval_outcome(self, *, profile_id: str, principal_id: str, current_epoch: int, session_id: str,
++                         admission_id: str, authority_epoch: int, execution_generation: int
++                         ) -> tuple[tuple[str, str], ...] | None:
++        """Verified native request IDs and choices for this owner's exact completed admission."""
++        ...
++
+     def terminal_activity_facts(self, *, profile_id: str, principal_id: str, session_id: str,
+                                 admission_id: str) -> tuple[int, int, int, dict] | None:
+         """Exact terminal sequence, epoch, generation and verified metadata, with no reply text."""
+diff --git a/persistence/authority/approval_witness.py b/persistence/authority/approval_witness.py
+new file mode 100644
+--- /dev/null
++++ b/persistence/authority/approval_witness.py
+@@ -0,0 +1,79 @@
++"""Private, bounded evidence of an answered native owner approval. No prompts or tools are stored."""
++from contextlib import contextmanager
++from contextvars import ContextVar
++from hashlib import sha256
++import json
++import re
++
++
++MAX_ANSWERS = 16
++MAX_TURNS = 64
++ID = re.compile(r'[0-9a-f]{32}')
++CHOICES = ('once', 'deny')
++PREFIX = 'gateway.approval.outcome.v1.'
++_current = ContextVar('native_approval_witness', default=None)
++
++
++def key(row):
++    return PREFIX + f"{row['seq']:020d}." + row['admission_id']
++
++
++def binding(profile, row, prompt_id, choice):
++    """Scope digest, not a credential. Only the gateway's trusted settlement code writes this namespace."""
++    data = ['approval-outcome-v1', profile, row['principal_id'], row['target_session_id'], row['admission_id'],
++            row['seq'], row['owner_epoch'], row['generation'], prompt_id, choice]
++    return sha256(json.dumps(data, ensure_ascii=True, separators=(',', ':')).encode('ascii')).hexdigest()
++
++
++@contextmanager
++def settling(profile, row, decisions):
++    """Thread-local handoff to the terminal transaction. An ordinary result payload cannot opt in."""
++    scope = (profile, row['principal_id'], row['target_session_id'], row['admission_id'],
++             row['seq'], row['owner_epoch'], row['generation']) if decisions else None
++    token = _current.set((scope, decisions) if scope else None)
++    try:
++        yield
++    finally:
++        _current.reset(token)
++
++
++def encoded(row, outcome):
++    value = _current.get()
++    if value is None or outcome != 'completed' or row['intent'] != 'queue' or row['status'] != 'started':
++        return None
++    scope, decisions = value
++    if (not 0 < len(decisions) <= MAX_ANSWERS or
++            scope[1:] != tuple(row[k] for k in ('principal_id', 'target_session_id', 'admission_id',
++                                               'seq', 'owner_epoch', 'generation'))):
++        return None
++    seen, digests = set(), []
++    for prompt_id, choice in decisions:
++        if prompt_id in seen or not ID.fullmatch(prompt_id) or choice not in CHOICES:
++            return None
++        seen.add(prompt_id)
++        digests.append([prompt_id, binding(scope[0], row, prompt_id, choice)])
++    return json.dumps(digests, separators=(',', ':'))
++
++
++def verified(profile, row):
++    raw = row['evidence']
++    if type(raw) is not str or not 0 < len(raw) <= 1700:
++        return None
++    try:
++        digests = json.loads(raw)
++    except (ValueError, RecursionError):
++        return None
++    if type(digests) is not list or not 0 < len(digests) <= MAX_ANSWERS:
++        return None
++    decisions = {}
++    for pair in digests:
++        if type(pair) is not list or len(pair) != 2:
++            return None
++        pid, digest = pair
++        if type(pid) is not str or not ID.fullmatch(pid) or pid in decisions:
++            return None
++        matches = [v for v in CHOICES if binding(profile, row, pid, v) == digest]
++        if len(matches) != 1:
++            return None
++        decisions[pid] = matches[0]
++    return tuple(decisions.items())
+diff --git a/persistence/sqlite/authority/_admission_store.py b/persistence/sqlite/authority/_admission_store.py
+--- a/persistence/sqlite/authority/_admission_store.py
++++ b/persistence/sqlite/authority/_admission_store.py
+@@ -252,6 +252,8 @@
+                          (RESULT_PREFIX + admission_id, _sqlite_text(encoded)))
+         conn.execute("UPDATE session_admissions SET status='terminal',outcome=? WHERE admission_id=?", (outcome, admission_id))
+         append_activity(conn, admission_id, 'terminal')
++        from ._approval_outcome import record
++        record(conn, row, outcome)
+         settle_steer_transfers(conn, epoch=epoch, generation=generation, transfers=_transfers, outcome=outcome)
+         conn.execute('UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=?', (row['target_session_id'],))
+         return _row(_admission(conn, admission_id))
+diff --git a/persistence/sqlite/authority/_approval_outcome.py b/persistence/sqlite/authority/_approval_outcome.py
+new file mode 100644
+--- /dev/null
++++ b/persistence/sqlite/authority/_approval_outcome.py
+@@ -0,0 +1,51 @@
++"""Atomic, bounded approval evidence on the existing admission ledger. No DDL or backfill."""
++import sqlite3
++
++from persistence.authority.approval_witness import MAX_TURNS, PREFIX, encoded, key, verified
++
++
++def record(conn, row, outcome):
++    value = encoded(row, outcome)
++    if value is None:
++        return
++    # An optional receipt must never turn a failed or ambiguous answer into a new action.
++    # Preserve the enclosing terminal write if this optional projection alone fails.
++    conn.execute('SAVEPOINT native_choice')
++    try:
++        conn.execute("INSERT INTO state_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value='[]'",
++                     (key(row), value))
++        conn.execute("""DELETE FROM state_meta WHERE key IN (
++                            SELECT key FROM state_meta WHERE key GLOB ?
++                             ORDER BY key DESC LIMIT -1 OFFSET ?)""", (PREFIX + '*', MAX_TURNS))
++    except sqlite3.IntegrityError:
++        conn.execute('ROLLBACK TO native_choice')
++    finally:
++        conn.execute('RELEASE native_choice')
++
++
++def lookup(conn, *, profile_id, principal_id, current_epoch, session_id, admission_id,
++           authority_epoch, execution_generation):
++    """One exact completed queue admission with all three original phases. No transcript or command reads."""
++    row = conn.execute(
++        """SELECT a.principal_id,a.target_session_id,a.admission_id,a.seq,a.owner_epoch,a.generation,
++                  substr(m.value,1,1701) AS evidence
++             FROM session_admissions a
++             JOIN state_meta m ON m.key=? || printf('%020d',a.seq) || '.' || a.admission_id
++            WHERE a.admission_id=? AND a.principal_id=? AND a.target_session_id=?
++              AND a.status='terminal' AND a.intent='queue' AND a.outcome='completed'
++              AND a.owner_epoch=? AND a.generation=?
++              AND EXISTS (SELECT 1 FROM runtime_epoch WHERE singleton=1 AND epoch=?)
++              AND CASE WHEN json_valid(a.payload_json)
++                       THEN json_type(a.payload_json)='object'
++                        AND json_extract(a.payload_json,'$.display_v1.kind') IS NOT 'hidden'
++                       ELSE 0 END
++              AND (SELECT COUNT(*) FROM session_admission_activity e WHERE e.admission_id=a.admission_id)=3
++              AND (SELECT COUNT(*) FROM session_admission_activity e
++                    WHERE e.admission_id=a.admission_id AND e.target_session_id=a.target_session_id
++                      AND ((e.sequence=1 AND e.kind='admitted') OR
++                           (e.authority_epoch=a.owner_epoch AND e.execution_generation=a.generation
++                            AND ((e.sequence=2 AND e.kind='claimed') OR
++                                 (e.sequence=3 AND e.kind='terminal')))))=3""",
++        (PREFIX, admission_id, principal_id, session_id, authority_epoch, execution_generation, current_epoch),
++    ).fetchone()
++    return verified(profile_id, row) if row is not None else None
+diff --git a/persistence/sqlite/authority/admissions.py b/persistence/sqlite/authority/admissions.py
+--- a/persistence/sqlite/authority/admissions.py
++++ b/persistence/sqlite/authority/admissions.py
+@@ -173,6 +173,15 @@
+         with refused():
+             record_tool_activity(self._store.holder(), session_id=session_id, admission_id=admission_id,
+                                  epoch=epoch, generation=generation, step_id=step_id, kind=kind, tool=tool)
++
++    def approval_outcome(self, *, profile_id: str, principal_id: str, current_epoch: int, session_id: str,
++                         admission_id: str, authority_epoch: int, execution_generation: int
++                         ) -> tuple[tuple[str, str], ...] | None:
++        from ._approval_outcome import lookup
++        with refused(), self._store.holder()._read_ctx() as conn:
++            return lookup(conn, profile_id=profile_id, principal_id=principal_id, current_epoch=current_epoch,
++                          session_id=session_id, admission_id=admission_id, authority_epoch=authority_epoch,
++                          execution_generation=execution_generation)
+
+     def terminal_activity_facts(self, *, profile_id: str, principal_id: str, session_id: str,
+                                 admission_id: str) -> tuple[int, int, int, dict] | None:
+diff --git a/persistence/sqlite/conversation/_store/retirement.py b/persistence/sqlite/conversation/_store/retirement.py
+--- a/persistence/sqlite/conversation/_store/retirement.py
++++ b/persistence/sqlite/conversation/_store/retirement.py
+@@ -63,6 +63,8 @@
+             row['lineage_json'] = '[]'
+             row['retired_at'] = time.time()
+             _compact_result(conn, row['admission_id'])
++            from persistence.authority.approval_witness import key as approval_key
++            conn.execute('DELETE FROM state_meta WHERE key=?', (approval_key(row),))
+             conn.execute('INSERT INTO state_meta(key,value) VALUES(?,?)',
+                          (ADMISSION_PREFIX + row['admission_id'], _json(row)))
+             conn.execute('INSERT INTO state_meta(key,value) VALUES(?,?)',
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -321,5 +321,33 @@
+                  doc='Read current approval waiters in an authorized live session without attaching or acting.')
+
+
++class ApprovalOutcomeParams(Params):
++    session_id: str
++    admission_id: str
++    authority_epoch: int
++    execution_generation: int
++    prompt_id: str | None = None
++
++
++class ApprovalChoiceEvidence(Result):
++    prompt_id: str
++    choice: Literal['once', 'deny']
++
++
++class ApprovalOutcomeResult(Result):
++    session_id: str
++    admission_id: str
++    authority_epoch: int
++    execution_generation: int
++    prompt_id: str | None = None
++    decisions: list[ApprovalChoiceEvidence] | None = None
++    status: Literal['unknown', 'confirmed']
++    choice: Literal['once', 'deny'] | None = None
++
++
++canonical_method('approval.outcome', params=ApprovalOutcomeParams, result=ApprovalOutcomeResult,
++                 doc='Read an exact owner choice after completion. No tool execution is implied.')
++
++
+ class CanonicalControlParams(CanonicalSessionParams):
+     execution_generation: int

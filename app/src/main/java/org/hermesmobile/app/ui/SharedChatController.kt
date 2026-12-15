@@ -63,6 +63,7 @@ internal data class SharedChatActivityView(
     val healthEvidence: SharedChatHealthView? = null,
     val recordedTiming: SharedChatTiming? = null,
     val completedReply: Boolean = false,
+    val confirmedApprovals: List<ConfirmedApproval> = emptyList(),
     val replyFacts: SharedReplyFacts? = null,
     val retryAfterHeartbeat: Boolean = false
 ) {
@@ -377,6 +378,7 @@ internal class SharedChatController(
                 status = status ?: retained.status,
                 checkedAt = null,
                 replyFacts = null,
+                confirmedApprovals = emptyList(),
                 completedReply = false,
                 reading = false,
                 unavailable = false,
@@ -460,27 +462,33 @@ internal class SharedChatController(
                     healthEvidence = working.healthEvidence?.takeIf { it.claim == claim },
                     recordedTiming = working.timingAfter(page),
                     replyFacts = null,
+                    confirmedApprovals = emptyList(),
                     completedReply = page.completedReply
                 )
                 if (!publish(working, observed)) return@launch
                 if (claim != null) {
                     val health = readHealth(link, observed, claim)
                     publish(observed, observed.copy(healthEvidence = health))
-                } else if (observed.completedReply && link.replyFactsAvailable) {
+                } else if (observed.status == SharedPromptStatus.Terminal) {
                     // A terminal receipt can arrive before the last page of the journal.
                     val terminal = observed.events.lastOrNull()?.takeIf { it.kind == SharedAdmissionEventKind.Terminal }
                     val execution = terminal?.execution?.takeIf {
                         (it.epoch ?: 0L) in 1L..link.attachment.snapshot.owner.authorityEpoch && (it.generation ?: 0L) > 0L
                     } ?: return@launch
-                    val facts = try {
-                        link.readReplyFacts(observed.admission, execution)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        // Optional evidence cannot invalidate the delivered reply or authorize a second submission.
-                        null
+                    // Both reads are optional. Neither may invalidate a delivered answer or send a decision.
+                    var enriched = observed
+                    if (link.approvalOutcomesAvailable) {
+                        val answers = optionalEvidence { link.readApprovalOutcomes(observed.admission, execution) }
+                        if (!answers.isNullOrEmpty()) {
+                            enriched = observed.copy(confirmedApprovals = answers)
+                            if (!publish(observed, enriched)) return@launch
+                        }
                     }
-                    if (facts != null) publish(observed, observed.copy(replyFacts = facts))
+                    if (observed.completedReply && current(link) && state.value.activity === enriched &&
+                        link.replyFactsAvailable) {
+                        val facts = optionalEvidence { link.readReplyFacts(observed.admission, execution) }
+                        if (facts != null) publish(enriched, enriched.copy(replyFacts = facts))
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -504,6 +512,14 @@ internal class SharedChatController(
                 }
             }
         }
+    }
+
+    private suspend fun <T> optionalEvidence(read: suspend () -> T): T? = try {
+        read()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun readHealth(
@@ -779,7 +795,7 @@ internal class SharedChatController(
             retainedActivity = before.activity
                 ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
                 ?.let { RetainedChatActivity(owner,
-                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null)) }
+                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null, confirmedApprovals = emptyList())) }
         }
         ready = false
         approvalOnly = null
