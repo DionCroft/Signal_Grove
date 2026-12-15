@@ -13,6 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,11 +48,13 @@ internal fun MessengerThread(
     val title = chat?.title?.takeIf(String::isNotBlank) ?: label(MessengerWords.New)
     var manual by remember(selected) { mutableIntStateOf(0) }
 
+    val searchResults = remember { FocusRequester() }
     var search by remember(scope, selected) { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(search != null) { search = null }
     CompositionLocalProvider(LocalMessageQuery provides search.orEmpty().trim(),
         LocalCloseMessageSearch provides { search = null }) {
-    Column(Modifier.fillMaxSize().testTag("messenger-thread")) {
+    Column(Modifier.fillMaxSize().testTag("messenger-thread")
+        .focusRequester(searchResults).focusable(enabled = search != null)) {
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back, Modifier.testTag("messenger-back")) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, label(MessengerWords.Threads))
@@ -74,7 +79,8 @@ internal fun MessengerThread(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        if (search != null) ThreadSearch(search.orEmpty(), { search = it }, { search = null })
+        if (search != null && chat != null) ThreadSearch(search.orEmpty(), { search = it }, { search = null },
+            finish = { searchResults.requestFocus() })
         if (historyLoading || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { ErrorBanner(it, vm::dismissError) }
         if (connection == Words.Offline) MessengerRouteHelp(vm, !busy && !checking && !historyLoading)

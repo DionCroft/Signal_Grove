@@ -5,6 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -53,9 +58,18 @@ internal fun messengerQuote(original: String, draft: String): String? {
 internal val LocalMessageQuery = compositionLocalOf { "" }
 
 @Composable
-internal fun ThreadSearch(value: String, change: (String) -> Unit, close: () -> Unit) {
+internal fun ThreadSearch(
+    value: String, change: (String) -> Unit, close: () -> Unit, finish: (() -> Unit)? = null
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     OutlinedTextField(value, { change(it.take(256)) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp)
         .testTag("messenger-find"), singleLine = true, placeholder = { Text(label(ThreadWords.Find)) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            keyboard?.hide()
+            if (finish == null) focus.clearFocus() else finish()
+        }),
         trailingIcon = { IconButton(close) { Icon(Icons.Outlined.Close, label(Words.Close)) } })
 }
 

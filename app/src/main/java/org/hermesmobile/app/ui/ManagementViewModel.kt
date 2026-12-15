@@ -293,14 +293,9 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
             profile = saved.profile.takeIf { name -> profiles.any { it.name == name } }.orEmpty())
     }
 
-    internal fun prepareScheduledInboxAlertPresentation(): Boolean {
-        if (state.value.busy) return false
-        if (canonicalDelegate.isInitialized()) {
-            canonicalDelegate.value.close()
-            generation++
-        }
-        return true
-    }
+    // A notification hint is untrusted. Merely displaying its preview must not release
+    // the current writer, invalidate its draft or cancel a pending decision.
+    internal fun prepareScheduledInboxAlertPresentation(): Boolean = !state.value.busy
 
     internal suspend fun openScheduledInboxAlert(
         apiScope: String, hint: org.hermesmobile.app.background.ScheduledInboxAlertKey,

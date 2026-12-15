@@ -1,5 +1,8 @@
 package org.hermesmobile.app
 
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,7 +14,12 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.hermesmobile.app.background.ScheduledInboxAlert
+import org.hermesmobile.app.background.ScheduledInboxAlertKey
 import org.hermesmobile.app.data.ServerConfig
+import org.hermesmobile.app.ui.MESSENGER_SHARE_ALIAS
+import org.hermesmobile.app.ui.OutgoingWords
+import org.hermesmobile.app.ui.ScheduledInboxAlertWords
 import org.hermesmobile.app.ui.HermesViewModel
 import org.hermesmobile.app.ui.MessengerWords
 import org.hermesmobile.app.ui.ThreadWords
@@ -130,18 +138,28 @@ class MainMessengerFlowTest {
             compose.waitUntil(15_000) { vm.messengerHistoryKey.value == key && !vm.connecting.value }
             ready("messenger-toggle-find").performClick()
             ready("messenger-find").performTextReplacement("PRIOR")
+            ready("messenger-find").performImeAction()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("messenger-find") and isNotFocused()).fetchSemanticsNodes().size == 1
+            }
+            ready("messenger-find").assertIsNotFocused()
             compose.onNodeWithText("Earlier answer").assertDoesNotExist()
-            ready("messenger-regenerate").performClick()
+            ready("messenger-regenerate").performScrollTo().assertIsDisplayed().performClick()
             ready("messenger-regenerate-confirm").assertIsDisplayed()
             compose.onNodeWithText("> Prior question", substring = true).assertExists()
             ready("messenger-regenerate-cancel").performClick()
             compose.onNodeWithTag("messenger-regenerate-confirm").assertDoesNotExist()
             ready("messenger-find").performTextReplacement("ANSWER")
+            ready("messenger-find").performImeAction()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("messenger-find") and isNotFocused()).fetchSemanticsNodes().size == 1
+            }
+            ready("messenger-find").assertIsNotFocused()
             compose.onNodeWithText("Prior question").assertDoesNotExist()
             val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
                 .format(java.util.Date(1_700_000_120_000L))
             compose.onNode(hasText(stamp) and hasAnyAncestor(hasTestTag("messenger-reply"))).assertExists()
-            ready("messenger-message-actions").performClick()
+            ready("messenger-message-actions").performScrollTo().assertIsDisplayed().performClick()
             ready("messenger-quote").performClick()
             fun assertQuote() = ready("messenger-compose").assert(SemanticsMatcher("Exact unsent quote") {
                 it.config[SemanticsProperties.EditableText].text == "> Earlier answer\n\n"
@@ -223,14 +241,75 @@ class MainMessengerFlowTest {
 
     @Test fun knownAdmissionSurvivesStreamLossAndReopen() = existingTurn(dropAdmission = false)
 
-    private fun existingTurn(dropAdmission: Boolean) {
+    @Test fun notificationDuringLinkShareKeepsTheOriginalDraftUntilExplicitSend() =
+        existingTurn(dropAdmission = false, shareLink = true)
+
+    private fun appendReviewedLink(key: String, question: String, verifyNoWrites: () -> Unit) {
+        val original = vm
+        val prefs = original.preferences.value
+        val draft = question.substringBefore('\n')
+        val link = question.substringAfter('\n')
+        val gate = "main-messenger-share-confirm"
+        val dialog = hasAnyAncestor(isDialog())
+        fun deliver(intent: Intent) {
+            compose.runOnUiThread { compose.activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        fun unsent(expected: String) {
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("messenger-compose") and hasText(expected)).fetchSemanticsNodes().size == 1
+            }
+            assertSame(original, vm)
+            assertEquals(key, vm.selected.value)
+            assertEquals(expected, ready("messenger-compose").fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text)
+            verifyNoWrites()
+        }
+
+        compose.waitUntil(15_000) { vm.selected.value == key && vm.messengerHistoryKey.value == key }
+        ready("messenger-compose").performTextReplacement(draft)
+        ready("messenger-send").assertIsEnabled()
+        deliver(Intent(Intent.ACTION_SEND)
+            .setComponent(ComponentName(compose.activity.packageName, MESSENGER_SHARE_ALIAS))
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+            .putExtra("destination", "Tasks"))
+        ready("main-messenger-share-cancel")
+        unsent(draft)
+
+        // A notification interrupts the offer. An API token alone cannot open a private alert.
+        val hint = checkNotNull(ScheduledInboxAlertKey.parse("f".repeat(64)))
+        deliver(Intent(compose.activity, MainActivity::class.java).setAction(ScheduledInboxAlert.Action)
+            .setData(Uri.parse(ScheduledInboxAlert.uri(hint)))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        ready("scheduled-inbox-alert-unavailable").assertTextEquals(ScheduledInboxAlertWords.SignIn.localized(prefs))
+        compose.onNodeWithTag("scheduled-inbox-alert-continue").assertDoesNotExist()
+        compose.onNodeWithTag(gate).assertDoesNotExist()
+        unsent(draft)
+        compose.onNode(dialog and hasText(Words.Close.localized(prefs))).performClick()
+
+        // Resume the very same offer and inspect the actual selected title and server before insertion.
+        ready(gate).assertTextContains(OutgoingWords.Select.localized(prefs)).performClick()
+        ready("messenger-share-review").assertIsDisplayed()
+        compose.onNodeWithTag("messenger-send", useUnmergedTree = true).assertIsNotEnabled()
+        unsent(draft)
+        ready("messenger-share-review").performClick()
+        ready("messenger-share-add")
+        compose.onNode(dialog and hasText(prefs.url)).performScrollTo().assertIsDisplayed()
+        compose.onNode(dialog and hasText("Earlier conversation")).performScrollTo().assertIsDisplayed()
+        compose.onNode(dialog and hasText(link)).performScrollTo().assertIsDisplayed()
+        verifyNoWrites()
+        ready("messenger-share-add").performClick()
+        unsent(question)
+        compose.onNodeWithTag("messenger-share-review").assertDoesNotExist()
+    }
+
+    private fun existingTurn(dropAdmission: Boolean, shareLink: Boolean = false) {
         val token = credentials.uniqueToken("messenger-admission")
         val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
         val unexpected = AtomicInteger()
         val checked = AtomicInteger()
         val historyReads = AtomicInteger()
         val row = """{"id":"kept","title":"Earlier conversation","source":"api_server","last_active":101}"""
-        val question = "A single message"
+        val question = if (shareLink) "Keep this first line\nhttps://example.invalid/open" else "A single message"
         val answer = "Saved server answer"
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
@@ -259,7 +338,7 @@ class MainMessengerFlowTest {
                         "/test/api/sessions/kept/messages" -> {
                             historyReads.incrementAndGet()
                             val newRows = if (sent.isEmpty()) "" else
-                                """,{"id":"u","role":"user","content":"$question","timestamp":3},{"id":"a","role":"assistant","content":"$answer","timestamp":4}"""
+                                """,{"id":"u","role":"user","content":${JsonPrimitive(question)},"timestamp":3},{"id":"a","role":"assistant","content":"$answer","timestamp":4}"""
                             json("""{"session_id":"kept","data":[{"id":"old","role":"assistant","content":"Before sending","timestamp":2}$newRows]}""")
                         }
                         "/test/v1/runs/one_run/events" -> MockResponse().setHeader("Content-Type","text/event-stream")
@@ -284,7 +363,10 @@ class MainMessengerFlowTest {
                 }
                 enterFromHome()
                 ready("messenger-row").performClick()
-                ready("messenger-compose").performTextReplacement(question)
+                if (shareLink) appendReviewedLink(key, question) {
+                    assertTrue(sent.isEmpty())
+                    assertEquals(0, unexpected.get())
+                } else ready("messenger-compose").performTextReplacement(question)
                 ready("messenger-send").performClick()
                 compose.waitUntil(20_000) { sent.isNotEmpty() && !vm.busy.value && vm.selected.value == key }
                 compose.runOnUiThread { vm.dismissError() }

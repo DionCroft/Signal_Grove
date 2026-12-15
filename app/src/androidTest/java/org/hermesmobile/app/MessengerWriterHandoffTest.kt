@@ -3,6 +3,7 @@ package org.hermesmobile.app
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -134,7 +135,7 @@ class MessengerWriterHandoffTest {
                         else if (failedTurn) """,{"row_kind":"message","row_id":2,"role":"user","text":"$Draft"}"""
                         else """
                             ,{"row_kind":"message","row_id":2,"role":"user","text":"$Draft"}
-                            ,{"row_kind":"message","row_id":3,"role":"assistant","text":"$Reply"}"""
+                            ,{"row_kind":"message","row_id":3,"role":"assistant","text":"$Reply","timestamp":1700000120}"""
                         """{"session_id":"$Session","reset":true,"next_cursor":null,"rows":[
                             {"row_kind":"message","row_id":1,"role":"assistant","text":"$Prior"}$more]}"""
                     }
@@ -186,7 +187,10 @@ class MessengerWriterHandoffTest {
 
     @Test fun acknowledgedThenFailedOffersTheOriginalTextForReviewWithoutRetry() = handoff(false, failedTurn = true)
 
-    private fun handoff(paused: Boolean, failedTurn: Boolean = false) {
+    @Test fun preparingUnverifiedScheduledAlertsKeepsTheAttachedWriterAndApprovalGeneration() =
+        handoff(paused = false, previewOnly = true)
+
+    private fun handoff(paused: Boolean, failedTurn: Boolean = false, previewOnly: Boolean = false) {
         TodayLiveApprovalUiTest.GatewayFixture().use { fixture ->
             val writer = WriterGateway(fixture, failedTurn)
             val activity = compose.activity
@@ -212,11 +216,15 @@ class MessengerWriterHandoffTest {
             val viewer = compose.runOnUiThread { management.canonicalViewer }
             val network = mutableStateOf(MessengerNetwork(true, 1))
             val open = mutableStateOf(true)
+            val query = mutableStateOf<String?>(null)
             compose.setContent {
                 HermesAppTheme(AppPreferences(chinese = false, pinyin = false)) {
                     if (open.value) Column(Modifier.fillMaxSize()) {
-                        MessengerSharedThread(management, chat, listOf(MessengerBubble(false, Prior, null)),
-                            network.value, manual = 0, settings = { error("Unexpected settings") })
+                        query.value?.let { ThreadSearch(it, { text -> query.value = text }, { query.value = null }) }
+                        CompositionLocalProvider(LocalMessageQuery provides query.value.orEmpty()) {
+                            MessengerSharedThread(management, chat, listOf(MessengerBubble(false, Prior, null)),
+                                network.value, manual = 0, settings = { error("Unexpected settings") })
+                        }
                     }
                 }
             }
@@ -238,10 +246,61 @@ class MessengerWriterHandoffTest {
 
             val first = review()
             assertEquals(0, writer.resumes.get())
+            if (previewOnly) {
+                // Start with an attached writer. No owner, session or receipt has been
+                // verified for the incoming alert at the point the preview is prepared.
+                writer.held.set(false)
+                accept()
+                compose.waitUntil(20_000) {
+                    val state = viewer.state.value
+                    state.phase == CanonicalViewerPhase.Following && state.transcript.page != null &&
+                        !state.transcript.reading && viewer.sharedChat.state.value.available
+                }
+                ready()
+                compose.onNodeWithTag("messenger-compose").performTextReplacement(Draft)
+                val original = checkNotNull(viewer.state.value.workspaceSnapshot)
+                val page = checkNotNull(viewer.state.value.transcript.page)
+                assertEquals(Session, original.owner.sessionId)
+                assertEquals(1, writer.resumes.get())
+                compose.runOnIdle {
+                    repeat(2) {
+                        assertTrue(management.prepareScheduledInboxAlertPresentation())
+                        assertEquals(selected.contextGeneration, management.reviewGeneration.value)
+                        assertEquals(selected, management.sharedChatSelection(scope, Session))
+                        assertSame(original, viewer.state.value.workspaceSnapshot)
+                    }
+                    // Prove the current attachment can still refresh the same conversation.
+                    viewer.readTranscript()
+                }
+                compose.waitUntil(15_000) {
+                    val read = viewer.state.value.transcript
+                    read.page != null && read.page !== page && !read.reading
+                }
+                compose.runOnIdle {
+                    assertEquals(selected.contextGeneration, management.reviewGeneration.value)
+                    assertEquals(selected, management.sharedChatSelection(scope, Session))
+                    assertSame(original, viewer.state.value.workspaceSnapshot)
+                    assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+                    assertTrue(viewer.sharedChat.state.value.available)
+                    assertEquals(listOf(Prior), viewer.state.value.transcript.page?.messages?.map { it.text })
+                }
+                compose.onNodeWithTag("messenger-open-live").assertDoesNotExist()
+                compose.onNodeWithTag("messenger-compose").assertTextContains(Draft).performTextClearance()
+                assertEquals(1, writer.resumes.get())
+                assertEquals(0, writer.submits.get())
+                assertEquals(0, writer.receiptReads.get())
+                assertFalse(writer.failed.get())
+                assertTrue(fixture.refused.isEmpty())
+                compose.runOnIdle { open.value = false }
+                compose.waitForIdle()
+                return
+            }
             accept()
             compose.waitUntil(20_000) { viewer.state.value.error === ChatInUse }
             ready()
             compose.onNodeWithText(Prior).assertIsDisplayed()
+            compose.onNodeWithTag("messenger-status").assertTextContains("another device", substring = true)
+            compose.onNodeWithTag("messenger-attach", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("messenger-compose").performTextReplacement(Draft)
             compose.onNodeWithTag("messenger-compose").assertTextContains(Draft)
             send().assertIsNotEnabled()
@@ -323,6 +382,35 @@ class MessengerWriterHandoffTest {
             compose.onNodeWithText(Reply).assertIsDisplayed()
             send().assertIsNotEnabled()
             assertEquals(listOf(Prior, Draft, Reply), viewer.state.value.transcript.page?.messages?.map { it.text })
+            // The reviewed handoff has settled. Search and inspect the real gateway rows,
+            // then cancel a regeneration and quote the reply without creating another receipt.
+            compose.runOnIdle { query.value = "" }
+            val search = compose.onNodeWithTag("messenger-find")
+            search.performTextReplacement("PHONE")
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("messenger-regenerate").fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText(Reply).assertDoesNotExist()
+            compose.onNodeWithText(Prior).assertDoesNotExist()
+            compose.onNodeWithTag("messenger-regenerate").performScrollTo().performClick()
+            compose.onNodeWithText("> $Draft", substring = true).assertExists()
+            compose.onNodeWithTag("messenger-regenerate-cancel").performClick()
+            compose.onNodeWithTag("messenger-regenerate-confirm").assertDoesNotExist()
+            search.performTextReplacement("REPLY")
+            val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                .format(java.util.Date(1_700_000_120_000L))
+            compose.onNode(hasText(stamp) and hasAnyAncestor(hasTestTag("messenger-reply"))).assertExists()
+            compose.onNodeWithTag("messenger-message-actions").performScrollTo().performClick()
+            compose.onNodeWithTag("messenger-quote").performClick()
+            try {
+                compose.onNodeWithTag("messenger-compose").assertTextContains("> $Reply\n\n")
+                compose.runOnIdle { query.value = null }
+                compose.onNodeWithTag("messenger-regenerate").assertDoesNotExist()
+                send().assertIsEnabled()
+            } finally {
+                compose.onNodeWithTag("messenger-compose").performTextClearance()
+            }
+            send().assertIsNotEnabled()
             val receipts = runBlocking {
                 app.database.dao().managementResourceOperations(selected.target.resourceScope).first()
                     .filter { it.apiScope == scope }

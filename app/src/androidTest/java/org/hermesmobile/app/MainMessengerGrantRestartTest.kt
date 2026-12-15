@@ -38,7 +38,7 @@ class MainMessengerGrantRestartTest {
     private fun granted(uri: Uri) = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
         Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    private fun deliver(first: Uri, second: Uri? = null, mime: String = "image/png") {
+    private fun deliver(first: Uri, second: Uri? = null, mime: String = "image/png", caption: String? = null) {
         val intent = Intent(if (second == null) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
             .setComponent(ComponentName(context.packageName, MESSENGER_SHARE_ALIAS))
             .setType(mime)
@@ -49,6 +49,7 @@ class MainMessengerGrantRestartTest {
             clip.addItem(ClipData.Item(second))
             intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, second))
         }
+        caption?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
         intent.clipData = clip
         compose.runOnUiThread { compose.activity.startActivity(intent) }
     }
@@ -128,6 +129,50 @@ class MainMessengerGrantRestartTest {
             compose.onNodeWithTag("messenger-send").assertIsNotEnabled()
             assertNull(vm.imageDraft.value)
             assertTrue(vm.draft.value.isEmpty())
+        }
+    }
+
+    @Test fun existingApiDraftReviewsPhotosAndRejectsPrivateOnlyFilesWithoutInsertingCaptions() {
+        connectedShare { first, second ->
+            ready("home-messenger").performScrollTo().performClick()
+            ready("messenger-new").performClick()
+            val draft = "Keep the original API draft"
+            val caption = "Share this only with the file"
+            ready("messenger-compose").performTextReplacement(draft)
+            ready("messenger-send")
+            val prefs = vm.preferences.value
+            val dialog = hasAnyAncestor(isDialog())
+            for (mime in listOf("image/png", "application/pdf", "audio/wav", "video/mp4", "*/*")) {
+                val next = second.takeIf { mime == "*/*" }
+                deliver(first, next, mime, caption)
+                ready(cancel)
+                val share = checkNotNull(intake.offer?.share)
+                assertEquals(listOfNotNull(first, next), share.files)
+                assertEquals(mime, share.type)
+                assertEquals(caption, share.text)
+                ready(confirm).performClick()
+                ready("messenger-share-review").performClick()
+                compose.onNode(dialog and hasText(prefs.url)).assertExists()
+                compose.onNode(dialog and hasText(Words.NewChat.localized(prefs))).assertExists()
+                if (mime == "image/png") {
+                    compose.onNode(dialog and hasText(OutgoingWords.Photos.localized(prefs), substring = true))
+                        .performScrollTo().assertIsDisplayed()
+                    compose.onNode(dialog and hasText(caption)).performScrollTo().assertIsDisplayed()
+                    ready("messenger-share-add").assertIsEnabled()
+                } else {
+                    compose.onNode(dialog and hasText(OutgoingFileWords.PrivateOnly.localized(prefs)))
+                        .performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithTag("messenger-share-add").assertIsNotEnabled()
+                    compose.onNodeWithText(caption).assertDoesNotExist()
+                }
+                compose.onNode(dialog and hasText(Words.Cancel.localized(prefs))).performClick()
+                compose.onNodeWithTag("messenger-send", useUnmergedTree = true).assertIsNotEnabled()
+                ready("messenger-share-discard").performClick()
+                ready("messenger-compose").assertTextContains(draft)
+                ready("messenger-send").assertIsEnabled()
+                assertNull(vm.imageDraft.value)
+            }
+            ready("messenger-compose").performTextClearance()
         }
     }
 
