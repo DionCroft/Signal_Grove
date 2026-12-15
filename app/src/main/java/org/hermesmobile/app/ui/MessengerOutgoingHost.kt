@@ -114,8 +114,17 @@ internal class CameraDraft(val file: File, val uri: Uri) {
 }
 
 internal class OutgoingSelection(
-    val source: OutgoingSource, val location: OutgoingDestination, val camera: CameraDraft?, val compact: Boolean = false
-)
+    val source: OutgoingSource, val location: OutgoingDestination, val camera: CameraDraft?,
+    val compact: Boolean, val origin: ShareProfile?
+) {
+    private var withdrawn = false
+
+    fun reconcile(scope: String, thread: String, profile: ShareProfile?): Boolean {
+        if (scope != location.scope || thread != location.thread || origin != profile ||
+            (origin == null && scope != "demo") || (origin != null && origin.scope != scope)) withdrawn = true
+        return !withdrawn
+    }
+}
 
 /** In memory across rotation. A process restart deliberately forgets all unreviewed share grants. */
 internal class MessengerOutgoingInbox : ViewModel() {
@@ -125,12 +134,12 @@ internal class MessengerOutgoingInbox : ViewModel() {
         get() = candidate
         set(value) {
             if (candidate?.camera !== value?.camera) candidate?.camera?.discard()
-            if (value !== candidate) externalProfile = null
+            if (value !== candidate) reviewProfile = null
             candidate = value
         }
     var prompt by mutableStateOf<LocalizedText?>(null)
     private var account: String? = null
-    private var externalProfile: ShareProfile? = null
+    private var reviewProfile: ShareProfile? = null
 
     /** The main app already obtained a Choose chat confirmation before navigating. */
     fun offerExternal(offer: MainShareOffer, current: ShareProfile?) {
@@ -144,12 +153,12 @@ internal class MessengerOutgoingInbox : ViewModel() {
         }
         pending = offer.share
         account = offer.profile.scope
-        externalProfile = offer.profile
+        reviewProfile = offer.profile
     }
 
     /** A tap can race the lifecycle collection that clears the old connection. */
     fun allows(share: MessengerShare, current: ShareProfile?) =
-        pending === share && (externalProfile == null || externalProfile == current)
+        pending === share && (reviewProfile == null || reviewProfile == current)
 
     fun accept(intent: Intent, packageName: String) {
         if (intent.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) ||
@@ -164,7 +173,10 @@ internal class MessengerOutgoingInbox : ViewModel() {
     }
 
     fun bind(scope: String, thread: String, current: ShareProfile? = null) {
-        if (externalProfile != null && externalProfile != current) {
+        // Hold the launch slot until Android returns its result. Clearing it early could
+        // attach a late camera or picker response to a newer launch on the same contract.
+        selection?.reconcile(scope, thread, current)
+        if (reviewProfile != null && reviewProfile != current) {
             pending = null
             prompt = MainShareWords.ProfileChanged
         }
@@ -181,7 +193,8 @@ internal class MessengerOutgoingInbox : ViewModel() {
         selection = null
         val dest = from.location
         if (uris.isEmpty()) { from.camera?.discard(); return }
-        if (!dest.current(vm, management)) {
+        if (!from.reconcile(vm.profileScope.value, vm.selected.value,
+                management.currentShareProfile(vm.profileScope.value)) || !dest.current(vm, management)) {
             from.camera?.discard()
             prompt = Words.ImageContextChanged
             return
@@ -193,25 +206,31 @@ internal class MessengerOutgoingInbox : ViewModel() {
                 prompt = Words.ImageImportFailed
                 return
             }
-            pending = MessengerShare(files = listOf(capture.uri), type = "image/jpeg",
-                destination = dest, camera = capture, compact = from.compact)
+            holdPicked(from, MessengerShare(files = listOf(capture.uri), type = "image/jpeg",
+                destination = dest, camera = capture, compact = from.compact))
         } else if (source == OutgoingSource.Files) {
-            pending = MessengerShare(files = uris.distinct(), destination = dest, fromPicker = true, compact = from.compact)
+            holdPicked(from, MessengerShare(files = uris.distinct(), destination = dest, fromPicker = true, compact = from.compact))
         } else if (source == OutgoingSource.Document) {
-            pending = MessengerShare(document = uris.single(), destination = dest)
+            holdPicked(from, MessengerShare(document = uris.single(), destination = dest))
         } else {
-            prepare(vm, management, dest, uris, from.camera, compact = from.compact)
+            prepare(vm, management, dest, uris, from.camera, compact = from.compact, profile = from.origin)
         }
+    }
+
+    internal fun holdPicked(from: OutgoingSelection, item: MessengerShare) {
+        require(item.destination == from.location && item.camera === from.camera)
+        pending = item
+        reviewProfile = from.origin
     }
 
     /** Caption is added only after a complete import into the same still-empty picture slot. */
     fun prepare(
         vm: HermesViewModel, management: ManagementViewModel, dest: OutgoingDestination, uris: List<Uri>,
-        camera: CameraDraft? = null, draft: MessengerDraft? = null, caption: String = "", compact: Boolean = false
+        camera: CameraDraft? = null, draft: MessengerDraft? = null, caption: String = "", compact: Boolean = false,
+        profile: ShareProfile? = reviewProfile
     ) {
         // Capture before the composer consumes its pending share. Normalization can
         // finish after a Webapp account change, even with the same API token.
-        val profile = externalProfile
         fun permitted() = profile == null || management.currentShareProfile(vm.profileScope.value) == profile
         viewModelScope.launch {
             try {
@@ -318,8 +337,13 @@ internal fun MessengerOutgoingHost(
         OutgoingHostState(vm, management, inbox) { source, dest, compact ->
             if (inbox.selection == null && inbox.pending == null && dest.current(vm, management)) {
                 try {
+                    val origin = management.currentShareProfile(dest.scope)
+                    if (origin == null && dest.scope != "demo") {
+                        inbox.prompt = MainShareWords.ProfileChanged
+                        return@OutgoingHostState
+                    }
                     val file = if (source == OutgoingSource.Camera) cameraDraft(context) else null
-                    inbox.selection = OutgoingSelection(source, dest, file, compact)
+                    inbox.selection = OutgoingSelection(source, dest, file, compact, origin)
                     when (source) {
                         OutgoingSource.Camera -> camera.launch(checkNotNull(file).uri)
                         OutgoingSource.Photos -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

@@ -151,6 +151,42 @@ class MainMessengerShareTest {
         assertNull(inbox.pending)
     }
 
+    @Test fun returningToTheOriginalProfileDoesNotReviveAnOutstandingCameraOrFileGrant() {
+        val owner = bound()
+        val replacement = bound(login(loginId = "another-login"))
+        val dest = OutgoingDestination(owner.scope, "same-thread", null, "")
+        for (source in OutgoingSource.entries) {
+            val inbox = MessengerOutgoingInbox()
+            val launch = OutgoingSelection(source, dest, null, false, owner)
+            inbox.selection = launch
+            assertTrue(launch.reconcile(dest.scope, dest.thread, bound(login(token = "renewed"))))
+            inbox.bind(dest.scope, dest.thread, replacement)
+            assertSame(launch, inbox.selection)
+            inbox.bind(dest.scope, dest.thread, owner)
+            assertFalse(launch.reconcile(dest.scope, dest.thread, owner))
+            assertNull(inbox.pending)
+        }
+    }
+
+    @Test fun replacingAnAccountDropsAReturnedCameraFileEvenWithTheComposerClosed() {
+        val owner = bound()
+        val dest = OutgoingDestination(owner.scope, "same-thread", null, "")
+        val inbox = MessengerOutgoingInbox()
+        val camera = cameraDraft(compose.activity)
+        try {
+            val launch = OutgoingSelection(OutgoingSource.Camera, dest, camera, false, owner)
+            val photo = MessengerShare(files = listOf(camera.uri), destination = dest, camera = camera)
+            inbox.holdPicked(launch, photo)
+            inbox.bind(dest.scope, dest.thread, bound(login(token = "renewed")))
+            assertTrue(inbox.allows(photo, owner))
+            val changed = bound(login(profile = "work"))
+            assertFalse(inbox.allows(photo, changed))
+            inbox.bind(dest.scope, dest.thread, changed)
+            assertFalse(camera.file.exists())
+            assertNull(inbox.pending)
+        } finally { camera.discard() }
+    }
+
     @Test fun signInAfterOfferCannotClaimAnApiOnlyOrUnresolvedShare() {
         val signedOut = ManagementState(apiScope = "scope")
         val owner = checkNotNull(ShareProfile.from("scope", signedOut, null))

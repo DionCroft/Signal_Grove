@@ -41,6 +41,19 @@ public final class ShareGrantFixtureProvider extends ContentProvider {
         long token = Binder.clearCallingIdentity();
         try {
             Bundle result = new Bundle();
+            if ("share-camera-access".equals(method)) {
+                // Query as the actual recipient, with its real PID. Never open the target file.
+                if (requestedId == null || !requestedId.matches("capture-[A-Za-z0-9_-]{1,80}[.]jpg"))
+                    throw new IllegalArgumentException("Unexpected camera fixture");
+                Uri photo = new Uri.Builder().scheme("content").authority(TARGET + ".camera")
+                        .appendPath("capture").appendPath(requestedId).build();
+                result.putInt("recipient", Process.myUid());
+                for (int flag : new int[]{Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION}) {
+                    result.putInt("grant-" + flag,
+                            context.checkUriPermission(photo, Process.myPid(), Process.myUid(), flag));
+                }
+                return result;
+            }
             if ("share-grant".equals(method) || "share-example".equals(method)) {
                 Uri uri = link(UUID.randomUUID());
                 if ("share-example".equals(method)) {
