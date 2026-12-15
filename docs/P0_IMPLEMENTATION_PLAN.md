@@ -13,10 +13,10 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
 | 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four simulated worker states, unavailable API model and reviewed failed text | Real writer release, inference loss on a shared session and live worker routing |
-| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, revoked grant on recreation and notification profile change across process loss | End-to-end System UI entry and file-grant loss after process death |
-| 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
+| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, mixed file review, pins, quotes, archive and profile isolation for file and notification intents across process loss | Complete connected entry matrix and rerun compact dialogs on both APIs |
+| 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery and optional verified endpoint, model and page facts | Writing and voice phases, supervised producers, live file read and actual model observations |
 | 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Full transfer matrix, model use, actual microphone and p239 delivery |
-| 5 | Swipe and retap, sign-in revocation, generation checks, lost clarification response, workspace and scheduler receipt simulation | Exact choice recovery, shared-chat clarification, real workers and background delivery |
+| 5 | Swipe and retap, sign-in revocation, blocked channel recovery, scoped native choices, single-question review, workspace and scheduler receipt simulation | Live worker scope, background delivery and device restart |
 | 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Remaining handler review, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
@@ -41,7 +41,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 - [ ] **2A — Navigation.** Make Messages the default for connected messaging users. Keep classic Chat and offline AI accessible. Preserve drafts, search, quote, regenerate, pins, archive, timestamps and read-only reasons in API and shared chats.
 - [ ] **2B — Android entry points.** Route notification taps and reviewed external shares through `MainActivity`. Port the standalone document, text, photo, audio, video and multi-item share cases into the production manifest and main-app tests. Show destination, unsupported items and file limits before Send.
-- [ ] **2C — Isolation.** Change the selected profile with a draft, file or pending notification. Require a fresh match before opening. Verify cancel, app restart and repeated intents leave other conversations and the local-only flow unchanged.
+- [x] **2C — Isolation.** Change the selected profile with a draft, file or pending notification. Require a fresh match before opening. Verify cancel, app restart and repeated intents leave other conversations and the local-only flow unchanged.
 
 **Exit test.** Cold launch, Back, sharing from another app and an alert all return to the intended destination. No intent automatically sends a message. Test both languages and pinyin on a compact screen.
 

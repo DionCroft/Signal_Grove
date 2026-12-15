@@ -6,6 +6,8 @@ Resume from the [P0 plan](docs/P0_IMPLEMENTATION_PLAN.md) and [latest validation
 
 For a first attachment on a compatible test host, review [creating a shared file chat](docs/contracts/2026-12-14-private-files-candidate.md#start-a-shared-file-chat). Check the original creation receipt if the viewer fails to open. A cancelled or interrupted transfer can require reselecting the same files. Always review the destination again.
 
+Keep the [approval outcome](docs/contracts/2026-12-15-approval-outcome.md) and [clarification](docs/contracts/2026-12-15-exact-clarification.md) checks separate. Resolution of a native choice is independent of execution. A lost clarification response stays unknown. Check the existing conversation and avoid repeating the answer. Watch for blocked alert channels when returning from Android settings.
+
 See the [storage and picker procedures](docs/VALIDATION.md#storage-picker-and-installer-checks). The successful installer check used matching debug signatures. Keep the public preview and the current live gateway in place until the release and host acceptance checks are complete. The private dispatcher overlay has its own review and rollout steps. Before applying any scheduler changes, review [automatic job policy and rollback](docs/contracts/2026-12-15-project-schedule-proof.md). Reconcile ambiguous decisions separately from worker effects.
 
 ## Integrated Messenger — 14 December 2026

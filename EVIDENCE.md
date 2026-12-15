@@ -4,6 +4,8 @@
 
 [Development validation](docs/VALIDATION.md#p0-messaging-implementation) records receipt recovery after process loss, dual-device inbox and System UI results, worker isolation and unresolved cases. [Host notices](docs/contracts/2026-12-15-private-watch.md) documents trusted producer inputs and bounds on recovery. [Implementation plan](docs/P0_IMPLEMENTATION_PLAN.md) keeps emulator and live gates distinct.
 
+The [terminal model report](docs/contracts/2026-12-15-terminal-reply-facts.md), [actionable requests](docs/contracts/2026-12-15-approval-actionable.md), [decision evidence](docs/contracts/2026-12-15-approval-outcome.md) and [clarification protocol](docs/contracts/2026-12-15-exact-clarification.md) describe opt-in candidate behavior. The code is staged independently from the live gateway.
+
 Additional evidence covers [Android file-chat transport](docs/contracts/2026-12-14-private-files-candidate.md#android-transport-check), [notification restart checks](docs/VALIDATION.md#two-devices-and-alerts), [storage privacy](docs/P0_PRIVACY_REVIEW.md), [workspace scheduling](docs/contracts/2026-12-15-project-schedule-proof.md), [cross-device progress](scripts/paired_activity.py), [upstream paths](docs/contracts/2026-12-15-upstream-paths.md), [contract review](docs/contracts/2026-12-15-messaging-compatibility.md) and [picker and upgrade results](docs/VALIDATION.md#storage-picker-and-installer-checks).
 
 ## Integrated Messenger — 14 December 2026
