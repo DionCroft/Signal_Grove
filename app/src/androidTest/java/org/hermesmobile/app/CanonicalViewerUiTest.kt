@@ -1321,11 +1321,17 @@ class CanonicalViewerUiTest {
 
     @Test fun lateKeyboardBeforeWorkspaceReviewIsObservedBeforeItsOnlyNativeTap() {
         render();open();editWorkspace()
+        val editor=compose.onNodeWithTag("workspace-directory")
+        editor.performScrollTo().performClick().assertIsFocused()
+        compose.waitUntil(5000) {focusedDialogKeyboardVisible()}
         closeDialogKeyboard();compose.waitUntil(5000) {!focusedDialogKeyboardVisible()}
         var keyboardRequests=0
         reviewWorkspace(beforePreTapObservation={
+            // Hiding the IME keeps the editor focused. A second click need not reopen it.
+            editor.assertIsFocused()
+            assertFalse(focusedDialogKeyboardVisible())
             keyboardRequests++
-            compose.onNodeWithTag("workspace-directory").performScrollTo().performClick()
+            showFocusedDialogKeyboard()
             compose.waitUntil(5000) {focusedDialogKeyboardVisible()}
         })
         assertEquals(1,keyboardRequests)

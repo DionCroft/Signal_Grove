@@ -23,6 +23,7 @@ enum class NativeDialogTapAction(val wire:String) {
     WorkspaceReview("workspace-review"),WorkspaceCancel("workspace-cancel"),HistoryMore("history-more"),HistoryClose("history-close"),
     KanbanRead("kanban-read"),KanbanCancel("kanban-cancel"),PhoneDraftCancel("phone-draft-cancel"),
     PhoneHistoryPin("phone-history-pin"),PhoneHistoryArchive("phone-history-archive"),
+    PhoneHistorySave("phone-history-organization-save"),
     PhoneHistorySearchAll("phone-history-search-all"), PhoneDocumentReview("phone-document-review"),
     PhoneHelperConsent("phone-helper-consent"), PhoneHelperRun("phone-helper-run"),
     PhoneHelperNetwork("phone-helper-network")

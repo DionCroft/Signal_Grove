@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -40,14 +42,19 @@ class PhoneHistoryOrganizationUiTest {
         compose.onNodeWithTag("phone-history").performScrollToNode(hasTestTag("phone-history-organize-${first.id}"))
         compose.onNodeWithTag("phone-history-organize-${first.id}").assertIsDisplayed().performClick()
     }
-    private data class ToggleFrame(val viewport:FocusedDialogViewport,val control:androidx.compose.ui.geometry.Rect,val caption:android.graphics.Rect)
-    /** One real input after coherent/stable IME and complete native/Compose target observations. */
     private fun toggleOnce(tag:String,word:Words,action:NativeDialogTapAction,bilingual:Boolean=false,
         filterChip:Boolean=false) {
-        fun unselected() = compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().let {
+        tapOnce(tag,word,action,bilingual,keyboardRequired=if(filterChip) null else true,scroll=true) {
             if(filterChip) it.assertIsNotSelected() else it.assertIsToggleable().assertIsOff()
         }
-        val keyboardRequired = if (filterChip) null else true
+        // No second input. A missed or double toggle fails here and at exact saved-value checks.
+        if(filterChip) compose.onNodeWithTag(tag).assertIsSelected() else compose.onNodeWithTag(tag).assertIsOn()
+    }
+    private data class TapFrame(val viewport:FocusedDialogViewport,val control:androidx.compose.ui.geometry.Rect,val caption:android.graphics.Rect)
+    /** One real input after coherent/stable IME and complete native/Compose target observations. */
+    private fun tapOnce(tag:String,word:Words,action:NativeDialogTapAction,bilingual:Boolean,
+        keyboardRequired:Boolean?,scroll:Boolean,verify:(SemanticsNodeInteraction)->Unit) {
+        fun target() = compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().also(verify)
         val started=android.os.SystemClock.uptimeMillis();val deadline=started+5000
         val caption=word.localized(AppPreferences(chinese=bilingual,pinyin=bilingual))
         var previousViewport:FocusedDialogViewport?=null;var viewportStableAt=started
@@ -58,20 +65,20 @@ class PhoneHistoryOrganizationUiTest {
                 previousViewport=current;viewportStableAt=now;false
             } else now-viewportStableAt>=250 && now<deadline
         }
-        compose.onNodeWithTag(tag).performScrollTo()
-        unselected()
-        var previous:ToggleFrame?=null;var stableAt=android.os.SystemClock.uptimeMillis();var ready:ToggleFrame?=null
-        fun observe():ToggleFrame? {
+        if(scroll) compose.onNodeWithTag(tag).performScrollTo()
+        target()
+        var previous:TapFrame?=null;var stableAt=android.os.SystemClock.uptimeMillis();var ready:TapFrame?=null
+        fun observe():TapFrame? {
             val viewport=focusedDialogViewport(requireKeyboard=false) ?: return null
             if(keyboardRequired!=null && viewport.keyboardVisible!=keyboardRequired) return null
-            val node=unselected()
+            val node=target()
             val bounds=node.fetchSemanticsNode().boundsInWindow
             val native=focusedDialogCaptionScreenBounds(caption,caption)
             val fresh=focusedDialogViewport(requireKeyboard=false) ?: return null
             if(viewport!=fresh || node.fetchSemanticsNode().boundsInWindow!=bounds) return null
             if(bounds.left+fresh.screenOffsetX<fresh.visible.left || bounds.right+fresh.screenOffsetX>fresh.visible.right ||
                 bounds.top+fresh.screenOffsetY<fresh.visible.top || bounds.bottom+fresh.screenOffsetY>fresh.visible.bottom || !fresh.visible.contains(native)) return null
-            return ToggleFrame(fresh,bounds,native)
+            return TapFrame(fresh,bounds,native)
         }
         compose.waitUntil((deadline-android.os.SystemClock.uptimeMillis()).coerceAtLeast(1)) {
             if(android.os.SystemClock.uptimeMillis()>=deadline) return@waitUntil false
@@ -87,8 +94,6 @@ class PhoneHistoryOrganizationUiTest {
         val checked=checkNotNull(ready);check(android.os.SystemClock.uptimeMillis()<deadline)
         val center=checked.control.center
         tapFocusedDialogWindowPoint(center.x,center.y,action)
-        // No second input: a missed or double toggle fails here and at exact saved-value checks.
-        if(filterChip) compose.onNodeWithTag(tag).assertIsSelected() else compose.onNodeWithTag(tag).assertIsOn()
     }
     @Test fun cancellingAnEditedOrganizationReviewPublishesNoLabelsOrGeneration() {
         show();open();compose.onNodeWithTag("phone-history-title").performScrollTo().performClick().performTextInput("Orchard 你好")
@@ -115,8 +120,19 @@ class PhoneHistoryOrganizationUiTest {
     @Test fun clearingACustomTitleKeepsTheReviewedFlagsAndUsesTheQuestionAgain() {
         val labeled=first.copy(title="Custom",organization=LocalHistoryOrganizationEntry(first.modelSha256,LocalHistoryPreferences("Custom",pinned=true)))
         state=state.copy(history=listOf(labeled));show();open()
-        compose.onNodeWithTag("phone-history-title").performScrollTo().performTextClearance()
-        compose.onNodeWithTag("phone-history-organization-save").assertIsEnabled().performClick()
+        val title=compose.onNodeWithTag("phone-history-title")
+        title.performScrollTo().performClick().assertIsFocused().performTextClearance()
+        val cleared=SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString(""))
+        title.assert(cleared)
+        assertTrue(saves.isEmpty())
+        val save="phone-history-organization-save"
+        tapOnce(save,Words.PhoneHistorySaveOrganization,NativeDialogTapAction.PhoneHistorySave,
+            bilingual=false,keyboardRequired=true,scroll=false) {
+            it.assertHasClickAction()
+            title.assert(cleared)
+        }
+        compose.waitUntil(5000) {compose.onAllNodesWithTag(save).fetchSemanticsNodes().isEmpty()}
+        compose.onNodeWithTag(save).assertDoesNotExist()
         assertEquals(listOf(labeled to LocalHistoryPreferences(null,pinned=true)),saves);assertEquals(0,sends)
     }
     @Test fun anAllArchivedLibraryExplainsTheEmptyActiveViewAndKeepsArchivedReadsReachable() {
