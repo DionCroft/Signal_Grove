@@ -43,6 +43,31 @@ class McpCatalogStorageTest {
             } finally {db.close()}
         }
     }
+    @Test fun retiredCatalogNeverMasksAuthErrorsAndInterruptedInstallCannotRepeat() = runBlocking {
+        val db=Room.inMemoryDatabaseBuilder(context,HermesDatabase::class.java).build()
+        try {
+            MockWebServer().use { server ->
+                val api=ManagementClient(server.url("/").toString(),true,true)
+                val target=ManagementTarget("a".repeat(64),api.base.toString(),"worker","password · fixture")
+                val repo=McpCatalogRepository(db.dao(),CompletableDeferred(Unit))
+                server.enqueue(json("{}").setResponseCode(410))
+                assertTrue(runCatching { catalogEntries(api,tokens,"worker") }.exceptionOrNull() is CatalogUnavailable)
+                server.enqueue(json("{}").setResponseCode(401))
+                assertEquals(401,(runCatching { catalogEntries(api,tokens,"worker") }.exceptionOrNull() as HermesHttpException).code)
+                val entry=McpCatalogEntry.inventory(Json.parseToJsonElement(catalog).jsonObject).single()
+                val request=McpCatalogInstall(entry,mapOf("FIXTURE_KEY" to "fixture-opaque"),false)
+                server.enqueue(json("""{"provider":"password","user_id":"fixture"}"""))
+                server.enqueue(json(catalog))
+                server.enqueue(json("""{"servers":[]}"""))
+                server.enqueue(json("{}").setResponseCode(410))
+                assertTrue(runCatching { repo.install(target,request,api,tokens) }.exceptionOrNull() is CatalogUnavailable)
+                val pending=db.dao().unresolvedManagementOperations(target.resourceScope).single()
+                assertEquals("unknown",pending.state)
+                assertTrue(runCatching { repo.install(target,request,api,tokens) }.exceptionOrNull() is ManagementOutcomePending)
+                assertEquals(6, server.requestCount)
+            }
+        } finally { db.close() }
+    }
     @Test fun changedManifestRefusesBeforeMutationAndAcceptedBackgroundWorkIsNeverMarkedCompleted()=runBlocking {
         val db=Room.inMemoryDatabaseBuilder(context,HermesDatabase::class.java).build();val writes=AtomicInteger()
         val original=catalog.replace("\"needs_install\":false","\"needs_install\":true").replace("\"required_env\":[{\"name\":\"FIXTURE_KEY\",\"prompt\":\"Credential\",\"required\":true}]","\"required_env\":[]")

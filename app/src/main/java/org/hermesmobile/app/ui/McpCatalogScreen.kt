@@ -20,8 +20,15 @@ import org.hermesmobile.app.data.*
             item {Text(s.url);Text(s.profile);TextButton(vm::loadCatalog,enabled=!s.busy,modifier=Modifier.testTag("mcp-catalog-refresh")) {Text(label(Words.Refresh))}}
             if(s.busy) item {QuietProgress()}
             s.notice?.let {word->item {Text(label(word))}}
-            s.error?.let {word->item {Text(label(word),color=MaterialTheme.colorScheme.error)}}
-            if(s.catalogLoaded && s.catalog.isEmpty()) item {Text(label(Words.EmptyInventory))}
+            s.error?.let { word ->
+                item {
+                    val detail = if(word==Words.ManagementUnsupported) CatalogWords.McpCatalogUnavailable else word
+                    Text(label(detail),color=MaterialTheme.colorScheme.error)
+                }
+            }
+            if(s.catalogLoaded && s.catalog.isEmpty()) item {
+                Text(label(CatalogWords.McpCatalogEmpty),Modifier.testTag("mcp-catalog-empty"))
+            }
             items(s.catalog,key={it.name}) {entry ->Column {
                 Text(entry.name,style=MaterialTheme.typography.titleMedium);Text(entry.description)
                 if(entry.installed) Text(label(Words.McpCatalogInstalled))
@@ -31,7 +38,7 @@ import org.hermesmobile.app.data.*
             if(pending) item {Text(label(Words.ManagementOutcomePending))}
         }
     },confirmButton={TextButton(close) {Text(label(Words.Close))}})
-    selected?.let {entry ->McpCatalogForm(vm,entry,!s.busy && !pending) {selected=null}}
+    selected?.takeIf { chosen -> s.catalogLoaded && s.catalog.any { chosen.same(it) } }?.let {entry ->McpCatalogForm(vm,entry,!s.busy && !pending) {selected=null}}
 }
 
 @Composable private fun McpCatalogForm(vm:ManagementViewModel,entry:McpCatalogEntry,enabled:Boolean,close:()->Unit) {
@@ -52,4 +59,9 @@ import org.hermesmobile.app.data.*
             item {Text(entry.details);Text(label(if(enable) Words.Enabled else Words.Disabled));Text(entry.environment.joinToString("\n") {it.name});Text(label(Words.McpCatalogEffect));if(entry.needsInstall) Text(label(Words.McpCatalogBackground))}
         }
     },confirmButton={TextButton({vm.installCatalog(frozen);close()},enabled=enabled,modifier=Modifier.testTag("mcp-catalog-confirm")) {Text(label(Words.Confirm))}},dismissButton={TextButton({review=null}) {Text(label(Words.Edit))}})}
+}
+
+private enum class CatalogWords(override val en:String, override val zh:String, override val pin:String) : LocalizedText {
+    McpCatalogEmpty("This profile offers no catalog entries. Some Hermes versions only support manual setup. Close this window and use Add MCP server after refreshing the server list.","此配置没有目录条目。部分 Hermes 版本只支持手动设置。请关闭此窗口，刷新服务器列表后选择添加 MCP 服务器。","Cǐ pèizhì méiyǒu mùlù tiáomù. Bùfen Hermes bǎnběn zhǐ zhīchí shǒudòng shèzhì. Qǐng guānbì cǐ chuāngkǒu, shuāxīn fúwùqì lièbiǎo hòu xuǎnzé tiānjiā MCP fúwùqì."),
+    McpCatalogUnavailable("Hermes no longer offers this catalog operation. Check pending requests and refresh the server list before using Add MCP server.","Hermes 已不再提供此目录操作。先检查待处理请求并刷新服务器列表，再使用添加 MCP 服务器。","Hermes yǐ bú zài tígōng cǐ mùlù cāozuò. Xiān jiǎnchá dài chǔlǐ qǐngqiú bìng shuāxīn fúwùqì lièbiǎo, zài shǐyòng tiānjiā MCP fúwùqì."),
 }

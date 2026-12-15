@@ -595,6 +595,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         is CronExecutionHistoryUnavailable->Words.HostCronLedgerUnavailable
         is HermesResponseTooLargeException->Words.ManagementTooLarge
         is McpOAuthUnavailable->Words.McpOAuthExpired
+        is CatalogUnavailable->Words.ManagementUnsupported
         is McpCatalogChanged->Words.ManagementReviewChanged
         is McpReviewChanged->Words.ManagementReviewChanged
         is McpReadbackPending->Words.ManagementReadbackPending
@@ -1991,7 +1992,9 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     fun loadCatalog()=operation {id ->
         val target=target() ?: error("Verify management profile first.")
         val current=tokens ?: error("Sign in first.");val api=client(state.value);api.identity(current)
-        val entries=McpCatalogEntry.inventory(api.catalog(current,target.profile))
+        // A failed refresh must not leave old install entries selectable.
+        if(id==generation) state.value=state.value.copy(catalog=emptyList(),catalogLoaded=false)
+        val entries=catalogEntries(api,current,target.profile)
         if(id==generation) state.value=state.value.copy(catalog=entries,catalogLoaded=true)
     }
     fun prepareCatalog(request:McpCatalogInstall):ReviewedCatalogInstall? {
@@ -2002,6 +2005,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if(review.generation!=generation || target()!=review.target) {state.value=state.value.copy(error=Words.ManagementReviewChanged);return}
         operation {id ->
             val current=tokens ?: error("Sign in first.")
+            if(id==generation) state.value=state.value.copy(catalog=emptyList(),catalogLoaded=false)
             catalogOperations.install(review.target,review.request,client(state.value),current)
             if(id==generation) state.value=state.value.copy(catalog=emptyList(),catalogLoaded=false,notice=Words.McpCatalogAccepted)
         }
