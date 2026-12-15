@@ -38,10 +38,10 @@ class MainMessengerGrantRestartTest {
     private fun granted(uri: Uri) = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
         Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    private fun deliver(first: Uri, second: Uri? = null) {
+    private fun deliver(first: Uri, second: Uri? = null, mime: String = "image/png") {
         val intent = Intent(if (second == null) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
             .setComponent(ComponentName(context.packageName, MESSENGER_SHARE_ALIAS))
-            .setType("image/png")
+            .setType(mime)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val clip = ClipData.newRawUri("fixture", first)
         if (second == null) intent.putExtra(Intent.EXTRA_STREAM, first)
@@ -62,6 +62,76 @@ class MainMessengerGrantRestartTest {
     }
 
     @Test fun losingOneGrantAfterRecreationRejectsTheWholeOfferAndAValidRetapStillNeedsReview() {
+        connectedShare { first, second ->
+            deliver(first, second)
+            ready(cancel).assertIsDisplayed()
+            val original = checkNotNull(intake.offer)
+            assertEquals(listOf(first, second), original.share?.files)
+            deliver(first)
+            compose.waitUntil(10_000) { intake.conflict }
+            ready(confirm).performClick()
+            ready(cancel).assertIsDisplayed()
+            assertSame(original, intake.offer)
+            compose.activityRule.scenario.recreate()
+            ready(cancel).assertIsDisplayed()
+            assertSame(original, intake.offer)
+            call("share-revoke", second)
+            assertTrue(granted(first))
+            assertFalse(granted(second))
+            ready(confirm).performClick()
+            compose.waitUntil(10_000) { intake.offer?.let { it.share == null && it.profile == null } == true }
+            compose.onNodeWithTag(cancel).assertDoesNotExist()
+            ready(confirm).performClick()
+            assertNull(intake.offer)
+            compose.activityRule.scenario.recreate()
+            ready("nav-home").assertIsSelected()
+            assertNull(intake.offer)
+            compose.onNodeWithTag(confirm).assertDoesNotExist()
+            compose.onNodeWithTag("messenger-conversations").assertDoesNotExist()
+
+            deliver(first)
+            ready(cancel).performClick()
+            assertNull(intake.offer)
+            deliver(first)
+            ready(cancel).assertIsDisplayed()
+            ready(confirm).performClick()
+            ready("messenger-new").performClick()
+            ready("messenger-share-review").assertIsDisplayed()
+            ready("messenger-share-discard").performClick()
+            compose.onNodeWithTag("messenger-share-review").assertDoesNotExist()
+            assertNull(vm.imageDraft.value)
+            assertTrue(vm.draft.value.isEmpty())
+        }
+    }
+
+    @Test fun externalDocumentReviewShowsLimitsAndRejectsAnImageDisguisedAsText() {
+        connectedShare { first, _ ->
+            // The real companion grant resolves to image/png despite the share envelope.
+            deliver(first, mime = "text/markdown")
+            ready(cancel).assertIsDisplayed()
+            assertEquals(first, intake.offer?.share?.document)
+            ready(confirm).performClick()
+            ready("messenger-new").performClick()
+            ready("messenger-share-review").performClick()
+            val prefs = vm.preferences.value
+            val dialog = hasAnyAncestor(isDialog())
+            val error = dialog and hasText(OutgoingWords.FileError.localized(prefs))
+            compose.waitUntil(10_000) { compose.onAllNodes(error).fetchSemanticsNodes().size == 1 }
+            compose.onNode(dialog and hasText(prefs.url)).assertExists()
+            compose.onNode(dialog and hasText(Words.NewChat.localized(prefs))).assertExists()
+            compose.onNode(dialog and hasText(OutgoingWords.Supported.localized(prefs))).performScrollTo().assertIsDisplayed()
+            compose.onNode(error).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("messenger-share-add").assertIsNotEnabled()
+            compose.onNode(dialog and hasText(Words.Cancel.localized(prefs))).performClick()
+            ready("messenger-share-discard").performClick()
+            compose.onNodeWithTag("messenger-share-review").assertDoesNotExist()
+            compose.onNodeWithTag("messenger-send").assertIsNotEnabled()
+            assertNull(vm.imageDraft.value)
+            assertTrue(vm.draft.value.isEmpty())
+        }
+    }
+
+    private fun connectedShare(checkShare: (Uri, Uri) -> Unit) {
         val token = credentials.uniqueToken("share-restart")
         val writes = AtomicInteger()
         val issued = mutableListOf<Uri>()
@@ -92,44 +162,7 @@ class MainMessengerGrantRestartTest {
                 val second = grant()
                 val opens = call("share-check").getInt("opens")
                 assertTrue(granted(first) && granted(second))
-                deliver(first, second)
-                ready(cancel).assertIsDisplayed()
-                val original = checkNotNull(intake.offer)
-                assertEquals(listOf(first, second), original.share?.files)
-                deliver(first)
-                compose.waitUntil(10_000) { intake.conflict }
-                ready(confirm).performClick()
-                ready(cancel).assertIsDisplayed()
-                assertSame(original, intake.offer)
-                compose.activityRule.scenario.recreate()
-                ready(cancel).assertIsDisplayed()
-                assertSame(original, intake.offer)
-                call("share-revoke", second)
-                assertTrue(granted(first))
-                assertFalse(granted(second))
-                ready(confirm).performClick()
-                compose.waitUntil(10_000) { intake.offer?.let { it.share == null && it.profile == null } == true }
-                compose.onNodeWithTag(cancel).assertDoesNotExist()
-                ready(confirm).performClick()
-                assertNull(intake.offer)
-                compose.activityRule.scenario.recreate()
-                ready("nav-home").assertIsSelected()
-                assertNull(intake.offer)
-                compose.onNodeWithTag(confirm).assertDoesNotExist()
-                compose.onNodeWithTag("messenger-conversations").assertDoesNotExist()
-
-                deliver(first)
-                ready(cancel).performClick()
-                assertNull(intake.offer)
-                deliver(first)
-                ready(cancel).assertIsDisplayed()
-                ready(confirm).performClick()
-                ready("messenger-new").performClick()
-                ready("messenger-share-review").assertIsDisplayed()
-                ready("messenger-share-discard").performClick()
-                compose.onNodeWithTag("messenger-share-review").assertDoesNotExist()
-                assertNull(vm.imageDraft.value)
-                assertTrue(vm.draft.value.isEmpty())
+                checkShare(first, second)
                 assertEquals(0, writes.get())
                 assertEquals(opens, call("share-check").getInt("opens", -1))
             } finally {

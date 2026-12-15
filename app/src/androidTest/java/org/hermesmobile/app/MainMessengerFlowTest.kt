@@ -1,5 +1,6 @@
 package org.hermesmobile.app
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -13,6 +14,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.hermesmobile.app.data.ServerConfig
 import org.hermesmobile.app.ui.HermesViewModel
 import org.hermesmobile.app.ui.MessengerWords
+import org.hermesmobile.app.ui.ThreadWords
 import org.hermesmobile.app.ui.Words
 import org.hermesmobile.app.ui.localized
 import org.junit.Assert.*
@@ -28,7 +30,7 @@ class MainMessengerFlowTest {
 
     private fun ready(tag: String): SemanticsNodeInteraction {
         val target = hasTestTag(tag) and isEnabled()
-        compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
+        compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1 }
         return compose.onNode(target)
     }
 
@@ -47,6 +49,126 @@ class MainMessengerFlowTest {
     }
 
     @Test fun connectedConversationRemainsSelectedAndUnsentChatDraftBlocksMessenger() {
+        connectedHistory { key ->
+            openFixtureHistory(key)
+            ready("messenger-back").performClick()
+            ready("messenger-exit").performClick()
+            ready("nav-home").assertIsSelected()
+            compose.openChatRouteOnce()
+            ready("chat-messenger").assertIsDisplayed()
+            assertEquals(key, vm.selected.value)
+
+            val draft = "Keep this unsent"
+            compose.runOnUiThread { vm.changeDraft(draft) }
+            compose.onNode(hasSetTextAction() and hasText(draft)).assertExists()
+            ready("chat-messenger").performClick()
+            compose.onNodeWithText(MessengerWords.FinishDraft.en, substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("messenger-conversations").assertDoesNotExist()
+            compose.onNodeWithText(Words.Close.localized(vm.preferences.value)).performClick()
+            assertEquals(draft, vm.draft.value)
+            assertEquals(key, vm.selected.value)
+            compose.runOnUiThread { vm.changeDraft("") }
+            ready("chat-messenger").performClick()
+            ready("messenger-conversations").assertIsDisplayed()
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            ready("chat-messenger").assertIsDisplayed()
+            ready("nav-chat").assertIsSelected()
+            assertEquals(key, vm.selected.value)
+        }
+    }
+
+    @Test fun archivedPinSurvivesRecreationAndOpensTheSameConversation() {
+        connectedHistory { key ->
+            val pin = hasContentDescription(ThreadWords.Pinned.localized(vm.preferences.value))
+            fun waitForPin(expected: Boolean) {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("messenger-row").fetchSemanticsNodes().size == 1 &&
+                        compose.onAllNodes(pin).fetchSemanticsNodes().size == (if (expected) 1 else 0)
+                }
+            }
+            fun mark(tag: String) {
+                // The fixture has one conversation on its own unique account.
+                compose.onNodeWithText("Fixture history").assertExists()
+                ready("messenger-organize").performClick()
+                ready(tag).performClick()
+            }
+            waitForPin(false)
+            var archived = false
+            mark("messenger-pin")
+            try {
+                waitForPin(true)
+                mark("messenger-archive")
+                archived = true
+                ready("messenger-archived").assertIsDisplayed()
+                compose.onNodeWithTag("messenger-row").assertDoesNotExist()
+                compose.activityRule.scenario.recreate()
+                ready("messenger-archived").performClick()
+                waitForPin(true)
+                openFixtureHistory(key)
+            } finally {
+                // Touch only this isolated row, never clear the user's label store.
+                if (compose.onAllNodesWithTag("messenger-back").fetchSemanticsNodes().isNotEmpty())
+                    ready("messenger-back").performClick()
+                ready("messenger-conversations")
+                if (archived) ready("messenger-archived").performClick()
+                waitForPin(true)
+                mark("messenger-pin")
+                waitForPin(false)
+                if (archived) {
+                    mark("messenger-archive")
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("messenger-row").fetchSemanticsNodes().isEmpty()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun searchQuoteAndCancelRegenerationLeaveOnlyTheReviewedUnsentDraft() {
+        connectedHistory { key ->
+            openFixtureHistory(key)
+            compose.waitUntil(15_000) { vm.messengerHistoryKey.value == key && !vm.connecting.value }
+            ready("messenger-toggle-find").performClick()
+            ready("messenger-find").performTextReplacement("PRIOR")
+            compose.onNodeWithText("Earlier answer").assertDoesNotExist()
+            ready("messenger-regenerate").performClick()
+            ready("messenger-regenerate-confirm").assertIsDisplayed()
+            compose.onNodeWithText("> Prior question", substring = true).assertExists()
+            ready("messenger-regenerate-cancel").performClick()
+            compose.onNodeWithTag("messenger-regenerate-confirm").assertDoesNotExist()
+            ready("messenger-find").performTextReplacement("ANSWER")
+            compose.onNodeWithText("Prior question").assertDoesNotExist()
+            val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                .format(java.util.Date(1_700_000_120_000L))
+            compose.onNode(hasText(stamp) and hasAnyAncestor(hasTestTag("messenger-reply"))).assertExists()
+            ready("messenger-message-actions").performClick()
+            ready("messenger-quote").performClick()
+            fun assertQuote() = ready("messenger-compose").assert(SemanticsMatcher("Exact unsent quote") {
+                it.config[SemanticsProperties.EditableText].text == "> Earlier answer\n\n"
+            })
+            try {
+                assertQuote()
+                ready("messenger-toggle-find").performClick()
+                compose.onNodeWithTag("messenger-regenerate").assertDoesNotExist()
+                compose.activityRule.scenario.recreate()
+                assertQuote()
+                assertEquals(key, vm.selected.value)
+            } finally {
+                ready("messenger-compose").performTextClearance()
+            }
+        }
+    }
+
+    private fun openFixtureHistory(key: String) {
+        ready("messenger-row").assertIsDisplayed().performClick()
+        ready("messenger-thread").assertIsDisplayed()
+        compose.waitUntil(15_000) {
+            vm.selected.value == key && !vm.historyLoading.value &&
+                compose.onAllNodesWithText("Earlier answer").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun connectedHistory(checkHistory: (String) -> Unit) {
         val token = credentials.uniqueToken("messenger-main")
         val writes = AtomicInteger()
         val reads = AtomicInteger()
@@ -66,7 +188,7 @@ class MainMessengerFlowTest {
                         "/fixture/api/sessions/saved_api" -> """{"session":$row}"""
                         "/fixture/api/sessions/saved_api/messages" -> {
                             reads.incrementAndGet()
-                            """{"session_id":"saved_api","data":[{"id":"u","role":"user","content":"Prior question","timestamp":1},{"id":"a","role":"assistant","content":"Earlier answer","timestamp":2}]}"""
+                            """{"session_id":"saved_api","data":[{"id":"u","role":"user","content":"Prior question","timestamp":1700000000},{"id":"a","role":"assistant","content":"Earlier answer","timestamp":1700000120}]}"""
                         }
                         else -> return MockResponse().setResponseCode(404)
                     }
@@ -86,36 +208,8 @@ class MainMessengerFlowTest {
                 enterFromHome()
                 ready("messenger-conversations").assertIsDisplayed()
                 compose.onNodeWithTag("nav-chat").assertDoesNotExist()
-                ready("messenger-row").assertIsDisplayed().performClick()
-                ready("messenger-thread").assertIsDisplayed()
-                compose.waitUntil(15_000) {
-                    vm.selected.value == key && !vm.historyLoading.value &&
-                        compose.onAllNodesWithText("Earlier answer").fetchSemanticsNodes().isNotEmpty()
-                }
+                checkHistory(key)
                 assertTrue(reads.get() > 0)
-                ready("messenger-back").performClick()
-                ready("messenger-exit").performClick()
-                ready("nav-home").assertIsSelected()
-                compose.openChatRouteOnce()
-                ready("chat-messenger").assertIsDisplayed()
-                assertEquals(key, vm.selected.value)
-
-                val draft = "Keep this unsent"
-                compose.runOnUiThread { vm.changeDraft(draft) }
-                compose.onNode(hasSetTextAction() and hasText(draft)).assertExists()
-                ready("chat-messenger").performClick()
-                compose.onNodeWithText(MessengerWords.FinishDraft.en, substring = true).assertIsDisplayed()
-                compose.onNodeWithTag("messenger-conversations").assertDoesNotExist()
-                compose.onNodeWithText(Words.Close.localized(vm.preferences.value)).performClick()
-                assertEquals(draft, vm.draft.value)
-                assertEquals(key, vm.selected.value)
-                compose.runOnUiThread { vm.changeDraft("") }
-                ready("chat-messenger").performClick()
-                ready("messenger-conversations").assertIsDisplayed()
-                compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-                ready("chat-messenger").assertIsDisplayed()
-                ready("nav-chat").assertIsSelected()
-                assertEquals(key, vm.selected.value)
                 assertEquals(0, writes.get())
             } finally {
                 compose.runOnUiThread { vm.forgetServer() }
@@ -226,7 +320,11 @@ class MainMessengerFlowTest {
                         compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1
                     }
                     compose.onNode(hasText(answer) and hasAnyAncestor(preview)).assertIsDisplayed()
-                    ready("messenger-saved-close").assertIsDisplayed().performClick()
+                    // The list and dialog buttons can finish laying out on different frames.
+                    val close = ready("messenger-saved-close")
+                    awaitPreview("close button visible") { close.isDisplayed() }
+                    close.assertIsDisplayed().performClick()
+                    awaitPreview("closed") { count(preview) == 0 && count(hasText(answer)) == 0 }
                     compose.onNodeWithText(answer).assertDoesNotExist()
                 }
                 ready("messenger-back").performClick()

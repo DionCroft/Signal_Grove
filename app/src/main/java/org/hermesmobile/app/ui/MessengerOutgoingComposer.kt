@@ -190,6 +190,8 @@ internal fun OutgoingShareReview(
             Text(dest.owner?.url ?: prefs.url, style = MaterialTheme.typography.bodySmall)
             dest.owner?.let { Text(it.profile, style = MaterialTheme.typography.bodySmall) }
             Text(chat?.takeIf { it.key == dest.thread }?.title ?: if (dest.thread.isBlank()) label(Words.NewChat) else dest.thread)
+            // External shares can reach this review without going through the document picker.
+            if (share.document != null) Text(label(OutgoingWords.Supported), style = MaterialTheme.typography.bodySmall)
             when {
                 unsupported -> Text(label(OutgoingFileWords.PrivateOnly))
                 failed -> Text(label(OutgoingWords.FileError), color = MaterialTheme.colorScheme.error)
