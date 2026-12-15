@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap
 import org.hermesmobile.app.network.OkHttpHermesApiClient
 
 data class TurnRequest(val transport: String,val path: String,val body: JsonObject,val channelKey: String) {
+    override fun toString() = "TurnRequest(redacted)"
+
     fun validate() {
         require(channelKey.length<=256 && channelKey.all {it.code in 33..126}) {"Invalid conversation identity."}
         when(transport) {

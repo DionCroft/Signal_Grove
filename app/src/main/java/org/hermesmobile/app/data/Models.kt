@@ -5,12 +5,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.*
 import java.security.MessageDigest
 
-data class SavedConnection(val id:String,val name:String,val url:String,val debugHttp:Boolean,val hasCredential:Boolean)
+// Keep private connection and chat fields out of implicit string interpolation, including nested collections.
+// Persistence, transport and scope checks use explicit fields. Redaction does not change stored values.
+data class SavedConnection(val id:String,val name:String,val url:String,val debugHttp:Boolean,val hasCredential:Boolean) {
+    override fun toString() = "SavedConnection(redacted)"
+}
 
 data class ServerConfig(val url: String, val token: String, val allowDebugHttp: Boolean = false) {
+    override fun toString() = "ServerConfig(redacted)"
+
     val scope: String get() = MessageDigest.getInstance("SHA-256").digest((url.trimEnd('/') + "\u0000" + token).toByteArray()).joinToString("") { "%02x".format(it) }
 }
 data class HermesCapabilities(val model: String = "hermes-agent", val features: JsonObject = buildJsonObject {}, val endpoints: JsonObject = buildJsonObject {}) {
+    override fun toString() = "HermesCapabilities(redacted)"
+
     fun has(name: String) = features[name]?.jsonPrimitive?.booleanOrNull == true
     val sessions get() = has("session_resources") && has("session_chat")
     val runs get() = endpoints.containsKey("runs") && has("run_events_sse")
@@ -21,10 +29,18 @@ data class HermesCapabilities(val model: String = "hermes-agent", val features: 
 }
 fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 fun JsonObject.items(key: String) = (this[key] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-data class RemoteSession(val id: String, val title: String, val updatedAt: Long = 0, val source:String=SessionOrigin.Api)
-data class SessionPage(val rows: List<RemoteSession>, val nextOffset: Int, val hasMore: Boolean)
-data class MessageHistory(val sessionId: String, val rows: List<RemoteMessage>)
-data class RemoteMessage(val role: String, val content: String, val timestamp: Long, val id: String = "",val images:List<String> = emptyList())
+data class RemoteSession(val id: String, val title: String, val updatedAt: Long = 0, val source:String=SessionOrigin.Api) {
+    override fun toString() = "RemoteSession(redacted)"
+}
+data class SessionPage(val rows: List<RemoteSession>, val nextOffset: Int, val hasMore: Boolean) {
+    override fun toString() = "SessionPage(redacted)"
+}
+data class MessageHistory(val sessionId: String, val rows: List<RemoteMessage>) {
+    override fun toString() = "MessageHistory(redacted)"
+}
+data class RemoteMessage(val role: String, val content: String, val timestamp: Long, val id: String = "",val images:List<String> = emptyList()) {
+    override fun toString() = "RemoteMessage(redacted)"
+}
 data class HermesJob(val id: String, val name: String, val prompt: String, val schedule: String, val state: String,
     val enabled: Boolean = true, val nextRun: String = "", val lastRun: String = "")
 @Entity(tableName = "cached_jobs", indices = [Index("scope")])
@@ -56,12 +72,16 @@ data class Conversation(
     @ColumnInfo(defaultValue = "''") val channelKey: String = "",
     @ColumnInfo(defaultValue = "''") val pendingRequestHash: String = "",
     @ColumnInfo(defaultValue = "''") val detailsJson: String = ""
-)
+) {
+    override fun toString() = "Conversation(redacted)"
+}
 fun Conversation.sameSubmission(other: Conversation,allowAdmission: Boolean=false): Boolean =
     key==other.key && scope==other.scope && pendingKey==other.pendingKey && pendingAt==other.pendingAt &&
         (runId==other.runId || (allowAdmission && runId.isBlank()))
 @Entity(tableName = "messages", indices = [Index("sessionKey")])
-data class ChatMessage(@PrimaryKey val id: String, val sessionKey: String, val role: String, val content: String, val timestamp: Long = System.currentTimeMillis(), val status: String = "completed", @ColumnInfo(defaultValue="''") val telemetryJson:String="", @ColumnInfo(defaultValue="''") val imagesJson:String="")
+data class ChatMessage(@PrimaryKey val id: String, val sessionKey: String, val role: String, val content: String, val timestamp: Long = System.currentTimeMillis(), val status: String = "completed", @ColumnInfo(defaultValue="''") val telemetryJson:String="", @ColumnInfo(defaultValue="''") val imagesJson:String="") {
+    override fun toString() = "ChatMessage(redacted)"
+}
 @Entity(tableName = "tasks")
 data class LocalTask(@PrimaryKey val id: String, val title: String, val dueDate: String = "", val priority: Int = 1, val completed: Boolean = false, @ColumnInfo(defaultValue = "''") val notes: String = "")
 
@@ -70,10 +90,14 @@ data class ToolEvent(@PrimaryKey val key: String, val sessionKey: String, val ru
     val kind: String, val preview: String, val durationMs: Long?, val receivedAt: Long,
     @ColumnInfo(defaultValue="''") val callId:String="", @ColumnInfo(defaultValue="'tool'") val category:String="tool",
     @ColumnInfo(defaultValue="''") val detailsJson:String="", @ColumnInfo(defaultValue="NULL") val generation:Long?=null,
-    @ColumnInfo(defaultValue="NULL") val sequence:Long?=null)
+    @ColumnInfo(defaultValue="NULL") val sequence:Long?=null) {
+    override fun toString() = "ToolEvent(redacted)"
+}
 @Entity(tableName="run_reports",indices=[Index("sessionKey")])
 data class RunReport(@PrimaryKey val key:String,val sessionKey:String,val runId:String,val pendingKey:String,
-    val transport:String,val telemetryJson:String,val status:String,val updatedAt:Long)
+    val transport:String,val telemetryJson:String,val status:String,val updatedAt:Long) {
+    override fun toString() = "RunReport(redacted)"
+}
 @Entity(tableName = "pending_controls", indices = [Index("sessionKey")])
 data class PendingControl(@PrimaryKey val key: String, val sessionKey: String, val runId: String, val requestId: String,
     val generation: Long?, val kind: String, val prompt: String, val choicesJson: String, val limited: Boolean,
@@ -85,7 +109,9 @@ data class PendingControl(@PrimaryKey val key: String, val sessionKey: String, v
 data class JobOperation(@PrimaryKey val key: String,val scope: String,val operation: String,val jobId: String,val state: String,val createdAt: Long)
 @Entity(tableName="server_operations",indices=[Index("scope"),Index("sessionKey")])
 data class ServerOperation(@PrimaryKey val key: String,val scope: String,val sessionKey: String,val action: String,val target: String,
-    val requestJson: String,val state: String,val responseJson: String,val createdAt: Long)
+    val requestJson: String,val state: String,val responseJson: String,val createdAt: Long) {
+    override fun toString() = "ServerOperation(redacted)"
+}
 @Entity(tableName="management_operations",indices=[Index("resourceScope"),Index("apiScope"),Index(value=["url","projectHome"])])
 data class ManagementOperation(@PrimaryKey val key:String,val resourceScope:String,val apiScope:String,val url:String,val profile:String,
     val actor:String,val action:String,val target:String,val requestSummary:String,val state:String,val resultSummary:String,val createdAt:Long,
