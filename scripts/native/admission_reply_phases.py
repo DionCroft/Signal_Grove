@@ -1,7 +1,8 @@
 """Opt-in reply phase proof for a disposable Hermes 0.23.6 authority.
 
-No listener or RPC registration. This side projection never changes V2, submits a prompt,
-synthesizes audio, or acts as an event observer (which would change delivery semantics).
+Importing this module enables nothing. The optional patch contains a byte-identical copy.
+Only trusted host startup may install the producer. Never join the stream fanout, change
+delivery semantics, submit a prompt, or synthesize audio here.
 """
 from __future__ import annotations
 
@@ -13,7 +14,9 @@ import re
 from time import time_ns
 
 from gateway.session_contract import SessionRef
+from gateway.owner_identity import host_owner_subject
 from gateway.session_persistence import authority_persistence
+from gateway.session_runtime_workers import tracked_write
 from persistence.core.errors import AuthorityRefusal
 
 CAPABILITY = 'admission-reply-phases-v1'
@@ -84,10 +87,10 @@ def _current(authority, ref, live, admission_id, epoch, generation):
             and stamp.get('execution_generation') == generation and admission_id not in live.settling)
 
 
-def _last_delta(stream, ref, admission, epoch, generation):
+def _last_delta(stream, ref, admission, epoch, generation, since):
     """Sample only the just-published managed text frame. No additional subscriber or text storage."""
     ring, sequence = stream.watermark()
-    if sequence < 1:
+    if sequence < 1 or since is not None and since != (ring, sequence - 1):
         return False
     tail = stream.since(ring, sequence - 1)
     if tail['snapshot_required'] or tail['truncated'] or len(tail['events']) != 1:
@@ -121,9 +124,18 @@ class ReplyPhaseTurn:
                 and all(type(n) is int and n > 0 for n in (self.epoch, self.generation, self.sequence))):
             raise ValueError('Expected an active queued admission')
 
-    async def published_delta(self):
-        """Call just after publish_execution accepts a managed delta, before reading the next frame."""
-        return await self._observe('text_started')
+    def before_delta(self, text):
+        """Snapshot a watermark before the first nonblank worker delta. No text is retained."""
+        try:
+            if type(text) is str and text.strip() and _ready(self.proof.authority) is self.proof:
+                return self.live.event_stream.watermark()
+        except Exception:
+            pass
+        return None
+
+    async def published_delta(self, *, since=None):
+        """Call just after publishing the managed delta, before reading the next frame."""
+        return await self._observe('text_started', since)
 
     async def before_ordinary_save(self, reply, *, failed, interrupted, internal):
         """Trusted consumer boundary immediately before appending the verified ordinary assistant reply."""
@@ -132,19 +144,19 @@ class ReplyPhaseTurn:
             return False
         return await self._observe('saving_reply')
 
-    async def _observe(self, kind):
+    async def _observe(self, kind, since=None):
         try:
             with self.live.event_stream.lock:
-                if (kind in self.attempted or 'saving_reply' in self.attempted or not _current(
+                if (not self.proof.active() or kind in self.attempted or 'saving_reply' in self.attempted or not _current(
                         self.proof.authority, self.ref, self.live, self.admission, self.epoch, self.generation)):
                     return False
                 if kind == 'text_started' and not _last_delta(
-                        self.live.event_stream, self.ref, self.admission, self.epoch, self.generation):
+                        self.live.event_stream, self.ref, self.admission, self.epoch, self.generation, since):
                     return False
                 self.attempted.add(kind)
                 recorded = time_ns() // 1_000_000
             # Release the stream lock before the bounded SQLite write. A miss cannot veto the reply.
-            return await asyncio.to_thread(self._write, kind, recorded)
+            return await tracked_write(self.proof.authority, lambda: self._write(kind, recorded))
         except Exception:
             return False
 
@@ -161,7 +173,7 @@ class ReplyPhaseTurn:
                     WHERE p.admission_id=e.admission_id AND p.phase_sequence=e.sequence AND p.kind='saving_reply')
                 """, (self.epoch, self.ref.session_id, self.principal, self.admission,
                       self.generation, self.sequence)).fetchone()
-            if row is None or _binding(self.ref.profile_id, row) != self.binding:
+            if row is None or _binding(self.ref.profile_id, row) != self.binding or not self.proof.active():
                 return False
             return conn.execute("""
                 INSERT INTO session_admission_reply_phases
@@ -178,8 +190,31 @@ class IsolatedReplyPhases:
 
     def __init__(self, authority):
         self.authority = authority
-        self.holder = authority_persistence(authority).admissions._store.holder()
-        self.holder._execute_write(lambda conn: conn.execute(_SCHEMA))
+        self.profile = authority.profile_id
+        self.epoch = authority.epoch
+        self.persistence = authority_persistence(authority)
+        self.holder = self.persistence.admissions._store.holder()
+        self.holder._execute_write(self._provision, patience_s=self.holder._ACTIVITY_WRITE_PATIENCE_S)
+
+    def _provision(self, conn):
+        if not conn.execute('PRAGMA foreign_keys').fetchone()[0]:
+            raise ValueError('Reply phases require foreign keys')
+        if not conn.execute('SELECT 1 FROM runtime_epoch WHERE singleton=1 AND epoch=?', (self.epoch,)).fetchone():
+            raise ValueError('Stale authority')
+        # Verify the dependent tables and SQLite JSON support before provisioning.
+        conn.execute('SELECT a.seq, t.subordinal ' + _CONTEXT + """
+            JOIN session_admission_tool_activity t
+              ON t.admission_id=e.admission_id AND t.phase_sequence=e.sequence
+            """ + _CLAIM + ' LIMIT 0', (self.epoch, '', '', '')).fetchall()
+        conn.execute(_SCHEMA)
+        schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' "
+                              "AND name='session_admission_reply_phases'").fetchone()
+        if not schema or schema[0].split() != _SCHEMA.replace('IF NOT EXISTS ', '').split():
+            raise ValueError('Incompatible reply phase schema')
+
+    def active(self):
+        return (not self.authority.retiring and self.authority.epoch == self.epoch
+                and self.authority.profile_id == self.profile and self.authority.persistence is self.persistence)
 
     def _snapshot(self, ref, principal, admission):
         with self.holder._read_ctx() as conn:
@@ -230,6 +265,9 @@ class IsolatedReplyPhases:
                     or authority.events.get(actor.transport_id) is not connection.transport
                     or authority.sessions.get(ref.session_id) is not live or authority.retiring):
                 raise AuthorityRefusal('not_found')
+            if not self.active():
+                raise AuthorityRefusal('not_found')
+            authority.authorize(actor, ref, 'session:read')
             authority.authorize(actor, ref, 'session:submit')
 
         async def attached(actor, selected):
@@ -246,3 +284,90 @@ class IsolatedReplyPhases:
                 return phases
 
         return await connection._attached_activity(ref, 'phases', attached)
+
+
+class _ManagedProducer(IsolatedReplyPhases):
+    def active(self):
+        return super().active() and getattr(self.authority, '_reply_phases', None) is self
+
+
+async def install_managed(authority):
+    """Explicit trusted bootstrap in the isolated profile, never an RPC, attach, or read side effect."""
+    if _ready(authority) is not None:
+        return True
+    if authority.retiring:
+        return False
+    try:
+        producer = await tracked_write(authority, lambda: _ManagedProducer(authority))
+    except Exception:
+        return False
+    if (authority.retiring or authority.epoch != producer.epoch or authority.profile_id != producer.profile
+            or authority.persistence is not producer.persistence):
+        return False
+    if _ready(authority) is None:
+        authority._reply_phases = producer
+    return True
+
+
+def _ready(authority):
+    producer = getattr(authority, '_reply_phases', None)
+    if type(producer) is _ManagedProducer and producer.authority is authority and producer.active():
+        return producer
+    return None
+
+
+def managed_turn(authority, ref, row):
+    """One opt-in observation per owner claim. Invalid or absent evidence cannot abort the worker."""
+    try:
+        producer = _ready(authority)
+        if producer and row['principal_id'] == host_owner_subject():
+            return ReplyPhaseTurn(producer, ref, row)
+    except Exception:
+        pass
+    return None
+
+
+def capabilities(connection):
+    try:
+        return _capabilities(connection)
+    except Exception:
+        # The optional producer can never take down runtime.describe.
+        return []
+
+
+def _capabilities(connection):
+    actor = connection.actor
+    authority = connection.authority
+    if (_ready(authority) is not None and actor.profile_id == authority.profile_id
+            and {'session:read', 'session:submit'} <= actor.capabilities
+            and connection.transport is not None and authority.events.get(actor.transport_id) is connection.transport
+            and actor.subject == host_owner_subject()):
+        return [CAPABILITY]
+    return []
+
+
+async def read_phases(connection, ref, params):
+    if type(ref.session_id) is not str or not 0 < len(ref.session_id) <= 256:
+        raise AuthorityRefusal('invalid_params')
+    authority, actor = connection.authority, connection.actor
+    proof = _ready(authority)
+    live = authority.sessions.get(ref.session_id)
+    subscription = connection.subscriptions.get(ref.session_id)
+
+    def require_owner():
+        if (proof is None or not proof.active() or not capabilities(connection)
+                or authority is not connection.authority or actor is not connection.actor
+                or live is None or live is not authority.sessions.get(ref.session_id)
+                or subscription is None or connection.subscriptions.get(ref.session_id) is not subscription
+                or live.subscribers.get(subscription) is not actor):
+            raise AuthorityRefusal('not_found')
+
+    require_owner()
+    try:
+        result = await proof.read(connection, ref, params)
+    except AuthorityRefusal:
+        raise
+    except Exception:
+        raise AuthorityRefusal('not_found') from None
+    require_owner()
+    return result

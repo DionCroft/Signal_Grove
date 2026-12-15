@@ -1,0 +1,18 @@
+{
+  "gateway/session_controls.py": {
+    "preimage_sha256": "224906420555bb2b807477ccc23af222e505a1e5acf5e95b288dbb42bedea57d",
+    "candidate_sha256": "0228756b4da869f35fefe0a37a934db40efe8b7f6d0be117cab5d6fbf5559257"
+  },
+  "gateway/session_managed_worker.py": {
+    "preimage_sha256": "6b3579428cf084a03221797cf92ef9aa684c419a30b9ae754952b32daf94d328",
+    "candidate_sha256": "1c9175d5c96182ff92d49c7882d3e10b76c718a60399d333f8c964aa1f344840"
+  },
+  "gateway/session_reply_phases.py": {
+    "preimage_sha256": null,
+    "candidate_sha256": "a0e7bf51ed5a3b5190334fee55665fb573027089e0932176fd4d8aa138d03aa9"
+  },
+  "tui_gateway/contracts/canonical.py": {
+    "preimage_sha256": "c6ffe7b67326247165df095b1e70c8066bcb1f3f481d25e4c1b30f48adff93eb",
+    "candidate_sha256": "ff42bca9d8713259791149c594b928a824b4b37b0c8315b111d6a6c634bf1246"
+  }
+}
