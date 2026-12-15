@@ -45,9 +45,18 @@ internal class CanonicalFeedEvent private constructor(
     val type: String,
     val sequence: Long,
     val payload: JsonObject,
+    private val admission: JsonElement?,
     internal val fingerprint: String,
     internal val wireBytes: Int
 ) {
+    // The native stream stamps the envelope. Older frames may repeat the ID in the payload.
+    // An ambiguous ID must never recover a different prompt or attribute another reply to it.
+    fun completedAdmission(): JsonElement? {
+        if (type != "message.complete") return null
+        val body = payload["admission_id"]?.takeUnless { it == JsonNull }
+        return if (admission != null && body != null && body != admission) null else admission ?: body
+    }
+
     override fun toString() = "CanonicalFeedEvent(redacted)"
 
     companion object {
@@ -89,7 +98,8 @@ internal class CanonicalFeedEvent private constructor(
             val frozen = Json.parseToJsonElement(canonical(j).toString()).jsonObject
             val hash = MessageDigest.getInstance("SHA-256").digest(frozen.toString().toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
-            return CanonicalFeedEvent(type, sequence, frozen["payload"]!!.jsonObject, hash, raw.size)
+            return CanonicalFeedEvent(type, sequence, frozen["payload"]!!.jsonObject,
+                frozen["admission_id"]?.takeUnless { it == JsonNull }, hash, raw.size)
         }
     }
 }

@@ -105,7 +105,8 @@ internal data class SharedChatState(
     val terminalAdmission: SharedAdmissionReference? = null,
     val decision: SharedDecisionReceipt? = null,
     val queueHeld: Boolean = false,
-    val activeProjectRun: SharedAdmissionReference? = null
+    val activeProjectRun: SharedAdmissionReference? = null,
+    val unsavedReply: UnsavedReply? = null
 ) {
     fun confirmationDelayed(now: Long): Boolean =
         status == SharedSendWords.AwaitingConfirmation && (timing?.elapsedAt(now) ?: 0) >= 10_000
@@ -133,6 +134,7 @@ internal class SharedChatController(
     private var poll: Job? = null
     private var activityRead: Job? = null
     private var retainedActivity: RetainedChatActivity? = null
+    private val replyStorage = ReplyStorageWarnings()
     private var canDiscoverLatest = false
     private var canDiscoverWaiting = false
     private var waitingDiscoveryDue = false
@@ -180,6 +182,9 @@ internal class SharedChatController(
         retainedActivity = retainedActivity?.takeIf {
             notice == null && link.sharedChatAvailable && activityVersion == it.view.version &&
                 snapshot.owner == it.owner && snapshot.requestedSessionId == snapshot.owner.sessionId
+        }
+        if (notice != null || !link.sharedChatAvailable || snapshot.owner.sessionId != snapshot.requestedSessionId) {
+            replyStorage.hold(null)
         }
         if (!link.sharedChatAvailable) {
             if (notice != null) throw CanonicalNotSupported()
@@ -234,6 +239,7 @@ internal class SharedChatController(
                 SharedChatProtocol.activeAdmission(snapshot.owner, snapshot.pendingPromptRows, snapshot.executionGeneration)
             else null,
             available = true, supportsFiles = notice == null && link.privateFilesAvailable, queueHeld = snapshot.queueHeld,
+            unsavedReply = replyStorage.attach(snapshot.owner, pending),
             questions = questions,
             approvals = candidates.filterNot { (it.id to it.generation) in spent }, pending = pending, decision = receipt,
             status = pending?.let {
@@ -323,6 +329,9 @@ internal class SharedChatController(
         var discovered = liveObservedAdmission
         var confirmedPendingRows = false
         for (event in events) {
+            // The snapshot does not include an earlier storage failure. Bind replay to the
+            // original tracked admission even when the event predates the new snapshot.
+            if (exact == null) replyStorage.remember(owner, event, state.value)
             if (event.sequence <= snapshotSequence) continue
             if (event.type == "approval.request" || event.type == "approval.settled") {
                 if (event.sequence <= approvalSequence) continue
@@ -436,6 +445,9 @@ internal class SharedChatController(
                     }
                 }
             }
+        }
+        replyStorage.forAdmission(state.value.pending?.admissionId ?: state.value.terminalAdmission?.id)?.let {
+            state.value = state.value.copy(unsavedReply = it)
         }
         val previous = state.value
         if (previous.questions != questions) {
@@ -738,7 +750,7 @@ internal class SharedChatController(
             if (!current(link)) return@run
             val timing = state.value.timing
             state.value = state.value.copy(draft = "", pending = pending, reply = "", replyTruncated = false,
-                terminalAdmission = receipt?.terminalReference(),
+                terminalAdmission = receipt?.terminalReference(), unsavedReply = replyStorage.forAdmission(receipt?.id),
                 status = if (receipt == null) Words.SharedVoiceStopped else status(receipt),
                 timing = if (receipt == null || receipt.status == SharedPromptStatus.Terminal) timing?.finish(now()) else timing)
             if (receipt != null) showActivity(link, SharedAdmissionReference(receipt.id, receipt.sequence), originatedHere = true)
@@ -776,7 +788,7 @@ internal class SharedChatController(
         val timing = state.value.timing
         state.value = state.value.copy(
             pending = pending, draft = "", status = receipt?.let(::status) ?: fallback,
-            terminalAdmission = receipt?.terminalReference(),
+            terminalAdmission = receipt?.terminalReference(), unsavedReply = replyStorage.forAdmission(receipt?.id),
             reply = receipt?.reply.orEmpty(), replyTruncated = receipt?.replyTruncated == true,
             timing = if (receipt?.status == SharedPromptStatus.Terminal || (pending == null && fallback == null))
                 timing?.finish(now()) else timing
@@ -939,6 +951,7 @@ internal class SharedChatController(
         if (sending) {
             canDiscoverLatest = false
             retainedActivity = null
+            replyStorage.hold(null)
         }
         state.value = state.value.copy(
             busy = true, status = when {
@@ -947,6 +960,7 @@ internal class SharedChatController(
                 else -> null
             },
             terminalAdmission = if (sending) null else state.value.terminalAdmission,
+            unsavedReply = if (sending) null else state.value.unsavedReply,
             timing = if (sending) SharedChatTiming(now()) else state.value.timing,
             activity = if (sending) null else state.value.activity
         )
@@ -993,7 +1007,7 @@ internal class SharedChatController(
                         val timing = state.value.timing
                         state.value = state.value.copy(pending = if (done) null else pending,
                             status = status(receipt), reply = receipt.reply, replyTruncated = receipt.replyTruncated,
-                            terminalAdmission = receipt.terminalReference(),
+                            terminalAdmission = receipt.terminalReference(), unsavedReply = replyStorage.forAdmission(receipt.id),
                             timing = if (done) timing?.finish(now()) else timing)
                         if (done || receipt.status == SharedPromptStatus.Unknown) break
                     }
@@ -1021,6 +1035,9 @@ internal class SharedChatController(
         val before = state.value
         val owner = attached?.attachment?.snapshot?.owner
         spent.clear()
+        if (!retainActivity || owner != null) replyStorage.hold(before.unsavedReply?.takeIf {
+            retainActivity && approvalOnly == null && owner == it.owner
+        })
         if (!retainActivity) {
             retainedActivity = null
             retainedDecision = null
@@ -1054,6 +1071,7 @@ internal class SharedChatController(
     }
 
     fun discardRetainedActivity() {
+        replyStorage.hold(null)
         if (attached == null) approvalAlerts.clear()
         retainedDecision = null
         retainedActivity = null

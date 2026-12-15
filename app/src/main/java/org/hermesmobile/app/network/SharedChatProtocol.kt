@@ -520,7 +520,7 @@ internal object SharedChatProtocol {
                 "session.info" -> (event.payload["pending"] as? JsonArray)?.let(::observePending)
                 "message.complete" -> {
                     val turn = event.payload["persisted_turn"] as? JsonObject
-                    if (turn?.get("submission_id") == input) record(event.payload["admission_id"], null)
+                    if (turn?.get("submission_id") == input) record(event.completedAdmission(), null)
                 }
             }
         }

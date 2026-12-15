@@ -66,7 +66,7 @@ internal fun canRegenerateShared(viewer: CanonicalViewerState, live: SharedChatS
     if (viewer.phase != CanonicalViewerPhase.Following || viewer.sessionId != session || session.isBlank() ||
         viewer.workspaceChanging || viewer.error != null || read.page == null || read.older ||
         read.reading || read.problem != null || !live.available || live.queueHeld || live.busy || live.checking ||
-        live.pending != null || live.questions.isNotEmpty() || live.approvals.isNotEmpty() || live.uploadPercent != null ||
+        live.unsavedReply != null || live.pending != null || live.questions.isNotEmpty() || live.approvals.isNotEmpty() || live.uploadPercent != null ||
         live.status in setOf(Words.ManagementOutcomePending, Words.SharedPromptUnknown, Words.SharedReceiptUnavailable,
             Words.SharedPromptStarted, Words.SharedPromptQueued, Words.SharedApprovalUnknown)) return false
     val snapshot = viewer.workspaceSnapshot ?: return false

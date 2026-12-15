@@ -276,8 +276,19 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 SharedChatRecordedActivity(s, controller)
             }
         }
-        if (s.reply.isNotBlank()) SelectionContainer { Text(s.reply, Modifier.testTag("shared-chat-reply")) }
-        if (s.replyTruncated) Text(label(Words.ViewerPreviewLimited))
+        val local = s.unsavedReply
+        if (local != null) {
+            Text(label(ReplyStorageWords.Caution), Modifier.testTag("shared-reply-storage-warning"),
+                color = MaterialTheme.colorScheme.error)
+            if (local.text.isNotBlank()) {
+                Text(label(ReplyStorageWords.Temporary), style = MaterialTheme.typography.labelMedium)
+                SelectionContainer { Text(local.text, Modifier.testTag("shared-temporary-reply")) }
+                if (local.truncated) Text(label(Words.ViewerPreviewLimited))
+            }
+        } else {
+            if (s.reply.isNotBlank()) SelectionContainer { Text(s.reply, Modifier.testTag("shared-chat-reply")) }
+            if (s.replyTruncated) Text(label(Words.ViewerPreviewLimited))
+        }
         s.pending?.takeIf { s.available }?.let { pending ->
             if (pending.admissionId == null || s.status == Words.SharedPromptUnknown || s.status == Words.SharedReceiptUnavailable) {
                 TextButton({ controller.checkPending(pending) }, enabled = !s.busy && !s.checking) {

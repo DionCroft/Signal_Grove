@@ -129,7 +129,12 @@ internal fun MessengerActivityPanel(
     val approvals = live.approvals
     val timing = if (activity?.originatedHere == false) activity.recordedTiming else live.timing ?: activity?.recordedTiming
     val hasDecision = live.decision != null || live.status in listOf(Words.SharedApprovalRecorded, Words.SharedApprovalUnknown, Words.SharedApprovalAlreadyResolved)
-    if (timing == null && activity == null && approvals.isEmpty() && !hasDecision) return
+    val unsaved = live.unsavedReply?.takeIf {
+        it.owner == owner && (activity == null || activity.admission.id == it.admissionId) &&
+            !viewer.transcript.older && viewer.transcript.problem != Words.ManagementReviewChanged &&
+            viewer.transcript.problem != Words.ManagementExpired
+    }
+    if (timing == null && activity == null && approvals.isEmpty() && !hasDecision && unsaved == null) return
     val id = activity?.admission?.id ?: live.pending?.admissionId
     var details by remember(owner, id, timing?.startedAt) { mutableStateOf(false) }
     var approval by remember(snapshot) { mutableStateOf<SharedApproval?>(null) }
@@ -165,6 +170,7 @@ internal fun MessengerActivityPanel(
         ?.let { DateUtils.formatElapsedTime(it.elapsedAt(now) / 1_000) }
     val caption = when {
         approvals.isNotEmpty() -> label(Words.TodayApprovalCount).replace("{count}", approvals.size.toString())
+        unsaved != null -> label(ReplyStorageWords.Unsaved)
         live.decision != null && timing == null && activity == null -> label(live.decision.status)
         else -> summary
     }
@@ -246,7 +252,7 @@ internal fun MessengerActivityPanel(
                     if (activity == null && live.pending?.admissionId != null) Text(label(ActivityWords.NoEvents))
                     // Preserve native health / recorded-at checks. Never repeat the reply or render
                     // raw event payloads and approval commands in a progress feed.
-                    SharedChatStatus(live.copy(reply = "", replyTruncated = false, pending = null,
+                    SharedChatStatus(live.copy(reply = "", replyTruncated = false, pending = null, unsavedReply = unsaved,
                         available = online), controller, showApprovalActions = false)
                 }
                 items(activity?.replyPhases.orEmpty(), key = { it.id }) { phase ->

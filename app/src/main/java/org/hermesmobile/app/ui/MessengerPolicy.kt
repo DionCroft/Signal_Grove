@@ -93,7 +93,7 @@ internal fun messengerReplyRows(
 ): List<MessengerBubble> {
     if (!following) return stored
     read.page?.let { return liveBubbles(it) }
-    if (read.problem != Words.ViewerTranscriptUnsupported || read.reading || read.older ||
+    if (live.unsavedReply != null || read.problem != Words.ViewerTranscriptUnsupported || read.reading || read.older ||
         !live.available || live.busy || live.pending != null || live.terminalAdmission == null ||
         live.status != Words.SharedPromptCompleted || live.reply.isBlank()) return stored
     return stored + MessengerBubble(false, live.reply, live.timing?.endedAt, live.replyTruncated)
