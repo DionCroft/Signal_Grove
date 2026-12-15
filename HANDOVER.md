@@ -1,5 +1,11 @@
 # Signal Grove handover
 
+## P0 feature branch · 15 December 2026
+
+Resume from the [P0 plan](docs/P0_IMPLEMENTATION_PLAN.md) and [latest validation](docs/VALIDATION.md#p0-messaging-implementation). On a fresh launch with a saved Hermes connection the new build opens Messenger. Use Back for Home and classic Chat. Settings can restore Home startup. On-device startup keeps priority. External shares require review, destination selection and an explicit send. Unknown outcomes must be checked against the original receipt. Never submit a prompt to recreate a missing acknowledgement.
+
+Keep the public preview and the current live gateway in place until the release and host acceptance checks are complete. The private dispatcher overlay has its own review and rollout steps.
+
 ## Integrated Messenger — 14 December 2026
 
 Use **Home → Messenger** in the standard preview. [Upgrade and verification](docs/releases/1.1.0-beta.19.md) cover the release scope. The standalone trial remains separate. Real server extension rollout and physical phone validation remain open.

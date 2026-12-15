@@ -6,6 +6,18 @@
 
 [Emulator results](VALIDATION.md#p0-emulator-baseline) · [Feature inventory and live checklist](PRIVATE_MESSAGING_P0.md) · [Project goal](GOAL.md)
 
+## Development checkpoint · 15 December
+
+Ticks below refer only to scoped implementation checks. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
+
+| Group | Working in isolation | Remaining proof |
+| --- | --- | --- |
+| 1 | Existing-chat receipt recovery, held drafts, both-owner simulation across four worker states | Compose the two private adapters with the gateway, test inference loss and complete the writer transfer |
+| 2 | Saved-account default, Home choice, reviewed share target, sign-in isolation | Compact multilingual navigation, grants across process loss and end-to-end alert targeting |
+| 3 | Trusted producer functions, paired inbox recovery, local progress timer | Supervised producer integration, cross-device live activity, real long read and voice delivery |
+| 4–5 | Baseline media flows, both Swipe checks and driven alert retaps | Media round trips, approval effects and exact project occurrence recovery |
+| 6 | Case-level CI diagnostics, local replay of the last three Android 8 cases | Reproduce or resolve the timeout, compare both full suites, finish data review, signed upgrades and acceptance |
+
 ## Working agreement
 
 - Build on the full app from `main`. Keep standalone Messenger as a reference. Preserve the original application ID, signing identity, connection, profiles, local history and offline startup choice.
@@ -18,7 +30,7 @@
 
 **First change.** Extend `MainMessengerFlowTest` with a writable synthetic existing conversation. Its beta.19 history fixture rejects writes. Reuse the standalone `MessengerUiTest` and `MessengerProcessTest` patterns in the full-app test source set.
 
-- [ ] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
+- [x] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
 - [ ] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.
 - [ ] **1C — Handoff.** In `MessengerLive`, `MessengerDrafts` and `CanonicalViewerController`, retain the same chat, profile and workspace. Show read-only history and preserve the draft while another writer holds the session. Reattach only after a confirmed handoff. Never steal a live session or silently start a replacement.
 
@@ -35,7 +47,7 @@
 ## 3. Private inbox and request progress
 
 - [ ] **3A — Incoming first.** Connect trusted producers for independent notes, scheduled messages, job results, questions and alerts to the isolated gateway. Bind owner, source event and conversation. An idle phone can receive a message without sending first.
-- [ ] **3B — Durable catch-up.** Use `CanonicalInbox` and the existing read receipts. Start both emulators on one synthetic account. Disconnect one, deliver three ordered messages, acknowledge one on the other and replay an overlapping page. Reopen after process loss. Both devices must agree on order, unread count and exact read state. Repeat with a second profile that sees nothing.
+- [x] **3B — Durable catch-up.** Use `CanonicalInbox` and the existing read receipts. Start both emulators on one synthetic account. Disconnect one, deliver three ordered messages, acknowledge one on the other and replay an overlapping page. Reopen after process loss. Both devices must agree on order, unread count and exact read state. Repeat with a second profile that sees nothing.
 - [ ] **3C — Activity.** Persist ordered run and event IDs and a separate heartbeat. Show local receipt, gateway waiting, acceptance, actual model and host, safe tool summaries, progress only when reported, approval waits, writing, voice generation and final outcome. Show elapsed time and the last confirmed timestamp. Keep text events usable by another client.
 
 **Exit test.** Simulate a delay before the first claim, a long read and an accepted worker that stops reporting. Advance a test clock across the stale threshold. Switch emulators mid-run, resume events and verify recovery and one final reply without a new prompt. Keep the real long read on the live checklist.

@@ -1,5 +1,31 @@
 # Current development validation — audit follow-up
 
+## P0 messaging implementation
+
+15 December 2026 · [Plan](P0_IMPLEMENTATION_PLAN.md) · Development branch `feature/p0-private-messaging` · Full debug app on temporary Android 8 and 17 x86_64 emulators.
+
+The published beta.19 remains the starting point. These checks used only synthetic accounts, local fixtures and test storage. No new gateway changes are enabled on a live host. None of these results establishes a physical phone upgrade, live approval delivery or real inference.
+
+| Source | Evidence | Boundary |
+| --- | --- | --- |
+| `a7dfef5` | The main app's existing API conversation received a single synthetic prompt and recovered the answer after losing its stream. A missing run ID left an unconfirmed send, a disabled Send button and a read-only inspection of recent history. A held writer could save a scoped draft with Send disabled. | Inspection never infers delivery from similar text. Releasing an actual desktop writer remains a live check. |
+| `19a593c` | 1,517 JVM tests passed. Debug lint reported zero errors and 58 warnings. Each emulator passed 23 focused navigation, sharing, image, draft and alert tests. Fresh saved connections enter Messenger unless Home or on-device startup is selected. Rotation and Back preserved the expected route. | The new Android share target requires review. A replaced sign-in or expired file grant cannot authorize another account’s draft. Compact layout and multilingual coverage still need a final matrix. |
+| `fde33ec` | 1,521 JVM tests passed. Each emulator passed 29 focused cases. A foreground timer shows missing progress after 60 seconds without a confirmed new step. A newer event can show recovery. Confirmed worker and model telemetry take priority. | The timer is local to an open view. It cannot confirm a remote failure. Verify the full long-read and voice sequence with a real producer. |
+| `69ea48c` | 66 focused local Python policy tests passed. The CI observer records only known test identifiers, elapsed time, status codes and unfinished cases. | The [beta.19 Android 8 timeout](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133) ended after 55 completions out of 637 expected cases. The last start was `CanonicalViewerUiTest.scheduledVoiceNoteReadsOnlyOnTapAndReleasesOnGrantChange`. The two preceding tests and this case passed together on both emulators. Root cause and exact full-suite coverage remain open. |
+| `50d9171` | All 26 isolated native tests passed on the composed 0.23.6 candidate. Verified all five patch inputs and outputs. See [trusted owner messages and status notices](contracts/2026-12-15-private-watch.md). | Host selection of a trusted producer, real scheduled effects and live deployment require separate verification. |
+
+### Delivery and ownership
+
+The combined working snapshot for the first two changes passed 68 selected methods per emulator. Separately, run `CanonicalSessionAttachmentContractTest#lostPromptAcknowledgementRecoversFromReplayWithoutResubmitting` once with the instrumentation argument `sharedPromptProcess=prime`, stop only the isolated debug process, verify it exited, then run the same method with `sharedPromptProcess=verify`. Both guests passed both phases. The shared-chat test drops the original acknowledgement, preserves the original ID and checks the recovered receipt without submitting the prompt again. The test harness initially conflicted on a loopback port and tried to start a share fixture server on the UI thread. Both issues were corrected before the passing run.
+
+The independent dispatcher candidate passed 11 focused routing checks and 13 existing checks. In 32 synthetic chat turns across two owners and four worker availability combinations, each submission produced one user entry, one answer and one terminal receipt without invoking a project worker. An additional gateway consumer adapter passed six isolated seam tests with a simulated policy. The dispatcher and adapter remain on the private maintained source. The wider legacy comparison had the same three failures and 35 errors before and after the dispatcher changes. Integrated gateway testing with the real worker and inference routes remains open.
+
+### Two devices and alerts
+
+With matching debug and test APKs installed, use [the paired test driver](../scripts/paired_inbox.py) with `--run-paired-inbox`, `--adb` and the serial and name of each disposable AVD via `--api26` and `--api37`. It force-stops only the synthetic debug app on the second device. Both emulators passed the eight phases. The first client acknowledged the middle delivery. The second stopped after committing a partial page, then reopened and processed an overlapping page. Cold reads on both showed three stable IDs in order, the middle message read, two unread notifications and an empty second profile. The host supplies frames via ADB. The app uses its real parser, receipt checks and Room storage. This does not exercise a live socket.
+
+On `fde33ec`, both separate Swipe tests passed on both guests. The driven System UI test also opened the first unread alert twice and then the remaining alert once after the first was marked read. On Android 8 the first two lock checks timed out with screen lock set to None. Selecting Swipe through Settings corrected this. The first shade attempt did not bring System UI to the foreground. After checking shade expansion and collapse, the separate run passed all three verified taps. Android 17 passed on its first shade run. These guest checks leave physical sleep, mobile data, VPN and reboot behavior open.
+
 ## P0 emulator baseline
 
 15 December 2026 · [Implementation plan](P0_IMPLEMENTATION_PLAN.md) · Main app beta.19 at `2a73feaede76`

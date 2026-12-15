@@ -1,5 +1,11 @@
 # Signal Grove project state
 
+## Private messaging · 15 December 2026
+
+Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Keep the private worker changes separate from this repository.
+
+Next, verify the integrated media and decision flows on both API levels, then compare exact case inventories. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
+
 ## Main application beta.19 — 14 December 2026
 
 The signed preview brings the Messenger view to Home and Chat in the full package. Existing logins remain scoped to their original installations. [Validation](docs/VALIDATION.md#main-app-beta19) covers two emulated upgrades and targeted conversation checks. The separate Messenger trial below is historical context.
