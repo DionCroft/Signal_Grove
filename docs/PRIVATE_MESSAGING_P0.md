@@ -8,11 +8,11 @@ The full app now includes the Messenger conversation view. Existing chats use th
 
 ## Worker-independent messaging
 
-**First P0 requirement · open.** With the private connection and Hermes host available, the phone should be able to talk in the original chat regardless of which project computer is awake. Keep the same profile, session, history and project owner. A request to read a local file or operate an application still needs its assigned worker. Explain which operation is waiting and allow the conversation to continue. Never move the work to another computer or replay it on reconnect.
+**Worker combinations tested in isolation · live check open.** With the private connection and Hermes host available, the phone should be able to talk in the original chat regardless of which project computer is awake. Keep the same profile, session, history and project owner. A request to read a local file or operate an application still needs its assigned worker. Explain which operation is waiting and allow the conversation to continue. Never move the work to another computer or replay it on reconnect.
 
-Ordinary text already reaches the Pi directly. An active project goal can still turn a message into a worker request. A missing specialist model can require the primary computer to start it. An unresolved execution receipt can block later messages. An active Desktop writer can prevent live attachment. Keep the draft and respect the current writer until a safe handoff is confirmed.
+Ordinary text already reaches the Pi directly. On a host without the dispatcher changes, an active project goal can still turn a message into a worker request. A missing specialist model can require the primary computer to start it. An unresolved execution receipt can block later messages. An active Desktop writer can prevent live attachment. Keep the draft and respect the current writer until a safe handoff is confirmed.
 
-Before advancing other P0 work, verify a test conversation for **each** project owner in all four combinations of worker availability. Reopen after a connection loss and check that one send produces one saved user message, one reply and one receipt. Repeat during an active goal, after an interrupted worker request and across a Desktop handoff. Preserve the original receipt and confirm no work starts when either computer returns. See [results and limits](VALIDATION.md#worker-availability).
+Before relying on this workflow, verify a live test conversation for **each** project owner in all four combinations of worker availability. Reopen after a connection loss and check that one send produces one saved user message, one reply and one receipt. Repeat during an active goal, after an interrupted worker request and across a Desktop handoff. Preserve the original receipt and confirm no work starts when either computer returns. See [results and limits](VALIDATION.md#worker-availability).
 
 ## Use Messenger in the main app
 
@@ -46,18 +46,18 @@ Classic Chat keeps the original controls. Use the conversation bubbles to open M
 
 ## Experimental development history and outstanding server checks
 
-These percentages are engineering estimates of implementation coverage. The eight areas have equal weight in the approximate **60% P0 implementation** estimate. They are independent of release acceptance. Physical verification still requires every row in the checklist below.
+The [implementation plan](P0_IMPLEMENTATION_PLAN.md) tracks scoped emulator work. The [validation log](VALIDATION.md#p0-messaging-implementation) separates synthetic results, known failures and open release checks. Earlier percentage estimates described a different scope. The following changes are on the development branch. The downloadable beta.19 predates them.
 
-| Area | Estimate | Available in the branch or isolated runtime | Main gap |
-| --- | ---: | --- | --- |
-| P0.1 Conversations | 85% | Unified list, original history, scoped drafts, local pins and archive, search, copy, quote, delivery checks and reconnect | Live multi-client and extended interruption testing |
-| P0.2 Two-way media | 65% | Camera, picker, recording, Android shares, reviewed uploads, range recovery, authenticated media, playback and private copies | Native files in new chats, live model processing, configurable compression and document viewing or export |
-| P0.3 Agent inbox | 65% | Trusted note producer, scheduled delivery, ordered identities, unread counts, exact read receipts and catch-up | Configure real producers and confirm closed-app delivery across devices |
-| P0.4 Alerts and decisions | 55% | Explicit foreground monitors, private notifications, quiet hours, mute, scoped decisions | Lock-screen and reboot recovery, clarification, expiry, worker attribution and execution receipts |
-| P0.5 Voice | 40% | Phone recording, media playback, gated host voice support and separate local read-aloud in the full app | Real p239 delivery, transcripts, routing and playback controls on the phone |
-| P0.6 Request activity | 70% | Request state, elapsed time, confirmed steps, stale and recovered states, ordered events and replay | Prove a real long read, delayed gateway and interrupted worker through completion |
-| P0.7 Live integration | 40% | Authenticated text path, model status, workspace and schedule controls, isolated combined server checks | Reviewed live deployment, approved job, exact workspace and recovered execution receipt |
-| P0.8 Privacy | 60% | HTTPS, protected credentials, access checks, hidden notification content, explicit external sharing and encrypted kept media | Local database protection, retention, biometric lock and independent privacy review |
+| Workflow | Development branch | Evidence still needed |
+| --- | --- | --- |
+| Conversations | Start in Messages, search, quote, archive and continue an existing conversation. Reconcile a lost acknowledgement before another send. | Real two-client writer handoff and inference loss while a shared chat is active. |
+| Sending | Review images, camera captures, recordings and files. Use a new or existing private file chat on a compatible host. Pick smaller photos or a reduced file budget. | Test actual host processing for each format. The API-only image path has narrower support. |
+| Receiving | Review captionless attachments, zoom, play, keep a private copy, export a document or delete a retained copy. Interrupted transfers verify the file identity and digest. | Live generated media and project output through the deployed gateway. |
+| Inbox | Catch up on subscribed chats in the foreground, reconcile overlapping pages and share confirmed read receipts. | Connect the real producers and verify closed-app delivery. |
+| Decisions | Check the exact alert on the current screen and reuse the attached chat when possible. Recover the original decision and execution receipts separately. | Real worker, private network changes and locked-phone approval checks. |
+| Voice | [Review a transcript](contracts/2026-12-15-phone-voice-notes.md), send text or audio or both, and control playback. Server voice and phone read-aloud remain distinct. | Actual p239 delivery, Xiaomi microphone, routing and listening tests. |
+| Request activity | Follow confirmed steps and elapsed time across viewers. A separate heartbeat distinguishes delayed pickup from interrupted work. | A live long read and recovered worker with one final answer. |
+| Privacy | HTTPS, protected credentials, account checks, generic alerts and encrypted retained media. | Physical storage and upgrade checks. Review local access limits below. |
 
 Offline AI improvements and stable release work remain deferred. The existing local features stay in the full app. No new P1 or stable release acceptance is claimed here.
 

@@ -8,15 +8,15 @@
 
 ## Development checkpoint · 15 December
 
-Ticks below refer only to scoped implementation checks. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
+**16 of 18 tasks have passed their scoped implementation checks.** The remaining two cover compatibility, regression tests and release preparation. A tick records an isolated check. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
 | 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four simulated worker states, unavailable API model and reviewed failed text | Real writer release, inference loss on a shared session and live worker routing |
 | 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, mixed file review, pins, quotes, archive and profile isolation for file and notification intents across process loss | Live intent routing and final compact regression on signed builds |
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
-| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Mixed live transfers, model use, actual microphone and p239 delivery |
-| 5 | Swipe and retap, sign-in revocation, blocked channel recovery, scoped native choices, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, background delivery and device restart |
+| 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
+| 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
 | 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Resolve contract differences, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
@@ -55,16 +55,16 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 ## 4. Two-way files and Kat’s voice
 
-- [ ] **4A — Send.** Unify attachment review in new and existing chats using `MessengerFileProtocol` and `MessengerTransfer`. Cover links, camera, multiple photos, PDF, text, Markdown, supported project files, audio and video. Show configurable limits, compression options, upload status and model capabilities.
-- [ ] **4B — Receive.** Deliver captionless and mixed media, generated images, citations, reports and downloadable project outputs. Add missing preview, zoom, playback, download, private retention, explicit export and deletion controls. Verify IDs, authorization and digests on every resume. Never fetch a link automatically.
-- [ ] **4C — Voice.** Connect recorded messages and server p239 replies using a synthetic audio response first. Support text, voice or both, optional transcripts, pause, seek and speed. Clearly distinguish server voice, microphone audio and local Kokoro playback.
+- [x] **4A — Send.** Unify attachment review in new and existing chats using `MessengerFileProtocol` and `MessengerTransfer`. Cover links, camera, multiple photos, PDF, text, Markdown, supported project files, audio and video. Show configurable limits, compression options, upload status and model capabilities.
+- [x] **4B — Receive.** Deliver captionless and mixed media, generated images, citations, reports and downloadable project outputs. Add missing preview, zoom, playback, download, private retention, explicit export and deletion controls. Verify IDs, authorization and digests on every resume. Never fetch a link automatically.
+- [x] **4C — Voice.** Connect recorded messages and server p239 replies using a synthetic audio response first. Support text, voice or both, optional transcripts, pause, seek and speed. Clearly distinguish server voice, microphone audio and local Kokoro playback.
 
 **Exit test.** In both chat types, interrupt upload and download, cancel one transfer, resume another, reject corrupt or cross-profile data and open a reply with no caption. Expect one attachment identity and one delivery. Test unsupported media without silent loss. Reserve real model comprehension and listening quality for live acceptance.
 
 ## 5. Background alerts, approvals and scheduled work
 
-- [ ] **5A — Alerts.** Reconcile missing messages after process death, reboot and network changes. Show monitor health, permission loss and recovery. Respect consent, per-chat mute and quiet hours. Keep locked content generic. Run the separate Swipe tests and the driven System UI retap scenario in [the emulator recipe](#emulator-recipe).
-- [ ] **5B — Decisions.** Show verified profile, conversation, project, worker, workspace, action and scope after unlock. Exercise Allow once, Deny, clarification, revocation, expiry and stale taps. Drop the decision response and recover its receipt. Distinguish the decision from the execution outcome.
+- [x] **5A — Alerts.** Reconcile missing messages after process death, reboot and network changes. Show monitor health, permission loss and recovery. Respect consent, per-chat mute and quiet hours. Keep locked content generic. Run the separate Swipe tests and the driven System UI retap scenario in [the emulator recipe](#emulator-recipe).
+- [x] **5B — Decisions.** Show verified profile, conversation, project, worker, workspace, action and scope after unlock. Exercise Allow once, Deny, clarification, revocation, expiry and stale taps. Drop the decision response and recover its receipt. Distinguish the decision from the execution outcome.
 - [x] **5C — Project proof.** Attach a fixture workspace to a chat. Schedule one harmless occurrence. Disconnect after acceptance and reconnect after completion. Verify exact owner and path, one job, one allowed effect, no denied effects and no replay after either worker returns.
 
 **Exit test.** Opening an alert causes no decision. Only the intended current request can be acted upon. Stale, denied and wrong-profile requests have zero effects. A second client can recover the same outcome.
@@ -82,6 +82,12 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 1. Start disposable Android 8 and 17 virtual devices with synthetic data. Verify serial, AVD name, API level, package and build hashes before running tests. Address each target explicitly. Run the full-app debug variant. The Messenger-only test source set does not run automatically in the full app.
 2. Reproduce the [focused baseline](VALIDATION.md#p0-emulator-baseline) with AndroidJUnitRunner on both APIs. Add the new cases from each group. Keep mock services reachable independently of worker state. For cross-device checks share one isolated fixture store with distinct client identities.
 3. Run the two named `ScheduledInboxLockedScreenTest` methods separately from standard CI, on an awake test AVD with Swipe, no credential, notifications granted and `scheduledInboxLockscreenFixture=true`. Run `scheduledSystemUiTapKeepsExactUnreadAlertAvailableForRetap` separately with `scheduledInboxShadeDriver=true` as well. The driver must identify the sole generic app notice at each marker before tapping. Verify that only the exact read alert disappears.
+   For a paired restart check, install the full-app debug pair on two disposable, unlocked emulators with no screen credential. Run the following from the repository root with the actual serials and AVD names. Omit the final switch for process loss alone. The restart option reboots both named emulators once. An ambiguous reboot result stops the check.
+
+   ```text
+   python -B scripts/paired_inbox.py --run-paired-inbox --api26 emulator-5580 GroveMain19Api26 --api37 emulator-5578 GroveMain19Api37 --reboot-between-pages
+   ```
+
 4. Compare completed test IDs, fixture-side admission and effect counts, ordered event IDs and receipts. Save private logs outside Git. A timeout or an incomplete case list remains open. Close only the AVDs created for this run.
 
 ## Live acceptance when available

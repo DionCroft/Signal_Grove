@@ -2,6 +2,8 @@
 
 ## Private messaging · 15 December 2026
 
+[Offline transcription](docs/contracts/2026-12-15-phone-voice-notes.md) and [gateway reply observations](docs/contracts/2026-12-15-reply-phases.md) have separate test boundaries. The transcription test uses prerecorded audio on both Android versions. Streaming is tested on an isolated host.
+
 [Development validation](docs/VALIDATION.md#p0-messaging-implementation) records receipt recovery after process loss, dual-device inbox and System UI results, worker isolation and unresolved cases. [Host notices](docs/contracts/2026-12-15-private-watch.md) documents trusted producer inputs and bounds on recovery. [Implementation plan](docs/P0_IMPLEMENTATION_PLAN.md) keeps emulator and live gates distinct.
 
 The [terminal model report](docs/contracts/2026-12-15-terminal-reply-facts.md), [actionable requests](docs/contracts/2026-12-15-approval-actionable.md), [decision evidence](docs/contracts/2026-12-15-approval-outcome.md) and [clarification protocol](docs/contracts/2026-12-15-exact-clarification.md) describe opt-in candidate behavior. The code is staged independently from the live gateway.
