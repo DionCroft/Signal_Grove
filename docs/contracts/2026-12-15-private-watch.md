@@ -71,4 +71,8 @@ Keep the native scripts folder importable. With private temporary homes and exte
 
 On 15 December 2026 all 26 isolated checks passed. The tests used real SQLite admission and execution ledgers with synthetic sources, two authenticated viewers, fresh authorities reopening the same temporary store and simulated handler outcomes. They used DELETE journaling. The scheduler checks created and settled synthetic receipts without running a model, real job or worker. Separate-process power loss, production source enrollment, live Pi deployment and physical device delivery remain open.
 
+The [idle-client fixture](../../scripts/native/hermes_0236_private_idle_fixture.py) adds two cases to the same isolated suite. All 28 checks passed with automatic queue processing and SQLite. A watcher without a live chat attachment recovered one independent question in an initially empty direct conversation. A second case recovered one opted-in completion alert. New one-use tickets recovered a dropped page and the exact read receipt. Wrong home, reused ticket, changed source content and stale identity checks were rejected. No query was resubmitted.
+
+Run this fixture alongside the private-watch fixture with the same disposable runtime. It drives the real WebSocket upgrade and RPC handlers using in-memory ASGI frames. It leaves browser sign-in, TLS, Android polling, notification scheduling and host enrollment untested.
+
 Before rollback, stop new enrollments, cancel observers and reconcile outstanding watched prompts and private-note admissions. Drain or resolve every pending row before removing support. Older consumers may refuse a watched prompt or treat a private note as a model turn.

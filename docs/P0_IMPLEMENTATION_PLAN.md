@@ -14,7 +14,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 | --- | --- | --- |
 | 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four worker states, unavailable API model | Real writer release, inference loss on a shared session and live worker routing |
 | 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation | Full alert and file-grant recovery after restart |
-| 3 | Host producer functions, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
+| 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
 | 4 | Size options, zoom, grant loss, playback controls, editable voice transcript | Full transfer matrix, supported new-chat attachments, actual microphone and p239 delivery |
 | 5 | Swipe and retap, decision reservation, workspace and scheduler receipt simulation | Exact choice recovery, clarification, real workers and background delivery |
 | 6 | Privacy review, CI progress tracing, two pinned upstream comparisons | Handler review, full test union, signed upgrades, rollout and release |
@@ -47,7 +47,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 ## 3. Private inbox and request progress
 
-- [ ] **3A — Incoming first.** Connect trusted producers for independent notes, scheduled messages, job results, questions and alerts to the isolated gateway. Bind owner, source event and conversation. An idle phone can receive a message without sending first.
+- [x] **3A — Incoming first.** Connect trusted producers for independent notes, scheduled messages, job results, questions and alerts to the isolated gateway. Bind owner, source event and conversation. An idle phone can receive a message without sending first.
 - [x] **3B — Durable catch-up.** Use `CanonicalInbox` and the existing read receipts. Start both emulators on one synthetic account. Disconnect one, deliver three ordered messages, acknowledge one on the other and replay an overlapping page. Reopen after process loss. Both devices must agree on order, unread count and exact read state. Repeat with a second profile that sees nothing.
 - [ ] **3C — Activity.** Persist ordered run and event IDs and a separate heartbeat. Show local receipt, gateway waiting, acceptance, actual model and host, safe tool summaries, progress only when reported, approval waits, writing, voice generation and final outcome. Show elapsed time and the last confirmed timestamp. Keep text events usable by another client.
 
