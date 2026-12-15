@@ -12,5 +12,8 @@
             android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
         </provider>
+        <provider android:name="org.hermesmobile.app.ShareGrantFixtureProvider"
+            android:authorities="org.hermesmobile.app.test.sharegrant"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

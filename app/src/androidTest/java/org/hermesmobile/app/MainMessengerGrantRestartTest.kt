@@ -1,0 +1,142 @@
+package org.hermesmobile.app
+
+import android.content.ClipData
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Process
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.hermesmobile.app.ui.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** The companion grants actual URI permissions. No image bytes or real account are involved. */
+class MainMessengerGrantRestartTest {
+    @get:Rule(order = 0) val credentials = CredentialFixtureRule()
+    @get:Rule(order = 1) val updates = UpdateFixtureRule()
+    @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val vm get() = ViewModelProvider(compose.activity)[HermesViewModel::class.java]
+    private val intake get() = ViewModelProvider(compose.activity)[MainShareIntake::class.java]
+    private val control = Uri.parse("content://org.hermesmobile.app.test.images")
+    private val confirm = "main-messenger-share-confirm"
+    private val cancel = "main-messenger-share-cancel"
+
+    private fun call(method: String, uri: Uri? = null) =
+        checkNotNull(context.contentResolver.call(control, method, uri?.lastPathSegment, null))
+
+    private fun granted(uri: Uri) = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    private fun deliver(first: Uri, second: Uri? = null) {
+        val intent = Intent(if (second == null) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
+            .setComponent(ComponentName(context.packageName, MESSENGER_SHARE_ALIAS))
+            .setType("image/png")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val clip = ClipData.newRawUri("fixture", first)
+        if (second == null) intent.putExtra(Intent.EXTRA_STREAM, first)
+        else {
+            clip.addItem(ClipData.Item(second))
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, second))
+        }
+        intent.clipData = clip
+        compose.runOnUiThread { compose.activity.startActivity(intent) }
+    }
+
+    private fun ready(tag: String): SemanticsNodeInteraction {
+        val match = hasTestTag(tag) and isEnabled()
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(match).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+        return compose.onNode(match)
+    }
+
+    @Test fun losingOneGrantAfterRecreationRejectsTheWholeOfferAndAValidRetapStillNeedsReview() {
+        val token = credentials.uniqueToken("share-restart")
+        val writes = AtomicInteger()
+        val issued = mutableListOf<Uri>()
+        fun grant() = Uri.parse(checkNotNull(call("share-grant").getString("uri"))).also { issued.add(it) }
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.method != "GET") {
+                        writes.incrementAndGet()
+                        return MockResponse().setResponseCode(405)
+                    }
+                    if (request.getHeader("Authorization") != "Bearer $token") return MockResponse().setResponseCode(401)
+                    val body = when (request.requestUrl?.encodedPath) {
+                        "/fixture/v1/capabilities" -> """{"features":{"session_resources":true,"session_chat":true}}"""
+                        "/fixture/api/jobs" -> """{"jobs":[]}"""
+                        "/fixture/api/sessions" -> """{"data":[],"has_more":false}"""
+                        else -> return MockResponse().setResponseCode(404)
+                    }
+                    return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                }
+            }
+            try {
+                compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
+                val address = server.url("fixture/").toString()
+                compose.runOnUiThread { vm.configure(address, token, true) }
+                compose.waitUntil(15_000) { vm.connectionStatus.value == "connected" && !vm.connecting.value }
+                val first = grant()
+                val second = grant()
+                val opens = call("share-check").getInt("opens")
+                assertTrue(granted(first) && granted(second))
+                deliver(first, second)
+                ready(cancel).assertIsDisplayed()
+                val original = checkNotNull(intake.offer)
+                assertEquals(listOf(first, second), original.share?.files)
+                deliver(first)
+                compose.waitUntil(10_000) { intake.conflict }
+                ready(confirm).performClick()
+                ready(cancel).assertIsDisplayed()
+                assertSame(original, intake.offer)
+                compose.activityRule.scenario.recreate()
+                ready(cancel).assertIsDisplayed()
+                assertSame(original, intake.offer)
+                call("share-revoke", second)
+                assertTrue(granted(first))
+                assertFalse(granted(second))
+                ready(confirm).performClick()
+                compose.waitUntil(10_000) { intake.offer?.let { it.share == null && it.profile == null } == true }
+                compose.onNodeWithTag(cancel).assertDoesNotExist()
+                ready(confirm).performClick()
+                assertNull(intake.offer)
+                compose.activityRule.scenario.recreate()
+                ready("nav-home").assertIsSelected()
+                assertNull(intake.offer)
+                compose.onNodeWithTag(confirm).assertDoesNotExist()
+                compose.onNodeWithTag("messenger-conversations").assertDoesNotExist()
+
+                deliver(first)
+                ready(cancel).performClick()
+                assertNull(intake.offer)
+                deliver(first)
+                ready(cancel).assertIsDisplayed()
+                ready(confirm).performClick()
+                ready("messenger-new").performClick()
+                ready("messenger-share-review").assertIsDisplayed()
+                ready("messenger-share-discard").performClick()
+                compose.onNodeWithTag("messenger-share-review").assertDoesNotExist()
+                assertNull(vm.imageDraft.value)
+                assertTrue(vm.draft.value.isEmpty())
+                assertEquals(0, writes.get())
+                assertEquals(opens, call("share-check").getInt("opens", -1))
+            } finally {
+                issued.forEach { call("share-revoke", it) }
+                compose.runOnUiThread { vm.forgetServer() }
+                compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
+            }
+        }
+    }
+}

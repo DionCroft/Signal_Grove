@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -73,15 +74,16 @@ internal fun mainMessengerShare(context: Context, intent: Intent): MessengerShar
     if (share.files.isEmpty()) return share
     val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
     if (intent.flags and read == 0) return null
-    return share.takeIf {
-        runCatching {
-            share.files.all { uri ->
-                MessengerFilePolicy.sourceAllowed(uri.scheme, uri.authority, uri.path, uri.fragment, context.packageName) &&
-                    context.checkUriPermission(uri, Process.myPid(), Process.myUid(), read) == PackageManager.PERMISSION_GRANTED
-            }
-        }.getOrDefault(false)
-    }
+    return share.takeIf { it.readableByMessenger(context) }
 }
+
+private fun MessengerShare.readableByMessenger(context: Context): Boolean = runCatching {
+    files.all { uri ->
+        MessengerFilePolicy.sourceAllowed(uri.scheme, uri.authority, uri.path, uri.fragment, context.packageName) &&
+            context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+    }
+}.getOrDefault(false)
 
 internal class MainShareOffer(val share: MessengerShare?, val profile: ShareProfile?) {
     fun matches(current: ShareProfile?) = profile != null && profile == current
@@ -125,6 +127,14 @@ internal class MainShareIntake : ViewModel() {
         }
     }
 
+    /** A provider can withdraw just one item during rotation or account restoration. */
+    fun stillReadable(context: Context, expected: MainShareOffer): Boolean {
+        if (offer !== expected || conflict) return false
+        if (expected.share?.readableByMessenger(context) == true) return true
+        offer = MainShareOffer(null, null)
+        return false
+    }
+
     fun dismiss(expected: MainShareOffer) {
         if (offer !== expected) return
         if (conflict) conflict = false else offer = null
@@ -138,6 +148,7 @@ internal fun MainMessengerShareGate(
 ) {
     val intake: MainShareIntake = viewModel()
     val candidate = intake.offer ?: return
+    val context = LocalContext.current
     val checking by vm.connecting.collectAsStateWithLifecycle()
     if (checking) return
     val scope by vm.profileScope.collectAsStateWithLifecycle()
@@ -169,6 +180,7 @@ internal fun MainMessengerShareGate(
                 if (warning == null && !intake.conflict && share != null && !vm.connecting.value &&
                     !vm.busy.value && !vm.controlBusy.value && vm.profileScope.value == scope &&
                     candidate.matches(management.currentShareProfile(scope))) {
+                    if (!intake.stillReadable(context, candidate)) return@TextButton
                     // Navigation may synchronously change owner. Pass the original proof, never
                     // recapture a different profile for the same incoming files.
                     open()?.offerExternal(candidate, management.currentShareProfile(vm.profileScope.value))

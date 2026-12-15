@@ -22,6 +22,9 @@ public final class ImageFixtureProvider extends ContentProvider {
     @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
     @Override public int delete(Uri u, String s, String[] a) { return 0; }
     @Override public Bundle call(String method, String arg, Bundle extras) {
+        if (method != null && method.startsWith("share-")) {
+            return ShareGrantFixtureProvider.control(getContext(), getCallingPackage(), method, arg);
+        }
         if (method != null && method.startsWith("document-")) {
             return DocumentFixtureProvider.control(getContext(), getCallingPackage(), method, arg);
         }
