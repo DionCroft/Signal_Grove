@@ -314,14 +314,14 @@ class MainMessengerFlowTest {
                     val before = historyReads.get()
                     ready("messenger-check-saved").assertIsDisplayed().performClick()
                     awaitPreview("history GET") { historyReads.get() > before && count(preview) == 1 }
+                    val close = ready("messenger-saved-close")
+                    awaitPreview("close before scrolling") { close.isDisplayed() }
                     // The first lazy item is the explanation. The newest row can be off screen.
                     compose.onNode(preview).performScrollToIndex(1)
                     awaitPreview("answer") {
                         compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1
                     }
                     compose.onNode(hasText(answer) and hasAnyAncestor(preview)).assertIsDisplayed()
-                    // The list and dialog buttons can finish laying out on different frames.
-                    val close = ready("messenger-saved-close")
                     awaitPreview("close button visible") { close.isDisplayed() }
                     close.assertIsDisplayed().performClick()
                     awaitPreview("closed") { count(preview) == 0 && count(hasText(answer)) == 0 }

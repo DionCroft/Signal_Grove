@@ -3,7 +3,13 @@ package org.hermesmobile.app.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,31 +60,38 @@ internal fun InspectUnconfirmed(vm: HermesViewModel, chat: Conversation) {
                     failed = true
                 }
             }
-            AlertDialog(
-                onDismissRequest = { open = false },
-                title = { Text(label(InspectWords.Check)) },
-                text = {
-                    LazyColumn(Modifier.testTag("messenger-saved-text"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item { Text(label(InspectWords.Help)) }
-                        when {
-                            failed -> item { Text(label(InspectWords.Failed)) }
-                            rows == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                            rows.isNullOrEmpty() -> item { Text(label(InspectWords.Empty)) }
-                            else -> items(rows.orEmpty()) { bubble ->
-                                Column {
-                                    Text(if (bubble.fromPhone) label(Words.You) else "Hermes",
-                                        style = MaterialTheme.typography.labelLarge)
-                                    Text(bubble.text)
-                                    if (bubble.truncated) Text(label(Words.ViewerPreviewLimited))
+            // Keep dismissal above the scrolling content, including during a keyboard resize.
+            Dialog(onDismissRequest = { open = false },
+                properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label(InspectWords.Check), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            IconButton({ open = false }, Modifier.size(48.dp).testTag("messenger-saved-close")) {
+                                Icon(Icons.Outlined.Close, label(Words.Close))
+                            }
+                        }
+                        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().testTag("messenger-saved-text"),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            item { Text(label(InspectWords.Help)) }
+                            when {
+                                failed -> item { Text(label(InspectWords.Failed)) }
+                                rows == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                rows.isNullOrEmpty() -> item { Text(label(InspectWords.Empty)) }
+                                else -> items(rows.orEmpty()) { bubble ->
+                                    Column {
+                                        Text(if (bubble.fromPhone) label(Words.You) else "Hermes",
+                                            style = MaterialTheme.typography.labelLarge)
+                                        Text(bubble.text)
+                                        if (bubble.truncated) Text(label(Words.ViewerPreviewLimited))
+                                    }
                                 }
                             }
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton({ open = false }, Modifier.testTag("messenger-saved-close")) { Text(label(Words.Close)) }
                 }
-            )
+            }
         }
     }
 }
