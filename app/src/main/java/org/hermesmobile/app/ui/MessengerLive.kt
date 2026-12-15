@@ -118,9 +118,10 @@ internal fun ColumnScope.MessengerSharedThread(
         }
         // A new target, server epoch or session binding always needs a fresh user review.
         LaunchedEffect(review, started, network.online) {
+            val consent = resume ?: return@LaunchedEffect
             if (started && network.online && established && review != null &&
-                resume?.matches(review.approval) == true && controller.reviewCurrent(review)) {
-                controller.approve(review, fresh = false)
+                consent.matches(review.approval) && controller.reviewCurrent(review)) {
+                controller.approve(review, fresh = false, reconnect = consent)
             }
         }
         LaunchedEffect(live.status, following, live.busy, live.pending?.admissionId) {

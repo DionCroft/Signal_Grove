@@ -96,6 +96,7 @@ class CanonicalViewerControllerTest {
         var contextReader: suspend () -> HermesContextStats = { HermesContextStats(8192, null, 1024, 1050, 3) }
         var requireHeartbeat=false;var previous:CanonicalReplayCheckpoint?=null
         var savedPrevious:CanonicalReplayCheckpoint?=null
+        var reconnecting = false
         var prepareGate:CompletableDeferred<Unit>?=null;var adoptGate:CompletableDeferred<Unit>?=null
         var prepareError:Exception?=null;var adoptError:Exception?=null
         var inventoryReader: (CanonicalSessionScope) -> CanonicalSessionInventory =
@@ -114,6 +115,7 @@ class CanonicalViewerControllerTest {
         }
         override suspend fun adopt(review:CanonicalResumeReview,api:ManagementClient,tokens:ManagementTokens,previous:CanonicalReplayCheckpoint?,requireHeartbeat:Boolean):CanonicalViewerLink {
             adoptions++;this.previous=previous;this.requireHeartbeat=requireHeartbeat
+            reconnecting = review.continuingOpen
             adoptGate?.let {withContext(NonCancellable) {it.await()}};adoptError?.let {throw it}
             review.consume(review.expected);return link
         }
@@ -2073,9 +2075,39 @@ class CanonicalViewerControllerTest {
         assertEquals(1,guards.size);assertEquals(listOf(repo.link.receipt.key),repo.savedKeys)
         viewer.close();runCurrent();assertEquals(1,repo.link.closes);assertTrue(guards.isEmpty());assertEquals(CanonicalViewerPhase.Closed,viewer.state.value.phase)
     }}
+    private fun Harness.exactInventory(scope: CanonicalSessionScope) = CanonicalSessionInventory(f.binding, listOf(
+        CanonicalStoredSession(f.owner.sessionId, f.owner.sessionId, f.owner.sessionId, "Fixture",
+            "cli", "fixture-model", 2, 1.0, false, "fixture")
+    ), scope)
+
+    @Test fun automaticReconnectRequiresMatchingConsentAndAPersistedCheckpoint() = runTest {
+        for (mode in listOf("valid", "missing", "different")) exercise {
+            val selected = CanonicalViewerSelection(f.target, f.home, 1, f.owner.sessionId)
+            repo.inventoryReader = { exactInventory(it) }
+            if (mode != "missing") repo.savedPrevious = CanonicalReplayCheckpoint(f.owner, f.cursor)
+            val prior = exactInventory(if (mode == "different") CanonicalSessionScope.Live else CanonicalSessionScope.Stored)
+            val consent = MessengerResume(prior.review(f.owner.sessionId))
+            viewer.reconnect(selected)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), fresh = false, reconnect = consent)
+            runCurrent()
+            if (mode == "valid") {
+                assertEquals(1, repo.adoptions)
+                assertTrue(repo.reconnecting)
+                assertSame(repo.savedPrevious, repo.previous)
+                assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
+            } else {
+                assertEquals(0, repo.adoptions)
+                assertEquals(CanonicalViewerPhase.Held, viewer.state.value.phase)
+                assertEquals(Words.ManagementReviewChanged, viewer.state.value.error)
+            }
+        }
+    }
+
     @Test fun normalOpeningResumesOnlyThePersistedAppliedCursor()=runTest {exercise {
         repo.savedPrevious=CanonicalReplayCheckpoint(f.owner,f.cursor);opened()
         assertEquals(1,repo.cursorReads);assertSame(repo.savedPrevious,repo.previous)
+        assertFalse(repo.reconnecting)
         assertEquals(CanonicalReplayCheckpoint(f.owner,f.cursor),repo.saves.single())
     }}
     @Test fun desktopLeaseRefusalRequiresManualReopeningWithoutASecondAdoption() = runTest { exercise {

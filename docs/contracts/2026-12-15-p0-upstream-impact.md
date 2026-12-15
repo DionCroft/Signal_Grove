@@ -24,7 +24,21 @@ I compared all 17 changed `api:` functions against the stock 0.23.6 archive used
 
 ## Reopening a live conversation
 
-Both pins use a [pre-attachment replay](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/gateway/session_controls.py#L901-L918) to recognize a [live reconnect](https://github.com/NousResearch/hermes-agent/blob/fa49b1d5b6d0339d12539b5d41043a5dc33df76d/gateway/session_controls.py#L812-L847). [Android](../../app/src/main/java/org/hermesmobile/app/network/CanonicalGatewayChannel.kt) calls `session.resume` before `session.events.since` on a fresh socket. [Messenger](../../app/src/main/java/org/hermesmobile/app/ui/MessengerLive.kt) can reuse a matching review. A recovered local chat may consequently trigger opening hooks or refresh its settings. Count those effects separately from prompt and reply counts. Include an unchanged epoch, a rotated epoch, a replay gap and a different owner. The [new optional dashboard relay](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/hermes_cli/web_routers/chat_ws.py#L669-L683) also needs profile mismatch and sign-out tests.
+On a fresh socket, a call to `session.resume` can trigger a new local opening. The [native hook test](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/tests/gateway/test_session_open_hook.py#L76-L105) distinguishes it from a reconnect. Both pins record a [prior replay](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/gateway/session_controls.py#L901-L918) on the socket and [skip the opening hook](https://github.com/NousResearch/hermes-agent/blob/fa49b1d5b6d0339d12539b5d41043a5dc33df76d/gateway/session_controls.py#L812-L847) when reattaching the same session.
+
+[Messenger](../../app/src/main/java/org/hermesmobile/app/ui/MessengerLive.kt) now requires prior matching consent and a saved cursor for automatic recovery. [Android](../../app/src/main/java/org/hermesmobile/app/network/CanonicalGatewayChannel.kt) validates the first read before reserving the resume. It records a valid opening acknowledgement even if the later replay fails. Only the replay reconciled after attachment reaches the viewer. The snapshot must cover the first read and the overlapping events must match. Explicit reviewed openings retain their previous behavior.
+
+I exercised the selected methods in isolation on stock 0.23.6, the 14 December composed candidate and both pins. All 12 cases matched the following observations. Each count is per source.
+
+| Scenario on a fresh socket | Opening callback | Replay cursor passed to attach |
+| --- | ---: | --- |
+| Resume, then replay | 1 | None |
+| Same session replay, resume, then replay | 0 | Same epoch, sequence 2 |
+| Same replay, server resolves the resume to a different session | 1 | None |
+
+To reproduce, isolate `AuthorityConnection.events_since`, `resume` and, where present, `_resume_local_info` from `gateway/session_controls.py`. Supply a local session and a synthetic actor with read and control. Start without subscriptions or prior detach. Return one contiguous event at sequence 2 for a cursor at 1. Stub authority, storage, stream, policy and hook dependencies. Count calls to the opening object's `fire` method and record `attach(replay_from=...)` for each sequence above. Both 0.23.6 versions still request profile hook refresh during same-session reconnect. The newer pins skip it.
+
+Known changed identities and invalid replays require review. A remap during the resume call can still trigger an opening before Android rejects the different snapshot. Closing that race requires a host-side atomic identity check. These probes exercised method logic only. Real plugin callbacks, authentication, the [optional dashboard relay](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/hermes_cli/web_routers/chat_ws.py#L669-L683) and physical reconnects need separate tests.
 
 ## Reproduce
 

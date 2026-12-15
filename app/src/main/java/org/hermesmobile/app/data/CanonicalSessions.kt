@@ -52,9 +52,13 @@ internal class CanonicalSessionInventory(
 
 internal class CanonicalResumeReview private constructor(
     val expected: CanonicalSessionInventory,
-    val row: CanonicalStoredSession
+    val row: CanonicalStoredSession,
+    private val consumed: AtomicBoolean = AtomicBoolean(false),
+    internal val continuingOpen: Boolean = false
 ) {
-    private val consumed = AtomicBoolean(false)
+    // A reconnect can require a replay, but it never grants a second use of this review.
+    internal fun forLiveReconnect() = CanonicalResumeReview(expected, row, consumed, continuingOpen = true)
+
     internal fun consume(current: CanonicalSessionInventory) {
         if (!consumed.compareAndSet(false, true)) throw CanonicalApprovalUsed()
         val old = expected.binding

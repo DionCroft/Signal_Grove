@@ -703,6 +703,37 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return NativeFileChatReview.created(authority, call("session.create", params))
     }
 
+    /**
+     * On a new socket Hermes distinguishes a reconnect from a new local opening by a prior
+     * session.events.since on that socket. Do not publish this read or advance the checkpoint.
+     * Only the reconciled replay after the acknowledged attachment may reach the viewer.
+     */
+    private suspend fun reconnectPrefix(
+        review: CanonicalResumeReview, previous: CanonicalReplayCheckpoint?
+    ): List<String> {
+        if (previous == null || previous.owner.sessionId != review.row.sessionId ||
+            review.row.resolvedId?.let { it != previous.owner.sessionId } == true) throw CanonicalReviewChanged()
+        val authority = requireUnattachedOwner(previous.owner)
+        val replay = try {
+            call("session.events.since", buildJsonObject {
+                put("session_id", previous.owner.sessionId)
+                put("last_sequence", previous.cursor.sequence)
+                put("replay_epoch", previous.cursor.epoch)
+            })
+        } catch (_: GatewayRpcException) {
+            // A vanished or inaccessible session needs a new review, never an automatic opening.
+            throw CanonicalReviewChanged()
+        }
+        currentCoroutineContext().ensureActive()
+        if (binding !== authority) throw CanonicalScopeChanged()
+        return CanonicalReplayWindow(previous.owner, previous.cursor).use { window ->
+            val observed = window.reconcile(previous.owner, replay)
+            if (observed.status.phase != CanonicalFeedPhase.Following ||
+                observed.events.any { it.type == "session.replay_gap" }) throw CanonicalReviewChanged()
+            observed.events.map { it.fingerprint }
+        }
+    }
+
     /** Caller must persist a durable sending receipt in beforeSend, after fresh review validation. */
     internal suspend fun resumeReviewed(
         review: CanonicalResumeReview,
@@ -719,6 +750,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                 known.instanceId != owner.instanceId || known.authorityEpoch != owner.authorityEpoch) throw CanonicalReviewChanged()
         }
         review.consume(current)
+        val prefix = if (review.continuingOpen) reconnectPrefix(review, previous) else emptyList()
         beforeSend()
         synchronized(this) {
             check(!resuming && !resumed)
@@ -731,7 +763,9 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             val accepted = CanonicalSessionProtocol.snapshot(result, current.binding, review.row.sessionId)
             acknowledged(accepted)
             val start = previous?.let {
-                if (it.owner != accepted.owner || it.cursor.epoch != accepted.cursor.epoch || it.cursor.sequence > accepted.cursor.sequence) throw CanonicalReviewChanged()
+                if (it.owner != accepted.owner || it.cursor.epoch != accepted.cursor.epoch ||
+                    it.cursor.sequence > accepted.cursor.sequence ||
+                    prefix.size.toLong() > accepted.cursor.sequence - it.cursor.sequence) throw CanonicalReviewChanged()
                 it.cursor
             } ?: accepted.cursor
             synchronized(this) {
@@ -751,7 +785,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             })
             val delivery = synchronized(this) {
                 val result = feed!!.reconcile(accepted.owner, replay)
-                if (result.status.phase != CanonicalFeedPhase.Following || result.status.cursor.sequence < accepted.cursor.sequence) throw GatewayProtocolException()
+                if (result.status.phase != CanonicalFeedPhase.Following || result.status.cursor.sequence < accepted.cursor.sequence ||
+                    result.events.take(prefix.size).map { it.fingerprint } != prefix) throw GatewayProtocolException()
                 result
             }
             return Attachment(accepted, delivery)

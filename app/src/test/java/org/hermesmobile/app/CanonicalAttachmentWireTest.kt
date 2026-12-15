@@ -166,7 +166,8 @@ class CanonicalAttachmentWireTest {
                             reply(buildJsonObject {
                                 put("session_id","history");put("stored_session_id","reported-history");put("messages",JsonArray(emptyList()));put("messages_omitted",true)
                                 put("message_count",2);put("running",false);put("authority_epoch",7);put("replay_epoch","ring")
-                                put("last_sequence",if(mode=="checkpoint") 3 else 1);put("subscription_id","subscription");put("revision",2);put("execution_generation",0)
+                                put("last_sequence",if(mode=="checkpoint" ||
+                                    mode.startsWith("reattach-") && mode != "reattach-regression") 3 else 1);put("subscription_id","subscription");put("revision",2);put("execution_generation",0)
                                 val pending = when (mode) {
                                     "recover-snapshot", "recover-snapshot-no-sequence", "recover-receipt-missing",
                                     "recover-bad-sequence" -> listOf(pendingPrompt())
@@ -178,6 +179,30 @@ class CanonicalAttachmentWireTest {
                             })
                         }
                         "session.events.since"->{
+                            if (mode.startsWith("reattach-") && calls.none { it["method"] == JsonPrimitive("session.resume") }) {
+                                if (mode == "reattach-refused") {
+                                    ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"not_found"}}""")
+                                    return
+                                }
+                                val events = when (mode) {
+                                    "reattach-idle" -> emptyList()
+                                    "reattach-foreign" -> listOf(event(2, "other").getValue("params"))
+                                    "reattach-conflict" -> listOf(event(2, text = "different").getValue("params"))
+                                    "reattach-gap" -> listOf(event(3).getValue("params"))
+                                    else -> listOf(event(2).getValue("params"))
+                                }
+                                val epoch = if (mode == "reattach-rotated") "changed" else "ring"
+                                val last = if (mode == "reattach-gap") 3 else 1 + events.size
+                                reply(buildJsonObject {
+                                    put("events", JsonArray(events))
+                                    put("latest_seq", last); put("last_sequence", last)
+                                    put("epoch", epoch); put("replay_epoch", epoch)
+                                    put("truncated", mode == "reattach-truncated")
+                                    put("snapshot_required", mode == "reattach-truncated")
+                                    put("count", events.size)
+                                })
+                                return
+                            }
                             if(mode=="replay-drop") {ws.close(1000,"fixture-drop");return}
                             if(mode=="invalid-reply") {reply(JsonArray(emptyList()));return}
                             val params = q.getValue("params").jsonObject
@@ -906,6 +931,88 @@ class CanonicalAttachmentWireTest {
     @Test fun attachFirstReplayMergesRacingLiveOverlapExactlyOnce()=success("normal")
     @Test fun actualEmptyScopeHostChangeDoesNotBecomeATranscriptEvent()=success("host-empty")
     @Test fun snapshotCoveredLateDuplicateDoesNotCreateAFalseGap()=success("covered-late")
+    private fun Fixture.prior(session: String = "history") = CanonicalReplayCheckpoint(
+        CanonicalFeedOwner(target, home, "/fixture/home", "instance", session, 7), CanonicalReplayCursor("ring", 1)
+    )
+
+    @Test fun liveReconnectCatchesUpBeforeResumeAndOnlyPublishesTheReconciledEvents() = runBlocking {
+        for (mode in listOf("reattach-idle", "reattach-progress")) Fixture(mode).use { fixture ->
+            withTimeout(6_000) {
+                fixture.connect().use { channel ->
+                    val review = channel.sessionInventory().review("history")
+                    val reads = buildJsonObject {
+                        put("session_id", "history"); put("last_sequence", 1); put("replay_epoch", "ring")
+                    }
+                    var claims = 0
+                    var acknowledgements = 0
+                    val attached = channel.resumeReviewed(review.forLiveReconnect(), fixture.prior(), beforeSend = {
+                        claims++
+                        assertEquals(4, fixture.calls.size)
+                        assertEquals(reads, fixture.calls.last()["params"])
+                    }, acknowledged = { acknowledgements++ })
+                    assertEquals(1, claims)
+                    assertEquals(1, acknowledgements)
+                    assertEquals(listOf("runtime.describe", "session.list", "session.list", "session.events.since",
+                        "session.resume", "session.events.since"), fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                    assertEquals(reads, fixture.calls.last()["params"])
+                    assertEquals(listOf(2L, 3L), attached.initial.events.map { it.sequence })
+                    assertEquals(3L, attached.initial.status.cursor.sequence)
+                    assertThrows(CanonicalApprovalUsed::class.java) { review.consume(review.expected) }
+                    fixture.send(4)
+                    assertEquals(listOf(4L), channel.observations().first().events.map { it.sequence })
+                }
+            }
+        }
+    }
+
+    @Test fun unsafeLiveReplayCannotOpenAChatOrReserveAResume() = runBlocking {
+        for (failure in listOf("absent", "other-chat", "foreign", "gap", "rotated", "truncated", "refused")) {
+            Fixture("reattach-$failure").use { fixture ->
+                withTimeout(6_000) {
+                    fixture.connect().use { channel ->
+                        val review = channel.sessionInventory().review("history")
+                        val checkpoint = when (failure) {
+                            "absent" -> null
+                            "other-chat" -> fixture.prior("other")
+                            else -> fixture.prior()
+                        }
+                        val failureResult = runCatching {
+                            channel.resumeReviewed(review.forLiveReconnect(), checkpoint,
+                                beforeSend = { error("No claim") }, acknowledged = { error("No adoption") })
+                        }.exceptionOrNull()
+                        assertTrue(failure, failureResult is CanonicalReviewChanged)
+                        val methods = listOf("runtime.describe", "session.list", "session.list")
+                        val expected = if (failure == "absent" || failure == "other-chat") methods
+                            else methods + "session.events.since"
+                        assertEquals(expected, fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+                        assertThrows(CanonicalApprovalUsed::class.java) { review.consume(review.expected) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun reconnectRejectsRegressedSnapshotOrChangedPrefixAfterAcknowledgement() = runBlocking {
+        for (mode in listOf("reattach-regression", "reattach-conflict")) Fixture(mode).use { fixture ->
+            withTimeout(6_000) {
+                fixture.connect().use { channel ->
+                    val approval = channel.sessionInventory().review("history").forLiveReconnect()
+                    var claimed = 0
+                    var acknowledged = 0
+                    val error = runCatching {
+                        channel.resumeReviewed(approval, fixture.prior(), beforeSend = { claimed++ },
+                            acknowledged = { acknowledged++ })
+                    }.exceptionOrNull()
+                    assertTrue(if (mode == "reattach-regression") error is CanonicalReviewChanged
+                        else error is GatewayProtocolException)
+                    assertEquals(1, claimed)
+                    assertEquals(1, acknowledged)
+                    assertEquals(1, fixture.calls.count { it["method"] == JsonPrimitive("session.resume") })
+                }
+            }
+        }
+    }
+
     @Test fun approvedCheckpointRecoversTheGapBeforeTheNewSnapshotWatermark()=success("checkpoint")
     @Test fun liveEligibilityUsesTheExplicitLiveScope()=success("normal",CanonicalSessionScope.Live)
     @Test fun changingActivityCountsDoNotBlockAViewerAttachment()=success("activity-changed")

@@ -300,7 +300,7 @@ internal class CanonicalViewerController(
     fun cancelReview() {state.value=state.value.copy(review=null)}
     fun reviewCurrent(review:CanonicalViewerReview) = state.value.review===review && review.generation==generation &&
         acceptedContext?.same(context())==true && state.value.phase==CanonicalViewerPhase.Inventory
-    fun approve(review:CanonicalViewerReview,fresh:Boolean) {
+    fun approve(review: CanonicalViewerReview, fresh: Boolean, reconnect: MessengerResume? = null) {
         if(!reviewCurrent(review)) return
         val access=checkNotNull(acceptedContext);val id=generation
         val notice = approvalNotice
@@ -313,10 +313,16 @@ internal class CanonicalViewerController(
         launch(id,access) {
             val previous=if(fresh || notice != null) null else repository.lastApplied(access.target,access.home,review.approval.row.sessionId)
             requireCurrent(id,access)
+            val approval = if (reconnect == null) review.approval else {
+                // A missing checkpoint cannot turn an automatic recovery into a fresh opening.
+                if (!continuing || notice != null || fresh || previous == null ||
+                    !reconnect.matches(review.approval)) throw CanonicalReviewChanged()
+                review.approval.forLiveReconnect()
+            }
             var link:CanonicalViewerLink?=null
             var reconnectable = false
             try {
-                val attached=repository.adopt(review.approval,access.api,access.tokens,previous,requireHeartbeat=true)
+                val attached=repository.adopt(approval,access.api,access.tokens,previous,requireHeartbeat=true)
                 link=attached
                 requireCurrent(id,access)
                 connection=attached
