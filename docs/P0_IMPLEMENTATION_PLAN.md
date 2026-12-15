@@ -12,12 +12,12 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
-| 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four worker states, unavailable API model | Real writer release, inference loss on a shared session and live worker routing |
+| 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four simulated worker states, unavailable API model and reviewed failed text | Real writer release, inference loss on a shared session and live worker routing |
 | 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation | Full alert and file-grant recovery after restart |
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup and recovery | Supervised producers, live file read, actual model and voice observations |
-| 4 | Size options, zoom, grant loss, playback controls, editable voice transcript | Full transfer matrix, supported new-chat attachments, actual microphone and p239 delivery |
-| 5 | Swipe and retap, decision reservation, workspace and scheduler receipt simulation | Exact choice recovery, clarification, real workers and background delivery |
-| 6 | Privacy review, CI progress tracing, two pinned upstream comparisons | Handler review, full test union, signed upgrades, rollout and release |
+| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript | Full transfer matrix, supported new-chat attachments, actual microphone and p239 delivery |
+| 5 | Swipe and retap, sign-in revocation, generation checks, lost clarification response, workspace and scheduler receipt simulation | Exact choice recovery, shared-chat clarification, real workers and background delivery |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Handler review, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
 
@@ -32,7 +32,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 **First change.** Extend `MainMessengerFlowTest` with a writable synthetic existing conversation. Its beta.19 history fixture rejects writes. Reuse the standalone `MessengerUiTest` and `MessengerProcessTest` patterns in the full-app test source set.
 
 - [x] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
-- [ ] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.
+- [x] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.
 - [x] **1C — Handoff.** In `MessengerLive`, `MessengerDrafts` and `CanonicalViewerController`, retain the same chat, profile and workspace. Show read-only history and preserve the draft while another writer holds the session. Reattach only after a confirmed handoff. Never steal a live session or silently start a replacement.
 
 **Exit test.** For each of two project owners simulate both workers online, desktop only, portable only and neither. Keep the phone and inference connected. Each of the eight cases must produce one stored user message, one answer, one terminal receipt and zero worker calls for ordinary chat. Repeat with an active goal and unresolved work. Restoring a worker starts nothing automatically. Exercise phone network loss separately.
@@ -71,7 +71,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 ## 6. Privacy, compatibility and release preparation
 
-- [ ] **6A — Data.** Review Room database and cache protection, test upgrade migration, configurable retention, deletion and access after profile changes. Assess biometric locking. Document who can read content. Make no end-to-end encryption claim.
+- [x] **6A — Data.** Review Room database and cache protection, test upgrade migration, configurable retention, deletion and access after profile changes. Assess biometric locking. Document who can read content. Make no end-to-end encryption claim.
 - [ ] **6B — Regression.** Investigate [Android 8 shard 0](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133), which exceeded 6,000 seconds. Capture per-case progress, isolate slow or hanging classes and verify the exact test union on both APIs. Reconcile [missing upstream Hermes source paths](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229239) against the deployed protocol without dropping assertions. Preserve the passing pinned SDK, shutdown and Windows provider checks.
 - [ ] **6C — Candidate.** Run the JVM, policy, lint, debug and instrumentation builds, full device matrix and separate fixtures. Test the signed beta.19-to-candidate upgrade on both emulators. Check identity, data retention and updater selection against a fixture feed. Preserve the release key and use a higher version code.
 

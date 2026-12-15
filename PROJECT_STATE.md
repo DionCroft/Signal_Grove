@@ -2,9 +2,9 @@
 
 ## Private messaging · 15 December 2026
 
-Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Keep the private worker changes separate from this repository.
+Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 
-Review the [integrated CI matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49525238559) and compare exact case inventories. The [upstream contract report](docs/contracts/2026-12-15-upstream-paths.md) now distinguishes moved modules from a retired catalog. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
+Compare the [development CI matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49526866785) with the exact case inventory for its source. The earlier integrated run failed on a test lint error fixed in `d9b786e`. The [upstream contract report](docs/contracts/2026-12-15-upstream-paths.md) now distinguishes moved modules from a retired catalog. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
 
 ## Main application beta.19 — 14 December 2026
 
