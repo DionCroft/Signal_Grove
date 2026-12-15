@@ -69,6 +69,15 @@ internal data class SharedAdmissionEvent(
     val toolStep: SharedAdmissionToolStep? = null
 )
 
+internal enum class ReportedInferenceEndpoint { Spark, PiHelper }
+
+/** Attached to one completed admission. Never inferred from a saved route or a health observation. */
+internal class SharedReplyFacts(
+    val model: String, val endpoint: ReportedInferenceEndpoint, val webPagesRead: Int?
+) {
+    override fun toString() = "SharedReplyFacts(redacted)"
+}
+
 internal data class SharedAdmissionActivity(
     val status: SharedPromptStatus,
     val events: List<SharedAdmissionEvent>,
@@ -128,6 +137,8 @@ internal object SharedChatProtocol {
     const val LatestActivityCapability = "admission-activity-latest-v1"
     const val WaitingActivity = "prompt.activity.waiting"
     const val WaitingActivityCapability = "admission-activity-waiting-v1"
+    const val ActivityFacts = "prompt.activity.facts"
+    const val ActivityFactsCapability = "admission-activity-facts-v1"
     const val ActivityHealth = "prompt.activity.health"
     const val ActivityHealthCapability = "admission-activity-health-v1"
     const val DelegatedActivityHealthCapability = "admission-activity-health-delegated-v1"
@@ -153,7 +164,7 @@ internal object SharedChatProtocol {
     )
     private val delegatedHealthFields = healthFields + "device"
     private val deviceLabel = Regex("[A-Z][A-Z0-9-]{0,31}")
-    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, Respond, PendingApproval, ActionableApproval)
+    val methods = setOf(Submit, Receipt, LatestActivity, WaitingActivity, ActivityHealth, ActivityFacts, Respond, PendingApproval, ActionableApproval)
     const val MaxPrompt = 16_384
     private const val MaxReply = 32_768
 
@@ -216,6 +227,49 @@ internal object SharedChatProtocol {
             require(found.outcome == null && row["execution_generation"] == JsonNull)
         }
         return SharedAdmissionReference(found.id, found.sequence)
+    }
+
+    private val factKeys = setOf(
+        "ref", "admission_id", "sequence", "authority_epoch", "execution_generation",
+        "reported_model", "inference_endpoint"
+    )
+    private val modelLabel = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+    private val privateLabel = Regex(
+        """(?i)^(?:sk[-_]|hf_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|ASIA|AIza|eyJ|bearer|token|secret|password|""" +
+            """https?(?:$|[._-])|www\.)|(?:^|[._-])(?:api[-_]?key|access[-_]?token|private[-_]?key)(?:$|[._-])|""" +
+            """\.\.|[a-f0-9]{24,}|[a-z0-9]{32,}|^\d+(?:\.\d+){3}$|\.(?:com|net|org|io|dev|app|local|onion)$"""
+    )
+
+    fun replyFacts(
+        owner: CanonicalFeedOwner, expected: SharedAdmissionReference, execution: SharedAdmissionExecution,
+        result: JsonObject
+    ): SharedReplyFacts? {
+        require(result.keys == setOf("facts"))
+        val value = result.getValue("facts")
+        if (value == JsonNull) return null
+        val row = value as? JsonObject ?: throw GatewayProtocolException()
+        require(row.keys == factKeys || row.keys == factKeys + "web_pages_read")
+        val ref = row["ref"] as? JsonObject ?: throw GatewayProtocolException()
+        require(ref.keys == setOf("session_id", "profile_id") && ref["session_id"] == JsonPrimitive(owner.sessionId) &&
+            ref["profile_id"] == JsonPrimitive(owner.profileId))
+        require(identifier(row["admission_id"]) == expected.id && number(row["sequence"]) == expected.sequence)
+        val epoch = number(row["authority_epoch"])
+        val generation = number(row["execution_generation"])
+        require(epoch in 1L..owner.authorityEpoch && generation > 0 &&
+            execution == SharedAdmissionExecution(epoch, generation))
+        val model = identifier(row["reported_model"])
+        require(modelLabel.matches(model) && !privateLabel.containsMatchIn(model))
+        val endpoint = when (row["inference_endpoint"]) {
+            JsonPrimitive("spark") -> ReportedInferenceEndpoint.Spark
+            JsonPrimitive("pi_helper") -> ReportedInferenceEndpoint.PiHelper
+            else -> throw GatewayProtocolException()
+        }
+        val pages = row["web_pages_read"]?.let {
+            require(endpoint == ReportedInferenceEndpoint.Spark && !model.endsWith("-fast", ignoreCase = true) &&
+                !model.contains("helper", ignoreCase = true))
+            number(it).also { count -> require(count in 1L..4L) }.toInt()
+        }
+        return SharedReplyFacts(model, endpoint, pages)
     }
 
     fun admissionHealth(

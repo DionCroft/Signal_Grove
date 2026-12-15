@@ -1,0 +1,323 @@
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -114,8 +114,9 @@
+ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
+ _LATEST_ACTIVITY = 'prompt.activity.latest'
+ _WAITING_ACTIVITY = 'prompt.activity.waiting'
++_ACTIVITY_FACTS = 'prompt.activity.facts'
+ _ACTIVITY_HEALTH = 'prompt.activity.health'
+-_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, 'approval.actionable'}
++_ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, _ACTIVITY_FACTS, 'approval.actionable'}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -279,6 +280,7 @@
+                     'prompt.submit': self.submit,
+                     'prompt.receipt': self.receipt, _LATEST_ACTIVITY: self.latest_activity,
+                     _WAITING_ACTIVITY: self.waiting_activity, _ACTIVITY_HEALTH: self.activity_health,
++                    _ACTIVITY_FACTS: self.activity_facts,
+                     'prompt.cancel': self.cancel,
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+@@ -631,6 +633,7 @@
+                 'authority_epoch': self.authority.epoch,
+                 'capabilities': ['durable-admission-v1', 'event-replay-v1', 'admission-activity-v1', 'admission-activity-v2',
+                                  'admission-activity-latest-v1', 'admission-activity-waiting-v1',
++                                 'admission-activity-facts-v1',
+                                  'admission-activity-health-v1', 'approval-actionable-v1',
+                                  'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+@@ -994,6 +997,22 @@
+     async def waiting_activity(self, ref, params):
+         return await self._attached_activity(ref, 'receipt', self.authority.waiting_activity_receipt)
+
++    async def activity_facts(self, ref, params):
++        from gateway.session_activity_facts import terminal_facts
++        admission_id = params.get('admission_id')
++        if (set(params) != {'session_id', 'admission_id'} or not isinstance(admission_id, str)
++                or not 0 < len(admission_id) <= 128):
++            raise AuthorityRefusal('invalid_params', field='admission_id')
++
++        async def read(actor, ref):
++            return await terminal_facts(self.authority, actor, ref, admission_id)
++
++        result = await self._attached_activity(ref, 'facts', read)
++        facts = result['facts']
++        if facts is not None and facts['web_pages_read'] is None:
++            del facts['web_pages_read']
++        return result
++
+     async def activity_health(self, ref, params):
+         admission_id = params.get('admission_id')
+         if not isinstance(admission_id, str) or not 0 < len(admission_id) <= 128:
+diff --git a/gateway/session_activity_facts.py b/gateway/session_activity_facts.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_activity_facts.py
+@@ -0,0 +1,51 @@
++"""Bounded terminal observations for an attached, authenticated owner."""
++
++import asyncio
++from dataclasses import dataclass
++
++from gateway.session_contract import SessionRef
++from gateway.session_persistence import authority_persistence
++from persistence.authority.activity_facts import accept
++from persistence.core.errors import AuthorityRefusal
++
++
++def attest_activity(ref, row, projection):
++    """The private adapter calls this only after it has verified its own job and local route."""
++    if type(row) is not dict or ref.session_id != row.get('target_session_id'):
++        return None
++    return accept(ref.profile_id, row, projection)
++
++
++@dataclass(frozen=True, slots=True)
++class TerminalFacts:
++    ref: SessionRef
++    admission_id: str
++    sequence: int
++    authority_epoch: int
++    execution_generation: int
++    reported_model: str
++    inference_endpoint: str
++    web_pages_read: int | None = None
++
++
++async def terminal_facts(authority, actor, ref, admission_id):
++    live = authority.sessions.get(ref.session_id)
++    if live is None:
++        raise AuthorityRefusal('not_found')
++    authority.authorize(actor, ref, 'session:submit')
++    read = getattr(authority_persistence(authority).admissions, 'terminal_activity_facts', None)
++    if not callable(read):
++        return None
++    found = await asyncio.to_thread(read, profile_id=ref.profile_id, principal_id=actor.subject,
++                                    session_id=ref.session_id, admission_id=admission_id)
++    if authority.sessions.get(ref.session_id) is not live:
++        raise AuthorityRefusal('not_found')
++    authority.authorize(actor, ref, 'session:submit')
++    if found is None:
++        return None
++    sequence, epoch, generation, facts = found
++    # Completion reaches SQLite before publication to viewers. Match the normal receipt fence.
++    with live.event_stream.lock:
++        if admission_id in live.settling or not 0 < epoch <= authority.epoch:
++            return None
++        return TerminalFacts(ref, admission_id, sequence, epoch, generation, **facts)
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -196,6 +196,26 @@
+                  doc="Read the latest verified observation for this owned active admission. "
+                      "Model output and control-channel responsiveness are separate sources. "
+                      "Returns a bounded age from the server monotonic clock, not a journal event.")
++
++
++class TerminalActivityFacts(Result):
++    admission_id: str
++    sequence: int
++    ref: CanonicalSessionRef
++    authority_epoch: int
++    execution_generation: int
++    reported_model: str
++    inference_endpoint: Literal["spark", "pi_helper"]
++    web_pages_read: int | None = None
++
++
++class PromptActivityFactsResult(Result):
++    facts: TerminalActivityFacts | None
++
++
++canonical_method("prompt.activity.facts", params=PromptActivityHealthParams, result=PromptActivityFactsResult,
++                 doc="Read verified metadata for one completed owner admission in an attached session. "
++                     "Absent information is never inferred from the result or conversation.")
+
+
+ class PromptCancelParams(Params):
+diff --git a/persistence/authority/activity_facts.py b/persistence/authority/activity_facts.py
+new file mode 100644
+--- /dev/null
++++ b/persistence/authority/activity_facts.py
+@@ -0,0 +1,96 @@
++"""Opt-in terminal activity metadata. An ordinary JSON result cannot attest an observation."""
++from __future__ import annotations
++
++from dataclasses import dataclass
++import hashlib
++import json
++import re
++
++_MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
++_UNSAFE = re.compile(
++    r'^(?:sk[-_]|hf_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|ASIA|AIza|eyJ|bearer|token|secret|password|'
++    r'https?(?:$|[._-])|www\.)|(?:^|[._-])(?:api[-_]?key|access[-_]?token|private[-_]?key)(?:$|[._-])|'
++    r'\.\.|[a-f0-9]{24,}|[a-z0-9]{32,}|^\d+(?:\.\d+){3}$|\.(?:com|net|org|io|dev|app|local|onion)$',
++    re.ASCII | re.IGNORECASE,
++)
++WITNESS = 'accepted_activity_facts'
++STORED = '_gateway_terminal_activity_v1'
++
++
++def _safe(facts):
++    if type(facts) is not dict or set(facts) not in (
++            {'reported_model', 'inference_endpoint'},
++            {'reported_model', 'inference_endpoint', 'web_pages_read'}):
++        return False
++    model, endpoint = facts['reported_model'], facts['inference_endpoint']
++    if (type(model) is not str or not _MODEL.fullmatch(model) or _UNSAFE.search(model)
++            or type(endpoint) is not str or endpoint not in ('spark', 'pi_helper')):
++        return False
++    if 'web_pages_read' in facts:
++        count = facts['web_pages_read']
++        return (endpoint == 'spark' and not model.lower().endswith('-fast') and 'helper' not in model.lower()
++                and type(count) is int and 1 <= count <= 4)
++    return True
++
++
++def _binding(profile, row, facts):
++    # Correlation, not a signature. The trust boundary is the sealed, in-process write below.
++    parts = [profile, row['principal_id'], row['target_session_id'], row['admission_id'],
++             row['seq'], row['owner_epoch'], row['generation'], facts]
++    encoded = json.dumps(parts, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
++    return hashlib.sha256(encoded.encode('ascii')).hexdigest()
++
++
++@dataclass(frozen=True, slots=True, repr=False)
++class _Accepted:
++    profile: str
++    binding: str
++    model: str
++    endpoint: str
++    pages: int | None
++
++
++def accept(profile, row, projection):
++    """Trusted Python producer only, after its local execution and job checks. No wire constructor."""
++    if (not _safe(projection) or row.get('intent') != 'queue' or row.get('status') != 'started'
++            or not all(type(row.get(k)) is int and row[k] > 0 for k in ('seq', 'owner_epoch', 'generation'))
++            or not all(type(v) is str and 0 < len(v) <= 8192 for v in (
++                profile, row.get('principal_id'), row.get('target_session_id'), row.get('admission_id')))):
++        return None
++    return _Accepted(profile, _binding(profile, row, projection), projection['reported_model'],
++                     projection['inference_endpoint'], projection.get('web_pages_read'))
++
++
++def for_settlement(row, outcome, result):
++    """Strip reserved keys on every writer. Only the exact successful queue claim can store a witness."""
++    if WITNESS not in result and STORED not in result:
++        return result
++    value = dict(result)
++    value.pop(STORED, None)
++    witness = value.pop(WITNESS, None)
++    completion = value.get('result')
++    if (type(witness) is not _Accepted or row['intent'] != 'queue' or outcome != 'completed'
++            or type(completion) is not dict or completion.get('completed') is not True
++            or any(completion.get(k) for k in ('failed', 'interrupted', 'error'))):
++        return value
++    facts = {'reported_model': witness.model, 'inference_endpoint': witness.endpoint}
++    if witness.pages is not None:
++        facts['web_pages_read'] = witness.pages
++    if _safe(facts) and _binding(witness.profile, row, facts) == witness.binding:
++        value[STORED] = {'binding': witness.binding, 'facts': facts}
++    return value
++
++
++def verified(profile, row, encoded):
++    if not isinstance(encoded, str) or not 0 < len(encoded) <= 512:
++        return None
++    try:
++        envelope = json.loads(encoded)
++    except (ValueError, RecursionError):
++        return None
++    if type(envelope) is not dict or set(envelope) != {'binding', 'facts'}:
++        return None
++    facts = envelope['facts']
++    if not _safe(facts) or _binding(profile, row, facts) != envelope['binding']:
++        return None
++    return facts
+diff --git a/persistence/authority/admissions.py b/persistence/authority/admissions.py
+--- a/persistence/authority/admissions.py
++++ b/persistence/authority/admissions.py
+@@ -365,6 +365,11 @@
+         """Record a trusted local callback while its exact current claim owns the conversation."""
+         ...
+
++    def terminal_activity_facts(self, *, profile_id: str, principal_id: str, session_id: str,
++                                admission_id: str) -> tuple[int, int, int, dict] | None:
++        """Exact terminal sequence, epoch, generation and verified metadata, with no reply text."""
++        ...
++
+     def waiting_activity(self, *, principal_id: str, session_id: str) -> AdmissionRecord | None:
+         """Oldest owned, visible queued admission with a recorded admission event."""
+         ...
+diff --git a/persistence/sqlite/authority/admissions.py b/persistence/sqlite/authority/admissions.py
+--- a/persistence/sqlite/authority/admissions.py
++++ b/persistence/sqlite/authority/admissions.py
+@@ -174,6 +174,41 @@
+             record_tool_activity(self._store.holder(), session_id=session_id, admission_id=admission_id,
+                                  epoch=epoch, generation=generation, step_id=step_id, kind=kind, tool=tool)
+
++    def terminal_activity_facts(self, *, profile_id: str, principal_id: str, session_id: str,
++                                admission_id: str) -> tuple[int, int, int, dict] | None:
++        """One owner-scoped snapshot. Never load the full result, usage or transcript into Python."""
++        from persistence.authority.activity_facts import STORED, verified
++        from ._runtime import RESULT_PREFIX
++
++        with refused(), self._store.holder()._read_ctx() as conn:
++            row = conn.execute(
++                """SELECT a.principal_id, a.target_session_id, a.admission_id, a.seq, a.owner_epoch, a.generation,
++                          CASE WHEN json_valid(m.value)
++                               THEN substr(json_extract(m.value, ?), 1, 513) END AS evidence
++                     FROM session_admissions a
++                     JOIN state_meta m ON m.key=?
++                    WHERE a.admission_id=? AND a.principal_id=? AND a.target_session_id=?
++                      AND a.status='terminal' AND a.intent='queue' AND a.outcome='completed'
++                      AND a.generation>0 AND a.owner_epoch>0
++                      AND CASE WHEN json_valid(a.payload_json)
++                               THEN json_type(a.payload_json)='object'
++                                AND json_extract(a.payload_json, '$.display_v1.kind') IS NOT 'hidden'
++                               ELSE 0 END
++                      AND EXISTS (
++                          SELECT 1 FROM session_admission_activity e
++                           WHERE e.admission_id=a.admission_id AND e.target_session_id=a.target_session_id
++                             AND e.kind='terminal' AND e.authority_epoch=a.owner_epoch
++                             AND e.execution_generation=a.generation
++                      )""",
++                ('$.' + STORED, RESULT_PREFIX + admission_id, admission_id, principal_id, session_id),
++            ).fetchone()
++        if row is None:
++            return None
++        facts = verified(profile_id, row, row['evidence'])
++        if facts is None:
++            return None
++        return row['seq'], row['owner_epoch'], row['generation'], facts
++
+     def waiting_activity(self, *, principal_id: str, session_id: str) -> AdmissionRecord | None:
+         with refused():
+             row = waiting_activity(self._store.holder(), principal_id=principal_id, session_id=session_id)
+diff --git a/persistence/sqlite/authority/_admission_store.py b/persistence/sqlite/authority/_admission_store.py
+--- a/persistence/sqlite/authority/_admission_store.py
++++ b/persistence/sqlite/authority/_admission_store.py
+@@ -244,7 +244,9 @@
+                                  display_metadata=boundary.display_metadata)
+         if result is not None:
+             from ._runtime import RESULT_PREFIX
+-            encoded = _json(encode_result(compact_result(result, user_message=json.loads(row['payload_json']).get('text'))))
++            from persistence.authority.activity_facts import for_settlement
++            prepared = for_settlement(row, outcome, result)
++            encoded = _json(encode_result(compact_result(prepared, user_message=json.loads(row['payload_json']).get('text'))))
+             conn.execute('INSERT INTO state_meta(key,value) VALUES(?,?) '
+                          'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                          (RESULT_PREFIX + admission_id, _sqlite_text(encoded)))
+@@ -438,6 +440,8 @@
+         outcome = 'interrupted'
+         if _captured is not None and row['owner_epoch'] == epoch:
+             outcome, stored = _captured
++            from persistence.authority.activity_facts import for_settlement
++            stored = for_settlement(row, outcome, stored)
+             if outcome not in ('completed', 'interrupted', 'failed'):
+                 raise AuthorityRefusal('invalid_params')
+             conn.execute('INSERT INTO state_meta(key,value) VALUES(?,?) '

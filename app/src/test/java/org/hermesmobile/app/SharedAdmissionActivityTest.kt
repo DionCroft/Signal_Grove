@@ -140,6 +140,57 @@ class SharedAdmissionActivityTest {
         }) }.isFailure)
     }
 
+    @Test fun onlyAcceptsBoundReplyFactsWithASafeModelAndStructuredWebPageCount() {
+        val execution = SharedAdmissionExecution(owner.authorityEpoch, 3)
+        val row = buildJsonObject {
+            put("ref", buildJsonObject { put("session_id", owner.sessionId); put("profile_id", owner.profileId) })
+            put("sequence", admission.sequence)
+            put("admission_id", admission.id)
+            put("authority_epoch", owner.authorityEpoch)
+            put("execution_generation", 3)
+            put("inference_endpoint", "spark")
+            put("reported_model", "Fixture-3.2-Local")
+        }
+        fun result(value: JsonElement) = buildJsonObject { put("facts", value) }
+        fun read(fields: JsonObject) = SharedChatProtocol.replyFacts(owner, admission, execution, result(fields))
+        fun modified(vararg fields: Pair<String, JsonElement>) = JsonObject(row + fields.toMap())
+        fun reject(vararg fields: Pair<String, JsonElement>) {
+            assertTrue(runCatching { read(modified(*fields)) }.isFailure)
+        }
+        assertNull(SharedChatProtocol.replyFacts(owner, admission, execution, result(JsonNull)))
+        val valid = checkNotNull(read(modified("web_pages_read" to JsonPrimitive(4))))
+        val laterOwner = owner.copy(authorityEpoch = owner.authorityEpoch + 1)
+        assertEquals(valid.model, SharedChatProtocol.replyFacts(laterOwner, admission, execution, result(row))?.model)
+        assertEquals(4, valid.webPagesRead)
+        assertEquals("Fixture-3.2-Local", valid.model)
+        assertEquals(ReportedInferenceEndpoint.Spark, valid.endpoint)
+        assertFalse(valid.toString().contains("Fixture"))
+        val helper = checkNotNull(read(modified("inference_endpoint" to JsonPrimitive("pi_helper"))))
+        assertEquals(ReportedInferenceEndpoint.PiHelper, helper.endpoint)
+        assertNull(helper.webPagesRead)
+        reject("ref" to JsonObject(row.getValue("ref").jsonObject + ("session_id" to JsonPrimitive("other"))))
+        reject("ref" to JsonObject(row.getValue("ref").jsonObject + ("profile_id" to JsonPrimitive("other"))))
+        reject("sequence" to JsonPrimitive(admission.sequence + 1))
+        reject("admission_id" to JsonPrimitive("other"))
+        reject("authority_epoch" to JsonPrimitive(owner.authorityEpoch + 1))
+        reject("execution_generation" to JsonPrimitive(4))
+        reject("execution_generation" to JsonPrimitive("3"))
+        reject("inference_endpoint" to JsonPrimitive("other"))
+        reject("arguments" to JsonPrimitive("hidden"))
+        reject("inference_endpoint" to JsonPrimitive("pi_helper"), "web_pages_read" to JsonPrimitive(1))
+        reject("reported_model" to JsonPrimitive("helper-fast"), "web_pages_read" to JsonPrimitive(1))
+        for (bad in listOf(JsonNull, JsonPrimitive(true), JsonPrimitive(0), JsonPrimitive(5), JsonPrimitive("3"), JsonPrimitive(0.5))) {
+            reject("web_pages_read" to bad)
+        }
+        for (bad in listOf("", "x".repeat(81), "https://fixture.invalid", "../local", "private path", "key\nid",
+            "ghp_fixture", "sk-fixture", "fixture.net", "X".repeat(32), "0".repeat(64), "127.0.0.1", "model\u202eabc")) {
+            reject("reported_model" to JsonPrimitive(bad))
+        }
+        assertTrue(runCatching {
+            SharedChatProtocol.replyFacts(owner, admission, execution, JsonObject(result(row) + ("extra" to JsonNull)))
+        }.isFailure)
+    }
+
     @Test fun healthAcceptsOnlyClosedEvidenceForTheExactActiveClaim() {
         val claim = SharedAdmissionExecution(owner.authorityEpoch, 3)
         fun read(sample: JsonElement) = SharedChatProtocol.admissionHealth(owner, admission, claim,

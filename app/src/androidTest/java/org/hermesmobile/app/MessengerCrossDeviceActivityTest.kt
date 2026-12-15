@@ -72,6 +72,23 @@ class MessengerCrossDeviceActivityTest {
         private val queued get() = elapsed < 121_000L
         private val cursor = CanonicalReplayCursor("ring", 0)
         override val sharedChatAvailable = true
+        override val replyFactsAvailable = true
+        var factsReads = 0
+        override suspend fun readReplyFacts(
+            admission: SharedAdmissionReference, execution: SharedAdmissionExecution
+        ): SharedReplyFacts? {
+            assertTrue(terminal)
+            assertEquals(this.admission, admission)
+            assertEquals(SharedAdmissionExecution(owner.authorityEpoch, 3), execution)
+            factsReads++
+            return SharedChatProtocol.replyFacts(owner, admission, execution, buildJsonObject {
+                put("facts", buildJsonObject {
+                    for ((key, value) in metadata()) if (key != "status" && key != "outcome") put(key, value)
+                    put("reported_model", "Test-Local-3")
+                    put("inference_endpoint", "spark")
+                })
+            })
+        }
         override val admissionHealthAvailable = true
         override val admissionActivityVersion = SharedAdmissionActivityVersion.V2
         override val latestAdmissionActivityAvailable = stage == "reader"
@@ -265,10 +282,16 @@ class MessengerCrossDeviceActivityTest {
                 }
             }
             val done = link.terminal
+            assertEquals(done, link.factsReads > 0)
+            if (!done) assertNull(activity().replyFacts)
             val bubbles = if (done) {
                 signal(MessengerActivitySignal.Ended)
                 assertTrue(activity().completedReply)
                 assertEquals(base + 184_000, activity().recordedTiming?.endedAt)
+                val facts = checkNotNull(activity().replyFacts)
+                assertEquals("Test-Local-3", facts.model)
+                assertEquals(ReportedInferenceEndpoint.Spark, facts.endpoint)
+                assertNull(facts.webPagesRead)
                 val before = activity().events
                 read(184_000, 384, automatic = false)
                 assertEquals(before, activity().events)

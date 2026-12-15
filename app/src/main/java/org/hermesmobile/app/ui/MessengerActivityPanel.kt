@@ -39,6 +39,10 @@ private enum class ActivityWords(
     Recovered("Updates resumed", "已恢复更新", "Yǐ huīfù gēngxīn"),
     Earlier("Earlier recorded steps", "之前记录的步骤", "Zhīqián jìlù de bùzhòu"),
     Bound("Current conversation", "当前对话", "Dāngqián duìhuà"),
+    ReportedModel("Model that answered", "实际回复模型", "Shíjì huífù móxíng"),
+    SparkEndpoint("Spark inference", "Spark 推理", "Spark tuīlǐ"),
+    PiEndpoint("Pi helper", "Pi 助手", "Pi zhùshǒu"),
+    PagesRead("Web pages read", "已读取的网页数", "Yǐ dúqǔ de wǎngyè shù"),
     SelectedModel("Saved chat model", "已保存的对话模型", "Yǐ bǎocún de duìhuà móxíng"),
     Heartbeat("Gateway responded", "网关已响应", "Wǎngguān yǐ xiǎngyìng"),
     LastEvent("Last recorded step", "最后记录的步骤", "Zuìhòu jìlù de bùzhòu"),
@@ -186,6 +190,18 @@ internal fun MessengerActivityPanel(
                 item {
                     if (id != null) Text(label(Words.TodayApprovalRunId) + " · " + id, style = MaterialTheme.typography.labelMedium)
                     Text(summary)
+                    activity?.replyFacts?.takeIf { activity.completedReply }?.let { facts ->
+                        val endpoint = when (facts.endpoint) {
+                            ReportedInferenceEndpoint.Spark -> ActivityWords.SparkEndpoint
+                            ReportedInferenceEndpoint.PiHelper -> ActivityWords.PiEndpoint
+                        }
+                        Text(label(ActivityWords.ReportedModel) + " · " + facts.model,
+                            Modifier.testTag("messenger-reply-model"))
+                        Text(label(endpoint), style = MaterialTheme.typography.labelMedium)
+                        facts.webPagesRead?.let { count ->
+                            Text(label(ActivityWords.PagesRead) + " · " + count, Modifier.testTag("messenger-web-pages"))
+                        }
+                    }
                     viewer.heartbeatAt?.let { Text(label(ActivityWords.Heartbeat) + " · " + date(it)) }
                     step?.let { Text(label(ActivityWords.LastEvent) + " · " + it.recordedStep()) }
                     if (activity == null && live.pending?.admissionId != null) Text(label(ActivityWords.NoEvents))

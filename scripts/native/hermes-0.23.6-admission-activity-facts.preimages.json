@@ -1,0 +1,30 @@
+{
+  "gateway/session_activity_facts.py": {
+    "candidate_sha256": "8725992a2a0c8a1c5bc4fded4f707db741c6430c1853169270378cbc68684b7c",
+    "preimage_sha256": null
+  },
+  "gateway/session_controls.py": {
+    "candidate_sha256": "6bac44b4b7cc55f9d991a518b847cce3546598687042e60d74883f5082c6bbcb",
+    "preimage_sha256": "5af5482d3de0899b0789ef0d4fd5e5e4dea60e1487f3f9569459a9de3969264b"
+  },
+  "persistence/authority/activity_facts.py": {
+    "candidate_sha256": "ae2f91ccab863311dc06f4be3e4d9b63907d6e3fe7092b6be5533ec9af325815",
+    "preimage_sha256": null
+  },
+  "persistence/authority/admissions.py": {
+    "candidate_sha256": "a0aeb57e877eff22eff327f413d98b3cecfd52a5271143fb6322872c0eb12a87",
+    "preimage_sha256": "4968e1ab419ecd848421346b87ca79957c79e3c7fe1e2f46a4386157761d84d9"
+  },
+  "persistence/sqlite/authority/_admission_store.py": {
+    "candidate_sha256": "a4c8b0adf1299f7069fdd41f57052996038c387d4c5752f46ae1bfcdeca963dc",
+    "preimage_sha256": "ef130f8186c7e4fc20459e7eddb64580f44ab1658cb097fda3368f640ea58561"
+  },
+  "persistence/sqlite/authority/admissions.py": {
+    "candidate_sha256": "10bc19151deb4bc4d18270e796e7af307a8659ee61cb92168283ca7cc137c330",
+    "preimage_sha256": "3242910bd3595da18a1d83a98ef77a195fef6f88b5a2e8894c0cf054c03d30ca"
+  },
+  "tui_gateway/contracts/canonical.py": {
+    "candidate_sha256": "c6ffe7b67326247165df095b1e70c8066bcb1f3f481d25e4c1b30f48adff93eb",
+    "preimage_sha256": "45e38e08c8bf87983123ab3b0d1da087e1e1d6788165a54f452650d72dc4e3c0"
+  }
+}

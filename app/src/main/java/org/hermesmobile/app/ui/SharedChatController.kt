@@ -63,6 +63,7 @@ internal data class SharedChatActivityView(
     val healthEvidence: SharedChatHealthView? = null,
     val recordedTiming: SharedChatTiming? = null,
     val completedReply: Boolean = false,
+    val replyFacts: SharedReplyFacts? = null,
     val retryAfterHeartbeat: Boolean = false
 ) {
     val cursor get() = events.lastOrNull()?.sequence ?: 0L
@@ -375,6 +376,7 @@ internal class SharedChatController(
                 originatedHere = originatedHere,
                 status = status ?: retained.status,
                 checkedAt = null,
+                replyFacts = null,
                 completedReply = false,
                 reading = false,
                 unavailable = false,
@@ -457,11 +459,28 @@ internal class SharedChatController(
                         page.events.none { it.kind == SharedAdmissionEventKind.Terminal },
                     healthEvidence = working.healthEvidence?.takeIf { it.claim == claim },
                     recordedTiming = working.timingAfter(page),
+                    replyFacts = null,
                     completedReply = page.completedReply
                 )
-                if (publish(working, observed) && claim != null) {
+                if (!publish(working, observed)) return@launch
+                if (claim != null) {
                     val health = readHealth(link, observed, claim)
                     publish(observed, observed.copy(healthEvidence = health))
+                } else if (observed.completedReply && link.replyFactsAvailable) {
+                    // A terminal receipt can arrive before the last page of the journal.
+                    val terminal = observed.events.lastOrNull()?.takeIf { it.kind == SharedAdmissionEventKind.Terminal }
+                    val execution = terminal?.execution?.takeIf {
+                        (it.epoch ?: 0L) in 1L..link.attachment.snapshot.owner.authorityEpoch && (it.generation ?: 0L) > 0L
+                    } ?: return@launch
+                    val facts = try {
+                        link.readReplyFacts(observed.admission, execution)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // Optional evidence cannot invalidate the delivered reply or authorize a second submission.
+                        null
+                    }
+                    if (facts != null) publish(observed, observed.copy(replyFacts = facts))
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -760,7 +779,7 @@ internal class SharedChatController(
             retainedActivity = before.activity
                 ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
                 ?.let { RetainedChatActivity(owner,
-                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false))) }
+                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null)) }
         }
         ready = false
         approvalOnly = null
