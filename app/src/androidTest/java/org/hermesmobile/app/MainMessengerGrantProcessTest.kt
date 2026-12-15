@@ -88,11 +88,15 @@ class MainMessengerGrantProcessTest {
         return compose.onNode(enabled)
     }
 
+    // onActivityResumed can precede the first composition. ViewModelStore is main-thread only.
+    private fun models(activity: MainActivity) = compose.runOnIdle {
+        check(activity === resumed && !activity.isDestroyed && !activity.isFinishing)
+        val provider = ViewModelProvider(activity)
+        provider[HermesViewModel::class.java] to provider[MainShareIntake::class.java]
+    }
+
     private fun empty(activity: MainActivity) {
-        compose.waitForIdle()
-        val models = ViewModelProvider(activity)
-        val intake = models[MainShareIntake::class.java]
-        val vm = models[HermesViewModel::class.java]
+        val (vm, intake) = models(activity)
         assertNull(intake.offer)
         assertFalse(intake.conflict)
         assertNull(vm.imageDraft.value)
@@ -157,8 +161,7 @@ class MainMessengerGrantProcessTest {
                     app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 val first = awaitMain()
-                val vm = ViewModelProvider(first)[HermesViewModel::class.java]
-                val intake = ViewModelProvider(first)[MainShareIntake::class.java]
+                val (vm, intake) = models(first)
                 compose.waitUntil(15_000) { vm.connectionStatus.value == "demo" && !vm.connecting.value }
                 fun connect(token: String) {
                     val expected = ServerConfig(address, token, true).scope
@@ -231,7 +234,7 @@ class MainMessengerGrantProcessTest {
                 // Only a new explicit send intent may offer this file to the current account.
                 compose.runOnUiThread { restored.startActivity(share(fresh)) }
                 ready(cancel).assertIsDisplayed()
-                val replacement = checkNotNull(ViewModelProvider(restored)[MainShareIntake::class.java].offer)
+                val replacement = checkNotNull(models(restored).second.offer)
                 assertEquals(vm.profileScope.value, replacement.profile?.scope)
                 assertEquals(listOf(fresh), replacement.share?.files)
                 ready(cancel).performClick()
