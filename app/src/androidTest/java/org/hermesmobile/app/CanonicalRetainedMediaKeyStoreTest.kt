@@ -1,6 +1,15 @@
 package org.hermesmobile.app
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import org.hermesmobile.app.data.RetainedMediaProfile
+import org.hermesmobile.app.ui.ProfileMediaCleanup
+import org.hermesmobile.app.ui.Words
+import org.junit.Rule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -30,6 +39,71 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanonicalRetainedMediaKeyStoreTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun reviewWithRealKeysCancelsOnProfileSwitchAndRemovesOnlyReviewedCopies() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "retention-review-").toFile()
+        val alias = "signal_grove_retention_fixture_" + UUID.randomUUID()
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val store = CanonicalRetainedMediaStore.forAndroidKeyStore(root, alias)
+        val bytes = wavFixture()
+        val first = offer(bytes)
+        val second = offer(bytes, first.owner.copy(target = first.owner.target.copy(profile = "other")))
+        val expires = System.currentTimeMillis() / 1000 + 180
+        val selected = mutableStateOf(first.owner)
+        val shown = mutableStateOf(true)
+        fun grant(item: CanonicalCompletionMedia) = CanonicalRetainedMediaGrant(item.owner, 1, expires)
+        fun reviewAll() {
+            compose.onNodeWithTag("retained-media-review").performClick()
+            val delete = compose.onNodeWithTag("retained-media-delete-reviewed")
+            delete.assertIsNotEnabled()
+            compose.onNodeWithTag("retained-media-age-0").performScrollTo().performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasTestTag("retained-media-delete-reviewed") and isEnabled())
+                    .fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("retained-media-count").assertTextContains("1", substring = true)
+        }
+        try {
+            listOf(first, second).forEach { item ->
+                verified(item, bytes).use {
+                    assertEquals(CanonicalRetainedMediaKeep.Kept, store.retain(it, grant(item)) { true })
+                }
+            }
+            compose.setContent {
+                val owner = selected.value
+                val profile = RetainedMediaProfile(owner.target, owner.homeId, 1, expires)
+                if (shown.value) MaterialTheme {
+                    key(profile) { ProfileMediaCleanup(store, profile) { selected.value == owner } }
+                }
+            }
+            reviewAll()
+            compose.runOnIdle { selected.value = second.owner }
+            compose.onNodeWithTag("retained-media-delete-reviewed").assertDoesNotExist()
+            assertEquals(2, checkNotNull(root.listFiles()).size)
+            reviewAll()
+            compose.onNodeWithText(Words.Cancel.en, substring = true).performClick()
+            assertEquals(2, checkNotNull(root.listFiles()).size)
+            reviewAll()
+            compose.onNodeWithTag("retained-media-delete-reviewed").performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("retained-media-delete-reviewed").fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(CanonicalRetainedMediaPresence.Missing, store.status(second, grant(second)) { true })
+            checkNotNull(store.open(first, grant(first)) { true }).close()
+        } finally {
+            compose.runOnIdle { shown.value = false }
+            compose.waitForIdle()
+            try {
+                store.clearAll()
+                assertTrue(root.delete())
+            } finally {
+                if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
+            }
+        }
+    }
+
     @Test fun androidKeyStoreReopensMultiBlockMediaAndClearRemovesOnlyTheFixture() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "retained-media-fixture-").toFile()

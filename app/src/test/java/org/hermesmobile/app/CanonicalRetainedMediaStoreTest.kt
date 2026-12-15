@@ -21,6 +21,7 @@ import org.hermesmobile.app.data.CanonicalRetainedMediaUnavailable
 import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalVerifiedCompletionMedia
 import org.hermesmobile.app.data.ManagementTarget
+import org.hermesmobile.app.data.RetainedMediaProfile
 import org.hermesmobile.app.network.SharedAdmissionReference
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -416,6 +417,88 @@ class CanonicalRetainedMediaStoreTest {
         }
         assertThrows(CanonicalRetainedMediaUnavailable::class.java) { local.open(a, grant(), ::current) }
         assertTrue(local.remove(a, grant(), ::current))
+    }
+
+    private fun profile(who: CanonicalFeedOwner = owner) =
+        RetainedMediaProfile(who.target, who.homeId, revision, now / 1000 + 120)
+
+    @Test fun reviewedAgeCleanupSkipsForeignProfilesLegacyCopiesAndExports() {
+        val location = File(working.root, "vault").apply { mkdirs() }
+        val legacy = writeLegacyFixture(location)
+        val exported = File(working.root, "export.wav").apply { writeBytes(wave()) }
+        val local = store(location)
+        val bytes = wave()
+        val old = offer(bytes)
+        verify(old, bytes).use { local.retain(it, grant(), ::current) }
+        val others = listOf(
+            owner.copy(target = owner.target.copy(apiScope = "c".repeat(64))),
+            owner.copy(target = owner.target.copy(profile = "other")),
+            owner.copy(target = owner.target.copy(actor = "other")),
+            owner.copy(target = owner.target.copy(url = "https://fixture.invalid/other/")),
+            owner.copy(homeId = "a".repeat(64))
+        )
+        for (other in others) {
+            verify(offer(bytes, other), bytes).use { local.retain(it, grant(other), ::current) }
+        }
+        now += 7 * 86_400_000L
+        val reply = replyVoiceOffer(bytes, "a".repeat(32))
+        verify(reply, bytes).use { local.retain(it, grant(admission = reply.replyVoiceAdmissionId), ::current) }
+        // File timestamps are not authority for deletion. A changed device timestamp cannot age this reply.
+        location.listFiles().orEmpty().forEach { it.setLastModified(1L) }
+        val reopened = store(location)
+        assertEquals(0, reopened.reviewCleanup(profile(), 30) { true }.count)
+        assertEquals(2, reopened.reviewCleanup(profile(), 0) { true }.count)
+        val review = reopened.reviewCleanup(profile(), 7) { true }
+        assertEquals(1, review.count)
+        assertFalse(review.toString().contains(owner.sessionId))
+        assertThrows(CanonicalReviewChanged::class.java) {
+            reopened.removeReviewed(review, profile(others.first())) { true }
+        }
+        assertEquals(CanonicalRetainedMediaClear(1, 0, 0), reopened.removeReviewed(review, profile()) { true })
+        assertNull(reopened.open(old, grant(), ::current))
+        assertSavedBytes(bytes, checkNotNull(reopened.open(reply, grant(admission = reply.replyVoiceAdmissionId), ::current)))
+        for (other in others) {
+            assertSavedBytes(bytes, checkNotNull(reopened.open(offer(bytes, other), grant(other), ::current)))
+        }
+        assertTrue(legacy.isFile)
+        assertSavedBytes(wave(16), checkNotNull(reopened.open(offer(wave(16)), grant(), ::current)))
+        assertArrayEquals(bytes, exported.readBytes())
+    }
+
+    @Test fun changedGrantExpiredReviewOrReplacementCopyCannotUsePriorCleanupConsent() {
+        val location = File(working.root, "vault")
+        val local = store(location)
+        val bytes = wave()
+        val original = offer(bytes)
+        verify(original, bytes).use { local.retain(it, grant(), ::current) }
+        val review = local.reviewCleanup(profile(), 0) { true }
+        assertEquals(1, review.count)
+        assertThrows(CanonicalReviewChanged::class.java) { local.removeReviewed(review, profile()) { false } }
+        assertTrue(local.remove(original, grant(), ::current))
+        verify(original, bytes).use { local.retain(it, grant(), ::current) }
+        assertThrows(CanonicalReviewChanged::class.java) { local.removeReviewed(review, profile()) { true } }
+        val renewal = local.reviewCleanup(profile(), 0) { true }
+        now += 121_000L
+        assertThrows(CanonicalReviewChanged::class.java) { local.removeReviewed(renewal, renewal.profile) { true } }
+        assertSavedBytes(bytes, checkNotNull(local.open(original, grant(), ::current)))
+    }
+
+    @Test fun forgedAgeStampNeverGrantsRemovalOrReopening() {
+        val location = File(working.root, "vault")
+        val local = store(location)
+        val bytes = wave()
+        val original = offer(bytes)
+        verify(original, bytes).use { local.retain(it, grant(), ::current) }
+        val review = local.reviewCleanup(profile(), 0) { true }
+        val file = checkNotNull(location.listFiles()).single()
+        val data = file.readBytes()
+        data[9] = (data[9].toInt() xor 1).toByte()
+        file.writeBytes(data)
+        assertEquals(0, local.reviewCleanup(profile(), 0) { true }.count)
+        assertThrows(CanonicalReviewChanged::class.java) { local.removeReviewed(review, profile()) { true } }
+        assertThrows(CanonicalRetainedMediaUnavailable::class.java) { local.open(original, grant(), ::current) }
+        assertTrue(file.isFile)
+        assertTrue(local.remove(original, grant(), ::current))
     }
 
     @Test fun quotaRefusesWithoutEvictionAndExplicitClearHasNoGrantDependency() {

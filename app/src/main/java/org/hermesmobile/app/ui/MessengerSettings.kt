@@ -98,7 +98,7 @@ internal fun MessengerSettings(vm: HermesViewModel, management: ManagementViewMo
             if (configured && !editing && account.apiScope == scope) {
                 WebappAccess(management, account, busy)
                 MessengerAlertSettings(vm)
-                RetainedCompletionMediaSettings()
+                RetainedCompletionMediaSettings(vm, management)
                 if (connected && account.signedIn && account.identity != null && account.profile.isNotBlank()) {
                     var schedule by remember(scope, account.url, account.profile, account.identity) { mutableStateOf(false) }
                     OutlinedButton({ schedule = true; management.loadHostCron() },

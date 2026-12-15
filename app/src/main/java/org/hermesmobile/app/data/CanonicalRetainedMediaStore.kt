@@ -32,6 +32,21 @@ internal class CanonicalRetainedMediaGrant(
     override fun toString() = "CanonicalRetainedMediaGrant(redacted)"
 }
 
+internal data class RetainedMediaProfile(
+    val target: ManagementTarget, val home: String, val revision: Long, val expiresAtSeconds: Long
+) {
+    init { require(home.matches(Regex("[a-f0-9]{64}")) && revision >= 0) }
+    override fun toString() = "RetainedMediaProfile(redacted)"
+}
+
+internal class RetainedMediaReview(
+    val profile: RetainedMediaProfile, val days: Int, internal val cutoff: Long,
+    internal val files: Map<String, String>
+) {
+    val count get() = files.size
+    override fun toString() = "RetainedMediaReview(redacted)"
+}
+
 internal enum class CanonicalRetainedMediaPresence { Missing, Kept }
 internal enum class CanonicalRetainedMediaKeep { Kept, AlreadyKept, Full }
 internal data class CanonicalRetainedMediaClear(val removedItems: Int, val removedIncomplete: Int, val failedEntries: Int)
@@ -75,7 +90,7 @@ internal class CanonicalRetainedMediaStore(
         val entries = entries()
         val used = entries.sumOf { it.length().coerceAtMost(maxStoredBytes) }
         if (entries.count { itemPattern.matches(it.name) } >= maxItems ||
-            fileBytes(offer.sizeBytes) > maxStoredBytes - used
+            fileBytes(offer.sizeBytes) + stampBytes > maxStoredBytes - used
         ) {
             requireGrant(offer, grant, isCurrent)
             return@access CanonicalRetainedMediaKeep.Full
@@ -119,7 +134,7 @@ internal class CanonicalRetainedMediaStore(
         val payload = ByteArray(offer.sizeBytes)
         var released = false
         try {
-            read(entry.file, secret, entry.identity, payload) { requireGrant(offer, grant, isCurrent) }
+            read(entry.file, secret, entry.identity, payload, grant.owner) { requireGrant(offer, grant, isCurrent) }
             requireGrant(offer, grant, isCurrent)
             val media = CanonicalVerifiedCompletionMedia.restoreRetained(offer, payload)
             requireGrant(offer, grant, isCurrent)
@@ -147,6 +162,63 @@ internal class CanonicalRetainedMediaStore(
             if (Files.deleteIfExists(target.toPath())) removed = true
         }
         removed
+    }
+
+    /** Local review only. Never attribute an old or unauthenticated copy to the active profile. */
+    fun reviewCleanup(profile: RetainedMediaProfile, days: Int, current: () -> Boolean): RetainedMediaReview = access {
+        require(days == 7 || days == 30 || days == 0)
+        val cutoff = now() - days * 86_400_000L
+        val files = candidates(profile, cutoff, current)
+        RetainedMediaReview(profile, days, cutoff, files)
+    }
+
+    fun removeReviewed(
+        review: RetainedMediaReview, profile: RetainedMediaProfile, current: () -> Boolean
+    ): CanonicalRetainedMediaClear = access {
+        if (review.profile != profile || review.cutoff > now() - review.days * 86_400_000L) throw CanonicalReviewChanged()
+        val verified = candidates(profile, review.cutoff, current)
+        if (verified != review.files) throw CanonicalReviewChanged()
+        var removed = 0
+        for (name in verified.keys) {
+            if (!active(profile, current)) break
+            val target = File(directory, name)
+            try {
+                if (regular(target) && Files.deleteIfExists(target.toPath())) removed++
+            } catch (_: IOException) {
+                // Count the item as unresolved, and continue only while the review is current.
+            }
+        }
+        CanonicalRetainedMediaClear(removed, 0, verified.size - removed)
+    }
+
+    private fun active(profile: RetainedMediaProfile, current: () -> Boolean) =
+        profile.expiresAtSeconds > now() / 1000 && current()
+
+    private fun candidates(profile: RetainedMediaProfile, cutoff: Long, current: () -> Boolean): Map<String, String> {
+        if (!active(profile, current)) throw CanonicalReviewChanged()
+        val items = entries().filter { itemPattern.matches(it.name) }
+        if (items.isEmpty()) return emptyMap()
+        if (items.size > maxItems) throw CanonicalRetainedMediaUnavailable()
+        val secret = key(false) ?: throw CanonicalRetainedMediaUnavailable()
+        val found = mutableMapOf<String, String>()
+        for (item in items) {
+            if (!active(profile, current)) throw CanonicalReviewChanged()
+            DataInputStream(BufferedInputStream(item.inputStream())).use { input ->
+                if (item.length() < magic.size + stampBytes + nonceBytes + tagBytes ||
+                    !ByteArray(magic.size).also(input::readFully).contentEquals(markedMagic)) return@use
+                val stamp = ByteArray(stampBytes).also(input::readFully)
+                val firstNonce = ByteArray(nonceBytes).also(input::readFully)
+                val savedAt = try {
+                    savedTime(secret, profile.target, profile.home, item.name, firstNonce, stamp)
+                } catch (_: GeneralSecurityException) {
+                    // Another profile or a damaged marker. Neither is a deletion candidate.
+                    return@use
+                }
+                if (savedAt in 1..cutoff) found[item.name] = stamp.hex()
+            }
+        }
+        if (!active(profile, current)) throw CanonicalReviewChanged()
+        return found
     }
 
     /** Explicit device-local action. No grant, scope inventory, or deletion outside this vault. */
@@ -202,7 +274,9 @@ internal class CanonicalRetainedMediaStore(
     private fun existing(offer: CanonicalCompletionMedia, identity: ByteArray): StoredEntry? {
         val file = file(identity)
         if (!Files.exists(file.toPath(), NOFOLLOW_LINKS)) return null
-        if (!regular(file) || file.length() != fileBytes(offer.sizeBytes)) throw CanonicalRetainedMediaUnavailable()
+        val legacySize = fileBytes(offer.sizeBytes)
+        if (!regular(file) || file.length() !in setOf(legacySize, legacySize + stampBytes))
+            throw CanonicalRetainedMediaUnavailable()
         return StoredEntry(file, identity)
     }
 
@@ -239,7 +313,7 @@ internal class CanonicalRetainedMediaStore(
         val digest = MessageDigest.getInstance("SHA-256")
         try {
             FileOutputStream(path).use { output ->
-                output.write(magic)
+                output.write(markedMagic)
                 for (offset in 0 until media.sizeBytes step blockBytes) {
                     requireGrant()
                     val take = minOf(blockBytes, media.sizeBytes - offset)
@@ -252,6 +326,18 @@ internal class CanonicalRetainedMediaStore(
                     val written = finishBlock(cipher, scratch, take, encrypted, 0)
                     if (cipher.iv.size != nonceBytes || written != take + tagBytes)
                         throw CanonicalRetainedMediaUnavailable()
+                    if (offset == 0) {
+                        val owner = media.offer.owner
+                        val seal = Cipher.getInstance(cipherName).apply {
+                            init(Cipher.ENCRYPT_MODE, secret)
+                            updateAAD(stampData(owner.target, owner.homeId, file(identity).name, cipher.iv))
+                        }
+                        val stamp = seal.doFinal(ByteBuffer.allocate(8).putLong(now()).array())
+                        if (seal.iv.size != nonceBytes || stamp.size != 8 + tagBytes)
+                            throw CanonicalRetainedMediaUnavailable()
+                        output.write(seal.iv)
+                        output.write(stamp)
+                    }
                     output.write(cipher.iv)
                     output.write(encrypted, 0, written)
                     scratch.fill(0)
@@ -264,16 +350,33 @@ internal class CanonicalRetainedMediaStore(
         }
     }
 
-    private fun read(path: File, secret: SecretKey, identity: ByteArray, payload: ByteArray, requireGrant: () -> Unit) {
+    private fun savedTime(
+        secret: SecretKey, target: ManagementTarget, home: String, name: String, firstNonce: ByteArray, stamp: ByteArray
+    ): Long {
+        val cipher = Cipher.getInstance(cipherName).apply {
+            init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(tagBytes * 8, stamp, 0, nonceBytes))
+            updateAAD(stampData(target, home, name, firstNonce))
+        }
+        return ByteBuffer.wrap(cipher.doFinal(stamp, nonceBytes, stamp.size - nonceBytes)).long
+    }
+
+    private fun read(path: File, secret: SecretKey, identity: ByteArray, payload: ByteArray,
+                     owner: CanonicalFeedOwner, requireGrant: () -> Unit) {
         DataInputStream(BufferedInputStream(path.inputStream())).use { reader ->
             val header = ByteArray(magic.size).also(reader::readFully)
-            if (!header.contentEquals(magic)) throw CanonicalRetainedMediaUnavailable()
+            val stamp = when {
+                header.contentEquals(markedMagic) -> ByteArray(stampBytes).also(reader::readFully)
+                header.contentEquals(magic) -> null
+                else -> throw CanonicalRetainedMediaUnavailable()
+            }
             val iv = ByteArray(nonceBytes)
             val encrypted = ByteArray(minOf(blockBytes, payload.size) + tagBytes)
             for (offset in payload.indices step blockBytes) {
                 requireGrant()
                 val take = minOf(blockBytes, payload.size - offset)
                 reader.readFully(iv)
+                if (offset == 0 && stamp != null)
+                    savedTime(secret, owner.target, owner.homeId, path.name, iv, stamp)
                 reader.readFully(encrypted, 0, take + tagBytes)
                 val cipher = Cipher.getInstance(cipherName).apply {
                     init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(tagBytes * 8, iv))
@@ -307,6 +410,8 @@ internal class CanonicalRetainedMediaStore(
         private const val cipherName = "AES/GCM/NoPadding"
         private const val keyAlias = "hermes_retained_completion_media_v1"
         private val magic = "SGCM1".toByteArray(Charsets.US_ASCII)
+        private val markedMagic = "SGCM2".toByteArray(Charsets.US_ASCII)
+        private const val stampBytes = nonceBytes + 8 + tagBytes
         private val itemPattern = Regex("[a-f0-9]{64}\\.vault")
         private val pendingPattern = Regex("pending-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.part")
         private val locks = ConcurrentHashMap<String, Any>()
@@ -348,6 +453,16 @@ internal class CanonicalRetainedMediaStore(
                 if (admission != null) add(admission)
                 addAll(listOf(offer.deliveryId, offer.id, offer.mimeType, offer.sizeBytes.toString(), offer.sha256))
             }
+            return digest(fields)
+        }
+
+        // The save timestamp is the only extra metadata. Bind it to the profile, item
+        // and this encryption of the payload. No plaintext profile index is created.
+        private fun stampData(target: ManagementTarget, home: String, name: String, firstNonce: ByteArray) =
+            digest(listOf("signal-grove-retained-saved-at-v1", target.apiScope, target.url, target.profile,
+                target.actor, home, name, firstNonce.hex()))
+
+        private fun digest(fields: List<String>): ByteArray {
             val digest = MessageDigest.getInstance("SHA-256")
             for (field in fields) {
                 digest.update(ByteBuffer.allocate(4).putInt(field.length).array())

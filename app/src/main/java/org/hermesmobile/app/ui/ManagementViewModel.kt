@@ -201,6 +201,11 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     }
     internal val canonicalViewer get()=canonicalDelegate.value
     internal fun canonicalAvailable()= !state.value.busy && canonicalAccess()!=null
+    internal fun retainedMediaProfile(apiScope: String): RetainedMediaProfile? {
+        if (state.value.busy || state.value.apiScope != apiScope) return null
+        val access = canonicalAccess() ?: return null
+        return RetainedMediaProfile(access.target, access.home, access.generation, access.tokens.expiresAt)
+    }
     internal fun sharedChatSelection(apiScope: String, sessionId: String): CanonicalViewerSelection? {
         val access = canonicalAccess() ?: return null
         if (state.value.busy || access.target.apiScope != apiScope || sessionId.isBlank()) return null
