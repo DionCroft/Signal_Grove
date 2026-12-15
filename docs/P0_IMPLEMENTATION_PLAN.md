@@ -1,0 +1,83 @@
+# P0 implementation plan · Private messaging in Signal Grove
+
+**15 December 2026 · Emulator first · Main app from [beta.19](releases/1.1.0-beta.19.md)**
+
+**Outcome.** Continue the same Hermes conversation when either or both project computers are asleep. Let Kat initiate messages, exchange files and voice notes, show live progress and request decisions directly in Signal Grove. Preserve the existing offline experience. A user should be able to complete these workflows without Discord.
+
+[Emulator results](VALIDATION.md#p0-emulator-baseline) · [Feature inventory and live checklist](PRIVATE_MESSAGING_P0.md) · [Project goal](GOAL.md)
+
+## Working agreement
+
+- Build on the full app from `main`. Keep standalone Messenger as a reference. Preserve the original application ID, signing identity, connection, profiles, local history and offline startup choice.
+- Implement each numbered group with its regression cases. Run focused checks, then commit and push a coherent change on the P0 development branch. Batch the full suites after integration. The phone is unnecessary for groups 1–6.
+- Use two disposable Android emulators (API 26 and 37), the existing fake client, local HTTP fixtures and the isolated maintained Hermes candidate. Use synthetic conversations, media and receipts. Do not contact a personal chat, change live grants, switch Spark models or restart the Pi for emulation.
+- Track **implemented**, **emulated**, **enabled on server** and **physically verified** separately. Tick a code item only when its stated check passes. Record the source revision, scope, counts and unresolved cases without private data.
+- Keep credentials, tool arguments and message content out of logs. Preserve TLS, profile boundaries, explicit approvals and authenticated local inference. Never repeat an uncertain send, decision or job to discover what happened.
+
+## 1. Same chat even when workers are offline
+
+**First change.** Extend `MainMessengerFlowTest` with a writable synthetic existing conversation. Its beta.19 history fixture rejects writes. Reuse the standalone `MessengerUiTest` and `MessengerProcessTest` patterns in the full-app test source set.
+
+- [ ] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
+- [ ] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.
+- [ ] **1C — Handoff.** In `MessengerLive`, `MessengerDrafts` and `CanonicalViewerController`, retain the same chat, profile and workspace. Show read-only history and preserve the draft while another writer holds the session. Reattach only after a confirmed handoff. Never steal a live session or silently start a replacement.
+
+**Exit test.** For each of two project owners simulate both workers online, desktop only, portable only and neither. Keep the phone and inference connected. Each of the eight cases must produce one stored user message, one answer, one terminal receipt and zero worker calls for ordinary chat. Repeat with an active goal and unresolved work. Restoring a worker starts nothing automatically. Exercise phone network loss separately.
+
+## 2. One Messages destination
+
+- [ ] **2A — Navigation.** Make Messages the default for connected messaging users. Keep classic Chat and offline AI accessible. Preserve drafts, search, quote, regenerate, pins, archive, timestamps and read-only reasons in API and shared chats.
+- [ ] **2B — Android entry points.** Route notification taps and reviewed external shares through `MainActivity`. Port the standalone document, text, photo, audio, video and multi-item share cases into the production manifest and main-app tests. Show destination, unsupported items and file limits before Send.
+- [ ] **2C — Isolation.** Change the selected profile with a draft, file or pending notification. Require a fresh match before opening. Verify cancel, app restart and repeated intents leave other conversations and the local-only flow unchanged.
+
+**Exit test.** Cold launch, Back, sharing from another app and an alert all return to the intended destination. No intent automatically sends a message. Test both languages and pinyin on a compact screen.
+
+## 3. Private inbox and request progress
+
+- [ ] **3A — Incoming first.** Connect trusted producers for independent notes, scheduled messages, job results, questions and alerts to the isolated gateway. Bind owner, source event and conversation. An idle phone can receive a message without sending first.
+- [ ] **3B — Durable catch-up.** Use `CanonicalInbox` and the existing read receipts. Start both emulators on one synthetic account. Disconnect one, deliver three ordered messages, acknowledge one on the other and replay an overlapping page. Reopen after process loss. Both devices must agree on order, unread count and exact read state. Repeat with a second profile that sees nothing.
+- [ ] **3C — Activity.** Persist ordered run and event IDs and a separate heartbeat. Show local receipt, gateway waiting, acceptance, actual model and host, safe tool summaries, progress only when reported, approval waits, writing, voice generation and final outcome. Show elapsed time and the last confirmed timestamp. Keep text events usable by another client.
+
+**Exit test.** Simulate a delay before the first claim, a long read and an accepted worker that stops reporting. Advance a test clock across the stale threshold. Switch emulators mid-run, resume events and verify recovery and one final reply without a new prompt. Keep the real long read on the live checklist.
+
+## 4. Two-way files and Kat’s voice
+
+- [ ] **4A — Send.** Unify attachment review in new and existing chats using `MessengerFileProtocol` and `MessengerTransfer`. Cover links, camera, multiple photos, PDF, text, Markdown, supported project files, audio and video. Show configurable limits, compression options, upload status and model capabilities.
+- [ ] **4B — Receive.** Deliver captionless and mixed media, generated images, citations, reports and downloadable project outputs. Add missing preview, zoom, playback, download, private retention, explicit export and deletion controls. Verify IDs, authorization and digests on every resume. Never fetch a link automatically.
+- [ ] **4C — Voice.** Connect recorded messages and server p239 replies using a synthetic audio response first. Support text, voice or both, optional transcripts, pause, seek and speed. Clearly distinguish server voice, microphone audio and local Kokoro playback.
+
+**Exit test.** In both chat types, interrupt upload and download, cancel one transfer, resume another, reject corrupt or cross-profile data and open a reply with no caption. Expect one attachment identity and one delivery. Test unsupported media without silent loss. Reserve real model comprehension and listening quality for live acceptance.
+
+## 5. Background alerts, approvals and scheduled work
+
+- [ ] **5A — Alerts.** Reconcile missing messages after process death, reboot and network changes. Show monitor health, permission loss and recovery. Respect consent, per-chat mute and quiet hours. Keep locked content generic. Run the separate Swipe tests and the driven System UI retap scenario in [the emulator recipe](#emulator-recipe).
+- [ ] **5B — Decisions.** Show verified profile, conversation, project, worker, workspace, action and scope after unlock. Exercise Allow once, Deny, clarification, revocation, expiry and stale taps. Drop the decision response and recover its receipt. Distinguish the decision from the execution outcome.
+- [ ] **5C — Project proof.** Attach a fixture workspace to a chat. Schedule one harmless occurrence. Disconnect after acceptance and reconnect after completion. Verify exact owner and path, one job, one allowed effect, no denied effects and no replay after either worker returns.
+
+**Exit test.** Opening an alert causes no decision. Only the intended current request can be acted upon. Stale, denied and wrong-profile requests have zero effects. A second client can recover the same outcome.
+
+## 6. Privacy, compatibility and release preparation
+
+- [ ] **6A — Data.** Review Room database and cache protection, test upgrade migration, configurable retention, deletion and access after profile changes. Assess biometric locking. Document who can read content. Make no end-to-end encryption claim.
+- [ ] **6B — Regression.** Investigate [Android 8 shard 0](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133), which exceeded 6,000 seconds. Capture per-case progress, isolate slow or hanging classes and verify the exact test union on both APIs. Reconcile [missing upstream Hermes source paths](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229239) against the deployed protocol without dropping assertions. Preserve the passing pinned SDK, shutdown and Windows provider checks.
+- [ ] **6C — Candidate.** Run the JVM, policy, lint, debug and instrumentation builds, full device matrix and separate fixtures. Test the signed beta.19-to-candidate upgrade on both emulators. Check identity, data retention and updater selection against a fixture feed. Preserve the release key and use a higher version code.
+
+**Exit test.** Record passes, skips, failures and outstanding physical checks against the candidate commit. Keep the quality of synthetic transport evidence distinct from model or hardware acceptance.
+
+## Emulator recipe
+
+1. Start disposable Android 8 and 17 virtual devices with synthetic data. Verify serial, AVD name, API level, package and build hashes before running tests. Address each target explicitly. Run the full-app debug variant. The Messenger-only test source set does not run automatically in the full app.
+2. Reproduce the [focused baseline](VALIDATION.md#p0-emulator-baseline) with AndroidJUnitRunner on both APIs. Add the new cases from each group. Keep mock services reachable independently of worker state. For cross-device checks share one isolated fixture store with distinct client identities.
+3. Run the two named `ScheduledInboxLockedScreenTest` methods separately from standard CI, on an awake test AVD with Swipe, no credential, notifications granted and `scheduledInboxLockscreenFixture=true`. Run `scheduledSystemUiTapKeepsExactUnreadAlertAvailableForRetap` separately with `scheduledInboxShadeDriver=true` as well. The driver must identify the sole generic app notice at each marker before tapping. Verify that only the exact read alert disappears.
+4. Compare completed test IDs, fixture-side admission and effect counts, ordered event IDs and receipts. Save private logs outside Git. A timeout or an incomplete case list remains open. Close only the AVDs created for this run.
+
+## Live acceptance when available
+
+| Environment | Proof still needed |
+| --- | --- |
+| Approved private Pi | Compare the current runtime and database with the isolated candidate. The earlier comparison covered 19 of 94 paths. Preserve routing, authentication and grants. Verify an encrypted backup, rollback and idle window, then obtain separate activation approval. Confirm authenticated routes, profile isolation and ordinary text before enabling additional flows. Reconcile new writes before rollback. |
+| Real Hermes and Spark | Verify actual serving identity, both worker owners, an existing conversation, real attachment comprehension using distinctive test content, independent delivery, p239 audio, long-read progress and one approved scheduled receipt after reconnect. |
+| Xiaomi | Install the signed upgrade in place. Confirm saved connections, chats, models, tasks and settings. Repeat the same-chat and media flows. On both Wi-Fi and mobile data, lock the device, receive a generic notification, unlock to the right request, allow once and deny separate harmless actions. Check VPN recovery, battery restrictions, restart, microphone and Bluetooth. Restore original network preferences. |
+| Public preview | After acceptance on the final source, publish the original-key APK with release notes, checksums, certificate, SBOM and evidence. Verify a public download and the Android updater. Keep Discord available as a fallback until the owner accepts the replacement. |
+
+New offline AI development and stable promotion remain separate. Pause for the product review after the P0 preview.

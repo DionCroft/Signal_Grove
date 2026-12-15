@@ -2,6 +2,8 @@
 
 **14 December 2026 · Signal Grove beta.19 · Messaging preview**
 
+Use the [15 December implementation plan](P0_IMPLEMENTATION_PLAN.md) for the next changes and the [focused emulator results](VALIDATION.md#p0-emulator-baseline) for the current test baseline. The checklist below tracks live acceptance.
+
 The full app now includes the Messenger conversation view. Existing chats use the same private Hermes Webapp and profile. The available actions depend on server support. Verify delivery, media and approvals on your own server before relying on them as your only communication channel.
 
 ## Worker-independent messaging
@@ -103,4 +105,4 @@ Use dedicated owner test conversations and harmless fixtures. Keep chat content,
 | Operate without Discord | Original text path verified. Repeat across all delivery types. |
 | Avoid duplicate deliveries and executions | Individual text and isolated transfer results only. Verify failures, decisions and scheduled occurrence recovery end to end. |
 
-Publish a signed messaging preview only after these checks pass. Keep the experiment off the public updater until then.
+Beta.19 is the published integration preview. Use the checks above to qualify the next P0 preview before publication. Keep the separate Messenger experiment off the public updater.

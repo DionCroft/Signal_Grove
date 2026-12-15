@@ -1,6 +1,6 @@
 # Signal Grove goal
 
-**Active goal · 14 December 2026.** Replace Discord with private Hermes and Kat messaging. Use the [P0 progress and acceptance checklist](PRIVATE_MESSAGING_P0.md) as the current plan. The [original text trial](HERMES_MESSENGER_BETA19.md) is the foundation. Implement coherent features first, then prove them with isolated tests and the physical Xiaomi. Preserve the original chat and profile, require explicit approvals and reconcile uncertain receipts. Commit and push tested changes to `experimental/hermes-messenger`. Defer further offline AI work and public release until P0 passes.
+**P0 · 15 December 2026.** Replace Discord with private Hermes and Kat messaging in the full Signal Grove app. Follow the [emulator-first implementation plan](P0_IMPLEMENTATION_PLAN.md) and [live acceptance checklist](PRIVATE_MESSAGING_P0.md). Build on the released main app and use the [standalone trial](HERMES_MESSENGER_BETA19.md) as a reference. Commit and push tested changes in coherent chunks. Start with worker-independent conversation recovery. Use disposable Android 8 and 17 emulators and synthetic Hermes fixtures while the phone is unavailable. Preserve the original chat and profile, require explicit decisions and reconcile uncertain receipts. Keep production activation and physical acceptance separate. Defer new offline AI features and the next P0 release until the required checks pass.
 
 ## P0 — Private two-way Hermes messaging
 

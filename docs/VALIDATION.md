@@ -1,5 +1,30 @@
 # Current development validation — audit follow-up
 
+## P0 emulator baseline
+
+15 December 2026 · [Implementation plan](P0_IMPLEMENTATION_PLAN.md) · Main app beta.19 at `2a73feaede76`
+
+Two disposable x86_64 AVDs ran the same 57 distinct test methods on Android 8 (API 26) and Android 17 (API 37). The installed production APK, debug APK and test companion matched the corresponding beta.19 artifacts by SHA-256 on each AVD. Instrumentation ran against the full **debug** app. No live server credentials, physical phone or production gateway were used.
+
+| AndroidJUnitRunner class | API 26 | API 37 |
+| --- | ---: | ---: |
+| MainMessengerFlowTest | 2 | 2 |
+| MessengerMediaProviderIsolationTest | 2 | 2 |
+| RunRecoveryTest | 2 | 2 |
+| MessengerDeliveryReadStorageTest | 1 | 1 |
+| CanonicalInboxStorageTest | 10 | 10 |
+| CanonicalTranscriptAttachmentsUiTest | 1 | 1 |
+| ScheduledInboxNotificationTest | 3 | 3 |
+| ExistingSessionHistoryFlowTest | 9 | 9 |
+| CanonicalSessionAttachmentContractTest | 21 | 21 |
+| TodayLiveApprovalUiTest | 4 | 4 |
+| ScheduledInboxLockedScreenTest (two explicit methods) | 2 | 2 |
+| **Passed** | **57** | **57** |
+
+Each standard selection finished with `OK (55 tests)`. The two separate Swipe checks finished with `OK (2 tests)`. Both lists matched across APIs with no duplicate or skipped cases. The separate methods were `scheduledNotificationWaitsForUnlockAndRecoversOnlyItsReceipt` and `approvalNotificationWaitsForUnlockBeforeReadingOrOpeningItsReview`. These exercise synthetic pending alerts and unlock routing. The externally driven shade retap method was outside this run.
+
+The existing main Messenger history fixture disallows writes. This run does not prove a new same-chat send, physical lock-screen delivery, real project execution or recovery from a lost live acknowledgement. The [hosted beta.19 Android matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197) remained incomplete after the API 26 shard 0 timeout. Both API 37 shards and API 26 shard 1 passed. These focused tests do not replace the full suite.
+
 ## Main app beta.19
 
 14 December 2026. The integrated Android source at `90a8b0adfd05` produced the standard package, version code 124. The release was signed with the original community certificate. [Release details](releases/1.1.0-beta.19.md) include the SHA-256 and installation steps.
