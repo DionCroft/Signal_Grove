@@ -106,6 +106,49 @@ class AutomaticRuntimeTest {
         val result=AutomaticRuntime.beforeNewTurn(RuntimeChoice.automatic(),caps(false),api,{true},{now})
         assertTrue(result.choice.isDefault);assertTrue(result.choice.fields().isEmpty());assertTrue(calls.isEmpty())
     }
+    @Test fun onlyAFreshConfirmedLackOfReadyModelsGetsTheSpecificNotice() = runBlocking {
+        val offline = runtime(status = "unavailable", state = "offline", verified = false)
+        val unready = runtime(status = "unavailable", state = "unready", verified = false)
+        val unknown = runtime(status = "unverified", state = "unknown", verified = false)
+        val stale = runtime(status = "unavailable", state = "offline", verified = false,
+            time = now - AutomaticRuntime.MAX_AGE_MS)
+        val future = runtime(status = "unavailable", state = "offline", verified = false, time = now + 30_001)
+        val invalid = runtime(status = "unavailable")
+        for (observation in listOf(offline, unready, unknown, stale, future, invalid)) {
+            val calls = mutableListOf<DiscoveryResource>()
+            val api = object : FakeHermesApiClient() {
+                override suspend fun discovery(resource: DiscoveryResource, refreshModels: Boolean): JsonObject {
+                    calls += resource
+                    check(!refreshModels && resource == DiscoveryResource.RuntimeModels)
+                    return observation
+                }
+            }
+            val failure = runCatching {
+                AutomaticRuntime.beforeNewTurn(RuntimeChoice.automatic(), caps(), api, { true }, { now })
+            }.exceptionOrNull()
+            assertTrue(failure is AutomaticModelUnavailable)
+            assertEquals(observation === offline || observation === unready, (failure as AutomaticModelUnavailable).noneReady)
+            assertEquals(listOf(DiscoveryResource.RuntimeModels), calls)
+        }
+    }
+
+    @Test fun servingReadinessIsRecheckedAfterSlowCatalogRead() = runBlocking {
+        var time = now
+        val api = object : FakeHermesApiClient() {
+            override suspend fun discovery(resource: DiscoveryResource, refreshModels: Boolean): JsonObject {
+                if (resource == DiscoveryResource.RuntimeModels) return runtime()
+                check(resource == DiscoveryResource.Models)
+                time += AutomaticRuntime.MAX_AGE_MS
+                return catalog()
+            }
+        }
+        val failure = runCatching {
+            AutomaticRuntime.beforeNewTurn(RuntimeChoice.automatic(), caps(), api, { true }, { time })
+        }.exceptionOrNull()
+        assertTrue(failure is AutomaticModelUnavailable && !failure.noneReady)
+        assertEquals(now + AutomaticRuntime.MAX_AGE_MS, time)
+    }
+
     @Test fun scopeChangeAfterTheFirstReadCannotReadAnotherCatalogOrFreezeAChoice()=runBlocking {
         var same=true;val calls=mutableListOf<DiscoveryResource>()
         val api=object:FakeHermesApiClient() {override suspend fun discovery(resource:DiscoveryResource,refreshModels:Boolean):JsonObject {calls+=resource;same=false;return runtime()}}

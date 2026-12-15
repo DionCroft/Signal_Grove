@@ -719,13 +719,16 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 val transport=when {c?.transport=="compat"->"compat";preferences.value.demo->"demo";capabilities.value?.sessions==true && capabilities.value?.runs==true->"runs";capabilities.value?.nativeStream==true->"session";else->"compat"}
                 val stored=RuntimeChoice.saved(graph.preferences.flow.first().runtimeChoices,operation.partition)
                 if(stored.followServing) activity.value=Words.FollowServingChecking.localized(preferences.value)
-                val previousMessages=c?.let {dao.history(it.key)}.orEmpty()
-                val previousRuntime=conversationModelStatus(stored,c,previousMessages,operation.partition)
-                val resolved=AutomaticRuntime.beforeNewTurn(stored,capabilities.value,operation.client,
-                    current={current(operation) && selected.value==expectedSelection},
-                    knownLock=previousRuntime.reported.takeIf {previousRuntime.lockReported})
+                val resolved = try {
+                    val previousMessages = c?.let { dao.history(it.key) }.orEmpty()
+                    val previousRuntime = conversationModelStatus(stored, c, previousMessages, operation.partition)
+                    AutomaticRuntime.beforeNewTurn(stored, capabilities.value, operation.client,
+                        current = { current(operation) && selected.value == expectedSelection },
+                        knownLock = previousRuntime.reported.takeIf { previousRuntime.lockReported })
+                } finally {
+                    if (current(operation) && selected.value == expectedSelection) activity.value = ""
+                }
                 if(!current(operation) || selected.value!=expectedSelection) throw CancellationException("Conversation selection changed.")
-                activity.value=""
                 require(resolved.choice.isDefault || capabilities.value?.has("model_options")==true || capabilities.value?.endpoints?.containsKey("model_options")==true) {Words.NotAdvertised.localized(preferences.value)}
                 val fetched=System.currentTimeMillis()
                 resolved.runtime?.let {result->discovery.value=discovery.value.copy(results=discovery.value.results+(DiscoveryResource.RuntimeModels to result),
@@ -781,7 +784,19 @@ class HermesViewModel(application: Application) : AndroidViewModel(application) 
                 resetDraft();clearDraftImages()
                 execute(c)
             } catch(e: CancellationException) { throw e }
-            catch(e: Exception) {error.value=when(e) {is AutomaticModelConflict->Words.FollowServingLockConflict.localized(preferences.value);is AutomaticModelUnavailable->Words.FollowServingUnavailable.localized(preferences.value);is RequestTooLarge->Words.RequestTooLarge.localized(preferences.value);else->connectionError(e)};receipt?.let {dao.submissionUnknown(it);runStatus.value=dao.conversation(it.key)?.status ?: "unknown"}}
+            catch (e: Exception) {
+                error.value = when (e) {
+                    is AutomaticModelConflict -> Words.FollowServingLockConflict.localized(preferences.value)
+                    is AutomaticModelUnavailable -> (if (e.noneReady) org.hermesmobile.app.ui.SharedSendWords.FollowServingNoneReady else Words.FollowServingUnavailable)
+                        .localized(preferences.value)
+                    is RequestTooLarge -> Words.RequestTooLarge.localized(preferences.value)
+                    else -> connectionError(e)
+                }
+                receipt?.let {
+                    dao.submissionUnknown(it)
+                    runStatus.value = dao.conversation(it.key)?.status ?: "unknown"
+                }
+            }
             finally { busy.value=false }
         }
     }

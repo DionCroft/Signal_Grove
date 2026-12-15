@@ -240,6 +240,8 @@ internal fun ThreadNotice(text: String) {
 @Composable
 internal fun MessageComposer(draft: MessengerDraft, canEdit: Boolean, canSend: Boolean, hasPictures: Boolean = false,
                              attach: (@Composable () -> Unit)? = null, submit: (String) -> Unit) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     if (draft.error) ThreadNotice(label(MessengerWords.DraftError))
     val valid = draft.ready && canSend && (SharedChatProtocol.validPrompt(draft.text) || (hasPictures && draft.text.isBlank()))
     OutlinedTextField(draft.text, draft::edit,
@@ -247,7 +249,14 @@ internal fun MessageComposer(draft: MessengerDraft, canEdit: Boolean, canSend: B
         enabled = draft.ready && canEdit, maxLines = 5, leadingIcon = attach,
         placeholder = { Text(label(Words.Message)) },
         trailingIcon = {
-            IconButton({ if (valid) submit(draft.text) }, Modifier.testTag("messenger-send"), enabled = valid) {
+            IconButton({
+                if (valid) {
+                    // Legacy Android can pan the error banner above the viewport while typing.
+                    keyboard?.hide()
+                    focus.clearFocus(force = true)
+                    submit(draft.text)
+                }
+            }, Modifier.testTag("messenger-send"), enabled = valid) {
                 Icon(Icons.AutoMirrored.Outlined.Send, label(Words.Send))
             }
         })

@@ -4,7 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.network.HermesApiClient
 
-class AutomaticModelUnavailable:Exception("A fresh, unambiguous serving model could not be verified.")
+class AutomaticModelUnavailable(val noneReady: Boolean = false):Exception("A fresh, unambiguous serving model could not be verified.")
 class AutomaticModelConflict:Exception("The observed session lock differs from the serving model.")
 
 data class RuntimePresets(val reasoning:Boolean,val canDisable:Boolean,val efforts:List<String>,val tiers:List<String>) {
@@ -36,12 +36,17 @@ data class AutomaticRuntimeResult(val choice:RuntimeChoice,val runtime:JsonObjec
 /** Resolve only a new request. Saved pending requests are never re-resolved or replayed here. */
 object AutomaticRuntime {
     const val MAX_AGE_MS=30_000L
+    private fun freshServing(runtime: JsonObject, now: Long): ObservedModel {
+        val observed = try { ModelRuntimeStatus.parse(runtime) } catch (_: Exception) { throw AutomaticModelUnavailable() }
+        if (now !in 1..Long.MAX_VALUE-30_000 || observed.observedAt > now+30_000 || now-observed.observedAt >= MAX_AGE_MS)
+            throw AutomaticModelUnavailable()
+        if (observed.status != "ready") throw AutomaticModelUnavailable(noneReady = observed.status == "unavailable")
+        return observed.verifiedModels.singleOrNull() ?: throw AutomaticModelUnavailable()
+    }
+
     fun resolve(choice:RuntimeChoice,runtime:JsonObject,catalog:JsonObject,now:Long,knownLock:RuntimeChoice?=null):RuntimeChoice {
         require(choice.followServing)
-        val observed=try {ModelRuntimeStatus.parse(runtime)} catch(_:Exception) {throw AutomaticModelUnavailable()}
-        if(now !in 1..Long.MAX_VALUE-30_000 || observed.status!="ready" || observed.observedAt>now+30_000 || now-observed.observedAt>=MAX_AGE_MS)
-            throw AutomaticModelUnavailable()
-        val serving=observed.verifiedModels.singleOrNull() ?: throw AutomaticModelUnavailable()
+        val serving = freshServing(runtime, now)
         val rawProviders=catalog["providers"] as? JsonArray ?: throw AutomaticModelUnavailable()
         if(rawProviders.size>500) throw AutomaticModelUnavailable()
         val target=rawProviders.mapNotNull {it as? JsonObject}.singleOrNull {it["slug"]==JsonPrimitive(serving.provider)} ?: throw AutomaticModelUnavailable()
@@ -74,6 +79,9 @@ object AutomaticRuntime {
             return AutomaticRuntimeResult(choice.copy(followServing=false))
         if(caps.has("model_options")!=true && !caps.endpoints.containsKey("model_options")) throw AutomaticModelUnavailable()
         val runtime=api.discovery(DiscoveryResource.RuntimeModels,false);scope()
+        // A catalog outage must not obscure a verified lack of ready models. The final
+        // resolution checks freshness again after the catalog read, which can take time.
+        freshServing(runtime, now())
         val catalog=api.discovery(DiscoveryResource.Models,false);scope()
         return AutomaticRuntimeResult(resolve(choice,runtime,catalog,now(),knownLock),runtime,catalog)
     }

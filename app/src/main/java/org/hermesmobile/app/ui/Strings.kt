@@ -2639,6 +2639,7 @@ enum class Words(override val en: String, override val zh: String, override val 
 internal enum class SharedSendWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
+    FollowServingNoneReady("Hermes reports no ready model for Automatic. Nothing was sent. Check the model host.","Hermes 报告自动模式下没有就绪的模型。未发送任何内容。请检查模型主机。","Hermes bàogào zìdòng móshì xià méiyǒu jiùxù de móxíng. Wèi fāsòng rènhé nèiróng. Qǐng jiǎnchá móxíng zhǔjī."),
     Preparing("Signal Grove received your message on this phone. Preparing to send…","Signal Grove 已在此手机上收到你的消息，正在准备发送…","Signal Grove yǐ zài cǐ shǒujī shàng shōudào nǐ de xiāoxī, zhèngzài zhǔnbèi fāsòng…"),
     AwaitingConfirmation("Waiting for Hermes to confirm receipt…","正在等待 Hermes 确认收到消息…","Zhèngzài děngdài Hermes quèrèn shōudào xiāoxī…"),
     ConfirmationDelayed("Hermes hasn’t confirmed receipt yet.","Hermes 尚未确认收到消息。","Hermes shàngwèi quèrèn shōudào xiāoxī."),
