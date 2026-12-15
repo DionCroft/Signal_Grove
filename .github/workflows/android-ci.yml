@@ -116,6 +116,7 @@ jobs:
             ${{ runner.temp }}/hermes-device-qa/keyboard-preparation.json
             ${{ runner.temp }}/hermes-device-qa/instrumentation.log
             ${{ runner.temp }}/hermes-device-qa/instrumentation-result.json
+            ${{ runner.temp }}/hermes-device-qa/instrumentation-progress.jsonl
             ${{ runner.temp }}/hermes-device-qa/external-model-gates.json
             ${{ runner.temp }}/hermes-device-qa/device-state.json
             ${{ runner.temp }}/hermes-device-qa/test-runner.log

@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -142,6 +143,85 @@ def retain_instrumentation(log_path: Path, output: str, record: dict) -> bool:
     except OSError as exc:
         print(f'Instrumentation evidence could not be retained: {type(exc).__name__}.', file=sys.stderr)
         return False
+
+
+def follow_native_cases(log_path: Path, cases, stopped, started: float) -> None:
+    """Diagnostic host observations only. Never forward native streams, stacks or unknown names."""
+    allowed = {(case['class_name'], case['method']) for case in cases
+               if re.fullmatch(r'org\.hermesmobile\.app\.[A-Za-z0-9_.$]{1,160}', case['class_name'])
+               and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,159}', case['method'])}
+    fields, active, skipping = {}, None, False
+    with log_path.open('rb') as raw, log_path.with_name('instrumentation-progress.jsonl').open('w', encoding='utf-8') as events:
+        def report(event, key, now, **details):
+            row = dict(event=event, class_name=key[0], method=key[1], at_seconds=round(now-started, 3), **details)
+            line = json.dumps(row, separators=(',', ':'))
+            print(line, file=events, flush=True)
+            print('Native case ' + line, flush=True)
+
+        # Follow the same evidence file, including a final drain after adb exits. A partial
+        # line at the current end of file may still receive the rest of its identifier.
+        while raw.tell() < 16 * 1024 * 1024:
+            ended = stopped.is_set()
+            line = raw.readline(1024)
+            if not line.endswith(b'\n'):
+                if len(line) == 1024:
+                    skipping = True
+                    continue
+                if ended:
+                    break
+                raw.seek(-len(line), os.SEEK_CUR)
+                stopped.wait(0.1)
+                continue
+            if skipping:
+                skipping = False
+                continue
+            text = line.rstrip(b'\r\n').decode('ascii', errors='replace')
+            match = re.fullmatch(r'INSTRUMENTATION_STATUS: (class|test)=(.*)', text)
+            if match:
+                field, value = match.groups()
+                fields[field] = value if field not in fields else None
+            elif text.startswith('INSTRUMENTATION_STATUS_CODE: '):
+                key = (fields.get('class'), fields.get('test'))
+                fields.clear()
+                code = text.partition(': ')[2]
+                if code == '1' and active is None and key in allowed:
+                    now = time.monotonic()
+                    allowed.remove(key)  # at most two events per inventory case
+                    active = (key, now)
+                    report('start', key, now)
+                elif active and key == active[0] and code in ('0', '-1', '-2', '-3', '-4'):
+                    now = time.monotonic()
+                    report('finish', key, now, code=int(code), duration_seconds=round(now-active[1], 3))
+                    active = None
+        if active:
+            now = time.monotonic()
+            report('unfinished', active[0], now, duration_seconds=round(now-active[1], 3))
+
+
+def monitored_native(argv, env, log_path, cases, *, timeout, check):
+    """One native command. The observer cannot extend adb's timeout or change its verdict."""
+    stopped = threading.Event()
+
+    def observe():
+        try:
+            follow_native_cases(log_path, cases, stopped, started)
+        except OSError:
+            print('Native case diagnostics unavailable.', file=sys.stderr)
+
+    with log_path.open('wb') as raw:
+        started = time.monotonic()
+        observer = threading.Thread(target=observe, daemon=True)
+        observer.start()
+        try:
+            result = subprocess.run(argv, env=env, stdout=raw, stderr=subprocess.STDOUT, timeout=timeout, check=check)
+        except subprocess.TimeoutExpired as exc:
+            exc.output = log_path.read_bytes()
+            raise
+        finally:
+            stopped.set()
+            observer.join(timeout=2)
+    result.stdout = log_path.read_text(encoding='utf-8')
+    return result
 
 
 def run_instrumentation(device, log_path: Path, timeout: int = 6000, *, shard_index: int | None = None) -> int:
@@ -484,7 +564,10 @@ def main() -> int:
                 device('shell','pm','clear-permission-flags','org.hermesmobile.app.debug','android.permission.ACCESS_LOCAL_NETWORK','user-set','user-fixed')
             inventory=read_standard_inventory(device,work)
             print(f'Running standard-suite shard {args.shard_index}/2; full inventory {len(inventory["cases"])}; external model gates separate (100-minute limit).',flush=True)
-            count=run_instrumentation(device,work/'instrumentation.log',shard_index=args.shard_index)
+            native_log = work / 'instrumentation.log'
+            def native(*argv, **options):
+                return monitored_native([adb, '-s', serial, *argv], env, native_log, inventory['cases'], **options)
+            count = run_instrumentation(native, native_log, shard_index=args.shard_index)
             from android_device_coverage import partition_record,read_log
             partition=partition_record(api=args.api,index=args.shard_index,source=source,apks=apk_hashes,external=external_model_gate_manifest(),
                 inventory_output=read_log(work/'inventory.log'),native_output=read_log(work/'instrumentation.log'))
