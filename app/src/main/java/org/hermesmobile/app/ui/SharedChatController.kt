@@ -89,6 +89,9 @@ internal data class SharedChatState(
     val status: LocalizedText? = null,
     val reply: String = "",
     val replyTruncated: Boolean = false,
+    val questions: List<ExactQuestion> = emptyList(),
+    val questionReview: QuestionReview? = null,
+    val questionStatus: QuestionWords? = null,
     val approvals: List<SharedApproval> = emptyList(),
     val busy: Boolean = false,
     val checking: Boolean = false,
@@ -154,6 +157,12 @@ internal class SharedChatController(
             if (notice != null) throw CanonicalNotSupported()
             return
         }
+        val questions = if (notice == null && link.exactQuestionAvailable && decisions != null &&
+            snapshot.owner.sessionId == snapshot.requestedSessionId && snapshot.reportedRunning) {
+            snapshot.approvalRows.mapNotNull { row -> (row as? JsonObject)?.let(ExactQuestionProtocol::parse) }
+                .filter { it.generation == snapshot.executionGeneration }.groupBy { it.id }
+                .values.mapNotNull { it.singleOrNull() }.take(8)
+        } else emptyList()
         val pending = if (notice == null) link.pendingPrompt() else null
         if (!current()) return
         val approvals = snapshot.approvalRows.mapNotNull {
@@ -190,6 +199,7 @@ internal class SharedChatController(
         waitingDiscoveryDue = canDiscoverWaiting
         state.value = SharedChatState(
             available = true, supportsFiles = notice == null && link.privateFilesAvailable, queueHeld = snapshot.queueHeld,
+            questions = questions,
             approvals = candidates.filterNot { (it.id to it.generation) in spent }, pending = pending, decision = receipt,
             status = pending?.let {
                 if (it.admissionId == null) Words.SharedPromptUnknown else SharedSendWords.AcceptedEarlier
@@ -270,6 +280,7 @@ internal class SharedChatController(
         if (!current(link)) return
         val snapshotSequence = link.attachment.snapshot.cursor.sequence
         val before = state.value.approvals
+        var questions = state.value.questions
         var approvals = before
         var decision = state.value.decision
         val exact = approvalOnly
@@ -283,7 +294,24 @@ internal class SharedChatController(
             if (event.type == "session.info" && CanonicalSessionProtocol.holdsQueue(event.payload)) {
                 state.value = state.value.copy(queueHeld = true)
             }
+            if (event.type == "session.info" && event.payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
+                event.payload["authority_epoch"] == JsonPrimitive(owner.authorityEpoch)) {
+                val generation = event.payload["execution_generation"]
+                questions = questions.filter { event.payload["running"] != JsonPrimitive(false) &&
+                    (generation == null || generation == JsonPrimitive(it.generation)) }
+            }
             when (event.type) {
+                "clarify.request", "clarify.settled" -> if (exact == null && link.exactQuestionAvailable && decisions != null &&
+                    owner.sessionId == link.attachment.snapshot.requestedSessionId) {
+                    val id = event.payload["prompt_id"]
+                    val generation = event.payload["execution_generation"]
+                    questions = questions.filterNot {
+                        id == JsonPrimitive(it.id) && (event.type == "clarify.request" || generation == JsonPrimitive(it.generation))
+                    }
+                    if (event.type == "clarify.request") {
+                        ExactQuestionProtocol.parse(event.payload)?.let { questions = (questions + it).takeLast(8) }
+                    }
+                }
                 "approval.request" -> {
                     val approval = SharedChatProtocol.approval(event.payload)
                     if (approval == null) {
@@ -337,8 +365,12 @@ internal class SharedChatController(
             }
         }
         val previous = state.value
+        if (previous.questions != questions) {
+            state.value = previous.copy(questions = questions,
+                questionReview = previous.questionReview?.takeIf { it.question in questions })
+        }
         if (approvals != before || decision !== previous.decision) {
-            state.value = previous.copy(approvals = approvals, decision = decision, status = when {
+            state.value = state.value.copy(approvals = approvals, decision = decision, status = when {
                 decision !== previous.decision && previous.status == previous.decision?.status -> decision?.status
                 exact != null && before.isNotEmpty() && approvals.isEmpty() -> Words.ManagementReviewChanged
                 else -> previous.status
@@ -563,7 +595,7 @@ internal class SharedChatController(
     internal fun sendWithFiles(files: List<PrivateUpload>, onClaimed: (suspend (String) -> Unit)?) {
         val before = state.value
         val hasFiles = files.isNotEmpty()
-        if (approvalOnly != null || before.queueHeld || before.pending != null || before.busy ||
+        if (approvalOnly != null || before.questions.isNotEmpty() || before.queueHeld || before.pending != null || before.busy ||
             (hasFiles && (!before.supportsFiles || !MessengerFileProtocol.valid(files) || before.approvals.isNotEmpty())) ||
             !(SharedChatProtocol.validPrompt(before.draft) || hasFiles && before.draft.isEmpty())) {
             files.forEach(PrivateUpload::close)
@@ -576,7 +608,7 @@ internal class SharedChatController(
                         status = TransferWords.Upload)
                 }
                 currentCoroutineContext().ensureActive()
-                if (!current(link) || state.value.approvals.isNotEmpty()) throw CanonicalReviewChanged()
+                if (!current(link) || state.value.questions.isNotEmpty() || state.value.approvals.isNotEmpty()) throw CanonicalReviewChanged()
                 state.value = state.value.copy(uploadPercent = null, status = SharedSendWords.Preparing)
                 uploaded
             } catch (failure: Exception) {
@@ -658,6 +690,56 @@ internal class SharedChatController(
             live.approvals.singleOrNull { it.id == request.id } !== request ||
             (approvalOnly != null && approvalOnly !== request) || (request.id to request.generation) in spent) return null
         return link.attachment.snapshot.owner
+    }
+
+    private fun questionIsCurrent(link: CanonicalViewerLink, question: ExactQuestion): Boolean =
+        ready && current(link) && decisionFresh() && approvalOnly == null && decisions != null &&
+            link.exactQuestionAvailable && state.value.available &&
+            state.value.questions.any { it === question }
+
+    fun dismissQuestion() {
+        state.value = state.value.copy(questionReview = null)
+    }
+
+    fun reviewQuestion(question: ExactQuestion, foreground: () -> Boolean) {
+        val store = decisions ?: return
+        run(Words.SharedReceiptUnavailable) { link ->
+            if (!foreground() || !questionIsCurrent(link, question)) return@run
+            val owner = link.attachment.snapshot.owner
+            val reserved = store.questionBlocked(owner, question)
+            if (!foreground() || !questionIsCurrent(link, question)) return@run
+            val review = if (reserved) null else try {
+                link.reviewQuestion(question)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (!foreground() || !questionIsCurrent(link, question)) return@run
+            val valid = review?.takeIf { it.question === question }
+            state.value = state.value.copy(questionReview = valid, questionStatus = when {
+                reserved -> QuestionWords.Unknown
+                valid == null -> QuestionWords.Unavailable
+                else -> null
+            }, questions = if (reserved) state.value.questions - question else state.value.questions)
+        }
+    }
+
+    fun answerQuestion(review: QuestionReview, answer: String, foreground: () -> Boolean) {
+        val store = decisions ?: return
+        if (!ExactQuestionProtocol.validAnswer(answer)) return
+        run(Words.SharedReceiptUnavailable) { link ->
+            val q = review.question
+            fun valid() = questionIsCurrent(link, q) && state.value.questionReview === review && foreground()
+            if (!valid()) return@run
+            val reserved = store.reserveQuestion(link.attachment.snapshot.owner, q)
+            if (!current(link)) return@run
+            val canAnswer = reserved && valid()
+            // Consume before dispatch. A reconnect or lost acknowledgement must never resend text.
+            state.value = state.value.copy(questions = state.value.questions - q, questionReview = null,
+                questionStatus = QuestionWords.Unknown)
+            if (!canAnswer) return@run
+            val result = try {
+                if (link.answerQuestion(review, answer)) QuestionWords.Recorded else QuestionWords.Unavailable
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { QuestionWords.Unknown }
+            if (current(link)) state.value = state.value.copy(questionStatus = result)
+        }
     }
 
     fun decide(approval: SharedApproval, choice: String, foreground: () -> Boolean = { true }) {
@@ -810,7 +892,8 @@ internal class SharedChatController(
         waitingDiscoveryDue = false
         liveObservedAdmission = null
         finalObservedReads = null
-        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(), decision = null, uploadPercent = null, supportsFiles = false,
+        state.value = before.copy(available = false, busy = false, checking = false, approvals = emptyList(),
+            questions = emptyList(), questionReview = null, questionStatus = null, decision = null, uploadPercent = null, supportsFiles = false,
             status = if (before.busy) Words.SharedReceiptUnavailable else before.status,
             activity = before.activity?.copy(reading = false, healthEvidence = null))
     }

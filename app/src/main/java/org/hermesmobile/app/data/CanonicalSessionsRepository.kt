@@ -58,6 +58,10 @@ internal class CanonicalSessionConnection(
     override suspend fun readLatestWaitingActivity() = withVerifiedScope { channel.readLatestWaitingActivity(it) }
     override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
         withVerifiedScope { channel.readAdmissionActivity(it, admission, after) }
+    override val exactQuestionAvailable get() = sharedChatAvailable && channel.exactQuestionAvailable
+    override suspend fun reviewQuestion(q: ExactQuestion) = withVerifiedScope { channel.reviewQuestion(it, q) }
+    override suspend fun answerQuestion(review: QuestionReview, answer: String) =
+        withVerifiedScope { channel.answerQuestion(it, review, answer) }
     override val approvalOutcomesAvailable get() = sharedChatAvailable && channel.approvalOutcomesAvailable
     override suspend fun readApprovalOutcomes(admission: SharedAdmissionReference, execution: SharedAdmissionExecution) =
         withVerifiedScope { channel.readApprovalOutcomes(it, admission, execution) }

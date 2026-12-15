@@ -1,0 +1,22 @@
+{
+  "approval/clarify_gateway.py": {
+    "preimage_sha256": "e85778c0651fcccec2d5cb993a530f040d24ca75c712bfb3c7629a81fe420433",
+    "candidate_sha256": "545daf3dbdfa6c78416d5acc6dc16274c86c7c1d0db8f0fa1eef86bb0b565f0f"
+  },
+  "gateway/session_controls.py": {
+    "preimage_sha256": "bb9a946f2704a99d19b59da7c462128681220752156159cbdb2800e6ce2d679d",
+    "candidate_sha256": "224906420555bb2b807477ccc23af222e505a1e5acf5e95b288dbb42bedea57d"
+  },
+  "gateway/session_exact_clarify.py": {
+    "preimage_sha256": null,
+    "candidate_sha256": "426715131b2a3c73244ea3e0f97b5ee881e306a8b1077a98da7323b186144a4c"
+  },
+  "gateway/session_pending_controls.py": {
+    "preimage_sha256": "6f02a4ef3cb7496eed3846424647f5ecc7effef791603746f4f21652647cb45c",
+    "candidate_sha256": "b71f44a9312858f62c2aae4cce6fc09f5662f001090fa14eee106865693abb9f"
+  },
+  "tui_gateway/contracts/canonical_sessions.py": {
+    "preimage_sha256": "33b8dd5623db5dad3cd5d1fc34df3d105111682f9297bd661c052c33ddd7a49a",
+    "candidate_sha256": "2d45e0bc65f1c7cf3345e1f2c43a9b8d7aebd825720b9f0d25f43d93c78f9198"
+  }
+}

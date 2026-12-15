@@ -100,7 +100,7 @@ internal fun SharedChatContinuation(
         enabled = !s.busy && s.pending == null, maxLines = 3,
         placeholder = { Text(label(Words.SharedChatPrompt)) },
         trailingIcon = {
-            IconButton(controller::send, enabled = !s.queueHeld && !s.busy && s.pending == null && SharedChatProtocol.validPrompt(s.draft),
+            IconButton(controller::send, enabled = !s.queueHeld && s.questions.isEmpty() && !s.busy && s.pending == null && SharedChatProtocol.validPrompt(s.draft),
                 modifier = Modifier.testTag("shared-chat-send")) {
                 Icon(Icons.AutoMirrored.Outlined.Send, label(Words.Send))
             }
@@ -319,6 +319,7 @@ private fun SharedChatRunHealth(health: SharedChatHealthView, time: DateFormat) 
                 Text(label(DecisionWords.Execution), style = MaterialTheme.typography.bodySmall)
             }
         }
+        if (showApprovalActions) ChatQuestions(s, controller, approvalMayPresent)
         if (showApprovalActions) for (approval in s.approvals) {
             TextButton({ if (approvalMayPresent() && controller.decisionOwner(approval) != null) review = approval },
                 enabled = !s.busy && controller.decisionOwner(approval) != null, modifier = Modifier.heightIn(min = 48.dp)

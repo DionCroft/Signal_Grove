@@ -1,5 +1,7 @@
 package org.hermesmobile.app.ui
 
+import org.hermesmobile.app.network.ExactQuestion
+
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -116,16 +118,27 @@ internal fun messengerApprovalCurrent(
  * Never persist the action, the answer, the endpoint, or the raw identifiers.
  */
 internal class MessengerDecisionGuard(private val root: File) {
-    private fun marker(owner: CanonicalFeedOwner, request: SharedApproval): File {
+    private fun marker(owner: CanonicalFeedOwner, request: SharedApproval): File =
+        marker(owner, request.generation, request.id)
+
+    private fun marker(owner: CanonicalFeedOwner, generation: Long, id: String): File {
         val fields = listOf(owner.target.url, owner.homeId, owner.profileId, owner.sessionId,
-            request.generation.toString(), request.id)
+            generation.toString(), id)
         val bytes = JsonArray(fields.map(::JsonPrimitive)).toString().toByteArray(Charsets.UTF_8)
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         return File(root, digest)
     }
 
-    fun reserve(owner: CanonicalFeedOwner, request: SharedApproval): Boolean = try {
-        val file = marker(owner, request)
+    fun reserve(owner: CanonicalFeedOwner, request: SharedApproval): Boolean = reserveMarker(marker(owner, request))
+
+    fun reserveQuestion(owner: CanonicalFeedOwner, q: ExactQuestion): Boolean =
+        reserveMarker(marker(owner, q.generation, q.id))
+
+    fun questionBlocked(owner: CanonicalFeedOwner, q: ExactQuestion): Boolean = try {
+        marker(owner, q.generation, q.id).exists()
+    } catch (_: Exception) { true }
+
+    private fun reserveMarker(file: File): Boolean = try {
         if ((!root.isDirectory && !root.mkdirs()) || !file.createNewFile()) false
         else {
             FileOutputStream(file).use { it.write(1); it.fd.sync() }

@@ -1,5 +1,7 @@
 package org.hermesmobile.app.ui
 
+import org.hermesmobile.app.network.ExactQuestion
+
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +41,14 @@ internal class SharedDecisionReceipt(
 /** Both the alert viewer and the Messenger chat spend the same pre-existing, private marker. */
 internal class SharedDecisionStore(root: File, private val io: CoroutineDispatcher = Dispatchers.IO) {
     private val guard = MessengerDecisionGuard(root)
+
+    private val questions = MessengerDecisionGuard(File(root, "questions"))
+
+    suspend fun questionBlocked(owner: CanonicalFeedOwner, q: ExactQuestion) =
+        withContext(io) { questions.questionBlocked(owner, q) }
+
+    suspend fun reserveQuestion(owner: CanonicalFeedOwner, q: ExactQuestion) =
+        withContext(io) { questions.reserveQuestion(owner, q) }
 
     suspend fun blocked(owner: CanonicalFeedOwner, requests: List<SharedApproval>): List<SharedApproval> =
         if (requests.isEmpty()) emptyList() else withContext(io) { requests.filter { guard.blocked(owner, it) } }

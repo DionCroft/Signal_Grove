@@ -224,7 +224,12 @@ internal fun ColumnScope.MessengerSharedThread(
                 ChatAlertControls(selected, viewer.scheduledInbox, controller, notice) {
                     MessengerWorkspace(controller, viewer, selected, pending =
                         !network.online || !started || live.busy || live.checking || live.pending != null ||
-                        live.approvals.isNotEmpty() || account.busy || management.hostProjectPending(account))
+                        live.questions.isNotEmpty() || live.approvals.isNotEmpty() || account.busy || management.hostProjectPending(account))
+                }
+                ChatQuestions(live, controller.sharedChat) {
+                    started && network.online && !read.older && !account.busy && !viewer.workspaceChanging &&
+                        controller.state.value.sessionId == selected.sessionId &&
+                        management.sharedChatSelection(chat.scope, chat.remoteId) == selected
                 }
                 MessengerActivityPanel(live, controller.sharedChat, selected, viewer,
                     online = network.online && started, stillCurrent = {
@@ -259,13 +264,13 @@ internal fun ColumnScope.MessengerSharedThread(
                 if (!read.older) {
                     live.uploadPercent?.let { TransferProgress(it, controller.sharedChat::cancelUpload) }
                     if (live.queueHeld) ThreadNotice(label(SharedSendWords.QueueHeld))
-                    if (started && live.pending == null && live.approvals.isEmpty() && !live.busy &&
+                    if (started && live.pending == null && live.questions.isEmpty() && live.approvals.isEmpty() && !live.busy &&
                         !live.checking && !account.busy && !viewer.workspaceChanging && clearComposer()) {
                         draft.failedReview?.let { MessengerFailedDraft(draft, it) }
                     }
                     val attachmentsLabel = label(TransferWords.Files)
                     MessengerPrivateComposer(selected, chat.key, draft, !live.busy, network.online && !live.queueHeld && !viewer.workspaceChanging && live.pending == null && !live.busy &&
-                        live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles, batch) { raw, files ->
+                        live.questions.isEmpty() && live.approvals.isEmpty() && live.status != Words.ManagementOutcomePending, live.supportsFiles, batch) { raw, files ->
                         val textToSend = if (files.isNotEmpty() && raw.isBlank()) "" else raw
                         val shared = controller.sharedChat
                         if (started && !shared.state.value.queueHeld && controller.state.value.sessionId == selected.sessionId && !controller.state.value.workspaceChanging &&

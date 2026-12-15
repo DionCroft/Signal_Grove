@@ -1,0 +1,279 @@
+diff --git a/approval/clarify_gateway.py b/approval/clarify_gateway.py
+--- a/approval/clarify_gateway.py
++++ b/approval/clarify_gateway.py
+@@ -57,6 +57,10 @@
+     entry = _ClarifyEntry(clarify_id, session_key, question, list(choices) if choices else None,
+                           bool(multi_select) and bool(choices), awaiting_text=not bool(choices), authority=authority)
+     with _lock:
++        previous = _entries.get(clarify_id)
++        if previous is not None:
++            # Leave legacy dispatch unchanged. An opt-in review requires a unique native waiter.
++            previous._ambiguous_waiter = entry._ambiguous_waiter = True
+         _entries[clarify_id] = entry
+         _session_index.setdefault(session_key, []).append(clarify_id)
+     return entry
+@@ -76,6 +80,10 @@
+         touch_activity_if_due = None
+     from tools.context import is_interrupted
+     deadline = None if timeout is None or float(timeout) <= 0.0 else time.monotonic() + float(timeout)
++    with _lock:
++        if hasattr(entry, '_wait_deadline') or _entries.get(clarify_id) is not entry:
++            entry._ambiguous_waiter = True
++        entry._wait_deadline = deadline
+     activity_state = {"last_touch": time.monotonic(), "start": time.monotonic()}
+     while True:
+         remaining = 1.0 if deadline is None else deadline - time.monotonic()
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -118,6 +118,8 @@
+ _ACTIVITY_HEALTH = 'prompt.activity.health'
+ _ATTACHED_ACTIVITY_READS = {_LATEST_ACTIVITY, _WAITING_ACTIVITY, _ACTIVITY_HEALTH, _ACTIVITY_FACTS,
+                             'approval.actionable', 'approval.outcome'}
++# Both opt-in clarify verbs stay on the authenticated home and require a pre-existing live attachment.
++_ATTACHMENT_ONLY = _ATTACHED_ACTIVITY_READS | {'clarify.current', 'clarify.respond_exact'}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -286,6 +288,7 @@
+                     'prompt.resolve_unknown': self.resolve_unknown,
+                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+                     'approval.outcome': self.approval_outcome,
++                    'clarify.current': self.clarify_current, 'clarify.respond_exact': self.clarify_exact,
+                     'approval.respond': self.respond, 'clarify.respond': self.respond_clarify}
+         from gateway.session_busy_controls import handlers as busy_handlers
+         handlers.update(busy_handlers(self))
+@@ -372,7 +375,7 @@
+             return {'jsonrpc': '2.0', 'id': rid, 'error': {
+                 'code': 4001, 'message': 'invalid_params', 'data': {'reason': 'invalid_params'}}}
+         # The attached-only read never routes a caller-selected profile.
+-        profile = None if method in _ATTACHED_ACTIVITY_READS else params.get('profile')
++        profile = None if method in _ATTACHMENT_ONLY else params.get('profile')
+         if isinstance(profile, str) and profile:
+             try:
+                 routed = self._sibling_for(profile)
+@@ -406,7 +409,7 @@
+         contract = contract or METHODS.get(method)
+         authority = self.authority
+         # Activity discovery must never adopt an unattached session.
+-        if (method not in _ATTACHED_ACTIVITY_READS and method not in REPLY_VOICE_METHODS
++        if (method not in _ATTACHMENT_ONLY and method not in REPLY_VOICE_METHODS
+                 and isinstance(ref.session_id, str) and ref.session_id
+                 and not getattr(authority, 'retiring', False)
+                 and ref.profile_id == getattr(authority, 'profile_id', None)
+@@ -637,6 +640,7 @@
+                                  'admission-activity-latest-v1', 'admission-activity-waiting-v1',
+                                  'admission-activity-facts-v1',
+                                  'admission-activity-health-v1', 'approval-actionable-v1', 'approval-outcome-v1',
++                                 'clarify-exact-v1',
+                                  'local-cli-create-v1', 'acp-editor-policy-v1',
+                                  'acp-session-mcp-v1', 'clarify-batch-v1', 'plugin-rpc-v1', 'session-client-v1', 'session-transcript-v1', 'session-list-picker-v1',
+                                  'session-list-cursor-v1', 'client-identity-v1', 'client-activity-v1',
+@@ -1137,6 +1141,14 @@
+         return await self.authority.respond(self.actor, ref, params["execution_generation"],
+                                             params["prompt_id"], {"choice": params["choice"]})
+
++    async def clarify_current(self, ref, params):
++        from gateway.session_exact_clarify import handle
++        return await handle(self, ref, params)
++
++    async def clarify_exact(self, ref, params):
++        from gateway.session_exact_clarify import handle
++        return await handle(self, ref, params, answer=True)
++
+     async def respond_clarify(self, ref, params):
+         if set(params) != {"session_id", "execution_generation", "prompt_id", "answer"}:
+             raise AuthorityRefusal("invalid_params")
+diff --git a/gateway/session_exact_clarify.py b/gateway/session_exact_clarify.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_exact_clarify.py
+@@ -0,0 +1,134 @@
++"""An attached owner's single open-text clarification. No new pending list or answer ledger."""
++from hashlib import sha256
++import re
++import secrets
++import time
++import unicodedata
++from weakref import ref as weakref
++
++from approval import clarify_gateway as native
++from gateway.owner_identity import host_owner_subject
++from persistence.core.errors import AuthorityRefusal
++
++
++_SCOPE = {'session_id', 'execution_generation', 'prompt_id'}
++_ID = re.compile('[a-f0-9]{10}')
++_TOKEN = re.compile('[a-f0-9]{32}')
++
++
++def register(controls, generation, entry, timeout_s):
++    """Called under the stream lock. Never attach an answer to a second projection of the same ID."""
++    pid = entry.clarify_id
++    trace = getattr(controls, 'approval_trace', None)
++    if trace is None or type(pid) is not str or not _ID.fullmatch(pid):
++        return
++    if not hasattr(trace, 'clarifications'):
++        trace.clarifications = {}
++    seen = trace.clarifications
++    if seen is None:
++        return
++    if pid in seen:
++        seen[pid] = None
++        return
++    if len(seen) >= 64:
++        trace.clarifications = None
++        return
++    seen[pid] = None
++    if (type(entry) is not native._ClarifyEntry or pid in controls.remote_responders
++            or pid in controls.pending or trace.scope[3] != generation):
++        return
++    expires = None
++    if timeout_s is not None:
++        if type(timeout_s) is not int or not 0 <= timeout_s <= 2**31 - 1:
++            return
++        if timeout_s:
++            expires = time.monotonic() + timeout_s
++    seen[pid] = (weakref(entry), expires, object())
++
++
++def _text(value):
++    if type(value) is not str or len(value) > 4096 or not value.strip():
++        return False
++    if any(c != '\n' and unicodedata.category(c) in ('Cc', 'Cs') for c in value):
++        return False
++    return len(value.encode('utf-8')) <= 4096
++
++
++def _question(live, trace, generation, pid):
++    """Both locks are held. An expired, replaced, remote, ambiguous or pre-wait entry is unavailable."""
++    known = (getattr(trace, 'clarifications', None) or {}).get(pid)
++    held = live.controls.pending.get(pid)
++    if known is None or held is None or pid in live.controls.remote_responders:
++        return None
++    entry, prompt = held
++    pinned, expires, registration = known
++    if (pinned() is not entry or native.get_pending(pid) is not entry or entry.session_key != live.route
++            or entry.clarify_id != pid or entry.response is not None or entry.choices or entry.multi_select
++            or getattr(entry, '_ambiguous_waiter', False) or not hasattr(entry, '_wait_deadline')):
++        return None
++    now = time.monotonic()
++    if any(deadline is not None and now >= deadline for deadline in (expires, entry._wait_deadline)):
++        return None
++    question = prompt.get('question')
++    if (prompt.get('kind') != 'clarify' or prompt.get('prompt_id') != pid
++            or prompt.get('execution_generation') != generation or prompt.get('multi_select') is not False
++            or prompt.get('choices') != [] or not _text(question) or question != entry.question):
++        return None
++    return sha256(question.encode('utf-8')).hexdigest(), registration
++
++
++async def handle(connection, ref, params, *, answer=False):
++    fields = _SCOPE | {'review_id', 'answer'} if answer else _SCOPE
++    sid, generation, pid = ref.session_id, params.get('execution_generation'), params.get('prompt_id')
++    if (set(params) != fields or type(sid) is not str or params['session_id'] != sid or not 0 < len(sid) <= 256
++            or type(generation) is not int or not 0 < generation < 2**63
++            or type(pid) is not str or not _ID.fullmatch(pid)
++            or (answer and (type(params['review_id']) is not str or not _TOKEN.fullmatch(params['review_id'])
++                            or not _text(params['answer'])))):
++        raise AuthorityRefusal('invalid_params')
++    previous = getattr(connection, '_clarification_review', None)
++    connection._clarification_review = None
++    authority, actor = connection.authority, connection.actor
++    live = authority.sessions.get(sid)
++    subscription = connection.subscriptions.get(sid)
++    if live is None or subscription is None or authority.retiring:
++        raise AuthorityRefusal('not_found')
++    authority.authorize(actor, ref, 'session:read')
++    authority.authorize(actor, ref, 'session:respond')
++    if actor.subject != host_owner_subject():
++        raise AuthorityRefusal('permission_denied')
++    scope = {k: params[k] for k in _SCOPE}
++    closed = {**scope, 'status': 'unavailable'}
++    with live.event_stream.lock:
++        if (authority.sessions.get(sid) is not live or connection.subscriptions.get(sid) != subscription
++                or live.subscribers.get(subscription) != actor):
++            raise AuthorityRefusal('permission_denied')
++        trace = getattr(live.controls, 'approval_trace', None)
++        stamp = live.event_stream.execution
++        if (trace is None or trace.owner != actor.subject or authority.executing.get(sid) != generation
++                or trace.scope != (ref.profile_id, sid, authority.epoch, generation, stamp.get('admission_id'))
++                or stamp.get('execution_generation') != generation or stamp.get('authority_epoch') != authority.epoch
++                or sid in authority.pending_stops):
++            return closed
++        authority.check_approval_generation(sid, generation)
++        with native._lock:
++            evidence = _question(live, trace, generation, pid)
++            if evidence is None:
++                return closed
++            fingerprint, registration = evidence
++            # No submitted text is retained. Reopening a review replaces the socket's previous ticket.
++            binding = (trace.scope, actor.subject, actor.transport_id, subscription, pid, fingerprint, registration)
++            if not answer:
++                token = secrets.token_hex(16)
++                connection._clarification_review = (binding, token, time.monotonic() + 120)
++                return {**scope, 'status': 'pending', 'review_id': token, 'question_sha256': fingerprint}
++            if (previous is None or previous[0] != binding or time.monotonic() >= previous[2]
++                    or not secrets.compare_digest(previous[1], params['review_id'])):
++                return closed
++            if not native.resolve_gateway_clarify(pid, params['answer']):
++                return closed
++        # Match the ordinary clarify.settled shape, retiring only this exact prompt after resolution.
++        del live.controls.pending[pid]
++        live.event_stream.publish(sid, {'prompt_id': pid, 'execution_generation': generation},
++                                  event_type='clarify.settled')
++        return {**scope, 'status': 'resolved'}
+diff --git a/gateway/session_pending_controls.py b/gateway/session_pending_controls.py
+--- a/gateway/session_pending_controls.py
++++ b/gateway/session_pending_controls.py
+@@ -48,6 +48,8 @@
+                       "multi_select": entry.multi_select}
+             if timeout_s is not None:
+                 prompt["timeout_s"] = timeout_s
++            from gateway.session_exact_clarify import register
++            register(self, generation, entry, timeout_s)
+             self.pending[entry.clarify_id] = (entry, prompt)
+             self.events.publish(session_id, prompt, event_type="clarify.request")
+
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -349,5 +349,38 @@
+                  doc='Read an exact owner choice after completion. No tool execution is implied.')
+
+
++class CurrentClarifyParams(Params):
++    session_id: str
++    execution_generation: int
++    prompt_id: str
++
++
++class CurrentClarifyResult(Result):
++    session_id: str
++    execution_generation: int
++    prompt_id: str
++    status: Literal['pending', 'unavailable']
++    review_id: str | None = None
++    question_sha256: str | None = None
++
++
++class ExactClarifyParams(CurrentClarifyParams):
++    review_id: str
++    answer: str
++
++
++class ExactClarifyResult(Result):
++    session_id: str
++    execution_generation: int
++    prompt_id: str
++    status: Literal['resolved', 'unavailable']
++
++
++canonical_method('clarify.current', params=CurrentClarifyParams, result=CurrentClarifyResult,
++                 doc='Review an attached owner open-text question. Replaces any prior review on this socket.')
++canonical_method('clarify.respond_exact', params=ExactClarifyParams, result=ExactClarifyResult,
++                 doc='Answer the current reviewed native question once. Never replay an uncertain answer.')
++
++
+ class CanonicalControlParams(CanonicalSessionParams):
+     execution_generation: int

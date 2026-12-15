@@ -945,6 +945,26 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return SharedChatProtocol.latestWaitingActivity(expected.owner, result)
     }
 
+    internal val exactQuestionAvailable get() = verified?.let {
+        it.target.url.startsWith("https://") && ExactQuestionProtocol.Capability in it.capabilities
+    } == true
+
+    internal suspend fun reviewQuestion(expected: CanonicalSessionSnapshot, q: ExactQuestion): QuestionReview? {
+        if (!exactQuestionAvailable) throw CanonicalNotSupported()
+        val session = expected.owner.sessionId
+        val result = sharedCall(expected, ExactQuestionProtocol.Current, ExactQuestionProtocol.claim(session, q))
+        return ExactQuestionProtocol.review(session, q, result)
+    }
+
+    internal suspend fun answerQuestion(
+        expected: CanonicalSessionSnapshot, review: QuestionReview, answer: String
+    ): Boolean {
+        if (!exactQuestionAvailable) throw CanonicalNotSupported()
+        val session = expected.owner.sessionId
+        val result = sharedCall(expected, ExactQuestionProtocol.Respond, ExactQuestionProtocol.answer(session, review, answer))
+        return ExactQuestionProtocol.resolved(session, review, result)
+    }
+
     internal val approvalOutcomesAvailable get() =
         admissionActivityVersion == SharedAdmissionActivityVersion.V2 &&
             SharedChatProtocol.ApprovalOutcomeCapability in binding.capabilities
