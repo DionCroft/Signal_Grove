@@ -2,6 +2,8 @@
 
 ## Private messaging · 15 December 2026
 
+The [post-rehearsal matrix](docs/VALIDATION.md#p0-messaging-implementation) at `334a508` passed locally. Its [hosted workflow](https://github.com/DionCroft/Signal_Grove/actions/runs/49588737143) and signed APK predate the monitor fix. See `ApprovalMonitorRunsTest` for ordered late-result checks and `TodayLiveApprovalUiTest` for real emulator notification actions with synthetic requests.
+
 The [second rehearsal](docs/VALIDATION.md#p0-messaging-implementation) covers the complete local Android 8 and 17 inventories, private signed upgrade and updater metadata at `5a0cf96`. The [reconnect contract](docs/contracts/2026-12-15-exact-reconnect.md) explains the dedicated socket and fail-closed replay. Keep the 164 isolated host checks distinct from live Pi acceptance. Two revised input tests passed three times per API at `c447bf5`.
 
 The [P0 validation table](docs/VALIDATION.md#p0-messaging-implementation) records the superseded `97a7861` upgrade rehearsal, lock and device-switch tests, and the `14daa4d` approval and broadcast fixes. Use the [exact hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49565756967) only for the revision it names.

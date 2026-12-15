@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.hermesmobile.app.background.ApprovalAlert
 import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.background.ApprovalMonitorService
+import org.hermesmobile.app.background.BackgroundChecks
 import org.hermesmobile.app.background.alertPrefs
 import org.hermesmobile.app.background.muteKey
 import org.hermesmobile.app.data.CanonicalFeedOwner
@@ -331,8 +332,25 @@ class TodayLiveApprovalUiTest {
                 compose.waitUntil(10_000) { vm.preferences.value.notifications }
                 compose.onNodeWithContentDescription(Words.Settings.localized(vm.preferences.value), useUnmergedTree = true)
                     .performClick()
-                compose.onNodeWithTag("approval-monitor-toggle").performScrollTo().assertIsEnabled().performClick()
-                compose.waitUntil(15_000) { ApprovalMonitorService.status.value == Words.ApprovalMonitorSignIn }
+                // Stop is also enabled. Require a fresh inactive monitor and the exact Start action.
+                assertTrue("Notifications must be permitted", BackgroundChecks.permitted(application))
+                val toggle = compose.onNodeWithTag("approval-monitor-toggle").performScrollTo()
+                    .assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+                val observed = linkedSetOf<Words>()
+                fun observe(): Words = ApprovalMonitorService.status.value.also {
+                    if (observed.size < 8) observed.add(it)
+                }
+                assertEquals(Words.ApprovalMonitorInactive, observe())
+                toggle.assertTextEquals(Words.ApprovalMonitorStart.localized(vm.preferences.value))
+                toggle.performClick()
+                try {
+                    // A blank profile can finish before the first sample. Never require a transient state.
+                    compose.waitUntil(15_000) { observe() == Words.ApprovalMonitorSignIn }
+                } catch (timeout: ComposeTimeoutException) {
+                    val last = ApprovalMonitorService.status.value.name
+                    val states = observed.joinToString { it.name }
+                    throw AssertionError("Expected ApprovalMonitorSignIn. Observed [$states], final $last", timeout)
+                }
                 compose.onNodeWithTag("approval-monitor-management").performScrollTo().assertIsDisplayed().performClick()
                 compose.onNodeWithTag("management-list").assertIsDisplayed()
                 assertEquals(Words.ApprovalMonitorSignIn, ApprovalMonitorService.status.value)
@@ -385,6 +403,27 @@ class TodayLiveApprovalUiTest {
                 compose.waitUntil(15_000) { ApprovalMonitorService.status.value == Words.ApprovalMonitorActive }
                 assertTrue(notifications.activeNotifications.none { it.tag == tag })
 
+                fun stopAction() = notifications.activeNotifications.singleOrNull {
+                    it.notification.channelId == "hermes_approval_monitor_v1"
+                }?.notification?.let {
+                    assertTrue((it.flags and Notification.FLAG_LOCAL_ONLY) != 0)
+                    it.actions.single().actionIntent
+                }
+                compose.waitUntil(15_000) { stopAction() != null }
+                val oldStop = checkNotNull(stopAction())
+                compose.runOnUiThread {
+                    ApprovalMonitorService.stop(application)
+                    assertEquals(Words.ApprovalMonitorInactive, ApprovalMonitorService.status.value)
+                    ApprovalMonitorService.start(activity, optedIn)
+                }
+                compose.waitUntil(15_000) {
+                    ApprovalMonitorService.status.value == Words.ApprovalMonitorActive &&
+                        stopAction()?.let { it != oldStop } == true
+                }
+                val currentStop = checkNotNull(stopAction())
+                // Simulate a late tap from the previous notification. The replacement
+                // must still observe the next request with the Activity stopped.
+                oldStop.send()
                 scenario.moveToState(Lifecycle.State.CREATED)
                 fixture.approvalWaiting.set(true)
                 compose.waitUntil(25_000) { notifications.activeNotifications.any { it.tag == tag } }
@@ -399,6 +438,12 @@ class TodayLiveApprovalUiTest {
                 assertTrue(fixture.calls.any { it["method"] == JsonPrimitive("session.events.since") })
                 assertTrue(fixture.calls.none { it["method"] in listOf(
                     JsonPrimitive("session.resume"), JsonPrimitive("approval.respond"), JsonPrimitive("approval.received")) })
+                assertEquals(currentStop, stopAction())
+                assertEquals(Words.ApprovalMonitorActive, ApprovalMonitorService.status.value)
+                currentStop.send()
+                compose.waitUntil(10_000) {
+                    ApprovalMonitorService.status.value == Words.ApprovalMonitorInactive && stopAction() == null
+                }
             } finally {
                 ApprovalMonitorService.stop(application)
                 notifications.cancel(tag, 0)

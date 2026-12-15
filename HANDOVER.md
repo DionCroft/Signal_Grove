@@ -2,6 +2,8 @@
 
 ## P0 feature branch · 15 December 2026
 
+The latest monitor binds each status update and notification Stop action to one run. After stopping and restarting, a delayed callback must leave the new status intact. Check the full source and both APKs again. The keyboard can obscure Save on the personal task editor. Dismiss it before saving. Do not infer that a synthetic task or alert establishes real personal data retention.
+
 Check the source and both APK hashes before combining device results. At `5a0cf96` both local inventories passed. At `c447bf5` only the test package changed. Verify the new matrix separately. The [optional reconnect extension](docs/contracts/2026-12-15-exact-reconnect.md) is off by default. Preserve the manual path on other servers. Do not resend an uncertain prompt or decision. Live activation requires a separate approval, runtime comparison, verified encrypted backup and rollback procedure.
 
 The original signing identity and a Demo task survived a private upgrade on both emulator versions. Do not distribute that rehearsal APK. Repeat the [release checks](docs/VALIDATION.md#p0-messaging-implementation) on the accepted source. Keep live and Xiaomi checks open. For a partial approval listing, use **Check next batch** and verify the original alert before acting.

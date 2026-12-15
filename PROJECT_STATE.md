@@ -2,7 +2,7 @@
 
 ## Private messaging · 15 December 2026
 
-**Next action.** Verify the exact candidate with the revised instrumentation companion on both API levels and check hosted policy results. The [local baseline](docs/VALIDATION.md#p0-messaging-implementation) at `5a0cf96` passed 2,895 standard cases, two in-place signed Demo upgrades and preview selection from a synthetic feed. The test-only change `c447bf5` addresses two older failures. Beta.20 remains private.
+**Next action.** Verify both full inventories and the original-key Demo upgrade after the approval monitor ownership fix. The [second local matrix](docs/VALIDATION.md#p0-messaging-implementation) at `334a508` passed 2,895 standard cases. The previous signed rehearsal predates the service change. Beta.20 remains private.
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 
