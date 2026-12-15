@@ -1,0 +1,352 @@
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -777,11 +777,15 @@
+         return results
+
+     async def submit(self, actor: SessionActor, request: Submission, *, queue_while_restarting=False,
+-                     _kanban_card=None, replaces=None, supersedes=None, api_target=None, hosted=None):
++                     _kanban_card=None, replaces=None, supersedes=None, api_target=None, hosted=None,
++                     _watch_completion=False):
+         """``queue_while_restarting``: the caller is an interactive client attached to a restart's
+         after-turn wait, which commits the input queued for the next owner. Machine callers (a2a,
+         kanban, hosted rooms) keep the plain ``runtime_draining`` refusal and retry against the next
+         owner with their own stable request id; none of them reads a released waiter as queued.
++
++        _watch_completion is a host-only opt-in for a private owner request.
++        It is bound to the original payload digest, never a client parameter.
+
+         ``_kanban_card`` is the Kanban dispatcher's trusted producer marker (``session_kanban.run_task``
+         only): committed as ``kanban_card_v1``, it lets a card attempt lost across an owner restart
+@@ -797,10 +801,10 @@
+             with capture_lease():  # captured bytes are held from capture until commit or refusal
+                 return await self._submit(actor, request, queue_only=queue_while_restarting is True,
+                                           _kanban_card=_kanban_card, replaces=replaces, supersedes=supersedes,
+-                                          api_target=api_target, hosted=hosted)
++                                          api_target=api_target, hosted=hosted, _watch_completion=_watch_completion)
+
+     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
+-                      api_target=None, hosted=None):
++                      api_target=None, hosted=None, _watch_completion=False):
+         self._require_admission_open(queue_only=queue_only)
+         self._require_external_drain_clear()
+         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
+@@ -824,6 +828,14 @@
+         payload = {'text': request.payload['text'], **finite, **admit_surface(request.payload),
+                    **admit_display(request.payload), **admit_cli_turn(request.payload),
+                    **admit_attachments(request.payload.get('attachments'), admitted=admitted)}
++        if type(_watch_completion) is not bool:
++            raise AuthorityRefusal('invalid_params')
++        if _watch_completion:
++            if (_kanban_card is not None or queue_only or api_target is not None or hosted is not None
++                    or replaces is not None or supersedes is not None):
++                raise AuthorityRefusal('invalid_params')
++            from gateway.session_private_watch import _enrollment_marker
++            payload['private_watch_v1'] = _enrollment_marker(self, actor, request.ref, request.request_id)
+         if _kanban_card is not None:
+             payload['kanban_card_v1'] = _kanban_card
+         source = self.sessions[request.ref.session_id].source
+diff --git a/gateway/session_operator.py b/gateway/session_operator.py
+--- a/gateway/session_operator.py
++++ b/gateway/session_operator.py
+@@ -18,7 +18,7 @@
+     admission: ``local_automation_v1`` (plugin injection, delegation completions, process and watch notices,
+     /loop, heartbeat), a hosted-room task (``hosted:`` request id) or any other envelope."""
+     return (not str(row['request_id']).startswith('hosted:')
+-            and {'text'} <= set(row['payload']) <= LOCAL_INPUT_FIELDS | {'local_operator_v1'})
++            and {'text'} <= set(row['payload']) <= LOCAL_INPUT_FIELDS | {'local_operator_v1', 'private_watch_v1'})
+
+
+ def check_local_input(authority, ref, row, *, source=None):
+@@ -34,5 +34,18 @@
+         source = source or authority.sessions[ref.session_id].source
+         if not same_owner(source.user_id, row['principal_id']):  # the rule submit() stamped by
+             raise AuthorityRefusal('permission_denied')
++        if 'private_watch_v1' in payload:
++            # The watch marker only belongs to the owner's original local row.
++            # Recompute it on claim and recovery before accepting the envelope.
++            from gateway.config import Platform
++            from gateway.session_private_notes import _digest
++            if (source.platform != Platform.LOCAL or source.chat_type != 'dm'
++                    or source.chat_id != ref.session_id or 'kanban_card_v1' in payload
++                    or payload['private_watch_v1'] != _digest(
++                        'watch-v1', authority.profile_id, ref.session_id,
++                        authority.runner._session_key_for_source(source),
++                        row['principal_id'], row['request_id'])):
++                raise AuthorityRefusal('permission_denied')
++            allowed.add('private_watch_v1')
+     if not {'text'} <= set(payload) <= allowed:
+         raise AuthorityRefusal('permission_denied')
+diff --git a/gateway/session_private_producers.py b/gateway/session_private_producers.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_private_producers.py
+@@ -0,0 +1,98 @@
++"""Trusted owner-side producers for the local private inbox.
++
++Host code supplies the authenticated destination and a durable event identity.
++Nothing here is a wire method, plugin tool, approval or message parser.
++"""
++import asyncio
++import json
++import re
++
++from gateway.session_authorities import owner_scope
++from gateway.session_persistence import authority_persistence
++from gateway.session_private_notes import _digest, _EVENT_ID, _valid_body, admit_private_note
++from gateway.session_private_watch import _binding
++from persistence.authority.bindings import cron_request_id, local_session_id
++from persistence.authority.vocabulary import CRON_PRINCIPAL_ID
++from persistence.core.errors import AuthorityRefusal
++
++
++_AUTHORS = {'hermes': 'Hermes', 'kat': 'Kat'}
++_SCHEDULED = {
++    ('completed', 'completed'): 'A scheduled run finished. Check the original result for details.',
++    ('failed', 'failed'): 'A scheduled run reported a failure. Check the receipt before retrying.',
++    ('cancelled', 'interrupted'): 'A scheduled run was interrupted. Check the receipt before retrying.',
++    ('cancelled', 'cancelled'): 'A scheduled run was cancelled. Check the receipt before retrying.',
++}
++
++
++async def admit_owner_message(authority, actor, ref, *, author, kind, source_id, text, existing_only=False):
++    """Admit a trusted host note or question. A question grants no authority.
++
++    Bind author from the selected host producer and source_id from its durable
++    event. Reusing the same identity with a changed kind or body is a conflict.
++    """
++    if (type(author) is not str or author not in _AUTHORS
++            or type(kind) is not str or kind not in ('note', 'question')
++            or type(source_id) is not str or _EVENT_ID.fullmatch(source_id) is None
++            or not _valid_body(text) or type(existing_only) is not bool):
++        raise AuthorityRefusal('invalid_params')
++    with owner_scope(authority):
++        _binding(authority, actor, ref)
++        prefix = 'Question from' if kind == 'question' else 'Note from'
++        event_id = 'owner-v1:' + _digest(author, source_id)
++        return await admit_private_note(authority, actor, ref, event_id=event_id,
++                                        text=f'{prefix} {_AUTHORS[author]}\n{text}', existing_only=existing_only)
++
++
++def _scheduled_text(store, profile, chat_id, job_id, execution_id):
++    # Both records are durable. A newer job definition, free-form result,
++    # delivery diagnostic or caller assertion cannot substitute for either.
++    from cron.executions import get_execution
++    from hermes_constants import get_hermes_home, hermes_home_key
++    if hermes_home_key(get_hermes_home()) != hermes_home_key(store.scope.profile_dir):
++        raise AuthorityRefusal('profile_mismatch')
++    request_id = cron_request_id(job_id, execution_id)
++    sid = local_session_id(profile, CRON_PRINCIPAL_ID, request_id)
++    row = store.admissions.find(principal_id=CRON_PRINCIPAL_ID, session_id=sid, request_id=request_id)
++    if (row is None or row.status != 'terminal' or row.principal_id != CRON_PRINCIPAL_ID
++            or row.target_session_id != sid or row.request_id != request_id):
++        raise AuthorityRefusal('not_found')
++    binding = store.bindings.receipt(sid)
++    if (binding is None or binding.profile_id != profile or binding.principal_id != CRON_PRINCIPAL_ID
++            or binding.request_id != request_id or binding.policy.get('source') != 'cron'):
++        raise AuthorityRefusal('permission_denied')
++    try:
++        frozen = json.loads(binding.policy['request_json'])
++        job = frozen['cron_job']
++        origin = job['origin']
++        exact = (frozen['request_id'] == request_id and job['id'] == job_id and job['deliver'] == 'origin'
++                 and origin['platform'] == 'local' and origin['chat_id'] == chat_id)
++    except (KeyError, TypeError, ValueError, RecursionError):
++        exact = False
++    if not exact:
++        raise AuthorityRefusal('permission_denied')
++    fire = get_execution(execution_id)
++    if (not fire or fire.get('source') != 'builtin' or fire.get('id') != execution_id
++            or fire.get('job_id') != job_id):
++        raise AuthorityRefusal('not_found')
++    text = _SCHEDULED.get((fire.get('status'), row.outcome))
++    if not text:
++        raise AuthorityRefusal('not_found')
++    return text
++
++
++async def admit_scheduled_status(authority, actor, ref, *, job_id, execution_id, existing_only=False):
++    """A reviewed status for one built-in scheduled occurrence in its original private chat."""
++    if (type(job_id) is not str or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', job_id)
++            or type(execution_id) is not str or not re.fullmatch('[a-f0-9]{32}', execution_id)
++            or type(existing_only) is not bool):
++        raise AuthorityRefusal('invalid_params')
++    with owner_scope(authority):
++        pin = _binding(authority, actor, ref)
++        text = await asyncio.to_thread(_scheduled_text, authority_persistence(authority),
++                                       authority.profile_id, ref.session_id, job_id, execution_id)
++        if _binding(authority, actor, ref) != pin:
++            raise AuthorityRefusal('permission_denied')
++        event_id = 'scheduled-v1:' + _digest(job_id, execution_id)
++        return await admit_private_note(authority, actor, ref, event_id=event_id,
++                                        text=text, existing_only=existing_only)
+diff --git a/gateway/session_private_watch.py b/gateway/session_private_watch.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_private_watch.py
+@@ -0,0 +1,144 @@
++"""Host-only opt-in notices for an authenticated owner's exact local Hermes request.
++
++Run on the serving authority's loop. The observer expires at timeout or restart.
++An explicit host enrollment survives with the original admission. The durable source is a native admission, never text from a
++model. Settlement is only a wake-up signal. No user data crosses the signal.
++"""
++import asyncio
++from hashlib import sha256
++import re
++
++from gateway.owner_identity import same_owner
++from gateway.session_authorities import active_authority, owner_scope, require_serving
++from gateway.session_completion_media import media_owner
++from gateway.session_persistence import authority_persistence
++from gateway.session_private_notes import _digest, admit_private_note
++from persistence.core.errors import AuthorityRefusal
++
++
++_TEXT = {
++    'completed': 'A watched Hermes request finished. Check the original reply for details.',
++    'failed': 'A watched Hermes request reported a failure. Check its receipt before retrying.',
++    'interrupted': 'A watched Hermes request was interrupted. Check its receipt before retrying.',
++}
++_LIMIT = 64
++
++
++def _binding(authority, actor, ref):
++    require_serving(authority)
++    if (active_authority(authority.runner) is not authority
++            or authority.gate_refusal(authority._require_external_drain_clear) is not None):
++        raise AuthorityRefusal('runtime_draining')
++    if ref.session_id not in authority.sessions:
++        raise AuthorityRefusal('not_found')
++    authority.authorize(actor, ref, 'session:read')
++    authority.authorize(actor, ref, 'session:submit')
++    live = authority.sessions[ref.session_id]
++    source = live.source
++    if (not media_owner(authority, ref, actor) or source.chat_type != 'dm'
++            or source.chat_id != ref.session_id
++            or authority.runner._session_key_for_source(source) != live.route):
++        raise AuthorityRefusal('permission_denied')
++    return (authority.profile_id, authority.instance_id, authority.epoch, live.route,
++            source.user_id, actor.subject)
++
++
++def _enrollment_marker(authority, actor, ref, input_id):
++    """Host-only marker committed in the same row as the trusted request."""
++    if type(input_id) is not str or not 1 <= len(input_id) <= 256:
++        raise AuthorityRefusal('invalid_params')
++    profile, _, _, route, _, principal = _binding(authority, actor, ref)
++    return _digest('watch-v1', profile, ref.session_id, route, principal, input_id)
++
++
++async def resume_private_completion(authority, actor, ref, *, input_id,
++                                    existing_only=True, wait_seconds=900):
++    """Reconcile a trusted enrollment without ever submitting the prompt.
++
++    Reauthenticate and reattach before entry. Read-only by default. Only a
++    supervised continuation with explicit existing_only=False may admit the
++    fixed status note for the same committed enrollment.
++    """
++    with owner_scope(authority):
++        pin = _binding(authority, actor, ref)
++        marker = _enrollment_marker(authority, actor, ref, input_id)
++        receipt = await authority.receipt(actor, ref, input_id=input_id)
++        if _binding(authority, actor, ref) != pin:
++            raise AuthorityRefusal('permission_denied')
++        return await _watch(authority, actor, ref, admission_id=receipt.admission_id,
++                            existing_only=existing_only, wait_seconds=wait_seconds,
++                            enrollment=(input_id, marker))
++
++
++async def watch_private_completion(authority, actor, ref, *, admission_id,
++                                   existing_only=False, wait_seconds=900):
++    """Attach an ephemeral opt-in to an existing request in this authority."""
++    return await _watch(authority, actor, ref, admission_id=admission_id,
++                        existing_only=existing_only, wait_seconds=wait_seconds, enrollment=None)
++
++
++async def _watch(authority, actor, ref, *, admission_id, existing_only, wait_seconds, enrollment):
++    """Return 'queued' or 'existing' for the note, never a claim of display.
++
++    Enroll from a trusted host process ONLY. After uncertain dispatch, use
++    existing_only=True. It does no waiting, admission or model submission.
++    A refusal implies no automatic retry. Reconcile the original receipt.
++    """
++    if (type(admission_id) is not str or not re.fullmatch('[a-f0-9]{32}', admission_id)
++            or type(existing_only) is not bool or type(wait_seconds) is not int
++            or not 0 <= wait_seconds <= 3600):
++        raise AuthorityRefusal('invalid_params')
++    with owner_scope(authority):
++        pin = _binding(authority, actor, ref)
++        store = authority_persistence(authority)
++        key = (ref.session_id, admission_id)
++        watchers = getattr(authority, '_private_completion_watches', None)
++        if watchers is None:
++            watchers = authority._private_completion_watches = {}
++        if key in watchers or len(watchers) >= _LIMIT:
++            raise AuthorityRefusal('busy')
++        # Register before the first read, so even a racing terminal write wakes
++        # this check. Never consume the original submitter's own receipt waiter.
++        event = watchers[key] = asyncio.Event()
++        try:
++            record = await asyncio.to_thread(store.admissions.get, admission_id=admission_id)
++            if (record is None or record.admission_id != admission_id
++                    or record.target_session_id != ref.session_id):
++                raise AuthorityRefusal('not_found')
++            if (record.intent != 'queue' or not same_owner(record.principal_id, actor.subject)
++                    or record.principal_id.startswith('automation:')
++                    or not isinstance(record.payload.get('text'), str)
++                    or any(k in record.payload for k in ('local_automation_v1', 'native_text_v1',
++                                                         'local_operator_v1', 'kanban_card_v1'))):
++                raise AuthorityRefusal('permission_denied')
++
++            if enrollment is not None and (
++                    record.request_id != enrollment[0] or record.payload.get('private_watch_v1') != enrollment[1]
++                    or record.principal_id != actor.subject):
++                raise AuthorityRefusal('permission_denied')
++
++            async def read():
++                receipt = await authority.receipt(actor, ref, admission_id)
++                if (_binding(authority, actor, ref) != pin or receipt.ref != ref
++                        or receipt.admission_id != admission_id or receipt.sequence != record.seq
++                        or (not existing_only and receipt.authority_epoch != authority.epoch
++                            and (enrollment is None or receipt.status not in ('queued', 'terminal')
++                                 or receipt.authority_epoch != record.owner_epoch
++                                 or receipt.authority_epoch >= authority.epoch))):
++                    raise AuthorityRefusal('permission_denied')
++                return receipt
++
++            current = await read()
++            if current.status in ('queued', 'started') and not existing_only and wait_seconds:
++                try:
++                    await asyncio.wait_for(event.wait(), wait_seconds)
++                except asyncio.TimeoutError:
++                    pass
++                current = await read()
++            if current.status != 'terminal' or current.outcome not in _TEXT:
++                raise AuthorityRefusal('not_found')
++            event_id = 'request-v1:' + sha256(f'{admission_id}:{record.seq}'.encode('ascii')).hexdigest()
++            return await admit_private_note(authority, actor, ref, event_id=event_id,
++                                            text=_TEXT[current.outcome], existing_only=existing_only)
++        finally:
++            watchers.pop(key, None)
+diff --git a/gateway/session_settlement_recovery.py b/gateway/session_settlement_recovery.py
+--- a/gateway/session_settlement_recovery.py
++++ b/gateway/session_settlement_recovery.py
+@@ -312,6 +312,17 @@
+         await deliver_settled(authority, admission_id)
+         await fire_post_delivery(authority, admission_id)
+         await authority._resolve_settled_waiter(admission_id, response)
++        # A trusted completion observer only learns that it should read the
++        # published receipt. Notification work never runs on this drain.
++        watches = getattr(authority, '_private_completion_watches', None)
++        if watches:
++            watch = watches.get((ref.session_id, admission_id))
++            if watch is not None:
++                try:
++                    watch.set()
++                except RuntimeError:
++                    # A vanished observer must not fail the original delivery.
++                    logger.warning('Private completion observer unavailable')
+         return True
+     finally:
+         # A resolution that raced this drain handed its collection here (``_resolved_unknown``):

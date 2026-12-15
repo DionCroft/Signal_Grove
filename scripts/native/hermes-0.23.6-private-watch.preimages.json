@@ -1,0 +1,22 @@
+{
+  "gateway/session_authority.py": {
+    "candidate_sha256": "1079b849ea4438bd442c30dd8edad90ee6ca5486b987bc5f7baeb759f9fa5b6c",
+    "preimage_sha256": "1c114ee9ff528ef04f1824f8cbcf72b09d7304b8ef76abf92a5a4821f5bc9fdd"
+  },
+  "gateway/session_operator.py": {
+    "candidate_sha256": "719f164110d49c0da6c369f8de44cd008503ea819f88f752f304df63dfc16eda",
+    "preimage_sha256": "ec3a8849197fd776698167376d8fbc5c1ca835491f90870a308aec43db925287"
+  },
+  "gateway/session_private_producers.py": {
+    "candidate_sha256": "79885c42928a64eed67cdffd363b912f4f54cd14a1b55087cca50540b0f92895",
+    "preimage_sha256": null
+  },
+  "gateway/session_private_watch.py": {
+    "candidate_sha256": "51648f972391b24bf1377681012cf25091224bb159db7fe809a7750a96dc6c5b",
+    "preimage_sha256": null
+  },
+  "gateway/session_settlement_recovery.py": {
+    "candidate_sha256": "0468dab422b08365a1346ba3567b2d221c7203e5a5aa9df6fcd4da2813d21e29",
+    "preimage_sha256": "4871ef45afb1e2815519fde1f6f31ed6d584c8f7121800f1d07f361a28598baf"
+  }
+}
