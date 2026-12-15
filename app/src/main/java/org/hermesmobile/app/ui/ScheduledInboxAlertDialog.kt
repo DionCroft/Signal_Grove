@@ -44,6 +44,8 @@ internal enum class ScheduledInboxAlertWords(
     SignIn("Connect to Hermes and sign in to Hermes management to open this notification.", "请连接 Hermes 并登录 Hermes 管理以打开此通知。", "Qǐng liánjiē Hermes bìng dēnglù Hermes guǎnlǐ yǐ dǎkāi cǐ tōngzhī."),
     SecureConnection("A verified HTTPS Hermes connection is required to open this notification.", "打开此通知需要经过验证的 HTTPS Hermes 连接。", "Dǎkāi cǐ tōngzhī xūyào jīngguò yànzhèng de HTTPS Hermes liánjiē."),
     Unavailable("This notification could not be opened on the current Hermes connection.", "无法通过当前的 Hermes 连接打开此通知。", "Wúfǎ tōngguò dāngqián de Hermes liánjiē dǎkāi cǐ tōngzhī."),
+    Occupied("Finish your current chat or attachment review before switching conversations.",
+        "请先完成当前对话或附件审阅，再切换对话。", "Qǐng xiān wánchéng dāngqián duìhuà huò fùjiàn shěnyuè, zài qiēhuàn duìhuà."),
     Retry("Retry", "重试", "Chóngshì"),
     ReadOnly("Saved conversation · read only", "已保存的对话 · 只读", "Yǐ bǎocún de duìhuà · zhǐdú"),
     Earlier("The scheduled message is outside this saved page.", "此定时消息不在当前保存页。", "Cǐ dìngshí xiāoxi bú zài dāngqián bǎocún yè."),
@@ -92,7 +94,9 @@ private sealed interface ScheduledInboxAlertStatus {
 @Composable
 internal fun ScheduledInboxAlertHost(
     vm: HermesViewModel, management: ManagementViewModel, open: ScheduledInboxAlertOpen?,
-    mayPresent: () -> Boolean, handled: (ScheduledInboxAlertOpen) -> Unit
+    mayPresent: () -> Boolean,
+    openMessages: ((CanonicalViewerSelection) -> NoticeRouteResult)? = null,
+    handled: (ScheduledInboxAlertOpen) -> Unit
 ) {
     val apiScope by vm.profileScope.collectAsStateWithLifecycle()
     val connectionGeneration by vm.todayConnectionGeneration.collectAsStateWithLifecycle()
@@ -107,6 +111,7 @@ internal fun ScheduledInboxAlertHost(
     var continuation by remember(apiScope, connectionGeneration, managementGeneration.value) {
         mutableStateOf<CanonicalViewerSelection?>(null)
     }
+    var blocked by remember(open, generation) { mutableStateOf(false) }
     var readyToPresent by remember(open) { mutableStateOf(false) }
     LaunchedEffect(open, managementState.value.busy) {
         if (open != null && !readyToPresent && allowed() && sameConnection()) {
@@ -135,11 +140,21 @@ internal fun ScheduledInboxAlertHost(
                     management.scheduledInboxAlertCurrent(view, apiScope)
             },
             continueConversation = { view ->
-                management.scheduledInboxContinuation(view, apiScope)?.let {
-                    continuation = it
-                    handled(open)
+                if (allowed() && sameConnection() && currentOpen === open) {
+                    management.scheduledInboxContinuation(view, apiScope)?.let { selected ->
+                        when (openMessages?.invoke(selected) ?: NoticeRouteResult.ReaderOnly) {
+                            NoticeRouteResult.Open -> handled(open)
+                            NoticeRouteResult.Occupied -> blocked = true
+                            NoticeRouteResult.ReaderOnly -> {
+                                // A session missing from phone history still has the authenticated reader.
+                                continuation = selected
+                                handled(open)
+                            }
+                        }
+                    }
                 }
             },
+            occupied = blocked,
             close = { handled(open) },
             readEarlier = { management.openScheduledInboxAlert(apiScope, open.key, it) },
             reviewMedia = { view, offer -> management.reviewScheduledInboxMedia(view, apiScope, offer) }
@@ -156,6 +171,7 @@ internal fun ScheduledInboxAlertPreview(
     viewCurrent: (ScheduledInboxAlertView) -> Boolean,
     continueConversation: (ScheduledInboxAlertView) -> Unit,
     close: () -> Unit,
+    occupied: Boolean = false,
     readEarlier: (suspend (ScheduledInboxAlertView) -> ScheduledInboxAlertView)? = null,
     reviewMedia: ((ScheduledInboxAlertView, CanonicalCompletionMedia) -> CanonicalCompletionPreview?)? = null
 ) {
@@ -217,6 +233,8 @@ internal fun ScheduledInboxAlertPreview(
         title = { Text(label(ScheduledInboxAlertWords.Title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (occupied && view != null)
+                    Text(label(ScheduledInboxAlertWords.Occupied), Modifier.testTag("notice-chat-occupied"))
                 when {
                     view != null -> CompositionLocalProvider(LocalUriHandler provides browser) {
                         ScheduledInboxAlertConversation(

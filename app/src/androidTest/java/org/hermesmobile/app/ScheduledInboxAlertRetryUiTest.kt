@@ -17,6 +17,9 @@ import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.CanonicalInboxPage
 import org.hermesmobile.app.data.CanonicalTranscriptMessage
 import org.hermesmobile.app.data.CanonicalTranscriptPage
+import org.hermesmobile.app.data.Conversation
+import org.hermesmobile.app.data.SessionOrigin
+import org.hermesmobile.app.ui.MessengerNoticeRoute
 import org.hermesmobile.app.data.HermesDatabase
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.OpenedScheduledInboxAlert
@@ -35,7 +38,11 @@ import org.junit.Test
 class ScheduledInboxAlertRetryUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun transportFailureRetriesTheExactDeliveryWithoutMarkingItReadOrResuming() {
+    @Test fun transportFailureRetriesTheExactDeliveryWithoutMarkingItReadOrResuming() = exercise(false)
+
+    @Test fun onlyReviewedCurrentNoticeCanSelectTheMatchingSharedThread() = exercise(true)
+
+    private fun exercise(continueToMessages: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()
         try {
@@ -66,6 +73,10 @@ class ScheduledInboxAlertRetryUiTest {
             )
             val reads = CopyOnWriteArrayList<ScheduledInboxAlertKey>()
             val continuations = AtomicInteger()
+            val row = Conversation("fixture-key", target.apiScope, owner.sessionId,
+                detailsJson = SessionOrigin.retain("", "cli"))
+            val rows = listOf(row.copy(key = "another", remoteId = "neighbor"), row)
+            val routes = CopyOnWriteArrayList<MessengerNoticeRoute>()
             val closes = AtomicInteger()
 
             compose.setContent {
@@ -81,7 +92,11 @@ class ScheduledInboxAlertRetryUiTest {
                             ScheduledInboxAlertView.verify(requested, access, access, OpenedScheduledInboxAlert(owner, notice, page))
                         },
                         viewCurrent = { it.current(target.apiScope, access) },
-                        continueConversation = { continuations.incrementAndGet() },
+                        continueConversation = { view ->
+                            val verified = checkNotNull(view.selection(target.apiScope, access))
+                            routes.add(checkNotNull(MessengerNoticeRoute.prepare(verified, target.apiScope, 4, "", rows)))
+                            continuations.incrementAndGet()
+                        },
                         close = { closes.incrementAndGet() }
                     )
                 }
@@ -104,6 +119,18 @@ class ScheduledInboxAlertRetryUiTest {
             compose.waitUntil(5_000) { reads.size == 3 && compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
             assertEquals(listOf(key, key, key), reads.toList())
             assertEquals(0, continuations.get())
+            assertTrue(routes.isEmpty())
+            if (continueToMessages) {
+                compose.onNodeWithTag("scheduled-inbox-alert-continue").performClick()
+                compose.waitUntil(5_000) { routes.size == 1 }
+                val route = routes.single()
+                assertEquals(1, continuations.get())
+                assertEquals(owner.sessionId, route.selection.sessionId)
+                assertEquals(row.key, route.key)
+                assertTrue(route.current(target.apiScope, 4, route.selection, "", rows))
+                assertFalse(route.current(target.apiScope, 4, route.selection.copy(contextGeneration = 3), "", rows))
+                assertEquals(3, reads.size)
+            }
             assertEquals(0, closes.get())
             runBlocking {
                 assertFalse(checkNotNull(inbox.find(owner, delivery)).seen)

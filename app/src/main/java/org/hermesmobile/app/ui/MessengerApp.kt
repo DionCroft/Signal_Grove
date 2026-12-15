@@ -109,7 +109,11 @@ internal fun rememberMessengerNetwork(): MessengerNetwork {
 }
 
 @Composable
-internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel, exit: (() -> Unit)? = null) {
+internal fun MessengerApp(
+    vm: HermesViewModel, management: ManagementViewModel,
+    notice: MessengerNoticeRoute? = null, noticeHandled: (MessengerNoticeRoute) -> Unit = {},
+    exit: (() -> Unit)? = null
+) {
     val scope by vm.profileScope.collectAsStateWithLifecycle()
     val checking by vm.connecting.collectAsStateWithLifecycle()
     val account by management.state.collectAsStateWithLifecycle()
@@ -151,6 +155,26 @@ internal fun MessengerApp(vm: HermesViewModel, management: ManagementViewModel, 
         vm.connecting.first { !it }
         if (scope == vm.profileScope.value) vm.refresh()
     }
+    val inbox = LocalOutgoingHost.current?.inbox
+    var noticeRejected by remember { mutableStateOf(false) }
+    LaunchedEffect(initial, notice) {
+        if (initial || notice == null) return@LaunchedEffect
+        val actual = vm.profileScope.value
+        val key = vm.selected.value
+        val verified = management.sharedChatSelection(actual, notice.selection.sessionId)
+        if (vm.canOpenNotice() && inbox?.pending == null && inbox?.selection == null &&
+            notice.current(actual, vm.todayConnectionGeneration.value, verified, key, vm.conversations.value) &&
+            (key == notice.key || vm.select(notice.key) != null)) {
+            boundThread = true
+            page = MessengerPage.Chat
+        } else noticeRejected = true
+        noticeHandled(notice)
+    }
+    if (noticeRejected) AlertDialog(
+        onDismissRequest = { noticeRejected = false },
+        text = { Text(label(ScheduledInboxAlertWords.Unavailable)) },
+        confirmButton = { TextButton({ noticeRejected = false }) { Text(label(Words.Close)) } }
+    )
     val openSettings: () -> Unit = { vm.clearDraftImages(); previous = page; page = MessengerPage.Settings }
     val closeSettings: () -> Unit = {
         page = if (previous == MessengerPage.Chat && selected.isNotBlank() && configured)

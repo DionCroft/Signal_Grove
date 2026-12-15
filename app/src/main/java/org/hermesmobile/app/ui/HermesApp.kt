@@ -66,6 +66,13 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
             UiRouteObservation.record(AppRouteEvent.CompositionDisposed,owner,nav.currentDestination?.route)
         }
     }
+    // A notification can select a conversation only after the signed-in owner chooses Continue.
+    // Keep the request in this composition only. A recreated Activity must verify the notice again.
+    var notice by remember { mutableStateOf<MessengerNoticeRoute?>(null) }
+    LaunchedEffect(current, privateNotificationsVisible, scheduledAlert, approvalAlert) {
+        if (current != "Messenger" || !privateNotificationsVisible || scheduledAlert != null || approvalAlert != null)
+            notice = null
+    }
     val draftWarning = remember { mutableStateOf(false) }
     if (draftWarning.value) AlertDialog(
         onDismissRequest = { draftWarning.value = false },
@@ -91,7 +98,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     }
     val navigationReady = back != null
     if (navigationReady && requestedRoute == null && sharedImages == null &&
-        scheduledAlert == null && approvalAlert == null) {
+        scheduledAlert == null && approvalAlert == null && notice == null) {
         MainMessengerShareGate(vm, management, messaging) {
             if (nav.currentDestination?.route != "Messenger") go("Messenger")
             nav.currentBackStackEntry?.takeIf { it.destination.route == "Messenger" }?.let {
@@ -119,7 +126,32 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
     }
     sharedImages?.let {ImageShareReview(vm,it,shareHandled) {go("Chat")}}
     if (privateNotificationsVisible && approvalAlert == null) {
-        ScheduledInboxAlertHost(vm, management, scheduledAlert, scheduledAlertMayPresent, scheduledAlertHandled)
+        ScheduledInboxAlertHost(vm, management, scheduledAlert, scheduledAlertMayPresent,
+            openMessages = open@ { selection ->
+                val scope = vm.profileScope.value
+                val previous = vm.selected.value
+                val route = MessengerNoticeRoute.prepare(selection, scope, vm.todayConnectionGeneration.value,
+                    previous, vm.conversations.value)
+                val controller = management.canonicalViewer
+                val viewer = controller.state.value
+                val active = viewer.phase != CanonicalViewerPhase.Closed
+                val here = nav.currentDestination?.route == "Messenger"
+                if (notice != null || !vm.canOpenNotice() || sharedImages != null || !navigationReady ||
+                    viewer.busy || viewer.workspaceChanging || controller.sharedChat.state.value.busy ||
+                    active && (!here || route == null || route.key != previous || viewer.sessionId != selection.sessionId))
+                    return@open NoticeRouteResult.Occupied
+                if (here) {
+                    val currentEntry = nav.currentBackStackEntry ?: return@open NoticeRouteResult.Occupied
+                    val inbox = ViewModelProvider(currentEntry)[MessengerOutgoingInbox::class.java]
+                    if (inbox.pending != null || inbox.selection != null || inbox.prompt != null)
+                        return@open NoticeRouteResult.Occupied
+                }
+                if (route == null) return@open NoticeRouteResult.ReaderOnly
+                if (!here) go("Messenger")
+                if (nav.currentDestination?.route != "Messenger") return@open NoticeRouteResult.Occupied
+                notice = route
+                NoticeRouteResult.Open
+            }, handled = scheduledAlertHandled)
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelPaper(MaterialTheme.colorScheme.onBackground)) {
         val wide=maxWidth>=840.dp
@@ -190,7 +222,8 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
                             // media reviews are confined to this navigation entry and never auto-send.
                             val inbox: MessengerOutgoingInbox = viewModel()
                             MessengerOutgoingHost(vm, management, inbox) {
-                                MessengerApp(vm, management) {
+                                MessengerApp(vm, management, notice = notice,
+                                    noticeHandled = { if (notice === it) notice = null }) {
                                     if (nav.currentDestination?.route == "Messenger") nav.popBackStack()
                                 }
                             }
