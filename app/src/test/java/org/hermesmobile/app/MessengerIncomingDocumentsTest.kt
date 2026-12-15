@@ -1,10 +1,14 @@
 package org.hermesmobile.app
 
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.GatewayProtocolException
+import org.hermesmobile.app.ui.MessengerDocumentReview
+import org.hermesmobile.app.ui.writeVerifiedDocument
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -79,6 +83,89 @@ class MessengerIncomingDocumentsTest {
             }
             return checkNotNull(transfer.takeVerified(owner))
         }
+    }
+
+    private fun review(offer: CanonicalCompletionMedia) =
+        MessengerDocumentReview(offer, "user", 4L, 1_000L, null, 2L, 500L)
+
+    @Test fun exportReviewAllowsFreshExactChatOnlyWithinTheOriginalGrantAndRoute() {
+        val note = row(descriptor(pdf))
+        val offer = page(note).completionMedia.single()
+        val review = review(offer)
+        assertEquals("Signal-Grove.pdf", review.filename)
+        assertEquals("MessengerDocumentReview(redacted)", review.toString())
+        assertTrue(review.valid(2, 500, 999))
+        assertFalse(review.valid(2, 499, 999))
+        assertFalse(review.valid(2, 300_500, 999))
+        assertFalse(review.valid(2, 501, 1_000))
+        assertFalse(review.valid(3, 501, 999))
+        assertTrue(review.matches(page(note).completionMedia.single(), "user", 4, 1_000, null))
+        assertFalse(review.matches(offer, "other", 4, 1_000, null))
+        assertFalse(review.matches(offer, "user", 5, 1_000, null))
+        assertFalse(review.matches(offer, "user", 4, 1_001, null))
+        assertFalse(review.matches(offer, "user", 4, 1_000, "older"))
+        val changed = page(row(descriptor(pdf, id = "b"))).completionMedia.single()
+        assertFalse(review.matches(changed, "user", 4, 1_000, null))
+        val edited = page(row(descriptor(pdf.reversedArray()))).completionMedia.single()
+        assertFalse(review.matches(edited, "user", 4, 1_000, null))
+        for (different in listOf(owner.copy(profileId = "alt"), owner.copy(sessionId = "other"),
+            owner.copy(instanceId = "elsewhere"), owner.copy(authorityEpoch = 8))) {
+            val foreign = CanonicalCompletionMedia.offersForRow(different, note, delivery, includeDocuments = true).single()
+            assertFalse(review.matches(foreign, "user", 4, 1_000, null))
+        }
+    }
+
+    @Test fun exportReauthorizesBeforeAndAfterTransferClosesBytesAndCannotBeReplayed() {
+        val media = receive(pdf, "application/pdf")
+        val review = review(media.offer)
+        val output = ByteArrayOutputStream()
+        val steps = mutableListOf<String>()
+        fun submit() = runBlocking {
+            review.export({ true }, { steps += "authorize" }, { steps += "fetch"; media }) {
+                steps += "write"
+                writeVerifiedDocument(it, output) { true }
+            }
+        }
+        submit()
+        assertThrows(CanonicalReviewChanged::class.java) { submit() }
+        assertEquals(listOf("authorize", "fetch", "authorize", "write"), steps)
+        assertArrayEquals(pdf, output.toByteArray())
+        assertEquals(-1, media.readAt(0, ByteArray(1), 0, 1))
+    }
+
+    @Test fun withdrawnGrantAndMismatchedTransferPreventExportAndWipeTheBuffer() {
+        for (mismatch in listOf(false, true)) {
+            val media = receive(pdf, "application/pdf")
+            // A different transfer object is invalid even if it advertises the same digest.
+            val review = review(if (mismatch) page(row(descriptor(pdf))).completionMedia.single() else media.offer)
+            var grants = 0
+            assertThrows(CanonicalReviewChanged::class.java) {
+                runBlocking {
+                    review.export({ true }, { if (++grants == 2) throw CanonicalReviewChanged() }, { media }) {
+                        fail("No access to the destination")
+                    }
+                }
+            }
+            assertEquals(if (mismatch) 1 else 2, grants)
+            assertEquals(-1, media.readAt(0, ByteArray(1), 0, 1))
+        }
+    }
+
+    @Test fun exportStopsBetweenChunksAndNeverContinuesAFileAfterInterruption() {
+        val media = receive(ByteArray(70_000) { 65 }, "text/plain")
+        val review = review(media.offer)
+        val output = ByteArrayOutputStream()
+        var reads = 0
+        fun submit() = runBlocking {
+            review.export({ true }, {}, { reads++; media }) {
+                writeVerifiedDocument(it, output) { output.size() == 0 }
+            }
+        }
+        assertThrows(CanonicalReviewChanged::class.java) { submit() }
+        assertThrows(CanonicalReviewChanged::class.java) { submit() }
+        assertEquals(1, reads)
+        assertEquals(32 * 1024, output.size())
+        assertEquals(-1, media.readAt(0, ByteArray(1), 0, 1))
     }
 
     @Test fun verifiedDocumentsReachTheVaultOnlyAfterExactRangeAndContentChecks() {

@@ -148,6 +148,7 @@ private fun ReviewedLink(link: MessengerDestination, remoteImage: Boolean = fals
 
 private class MediaHost(val controller: CanonicalViewerController, val selection: CanonicalViewerSelection) {
     var playback by mutableStateOf<CanonicalCompletionPlaybackRequest?>(null)
+    var exporting by mutableStateOf<MessengerDocumentReview?>(null)
     var revision = 0L
     val routes = ApprovalNetworkChanges()
 
@@ -179,7 +180,24 @@ internal fun MessengerMediaHost(
     CompositionLocalProvider(LocalMediaHost provides host, content = content)
     MessengerEndShare()
     host.playback?.let { request ->
-        CanonicalCompletionMediaDialog(controller, request, host.routes, host.revision) { host.playback = null }
+        CanonicalCompletionMediaDialog(controller, request, host.routes, host.revision, export = {
+            if (request.offer.kind.isDocument && request.access.tokens.userId.isNotBlank() &&
+                host.playback === request && host.exporting == null &&
+                host.routes.current == host.revision && controller.completionPlaybackCurrent(request)) {
+                // Only the reviewed identity survives the picker. Dispose the preview and wipe its bytes.
+                host.exporting = MessengerDocumentReview(request.offer, request.access.tokens.userId,
+                    request.access.generation, request.access.tokens.expiresAt, request.transcriptCursor,
+                    host.revision, android.os.SystemClock.elapsedRealtime())
+                host.playback = null
+            }
+        }) { host.playback = null }
+    }
+    host.exporting?.let { review ->
+        key(review) {
+            MessengerDocumentExport(controller, review, host.routes) {
+                if (host.exporting === review) host.exporting = null
+            }
+        }
     }
 }
 
@@ -233,12 +251,12 @@ internal fun MessengerIncomingContent(bubble: MessengerBubble, thread: String) {
             message.completionMedia.forEach { offer ->
                 key(offer.id) {
                     val viewer by host.controller.state.collectAsStateWithLifecycle()
-                    val canReview = host.playback == null && !viewer.transcript.reading &&
+                    val canReview = host.playback == null && host.exporting == null && !viewer.transcript.reading &&
                         host.controller.reviewCompletionPlayback(offer) != null
                     Text(offer.mimeType + " · " + Formatter.formatFileSize(context, offer.sizeBytes.toLong()),
                         style = MaterialTheme.typography.bodySmall)
                     CanonicalCompletionMediaButton(offer, enabled = canReview) {
-                        if (host.playback == null && !host.controller.state.value.transcript.reading &&
+                        if (host.playback == null && host.exporting == null && !host.controller.state.value.transcript.reading &&
                             host.contains(thread, message)
                         ) {
                             host.controller.reviewCompletionPlayback(offer)?.let {

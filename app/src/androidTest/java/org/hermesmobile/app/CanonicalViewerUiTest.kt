@@ -3,7 +3,16 @@ package org.hermesmobile.app
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.room.Room
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -387,7 +396,12 @@ class CanonicalViewerUiTest {
                         put("kind", "scheduled")
                         put("id", delivery)
                     })
-                    put(if (completionKind.isPicture) "scheduled_images" else "playable_media", buildJsonArray { add(buildJsonObject {
+                    val field = when {
+                        completionKind.isDocument -> "scheduled_documents"
+                        completionKind.isPicture -> "scheduled_images"
+                        else -> "playable_media"
+                    }
+                    put(field, buildJsonArray { add(buildJsonObject {
                         put("kind", completionKind.wire)
                         put("id", completionAttachmentId)
                         put("mime_type", completionKind.mimeType)
@@ -395,7 +409,8 @@ class CanonicalViewerUiTest {
                         put("sha256", fixtureMediaDigest(bytes))
                     }) })
                 }
-                val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery, includePictures = completionKind.isPicture)
+                val offers = CanonicalCompletionMedia.offersForRow(owner, row, delivery,
+                    includePictures = completionKind.isPicture, includeDocuments = completionKind.isDocument)
                 assertEquals(1, offers.size)
                 return CanonicalTranscriptPage(listOf(CanonicalTranscriptMessage(
                     TranscriptRole.Activity, "Scheduled fixture arrived", false, delivery, completionMedia = offers
@@ -1501,6 +1516,198 @@ class CanonicalViewerUiTest {
             putInt(sampleRate).putInt(2 * sampleRate).putShort(2).putShort(16)
             put("data".toByteArray()).putInt(dataBytes)
         }.array()
+    }
+
+    /** Replaces only the system picker. The URI, cross-UID permission, descriptor and app writer are real. */
+    private inner class DocumentPicker : ActivityResultRegistry(), ActivityResultRegistryOwner, AutoCloseable {
+        override val activityResultRegistry: ActivityResultRegistry get() = this
+        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        private val controls = Uri.parse("content://org.hermesmobile.app.test.images")
+        private val resolver = context.contentResolver
+        private val uri = Uri.parse(checkNotNull(resolver.call(controls, "document-create", null, null)?.getString("uri")))
+        private var request: Int? = null
+
+        override fun <I, O> onLaunch(
+            requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?
+        ) {
+            assertNull(request)
+            val intent = contract.createIntent(context, input)
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+            assertEquals("text/plain", intent.type)
+            assertEquals("Signal-Grove.txt", intent.getStringExtra(Intent.EXTRA_TITLE))
+            assertNull(intent.data)
+            assertNull(intent.clipData)
+            request = requestCode
+        }
+
+        private fun control(method: String) =
+            checkNotNull(resolver.call(controls, method, DocumentsContract.getDocumentId(uri), null))
+
+        fun deliver() = compose.runOnIdle {
+            assertTrue(dispatchResult(checkNotNull(request), Activity.RESULT_OK, Intent().setData(uri)))
+        }
+        fun revoke() { control("document-revoke") }
+        fun checkEmpty() {
+            val info = control("document-check")
+            assertEquals(0, info.getInt("writes", -1))
+            assertEquals(0L, info.getLong("length", -1))
+        }
+        fun checkOneWrite(expected: ByteArray) {
+            val info = control("document-check")
+            assertEquals(1, info.getInt("writes", -1))
+            assertEquals(expected.size.toLong(), info.getLong("length", -1))
+            assertArrayEquals(expected, checkNotNull(resolver.openInputStream(uri)).use { it.readBytes() })
+        }
+        override fun close() { control("document-close") }
+    }
+
+    private fun chooseReceivedDocument(picker: DocumentPicker?): CanonicalViewerSelection {
+        sharedMode = true
+        repo.completionKind = CanonicalCompletionMediaKind.Text
+        repo.completionBytes = "Synthetic export • line one\nline two\n".toByteArray()
+        val selection = CanonicalViewerSelection(target, home, 1, owner.sessionId)
+        compose.runOnUiThread {
+            access = CanonicalViewerAccess(target, home, 1, ManagementClient(target.url, false), tokens)
+            lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
+            viewer.loadSelection(selection, continueChat = true)
+        }
+        compose.waitUntil(5_000) { viewer.state.value.review != null }
+        compose.setContent {
+            HermesAppTheme(AppPreferences(chinese = false, pinyin = false, reducedMotion = true)) {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides (picker ?: checkNotNull(LocalActivityResultRegistryOwner.current)),
+                    androidx.lifecycle.compose.LocalLifecycleOwner provides
+                        (if (picker == null) androidx.lifecycle.compose.LocalLifecycleOwner.current else lifecycleOwner)
+                ) {
+                    val state by viewer.state.collectAsState()
+                    MessengerMediaHost(viewer, selection) {
+                        state.transcript.page?.messages?.singleOrNull()?.let { message ->
+                            androidx.compose.foundation.layout.Column {
+                                MessengerIncomingContent(
+                                    MessengerBubble(false, message.text, null, incoming = messengerLiveIncoming(message)),
+                                    target.apiScope + ":" + owner.sessionId
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { viewer.approve(checkNotNull(viewer.state.value.review), fresh = false) }
+        awaitCompletionControl("canonical-completion-document-review")
+        compose.runOnIdle { assertEquals(0, repo.completionReads) }
+        compose.onNodeWithTag("canonical-completion-document-review").assertIsEnabled().performClick()
+        awaitCompletionControl("messenger-document-review-export")
+        compose.onNodeWithTag("messenger-document-review-export").performScrollTo().assertIsEnabled().performClick()
+        awaitCompletionControl("messenger-document-choose")
+        compose.runOnIdle {
+            assertEquals(1, repo.completionReads)
+            assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
+        }
+        compose.onNodeWithTag("messenger-document-choose").performClick()
+        compose.waitForIdle()
+        picker?.checkEmpty()
+        return selection
+    }
+
+    @Test fun messengerDocumentPickerRequiresExactReattachmentAndOneExplicitExport() {
+        // The extra run uses Android's real picker on a disposable emulator. The driver must
+        // explicitly choose an empty file in Downloads and compare its bytes after the test.
+        if (InstrumentationRegistry.getArguments().getString("systemDocumentPicker") == "downloads") {
+            check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
+            chooseReceivedDocument(null)
+            compose.waitUntil(90_000) {
+                // DocumentsUI owns the window until the user has selected a destination.
+                compose.onAllNodesWithTag("messenger-document-confirm")
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
+            compose.runOnIdle { assertEquals(1, repo.completionReads) }
+            compose.onNodeWithTag("messenger-document-confirm").assertIsEnabled().performClick()
+            awaitCompletionControl("messenger-document-export-result")
+            compose.onNodeWithTag("messenger-document-export-result").assertTextEquals(DocumentExportWords.Saved.en)
+            compose.runOnIdle {
+                assertEquals(2, repo.completionReads)
+                assertTrue(sent.isEmpty())
+            }
+            return
+        }
+        DocumentPicker().use { picker ->
+            val selection = chooseReceivedDocument(picker)
+            compose.runOnIdle {
+                lifecycleOwner.registry.currentState = Lifecycle.State.CREATED
+                viewer.suspendForReconnect()
+            }
+            picker.deliver()
+            compose.runOnIdle { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(DocumentExportWords.Wait.en).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("messenger-document-confirm").assertDoesNotExist()
+            picker.checkEmpty()
+            compose.runOnIdle {
+                assertEquals(1, repo.completionReads)
+                assertTrue(repo.completionOfferCursors.isEmpty())
+                repo.link = Link()
+                viewer.reconnect(selection)
+            }
+            compose.waitUntil(5_000) { viewer.state.value.review != null }
+            compose.runOnIdle { viewer.approve(checkNotNull(viewer.state.value.review), fresh = false) }
+            awaitCompletionControl("messenger-document-confirm")
+            picker.checkEmpty()
+            val confirm = checkNotNull(compose.onNodeWithTag("messenger-document-confirm")
+                .assertIsEnabled().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            // Simulate two rapid activations before recomposition. Only the first owns the result.
+            compose.runOnIdle { confirm(); confirm() }
+            awaitCompletionControl("messenger-document-export-result")
+            compose.onNodeWithTag("messenger-document-export-result").assertTextEquals(DocumentExportWords.Saved.en)
+            compose.runOnIdle {
+                assertEquals(2, repo.completionReads)
+                assertEquals(listOf<String?>(null, null), repo.completionOfferCursors)
+                assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
+                assertTrue(sent.isEmpty())
+            }
+            // The confirmed action is gone. Never invoke semantics on a detached Compose node.
+            compose.onNodeWithTag("messenger-document-confirm").assertDoesNotExist()
+            picker.checkOneWrite(checkNotNull(repo.completionBytes))
+        }
+    }
+
+    @Test fun messengerDocumentExportRefusesStaleGrantAtTheLastTap() {
+        DocumentPicker().use { picker ->
+            chooseReceivedDocument(picker)
+            picker.deliver()
+            awaitCompletionControl("messenger-document-confirm")
+            picker.checkEmpty()
+            val confirm = checkNotNull(compose.onNodeWithTag("messenger-document-confirm")
+                .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            compose.runOnIdle {
+                grantRevision.value = 2L
+                confirm()
+            }
+            awaitCompletionControl("messenger-document-export-result")
+            compose.onNodeWithTag("messenger-document-export-result").assertTextEquals(DocumentExportWords.Failed.en)
+            picker.checkEmpty()
+            compose.runOnIdle {
+                assertEquals(1, repo.completionReads)
+                assertTrue(repo.completionOfferCursors.isEmpty())
+            }
+        }
+    }
+
+    @Test fun messengerDocumentExportRejectsRevokedDestinationWithoutFallback() {
+        DocumentPicker().use { picker ->
+            chooseReceivedDocument(picker)
+            picker.deliver()
+            awaitCompletionControl("messenger-document-confirm")
+            picker.checkEmpty()
+            picker.revoke()
+            compose.onNodeWithTag("messenger-document-confirm").performClick()
+            awaitCompletionControl("messenger-document-export-result")
+            compose.onNodeWithTag("messenger-document-export-result").assertTextEquals(DocumentExportWords.Failed.en)
+            picker.checkEmpty()
+            compose.runOnIdle {
+                assertEquals(2, repo.completionReads)
+                assertEquals(-1, checkNotNull(repo.verifiedCompletion).readAt(0L, ByteArray(1), 0, 1))
+            }
+        }
     }
 
     @Test fun scheduledVoiceNoteReadsOnlyOnTapAndReleasesOnGrantChange() {

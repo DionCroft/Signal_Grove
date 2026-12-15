@@ -71,9 +71,9 @@ private enum class CompletionPlaybackWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
     ReviewFile("Review file", "检查文件", "Jiǎnchá wénjiàn"),
-    FileReady("Verified. You can keep an encrypted copy on this phone. Signal Grove does not open or share this file.",
-        "已验证。可在本机保留加密副本。Signal Grove 不会打开或分享此文件。",
-        "Yǐ yànzhèng. Kě zài běnjī bǎoliú jiāmì fùběn. Signal Grove bú huì dǎkāi huò fēnxiǎng cǐ wénjiàn."),
+    FileReady("Verified. You can keep an encrypted copy on this phone. Verification cannot guarantee file safety.",
+        "已验证。可在本机保留加密副本。验证无法保证文件安全。",
+        "Yǐ yànzhèng. Kě zài běnjī bǎoliú jiāmì fùběn. Yànzhèng wúfǎ bǎozhèng wénjiàn ānquán."),
     FileFailed("Could not verify this file.", "无法验证此文件。", "Wúfǎ yànzhèng cǐ wénjiàn."),
     Audio("Play scheduled audio", "播放定时音频", "Bōfàng dìngshí yīnpín"),
     Video("Play scheduled video", "播放定时视频", "Bōfàng dìngshí shìpín"),
@@ -132,7 +132,7 @@ internal interface CanonicalCompletionPreview {
 @Composable
 internal fun CanonicalCompletionMediaDialog(
     controller: CanonicalViewerController, request: CanonicalCompletionPlaybackRequest,
-    routes: ApprovalNetworkChanges, routeRevision: Long, close: () -> Unit
+    routes: ApprovalNetworkChanges, routeRevision: Long, export: (() -> Unit)? = null, close: () -> Unit
 ) {
     val source = remember(controller, request) {
         object : CanonicalCompletionPreview {
@@ -147,12 +147,13 @@ internal fun CanonicalCompletionMediaDialog(
             override suspend fun load() = controller.loadCompletionPlayback(request)
         }
     }
-    CanonicalCompletionMediaDialog(source, routes, routeRevision, close)
+    CanonicalCompletionMediaDialog(source, routes, routeRevision, export, close)
 }
 
 @Composable
 internal fun CanonicalCompletionMediaDialog(
-    source: CanonicalCompletionPreview, routes: ApprovalNetworkChanges, routeRevision: Long, close: () -> Unit
+    source: CanonicalCompletionPreview, routes: ApprovalNetworkChanges, routeRevision: Long,
+    export: (() -> Unit)? = null, close: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -407,6 +408,14 @@ internal fun CanonicalCompletionMediaDialog(
                             if (keep) "canonical-completion-keep" else "canonical-completion-remove"
                         )
                     ) { Text(label(if (keep) RetainedMediaWords.Keep else RetainedMediaWords.Remove)) }
+                }
+                if (export != null && source.offer.kind.isDocument && source.allowRetention &&
+                    !fetching && !failed && !storing && heldAsset?.offer === source.offer) {
+                    TextButton({
+                        if (current() && heldAsset?.offer === source.offer && !storing) export()
+                    }, Modifier.heightIn(min = 48.dp).testTag("messenger-document-review-export")) {
+                        Text(label(DocumentExportWords.Review))
+                    }
                 }
                 if (LocalOutgoingHost.current != null && source.allowRetention &&
                     !source.offer.kind.isDocument && !failed && !fetching &&
