@@ -34,6 +34,8 @@ import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.MainActivity
 import org.hermesmobile.app.R
 import org.hermesmobile.app.data.AppPreferences
+import org.hermesmobile.app.data.CanonicalApprovalScan
+import org.hermesmobile.app.data.CanonicalApprovalScanCursor
 import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.network.CanonicalNotSupported
@@ -121,6 +123,7 @@ internal class ApprovalMonitorService : Service() {
         val target = ManagementTarget(selected.scope, api.base.toString(), profile,
             login.tokens.provider + " · " + login.tokens.userId)
         val repository = CanonicalSessionsRepository(app.database.dao(), app.managementReady)
+        val cursor = CanonicalApprovalScanCursor()
         var profileHome: String? = null
         var retry = 0
         var clientRevision = routes.current
@@ -150,7 +153,7 @@ internal class ApprovalMonitorService : Service() {
                     withTimeoutOrNull(35_000) {
                         val home = profileHome ?: api.profiles(tokens).singleOrNull { it.name == profile }
                             ?.pluginHome?.identity() ?: throw CanonicalScopeChanged()
-                        home to repository.observeApprovals(target, home, api, tokens)
+                        home to repository.observeApprovals(target, home, api, tokens, cursor)
                     } ?: throw GatewayUnavailable()
                 }
                 if (observed == null) {
@@ -158,16 +161,21 @@ internal class ApprovalMonitorService : Service() {
                     mutableStatus.value = Words.ApprovalMonitorRetry
                     continue
                 }
-                if (!sameSignIn() || !freshTokens()) continue
-                val (home, approvals) = observed
+                if (!sameSignIn() || !freshTokens()) {
+                    mutableStatus.value = Words.ApprovalMonitorRetry
+                    continue
+                }
+                val (home, scan) = observed
                 profileHome = home
-                for (observation in approvals) {
+                for (observation in scan.observations) {
                     ApprovalAlert.post(app, observation.owner, observation.request, current, monitorCurrent = {
                         coroutine.isActive && routes.current == revision && sameSignIn() && freshTokens()
                     })
                 }
                 retry = 0
-                mutableStatus.value = Words.ApprovalMonitorActive
+                mutableStatus.value = if (routes.current == revision && sameSignIn() && freshTokens()) {
+                    health(scan)
+                } else Words.ApprovalMonitorRetry
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -210,8 +218,12 @@ internal class ApprovalMonitorService : Service() {
         private val mutableStatus = MutableStateFlow(Words.ApprovalMonitorInactive)
         val status = mutableStatus.asStateFlow()
 
+        fun health(scan: CanonicalApprovalScan) =
+            if (scan.incomplete) Words.TodayApprovalPartial else Words.ApprovalMonitorActive
+
         fun running(message: Words) = message == Words.ApprovalMonitorChecking ||
-            message == Words.ApprovalMonitorActive || message == Words.ApprovalMonitorRetry
+            message == Words.ApprovalMonitorActive || message == Words.ApprovalMonitorRetry ||
+            message == Words.TodayApprovalPartial
 
         fun start(context: Context, preferences: AppPreferences) {
             if (running(status.value)) return

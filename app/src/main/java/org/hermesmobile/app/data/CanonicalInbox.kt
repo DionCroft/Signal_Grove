@@ -173,6 +173,10 @@ internal abstract class CanonicalInboxDao {
     }
 
     companion object {
+        /** Same opaque key as the subscription. Never keep the raw profile root in UI state. */
+        fun profileKey(target: ManagementTarget, homeId: String, profileId: String) =
+            InboxKeys.profile(target, homeId, profileId)
+
         /** A new or changed authority always reads the actual first transcript page. */
         fun cursorFor(owner: CanonicalFeedOwner, checkpoint: CanonicalInboxCheckpoint?): String? {
             val keys = InboxKeys.from(owner)
@@ -220,9 +224,15 @@ internal abstract class CanonicalInboxDao {
 
     suspend fun activeSubscriptions(
         target: ManagementTarget, homeId: String, profileId: String, afterSessionKey: String? = null, limit: Int = 32
+    ) = activeSubscriptions(InboxKeys.profile(target, homeId, profileId), afterSessionKey, limit)
+
+    /** Local preflight. A matching runtime and current consent are still required before any transcript read. */
+    suspend fun activeSubscriptions(
+        profileKey: String, afterSessionKey: String?, limit: Int
     ): List<CanonicalInboxSubscription> {
+        require(inboxDeliveryId.matches(profileKey))
         require((afterSessionKey == null || inboxDeliveryId.matches(afterSessionKey)) && limit in 1..100)
-        return readActiveSubscriptions(InboxKeys.profile(target, homeId, profileId), afterSessionKey.orEmpty(), limit)
+        return readActiveSubscriptions(profileKey, afterSessionKey.orEmpty(), limit)
     }
 
     @Transaction
@@ -374,6 +384,9 @@ internal abstract class CanonicalInboxDao {
 
     @Query("SELECT * FROM canonical_inbox_subscriptions WHERE profileKey = :profile AND sessionKey = :session")
     protected abstract suspend fun readSubscription(profile: String, session: String): CanonicalInboxSubscription?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM canonical_inbox_subscriptions WHERE profileKey = :profile AND enabled = 1)")
+    abstract fun hasActiveSubscriptions(profile: String): Flow<Boolean>
 
     @Upsert
     protected abstract suspend fun saveSubscription(subscription: CanonicalInboxSubscription)

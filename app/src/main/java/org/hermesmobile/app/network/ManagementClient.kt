@@ -24,7 +24,12 @@ class ManagementTokens(val access:String,val refresh:String,val provider:String,
     }
 }
 data class ManagementIdentity(val userId:String,val displayName:String,val provider:String)
-data class ManagedProfile(val name:String,val displayName:String,val pluginHome:org.hermesmobile.app.data.PluginHome?=null)
+data class ManagedProfile(
+    val name:String, val displayName:String, val pluginHome:PluginHome?=null,
+    internal val inboxProfileKey: String? = null
+) {
+    override fun toString() = "ManagedProfile(redacted)"
+}
 
 /** Dashboard listener and native session credentials are independent of the inference API. */
 class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,localNetworkAllowed:()->Boolean={true}) {
@@ -258,11 +263,23 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
         require(j.text("user_id")==tokens.userId && j.text("provider")==tokens.provider) {"Management identity verification failed."}
         return ManagementIdentity(tokens.userId,j.text("display_name").take(160),tokens.provider)
     }
-    suspend fun profiles(tokens:ManagementTokens):List<ManagedProfile> {
+    suspend fun profiles(tokens:ManagementTokens):List<ManagedProfile> = profiles(tokens, null)
+    internal suspend fun profiles(tokens: ManagementTokens, apiScope: String?): List<ManagedProfile> {
         val j=json("api/profiles",tokens.access);require(j["profiles"] is JsonArray)
         val rows=j.items("profiles");require(rows.size<=500)
         val duplicates=rows.groupingBy {it.text("name")}.eachCount().filterValues {it>1}.keys
-        return rows.map {row ->val name=row.text("name");require(name.isNotBlank() && name.length<=128 && name.none(Char::isISOControl));ManagedProfile(name,row.text("display_name").take(160),if(name in duplicates) null else org.hermesmobile.app.data.PluginHome.project(row["path"]))}.distinctBy {it.name}
+        return rows.map { row ->
+            val name = row.text("name")
+            require(name.isNotBlank() && name.length <= 128 && name.none(Char::isISOControl))
+            val home = if (name in duplicates) null else PluginHome.project(row["path"])
+            // Derive a local subscription lookup key during the existing profile check. This
+            // avoids opening even a ticket for an account with no enabled conversations.
+            val key = if (apiScope != null && base.isHttps && home != null) {
+                val target = ManagementTarget(apiScope, base.toString(), name, tokens.provider + " · " + tokens.userId)
+                CanonicalInboxDao.profileKey(target, home.identity(), row.text("path"))
+            } else null
+            ManagedProfile(name, row.text("display_name").take(160), home, key)
+        }.distinctBy { it.name }
     }
     suspend fun startMcpOAuth(tokens:ManagementTokens,profile:String,name:String)=json("api/mcp/servers",tokens.access,JsonObject(emptyMap()),profile,tail=listOf(name,"auth"))
     suspend fun mcpOAuthFlow(tokens:ManagementTokens,profile:String,id:String):JsonObject {require(McpOAuthSnapshot.validId(id));return json("api/mcp/oauth/flows",tokens.access,profile=profile,tail=listOf(id))}

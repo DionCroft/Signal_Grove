@@ -10,6 +10,7 @@ import kotlinx.serialization.json.*
 import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.HermesApplication
 import org.hermesmobile.app.background.ScheduledInboxAlert
+import org.hermesmobile.app.background.ScheduledInboxMonitorService
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 
@@ -252,6 +253,39 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         return CanonicalViewerSelection(access.target, access.home, access.generation, sessionId)
     }
 
+    internal fun foregroundInboxEnrolled(profileKey: String) =
+        app.database.canonicalInbox().hasActiveSubscriptions(profileKey).distinctUntilChanged()
+
+    /** Uses only the existing verified management grant. It never restores or renews a login. */
+    internal suspend fun catchUpForegroundInbox(
+        apiScope: String, expectedGeneration: Long, profileKey: String, pass: ForegroundInboxPass,
+        foreground: () -> Boolean
+    ): ForegroundInboxPass? {
+        val access = canonicalAccess() ?: throw CanonicalScopeChanged()
+        val grant = storedLogin ?: throw CanonicalScopeChanged()
+        if (access.generation != expectedGeneration || access.target.apiScope != apiScope ||
+            grant.scope != apiScope || grant.awaitingSignIn || grant.tokens !== access.tokens ||
+            grant.profile != access.target.profile || !access.api.base.isHttps) throw CanonicalScopeChanged()
+        suspend fun requireCurrent() {
+            currentCoroutineContext().ensureActive()
+            val active = withContext(Dispatchers.IO) { app.credentials.activeManagement(apiScope) }
+            if (active != grant || app.preferences.flow.first().let { it.demo || !it.notifications })
+                throw CanonicalScopeChanged()
+            withContext(Dispatchers.Main.immediate) {
+                val saved = state.value
+                if (!foreground() || saved.busy || generation != expectedGeneration ||
+                    storedLogin !== grant || tokens !== access.tokens || grant.tokens.expiresAt <= System.currentTimeMillis() / 1000 ||
+                    saved.profiles.singleOrNull { it.name == grant.profile }?.inboxProfileKey != profileKey ||
+                    access.target != target() || projectReceiptHome(saved) != access.home ||
+                    ScheduledInboxMonitorService.running(ScheduledInboxMonitorService.status.value))
+                    throw CanonicalScopeChanged()
+            }
+        }
+        return canonicalOperations.catchUpForegroundInbox(
+            access.target, access.home, access.api, access.tokens, profileKey, pass, ::requireCurrent
+        )
+    }
+
     internal fun todayApprovalBlockReason(apiScope: String): Words? = when {
         state.value.apiScope != apiScope -> Words.Loading
         state.value.busy -> Words.TodayRefreshBusy
@@ -287,7 +321,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
     private suspend fun refreshSharedChatIdentity(saved: ManagementState, current: ManagementTokens, id: Long) {
         val api = client(saved)
         val identity = api.identity(current)
-        val profiles = api.profiles(current)
+        val profiles = api.profiles(current, saved.apiScope)
         currentCoroutineContext().ensureActive()
         if (id == generation && tokens === current) state.value = state.value.copy(identity = identity, profiles = profiles,
             profile = saved.profile.takeIf { name -> profiles.any { it.name == name } }.orEmpty())
@@ -526,7 +560,6 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         is HostProjectsScopeChanged->Words.HostProjectsScopeChanged
         is HostProjectsUnsupported->Words.HostProjectsUnsupported
         is HostProjectConversationsUnsupported->Words.ProjectConversationsUnsupported
-        is org.hermesmobile.app.network.CanonicalProfileTransportUnavailable->Words.ViewerProfileTransportUnavailable
         is org.hermesmobile.app.network.CanonicalScopeChanged->Words.ManagementReviewChanged
         is CustomEndpointChanged->Words.ManagementReviewChanged
         is CustomEndpointUnavailable->Words.CustomEndpointsUnavailable
@@ -713,7 +746,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
             if(id!=generation) return@operation
             useLogin(recorded)
             state.value=accepted
-            val profiles=api.profiles(result)
+            val profiles=api.profiles(result, current.apiScope)
             if(id==generation) state.value=state.value.copy(profiles=profiles)
         } finally {pending.close();if(login===pending) login=null}
     }
@@ -732,7 +765,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         useLogin(latest)
         if (latest != expected) state.value = saved.copy(identity = null, profiles = emptyList())
         require(current.expiresAt>System.currentTimeMillis()/1000) {"Management sign-in expired. Renew it or sign in again."}
-        val identity=api.identity(current);val profiles=api.profiles(current)
+        val identity=api.identity(current);val profiles=api.profiles(current, saved.apiScope)
         if(id!=generation) return@operation
         val profile=saved.profile.takeIf {name->profiles.any {it.name==name}}.orEmpty()
         state.value=state.value.copy(identity=identity,profiles=profiles,profile=profile,moa=null,hostModels=null,hostMainModel=HostMainModelState(),hostAuxModel=HostAuxModelState(),environment=null,channels=null,channelPosture=null,relay=null,relayTarget=null,relayLink=null,plugins=PluginInventoryState(),hub=SkillHubState(),gateway=GatewayAutomationState(),projects=HostProjectsState(),kanban=HostKanbanState(),skills=HostSkillState(),cron=HostCronState(),oauth=emptyMap(),providerAccounts=null,customEndpoints=null,customEndpointProbe=null,fallback=null,credentialPool=null,poolCleanup=null,providerFlows=emptyMap(),providerFlowKey=null,catalog=emptyList(),catalogLoaded=false,servers=emptyList(),loaded=false)
@@ -1066,7 +1099,7 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         if(review.generation!=generation || target()!=review.target) {state.value=state.value.copy(error=Words.ManagementReviewChanged);return}
         operation {id ->
             val current=tokens ?: error("Sign in first.");val api=client(state.value);api.identity(current)
-            val profiles=api.profiles(current);val profile=profiles.singleOrNull {it.name==review.target.profile} ?: error("Refresh the management profile.")
+            val profiles=api.profiles(current, review.target.apiScope);val profile=profiles.singleOrNull {it.name==review.target.profile} ?: error("Refresh the management profile.")
             val result=api.gateway(current).use {GatewayPluginInventory.parse(it.plugins(review.target.profile),review.target.profile,profile.pluginHome)}
             if(id==generation) state.value=state.value.copy(profiles=profiles,plugins=PluginInventoryState(result))
         }

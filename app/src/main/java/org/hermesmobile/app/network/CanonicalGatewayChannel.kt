@@ -416,7 +416,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val owner = inventory.binding
         val notices = mutableListOf<CanonicalApprovalNotice>()
         var checked = 0
-        var truncated = inventory.rows.size == 200
+        var truncated = inventory.mayHaveUnsearchedRows
         for (session in inventory.rows) {
             if (budget.elapsedNow() >= 18.seconds || notices.size == 128) break
             val available = pendingApprovals(owner, session.sessionId) ?: continue
@@ -445,17 +445,46 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return SharedChatProtocol.pendingApprovals(result)
     }
 
-    /** Reads the exact generation over the authenticated inventory socket, without attaching. */
-    internal suspend fun pendingApprovalObservations(): List<CanonicalApprovalObservation> {
-        val inbox = pendingApprovalInbox()
-        val authority = inbox.binding
-        val bySession = inbox.notices.filter { it.request.reviewable }.groupBy { it.session.sessionId }
+    /**
+     * Finish each live session before starting another. An omitted request is never proof of settlement.
+     * Keep the repository timeout around the whole read, including identity and profile revalidation.
+     */
+    internal suspend fun pendingApprovalObservations(
+        cursor: CanonicalApprovalScanCursor = CanonicalApprovalScanCursor(),
+        nowNanos: () -> Long = System::nanoTime
+    ): CanonicalApprovalScan {
+        val start = nowNanos()
+        val inventory = sessionInventory(CanonicalSessionScope.Live)
+        val authority = inventory.binding
         val observations = mutableListOf<CanonicalApprovalObservation>()
-        for ((session, notices) in bySession) {
+        var incomplete = inventory.mayHaveUnsearchedRows
+        var remaining = 128
+        for (session in cursor.sessions(inventory)) {
+            if (remaining == 0 || nowNanos() - start >= 18.seconds.inWholeNanoseconds) {
+                incomplete = true
+                break
+            }
+            // Advance before I/O so even a hard socket timeout gives the next session a turn.
+            cursor.attempt(session)
+            val pending = pendingApprovals(authority, session)
+            if (pending == null) {
+                incomplete = true
+                continue
+            }
+            val batch = cursor.requests(session, pending, remaining)
+            remaining -= batch.size
+            if (batch.size < pending.size || batch.any { !it.reviewable }) incomplete = true
+            val waiting = batch.filter { it.reviewable }.associateBy { it.id }
+            if (waiting.isEmpty()) continue
             val owner = CanonicalFeedOwner(authority.target, authority.homeId, authority.profileId,
                 authority.instanceId, session, authority.authorityEpoch)
-            val waiting = notices.map { it.request }.associateBy { it.id }
-            val replay = recentSessionReplay(owner) { params -> call("session.events.since", params) }
+            val replay = try {
+                recentSessionReplay(owner) { params -> call("session.events.since", params, sharedReplay = true) }
+            } catch (error: SharedChatRefused) {
+                if (error.code == -32601) throw CanonicalNotSupported()
+                incomplete = true
+                continue
+            }
             val opened = mutableMapOf<String, SharedApproval>()
             for (event in replay) {
                 when (event.type) {
@@ -471,14 +500,20 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                     }
                 }
             }
-            if (opened.isEmpty()) continue
-            val current = pendingApprovals(authority, session) ?: continue
-            observations += current.mapNotNull { pending ->
-                opened[pending.id]?.takeIf(pending::matches)?.let { CanonicalApprovalObservation(owner, it) }
+            // Only alert from a matching second read. Missing replay alone cannot clear a request.
+            val current = pendingApprovals(authority, session)
+            if (current == null) {
+                incomplete = true
+                continue
+            }
+            for (request in current) {
+                val confirmed = opened[request.id]?.takeIf(request::matches)
+                if (confirmed == null) incomplete = true
+                else observations += CanonicalApprovalObservation(owner, confirmed)
             }
         }
         if (binding !== authority) throw CanonicalScopeChanged()
-        return observations
+        return CanonicalApprovalScan(observations.toList(), incomplete)
     }
 
     private suspend fun recentSessionReplay(

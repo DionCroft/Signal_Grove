@@ -301,9 +301,10 @@ internal class CanonicalSessionsRepository(
     ): CanonicalApprovalInbox = readApprovalState(target, homeId, api, tokens) { it.pendingApprovalInbox() }
 
     suspend fun observeApprovals(
-        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens
-    ): List<CanonicalApprovalObservation> = readApprovalState(target, homeId, api, tokens) {
-        it.pendingApprovalObservations()
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        cursor: CanonicalApprovalScanCursor
+    ): CanonicalApprovalScan = readApprovalState(target, homeId, api, tokens) {
+        it.pendingApprovalObservations(cursor)
     }
 
     private suspend fun <T : Any> readApprovalState(
@@ -513,35 +514,45 @@ internal class CanonicalSessionsRepository(
     private suspend fun syncInboxPages(
         owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens,
         store: CanonicalInboxDao, channel: CanonicalGatewayChannel,
-        subscription: CanonicalInboxSubscription? = null, pageLimit: Int = 4
+        subscription: CanonicalInboxSubscription? = null, pageLimit: Int = 4,
+        current: suspend () -> Unit = {}
     ): CanonicalInboxSyncStatus? {
         val binding = channel.binding
-        var checkpoint = store.checkpoint(owner)
-        // Each successful page is committed before proceeding. A later scan resumes from there.
-        repeat(pageLimit) {
-            val requested = CanonicalInboxDao.cursorFor(owner, checkpoint)
+        return store.syncVerifiedInboxPages(owner, subscription, pageLimit, current, withdrawInboxAlerts) { requested ->
             val response = channel.readScheduledDeliveries(owner, requested)
             api.identity(tokens)
             home(owner.target, owner.homeId, api, tokens)
             if (channel.binding !== binding) throw CanonicalScopeChanged()
-            val page = CanonicalInboxPage(
+            CanonicalInboxPage(
                 checkNotNull(response.nextCursor),
                 response.projectedRowCount,
                 response.messages.mapNotNull { it.deliveryId },
                 reset = response.reset, readIds = response.readIds
             )
-            if (page.readIds.isNotEmpty()) {
-                // Commit remote reads and retract exact alerts before saving the cursor. Replaying
-                // an interrupted page repeats only a local withdrawal, never a server write.
-                val withdrawn = store.acknowledgeConfirmedReads(owner, checkpoint, subscription, page.readIds)
-                    ?: return null
-                if (withdrawn.isNotEmpty()) withdrawInboxAlerts(withdrawn)
-            }
-            val committed = store.applyPage(owner, checkpoint, requested, page, subscription) ?: return null
-            if (committed.caughtUp) return store.observeStatus(owner).first()
-            checkpoint = committed
         }
-        return store.observeStatus(owner).first()
+    }
+
+    /** No notification posting, enrollment, resume, read acknowledgement or media fetch. */
+    suspend fun catchUpForegroundInbox(
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        profileKey: String, pass: ForegroundInboxPass, current: suspend () -> Unit
+    ): ForegroundInboxPass? {
+        val store = inbox ?: throw CanonicalNotSupported()
+        ready.await()
+        current()
+        val batch = store.activeSubscriptions(profileKey, pass.after, ForegroundInboxPass.Limit + 1)
+        if (batch.isEmpty()) return if (pass.after == null) null else ForegroundInboxPass(incomplete = true)
+        current()
+        return readScheduledInbox(target, homeId, api, tokens) { _, channel ->
+            val binding = channel.binding
+            if (CanonicalInboxDao.profileKey(target, homeId, binding.profileId) != profileKey)
+                throw CanonicalScopeChanged()
+            pass.advance(batch) { consent ->
+                val owner = binding.inboxOwner(consent.sessionRef)
+                val status = syncInboxPages(owner, api, tokens, store, channel, consent, pageLimit = 2, current = current)
+                status?.caughtUp == true && status.consent?.subscription == consent
+            }
+        }.also { current() }
     }
 
     override suspend fun setScheduledInboxAlerts(

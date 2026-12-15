@@ -155,6 +155,8 @@ internal fun MessengerApp(
         vm.connecting.first { !it }
         if (scope == vm.profileScope.value) vm.refresh()
     }
+    val catchUp = rememberForegroundInboxCatchUp(vm, management, network,
+        enabled = !initial && !checking && page != MessengerPage.Settings)
     val inbox = LocalOutgoingHost.current?.inbox
     var noticeRejected by remember { mutableStateOf(false) }
     LaunchedEffect(initial, notice) {
@@ -205,7 +207,7 @@ internal fun MessengerApp(
                     MessengerThread(vm, management, scoped.firstOrNull { it.key == selected }, scope, selected,
                         network, connection, closeThread, openSettings)
                 }
-                else -> MessengerConversations(vm, scoped, connection, configured,
+                else -> MessengerConversations(vm, scoped, connection, configured, catchUp,
                     enabled = !checking && !busy && !controlBusy,
                     settings = openSettings, alerts = { page = MessengerPage.Alerts }, exit = exit,
                     open = { if (vm.select(it) != null) { boundThread = true; page = MessengerPage.Chat } },
@@ -221,7 +223,7 @@ internal fun MessengerApp(
 @Composable
 private fun MessengerConversations(
     vm: HermesViewModel, rows: List<Conversation>, connection: LocalizedText,
-    configured: Boolean, enabled: Boolean, settings: () -> Unit, alerts: () -> Unit, exit: (() -> Unit)?,
+    configured: Boolean, catchUp: ForegroundInboxUi?, enabled: Boolean, settings: () -> Unit, alerts: () -> Unit, exit: (() -> Unit)?,
     open: (String) -> Unit, create: () -> Unit
 ) {
     val loading by vm.sessionsLoading.collectAsStateWithLifecycle()
@@ -303,6 +305,7 @@ private fun MessengerConversations(
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f).fillMaxWidth().focusRequester(resultsFocus).focusable(),
             contentPadding = PaddingValues(bottom = 12.dp)) {
+            if (catchUp != null) item { ForegroundInboxStatus(catchUp) }
             items(shown, key = { it.key }) { chat ->
                 val readOnly = SessionOrigin.readOnly(chat)
                 val origin = SessionOrigin.source(chat)
