@@ -38,6 +38,20 @@ class MessengerAudioControlsTest {
         }
     }
 
+    @Test fun transcriptReviewEditsWithoutAnyAudioPermissionOrSend() {
+        var transcript by mutableStateOf("")
+        compose.setContent {
+            MaterialTheme {
+                org.hermesmobile.app.ui.VoiceTranscriptEditor(transcript, true) { transcript = it }
+            }
+        }
+        val field = compose.onNodeWithTag("voice-note-transcript")
+        field.performTextReplacement("fixture transcript")
+        field.assertTextContains("fixture transcript")
+        field.performTextClearance()
+        compose.runOnIdle { assertEquals("",transcript) }
+    }
+
     @Test fun localPreviewPausesSeeksAndResumesWithoutStartingOnGrantOrRestoringAfterLoss() {
         val audio = wav()
         val file = MessengerFilePolicy.read("fixture.wav", "audio/wav", audio.size.toLong(), 0) { audio.inputStream() }

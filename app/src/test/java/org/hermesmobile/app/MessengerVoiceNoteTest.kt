@@ -13,6 +13,18 @@ import org.junit.rules.TemporaryFolder
 
 class MessengerVoiceNoteTest {
     @get:Rule val temp = TemporaryFolder()
+    @Test fun optionalTranscriptKeepsOriginalDraftAndHonorsTheWholePromptLimit() {
+        val max = org.hermesmobile.app.network.SharedChatProtocol.MaxPrompt
+        fun caption(text: String, addition: String) = org.hermesmobile.app.ui.voiceCaption(text, addition)
+        assertEquals("", caption("", " "))
+        assertEquals("Draft", caption("Draft", ""))
+        assertEquals("Only words", caption("", "Only words"))
+        assertEquals("Draft\nLine 1\nLine 2", caption("Draft","Line 1\nLine 2"))
+        assertEquals(max, caption("x".repeat(max - 2), "z")?.length)
+        assertNull(caption("x".repeat(max - 1), "z"))
+        assertNull(caption("Draft", "bad\u0000text"))
+    }
+
     private val owner = "first-context"
     private class Encoder(
         private val millis: Long = 1_420,

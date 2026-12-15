@@ -40,6 +40,13 @@ private enum class NoteWords(
     Grant("Allow microphone access", "允许使用麦克风", "Yǔnxǔ shǐyòng màikèfēng"),
     Recording("Recording", "录音中", "Lùyīn zhōng"),
     Interrupted("Recording was interrupted and discarded.", "录音已中断并丢弃。", "Lùyīn yǐ zhōngduàn bìng diūqì."),
+    Transcript("Optional transcript", "可选文字稿", "Kěxuǎn wénzìgǎo"),
+    Note("Type what you said. The text goes into your editable message. The recording stays separate until you send it.",
+        "输入你说的话。文字将添加到可编辑的消息中。录音在发送前保持独立。",
+        "Shūrù nǐ shuō de huà. Wénzì jiāng tiānjiā dào kě biānjí de xiāoxi zhōng. Lùyīn zài fāsòng qián bǎochí dúlì."),
+    TextOnly("Use text and discard audio", "仅使用文字并丢弃录音", "Jǐn shǐyòng wénzì bìng diūqì lùyīn"),
+    WithText("Add voice and text to draft", "将语音和文字加入草稿", "Jiāng yǔyīn hé wénzì jiārù cǎogǎo"),
+    Shorten("Shorten the transcript or remove invalid characters.", "请缩短文字稿或删除无效字符。", "Qǐng suōduǎn wénzìgǎo huò shānchú wúxiào zìfú."),
     PlaybackFailed("Could not play this voice note.", "无法播放此语音消息。", "Wúfǎ bōfàng cǐ yǔyīn xiāoxī.")
 }
 
@@ -185,21 +192,37 @@ private fun noteTime(millis: Long): String {
     return (seconds / 60).toString() + ":" + (seconds % 60).toString().padStart(2, '0')
 }
 
-/** onRecorded takes ownership of one private file. The caller adds it to a draft or deletes it. */
+internal fun voiceCaption(draft: String, transcript: String): String? =
+    if (transcript.isBlank()) draft else MessengerOutgoingPolicy.append(draft, transcript)
+
 @Composable
-internal fun MessengerVoiceNote(enabled: Boolean, destination: String, onRecorded: (File) -> Unit) {
+internal fun VoiceTranscriptEditor(text: String, valid: Boolean, change: (String) -> Unit) {
+    OutlinedTextField(text, change, Modifier.fillMaxWidth().testTag("voice-note-transcript"),
+        label = { Text(label(NoteWords.Transcript)) }, minLines = 2, maxLines = 4,
+        isError = !valid, supportingText = { Text(label(if (valid) NoteWords.Note else NoteWords.Shorten)) })
+}
+
+/** Only explicit draft insertion transfers a recording. Text alone never retains an audio file. */
+@Composable
+internal fun MessengerVoiceNote(
+    enabled: Boolean, destination: String, draft: String,
+    onRecorded: (File, String) -> Unit, onText: (String) -> Unit
+) {
     var opened by remember(enabled, destination) { mutableStateOf(false) }
     OutlinedButton({ opened = true }, Modifier.fillMaxWidth().testTag("messenger-voice"), enabled = enabled) {
         Text(label(NoteWords.Title))
     }
     if (!opened || !enabled) return
     key(destination) {
-        VoiceNoteReview(destination, dismiss = { opened = false }, onRecorded = onRecorded)
+        VoiceNoteReview(destination, draft, { opened = false }, onRecorded, onText)
     }
 }
 
 @Composable
-private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded: (File) -> Unit) {
+private fun VoiceNoteReview(
+    destination: String, draft: String, dismiss: () -> Unit,
+    onRecorded: (File, String) -> Unit, onText: (String) -> Unit
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val folder = remember(context) { File(context.cacheDir, "messenger-voice") }
@@ -213,6 +236,9 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
     var started by remember { mutableLongStateOf(0L) }
     val player = remember(context, lifecycle) { CanonicalAttachmentPlayback(context, lifecycle) }
     val playback by player.status.collectAsState()
+    // Keep an unconfirmed transcript only in this recording review, outside saved instance state.
+    var transcript by remember(take) { mutableStateOf("") }
+    val caption = voiceCaption(draft, transcript)
     val recording = take?.phase == MessengerVoiceTake.Phase.Recording
     val ready = take?.phase == MessengerVoiceTake.Phase.Review
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -305,6 +331,17 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
                     Text(label(if (playback.hasPreview) Words.Stop else NoteWords.Preview))
                 }
                 CanonicalPlaybackControls(player, playback, "messenger-voice")
+                VoiceTranscriptEditor(transcript, caption != null) { transcript = it }
+                if (transcript.isNotBlank()) {
+                    OutlinedButton({
+                        if (!foreground() || caption == null) return@OutlinedButton
+                        discard()
+                        dismiss()
+                        onText(caption)
+                    }, Modifier.fillMaxWidth().testTag("voice-note-text-only"), enabled = caption != null) {
+                        Text(label(NoteWords.TextOnly))
+                    }
+                }
                 TextButton(::discard, Modifier.testTag("messenger-voice-discard")) { Text(label(Words.MediaDiscardRecording)) }
             }
         }
@@ -312,10 +349,13 @@ private fun VoiceNoteReview(destination: String, dismiss: () -> Unit, onRecorded
         when {
             ready -> Button({
                 player.stop()
+                val text = caption ?: return@Button
                 val file = take?.takeForDraft(destination, foreground()) ?: return@Button
                 dismiss()
-                onRecorded(file)
-            }, Modifier.testTag("messenger-voice-add")) { Text(label(OutgoingWords.Insert)) }
+                onRecorded(file, text)
+            }, Modifier.testTag("messenger-voice-add"), enabled = caption != null) {
+                Text(label(if (transcript.isBlank()) OutgoingWords.Insert else NoteWords.WithText))
+            }
             recording -> Button({ take?.stop() }, Modifier.testTag("messenger-voice-stop")) { Text(label(Words.Stop)) }
             else -> Button(::startRecording, Modifier.testTag("messenger-voice-start")) {
                 Text(label(if (granted) Words.MediaStartRecording else NoteWords.Grant))

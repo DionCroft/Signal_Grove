@@ -143,15 +143,19 @@ internal fun MessengerPrivateComposer(
                 OutgoingShareReview(host, destination, share, draft, false, idle) { review = false }
             }
         }
-        fun acceptVoice(file: File) {
+        fun acceptVoice(file: File, caption: String) {
+            val original = draft.text
             menu = false
             converting = true
             tasks.launch(start = CoroutineStart.UNDISPATCHED) {
                 var item: MessengerReviewedFile? = null
                 try {
                     withContext(Dispatchers.IO) { item = MessengerFilePolicy.reviewVoice(file) }
-                    if (current() && inbox.pending == null && batch.attach(listOf(checkNotNull(item)))) item = null
-                    else inbox.prompt = OutgoingFileWords.VoiceError
+                    if (current() && inbox.pending == null && draft.ready && draft.text == original &&
+                        inbox.selection == null && batch.attach(listOf(checkNotNull(item)))) {
+                        item = null
+                        if (caption != original) draft.edit(caption)
+                    } else inbox.prompt = OutgoingFileWords.VoiceError
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -184,7 +188,12 @@ internal fun MessengerPrivateComposer(
                         }, Modifier.fillMaxWidth().testTag("messenger-camera"), enabled = idle) {
                             Text(label(OutgoingWords.Capture))
                         }
-                        MessengerVoiceNote(idle, voiceDestination, ::acceptVoice)
+                        MessengerVoiceNote(idle, voiceDestination, draft.text, ::acceptVoice) { caption ->
+                            menu = false
+                            if (current() && draft.ready && inbox.pending == null && inbox.selection == null)
+                                draft.edit(caption)
+                            else inbox.prompt = Words.ImageContextChanged
+                        }
                     }
                 }, confirmButton = { TextButton({ menu = false }) { Text(label(Words.Close)) } })
         }
