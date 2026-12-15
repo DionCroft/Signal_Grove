@@ -2,6 +2,8 @@
 
 ## Private messaging · 15 December 2026
 
+[Final isolated results](docs/VALIDATION.md#p0-messaging-implementation) for `02b909b` include both debug APK pairs, separate report hashes and signed build provenance. The [hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) and local tests each covered all 2,895 cases. The [18-task checklist](docs/P0_IMPLEMENTATION_PLAN.md) is complete in isolation. Phone testing, live services and publication are pending.
+
 [Approval monitor candidate](docs/VALIDATION.md#p0-messaging-implementation) at `b4154f5` records both signed upgrades, interruption checks, paired replay and the local archive failure. Its [hosted checks](https://github.com/DionCroft/Signal_Grove/actions/runs/49607713816) use the earlier test companion. Keep final companion results separate.
 
 The [post-rehearsal matrix](docs/VALIDATION.md#p0-messaging-implementation) at `334a508` passed locally. Its [hosted workflow](https://github.com/DionCroft/Signal_Grove/actions/runs/49588737143) and signed APK predate the monitor fix. See `ApprovalMonitorRunsTest` for ordered late-result checks and `TodayLiveApprovalUiTest` for real emulator notification actions with synthetic requests.

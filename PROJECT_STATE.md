@@ -2,13 +2,15 @@
 
 ## Private messaging · 15 December 2026
 
-**Next action.** Check the full Android 8 and 17 inventories using the revised archived-capture test. The [private signed rehearsal](docs/VALIDATION.md#p0-messaging-implementation) at `b4154f5` passed both in-place Demo upgrades. The standard suite recorded one Android 8 archive visibility failure. The subsequent change affects the instrumentation package only. Keep beta.20 private pending acceptance.
+**Paused after isolated validation.** All [18 implementation tasks](docs/P0_IMPLEMENTATION_PLAN.md) passed. At `02b909b` the local emulators and [GitHub](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) each passed all 2,895 standard cases. The [private signed beta.20 upgrade](docs/VALIDATION.md#p0-messaging-implementation) used production code from `b4154f5` on both emulators.
+
+**Next action.** When the owner resumes, check the Xiaomi’s installed version and signing certificate, then record the saved-data baseline before any in-place upgrade. Keep beta.20 private pending live acceptance.
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 
 Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 
-The latest local checks cover camera grant revocation, offline voice-note transcription, foreground inbox recovery and bounded approval scans. Android 8 navigation checks now require the selected destination. See [the results by commit](docs/VALIDATION.md#p0-messaging-implementation) for counts and earlier hosted failures. Keep the release on hold pending the exact-source matrix, signed upgrade and live and physical checks.
+The latest local checks cover camera grant revocation, offline voice-note transcription, foreground inbox recovery and bounded approval scans. Android 8 navigation checks now require the selected destination. See [the results by commit](docs/VALIDATION.md#p0-messaging-implementation) for counts and earlier hosted failures. Keep the release on hold pending real device and live acceptance.
 
 The emulator branch now covers profile-bound grant loss after process death, mixed attachment consent, reported model facts, exact native approval choices, open-text questions and blocked notification channels. The fixed Close control passed three dedicated repeats on each API, followed by 112 combined cases per API. Verified notification routing, project decisions, mixed file transfer and writing progress now have focused evidence. The two-device activity check recovered one final answer with both reply steps preserved. The shared chat and approval features require matching server capabilities. No server rollout or store promotion has occurred.
 

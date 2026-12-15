@@ -8,7 +8,7 @@
 
 ## Development checkpoint · 15 December
 
-**17 of 18 tasks have passed their scoped implementation checks.** The local regression suite passed at `5a0cf96`. Final candidate verification remains open after two test changes. Live activation, phone acceptance and publication have separate requirements below. A tick records an isolated check. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
+**18 of 18 tasks passed their isolated implementation checks.** Both local emulators and [GitHub Actions](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) passed all 2,895 standard cases at `02b909b`. A tick records isolated evidence. [Candidate results](VALIDATION.md#p0-messaging-implementation) cover the signed upgrade and remaining limits. **Paused before Xiaomi testing.** Beta.19 remains public. The [live checklist](#live-acceptance-when-available) still applies.
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
 | 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
 | 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Verify final source, review remaining upstream changes, test the live system, upgrade the phone and publish after acceptance |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Upgrade the phone, review remaining upstream changes, test the live system and publish after acceptance |
 
 ## Working agreement
 
@@ -73,7 +73,7 @@
 
 - [x] **6A — Data.** Review Room database and cache protection, test upgrade migration, configurable retention, deletion and access after profile changes. Assess biometric locking. Document who can read content. Make no end-to-end encryption claim.
 - [x] **6B — Regression.** Investigate [Android 8 shard 0](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133), which exceeded 6,000 seconds. Capture per-case progress, isolate slow or hanging classes and verify the exact test union on both APIs. Reconcile [missing upstream Hermes source paths](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229239) against the deployed protocol without dropping assertions. Preserve the passing pinned SDK, shutdown and Windows provider checks.
-- [ ] **6C — Candidate.** Run the JVM, policy, lint, debug and instrumentation builds, full device matrix and separate fixtures. Test the signed beta.19-to-candidate upgrade on both emulators. Check identity, data retention and updater selection against a fixture feed. Preserve the release key and use a higher version code.
+- [x] **6C — Candidate.** Run the JVM, policy, lint, debug and instrumentation builds, full device matrix and separate fixtures. Test the signed beta.19-to-candidate upgrade on both emulators. Check identity, data retention and updater selection against a fixture feed. Preserve the release key and use a higher version code.
 
 **Scope of 6B.** The [14 missing paths](contracts/2026-12-15-upstream-paths.md) are accounted for on both pinned trees. The checker still reports changes for review. The exact local test union passed on both API levels. The longest recorded Android 8 case in the previously stalled partition was under 22 seconds. The old timeout has no established root cause. [Current validation](VALIDATION.md#p0-messaging-implementation) lists the older hosted failures separately. General compatibility and live shutdown behavior remain open.
 
@@ -101,4 +101,4 @@
 | Xiaomi | Install the signed upgrade in place. Confirm saved connections, chats, models, tasks and settings. Repeat the same-chat and media flows. On both Wi-Fi and mobile data, lock the device, receive a generic notification, unlock to the right request, allow once and deny separate harmless actions. Check VPN recovery, battery restrictions, restart, microphone and Bluetooth. Restore original network preferences. |
 | Public preview | After acceptance on the final source, publish the original-key APK with release notes, checksums, certificate, SBOM and evidence. Verify a public download and the Android updater. Keep Discord available as a fallback until the owner accepts the replacement. |
 
-New offline AI development and stable promotion remain separate. Pause for the product review after the P0 preview.
+New offline AI development and stable promotion remain separate. Resume with the Xiaomi upgrade only when the owner is ready. After live acceptance and preview publication, pause for product review.
