@@ -9,7 +9,9 @@ internal class CanonicalApprovalInbox(
     val notices: List<CanonicalApprovalNotice>,
     val checkedSessions: Int,
     val listedSessions: Int,
-    val incomplete: Boolean
+    val incomplete: Boolean,
+    // The server's own live-inventory limit and failed reads do not imply a further browsable page.
+    val hasNextBatch: Boolean = false
 ) {
     override fun toString() = "CanonicalApprovalInbox(redacted)"
 }

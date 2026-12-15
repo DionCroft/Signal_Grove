@@ -297,8 +297,9 @@ internal class CanonicalSessionsRepository(
         return inventory
     }
     suspend fun discoverApprovals(
-        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens
-    ): CanonicalApprovalInbox = readApprovalState(target, homeId, api, tokens) { it.pendingApprovalInbox() }
+        target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,
+        cursor: CanonicalApprovalScanCursor
+    ): CanonicalApprovalInbox = readApprovalState(target, homeId, api, tokens) { it.pendingApprovalInbox(cursor) }
 
     suspend fun observeApprovals(
         target: ManagementTarget, homeId: String, api: ManagementClient, tokens: ManagementTokens,

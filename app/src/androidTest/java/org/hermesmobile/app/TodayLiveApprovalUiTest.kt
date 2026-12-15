@@ -36,6 +36,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.hermesmobile.app.network.ManagementTokens
 import org.hermesmobile.app.ui.HermesViewModel
 import org.hermesmobile.app.ui.ManagementViewModel
+import org.hermesmobile.app.ui.ApprovalScanWords
 import org.hermesmobile.app.ui.Words
 import org.hermesmobile.app.ui.localized
 import org.junit.After
@@ -56,6 +57,7 @@ class TodayLiveApprovalUiTest {
         val requestId = AtomicReference("desktop-request")
         val approvalSupported = AtomicBoolean(true)
         val approvalWaiting = AtomicBoolean(true)
+        val manyRequests = AtomicBoolean(false)
         val holdNextPending = AtomicBoolean(false)
         val pendingHeld = AtomicBoolean(false)
         val calls = CopyOnWriteArrayList<JsonObject>()
@@ -133,7 +135,13 @@ class TodayLiveApprovalUiTest {
                         }
                         !approvalSupported.get() -> """"error":{"code":-32601,"message":"Method not found"}"""
                         !approvalWaiting.get() -> """"result":{"approvals":[]}"""
-                        else -> """"result":{"approvals":[{"request_id":"${requestId.get()}","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}]}"""
+                        else -> {
+                            val ids = if (manyRequests.get()) (0 until 128).map { "a-$it" } else emptyList()
+                            val rows = (ids + requestId.get()).joinToString(",") { request ->
+                                """{"request_id":"$request","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}"""
+                            }
+                            """"result":{"approvals":[$rows]}"""
+                        }
                     }
                     "session.events.since" -> {
                         val gap = "replay_epoch" !in call.getValue("params").jsonObject
@@ -236,11 +244,26 @@ class TodayLiveApprovalUiTest {
                 assertEquals(Words.ApprovalAlertText.localized(optedIn),
                     posted.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
                 assertEquals(0, posted.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL)
+                // A monitor can discover a request beyond the foreground reader's first 128 rows.
+                fixture.manyRequests.set(true)
                 posted.notification.contentIntent.send()
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText(ApprovalScanWords.NextBatch.localized(optedIn))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("approval-alert-status").assertTextEquals(Words.TodayApprovalPartial.localized(optedIn))
+                assertNull(management.canonicalViewer.state.value.review)
+                assertTrue(notifications.activeNotifications.any { it.tag == tag })
+                val firstBatchCalls = fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") }
+                compose.onNodeWithTag("approval-alert-action").assertTextEquals(ApprovalScanWords.NextBatch.localized(optedIn))
+                    .assertIsEnabled().performClick()
                 compose.waitUntil(15_000) {
                     compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))
                         .fetchSemanticsNodes().isNotEmpty()
                 }
+                assertEquals(firstBatchCalls + 1, fixture.calls.count { it["method"] == JsonPrimitive("approval.pending") })
+                assertNull(management.canonicalViewer.state.value.review)
+                fixture.manyRequests.set(false)
                 compose.onNodeWithTag("approval-alert-action").assertIsEnabled().performClick()
                 compose.waitUntil(15_000) {
                     management.canonicalViewer.state.value.review?.approval?.row?.sessionId == "desktop"

@@ -20,6 +20,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.hermesmobile.app.data.CanonicalApprovalScanCursor
 import org.hermesmobile.app.data.CanonicalApprovalInbox
 import org.hermesmobile.app.background.ApprovalAlertOpen
 import org.hermesmobile.app.background.mayPresentPrivateNotification
@@ -28,7 +31,11 @@ import org.hermesmobile.app.network.CanonicalProfileTransportUnavailable
 import org.hermesmobile.app.network.CanonicalScopeChanged
 import org.hermesmobile.app.network.HermesHttpException
 
-private data class ApprovalCheck(
+internal enum class ApprovalScanWords(override val en: String, override val zh: String, override val pin: String) : LocalizedText {
+    NextBatch("Check next batch", "检查下一批", "Jiǎnchá xià yī pī")
+}
+
+internal class ApprovalCheck(
     val generation: Long,
     val request: Long,
     val attemptedAt: Long,
@@ -36,7 +43,13 @@ private data class ApprovalCheck(
     val inbox: CanonicalApprovalInbox?,
     val failure: Words? = null,
     val alert: ApprovalAlertOpen? = null
-)
+) {
+    fun freshFor(connection: Long, pass: Long, delivery: ApprovalAlertOpen?, now: Long): Boolean =
+        failure == null && inbox != null && generation == connection && request == pass && alert === delivery &&
+            now - observedAt in 0..120_000L
+
+    override fun toString() = "ApprovalCheck(redacted)"
+}
 
 @Composable
 internal fun TodayLiveApprovals(
@@ -57,6 +70,9 @@ internal fun TodayLiveApprovals(
     val activity = LocalActivity.current as? ComponentActivity
     val mayOpenAlert = { activity?.mayPresentPrivateNotification(activity.lifecycle) == true }
     var lookup by remember(scope, managementGeneration, approvalAlert) { mutableStateOf<ApprovalCheck?>(null) }
+    // Neither offsets nor old decisions survive a change of account, connection or notification delivery.
+    val cursor = remember(scope, managementGeneration, generation, approvalAlert) { CanonicalApprovalScanCursor() }
+    val cursorLock = remember(cursor) { Mutex() }
     var request by remember(scope, managementGeneration) { mutableLongStateOf(0L) }
     var loading by remember(scope, managementGeneration, generation) { mutableStateOf(false) }
     var showList by remember(scope, managementGeneration) { mutableStateOf(false) }
@@ -95,10 +111,14 @@ internal fun TodayLiveApprovals(
         val previous = lookup
         val time = System.currentTimeMillis()
         if (previous != null && previous.generation == generation && previous.request == request && previous.alert == approvalAlert &&
-            time - previous.attemptedAt in 0..120_000L) return@LaunchedEffect
+            (previous.inbox?.hasNextBatch == true || time - previous.attemptedAt in 0..120_000L)) return@LaunchedEffect
         loading = true
         try {
-            val inbox = management.discoverTodayApprovals(scope)
+            // A cancelled socket may still be winding down when the next foreground check starts.
+            val inbox = cursorLock.withLock {
+                if (!mayOpenAlert() || vm.todayConnectionGeneration.value != generation) return@LaunchedEffect
+                management.discoverTodayApprovals(scope, cursor)
+            }
             lookup = ApprovalCheck(generation, request, time, System.currentTimeMillis(), inbox, alert = approvalAlert)
         } catch (error: CancellationException) {
             throw error
@@ -119,9 +139,8 @@ internal fun TodayLiveApprovals(
     val cached = lookup
     val inbox = cached?.inbox
     val currentTime = remember(now, cached) { System.currentTimeMillis() }
-    val fresh = reason == null && !loading && cached != null && cached.failure == null &&
-        cached.generation == generation && cached.request == request && cached.alert == approvalAlert &&
-        currentTime - cached.observedAt in 0..120_000L
+    val fresh = reason == null && !loading && cached?.freshFor(generation, request, approvalAlert, currentTime) == true
+    val nextBatch = fresh && inbox?.hasNextBatch == true
 
     LaunchedEffect(reason) {
         if (reason != null) {
@@ -174,6 +193,7 @@ internal fun TodayLiveApprovals(
         }
     } else if (alert != null) {
         val status = reason ?: problem ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {
+            !fresh && !loading && cached?.generation == generation && cached.request == request -> Words.TodayApprovalCached
             !fresh -> Words.TodayChecking
             matchingNotice == null && inbox?.incomplete == true -> Words.TodayApprovalPartial
             matchingNotice == null -> Words.ApprovalAlertUnavailable
@@ -189,7 +209,8 @@ internal fun TodayLiveApprovals(
                     val notice = matchingNotice?.forAlert(alert.generation)
                     if (problem != null) {
                         request++
-                    } else if (notice != null && cached != null && System.currentTimeMillis() - cached.observedAt in 0..120_000L) {
+                    } else if (notice != null &&
+                        cached?.freshFor(generation, request, approvalAlert, System.currentTimeMillis()) == true) {
                         val session = signedIn(notice.session.sessionId)
                         val selected = management.reviewTodayApproval(scope, notice)
                         if (session == null || selected == null || selected.copy(approval = null) != session) {
@@ -204,7 +225,12 @@ internal fun TodayLiveApprovals(
                         management.refreshSharedChatAccess(scope)
                     } else request++
                 }, Modifier.testTag("approval-alert-action"), enabled = !loading && (reason == null || reason == Words.ManagementVerify)) {
-                    Text(label(if (matchingNotice == null || problem != null) Words.Refresh else Words.SharedApprovalReview))
+                    Text(label(when {
+                        problem != null -> Words.Refresh
+                        matchingNotice != null -> Words.SharedApprovalReview
+                        nextBatch -> ApprovalScanWords.NextBatch
+                        else -> Words.Refresh
+                    }))
                 }
             },
             dismissButton = { TextButton(approvalHandled) { Text(label(Words.Close)) } }
@@ -215,7 +241,11 @@ internal fun TodayLiveApprovals(
     Word(Words.TodayLiveApprovals)
     if (state.apiScope == scope && state.profile.isNotBlank()) Text(state.profile, style = MaterialTheme.typography.labelMedium)
     TextButton({ request++ }, Modifier.testTag("today-live-approval-refresh"), enabled = reason == null && !loading) {
-        Text(label(if (loading) Words.TodayChecking else Words.TodayApprovalRead))
+        Text(label(when {
+            loading -> Words.TodayChecking
+            nextBatch -> ApprovalScanWords.NextBatch
+            else -> Words.TodayApprovalRead
+        }))
     }
     (reason ?: cached?.failure)?.let {
         Text(label(it), Modifier.testTag("today-live-approval-state"), style = MaterialTheme.typography.bodySmall)
@@ -252,7 +282,8 @@ internal fun TodayLiveApprovals(
                         Text(notice.session.sessionId, style = MaterialTheme.typography.labelSmall)
                         Text(notice.request.id, style = MaterialTheme.typography.labelSmall)
                         TextButton({
-                            if (vm.profileScope.value == scope && vm.todayConnectionGeneration.value == generation &&
+                            if (cached.freshFor(generation, request, approvalAlert, System.currentTimeMillis()) &&
+                                vm.profileScope.value == scope && vm.todayConnectionGeneration.value == generation &&
                                 vm.connectionStatus.value == "connected") {
                                 selection = management.reviewTodayApproval(scope, notice)
                                 if (selection != null) showList = false

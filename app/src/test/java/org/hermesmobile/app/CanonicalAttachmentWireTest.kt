@@ -179,6 +179,11 @@ class CanonicalAttachmentWireTest {
                             })
                         }
                         "session.events.since"->{
+                            if (mode == "host-empty") {
+                                for (kind in listOf("groups.changed","model_catalog.changed")) {
+                                    ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"$kind","session_id":"","payload":{}}}""")
+                                }
+                            }
                             if (mode.startsWith("reattach-") && calls.none { it["method"] == JsonPrimitive("session.resume") }) {
                                 if (mode == "reattach-refused") {
                                     ws.send("""{"jsonrpc":"2.0","id":${q.getValue("id")},"error":{"code":4001,"message":"not_found"}}""")

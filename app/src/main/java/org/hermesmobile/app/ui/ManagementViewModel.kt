@@ -306,10 +306,12 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
         else -> null
     }
 
-    internal suspend fun discoverTodayApprovals(apiScope: String): CanonicalApprovalInbox {
+    internal suspend fun discoverTodayApprovals(
+        apiScope: String, cursor: CanonicalApprovalScanCursor
+    ): CanonicalApprovalInbox {
         if (todayApprovalBlockReason(apiScope) != null) throw CanonicalScopeChanged()
         val access = canonicalAccess() ?: throw CanonicalScopeChanged()
-        val inbox = canonicalOperations.discoverApprovals(access.target, access.home, access.api, access.tokens)
+        val inbox = canonicalOperations.discoverApprovals(access.target, access.home, access.api, access.tokens, cursor)
         if (!access.same(canonicalAccess()) || todayApprovalBlockReason(apiScope) != null) throw CanonicalScopeChanged()
         return inbox
     }

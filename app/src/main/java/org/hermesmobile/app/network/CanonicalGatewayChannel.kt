@@ -5,7 +5,6 @@ import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CompletableDeferred
@@ -222,7 +221,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
                     // Registered surface-global notifications use an empty session ID and no
                     // session sequence. They never enter the reviewed transcript/feed or grant work.
                     val hostChange = type in setOf("sessions.changed","skin.changed","pet.changed","cron.changed",
-                        "platforms.changed","projects.changed","pairing.changed","skills.changed","bot_relay.outbox.pending") &&
+                        "platforms.changed","projects.changed","pairing.changed","skills.changed","groups.changed","model_catalog.changed","bot_relay.outbox.pending") &&
                         params["session_id"] == JsonPrimitive("") &&
                         params.keys.all {it in setOf("type","session_id","payload")} &&
                         (!params.containsKey("payload") || params["payload"] is JsonObject)
@@ -409,25 +408,38 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         return CanonicalSessionProtocol.inventory(result, identity, scope)
     }
 
-    /** A bounded read on an inventory socket. No resume or approval acknowledgement is sent. */
-    internal suspend fun pendingApprovalInbox(): CanonicalApprovalInbox {
-        val budget = TimeSource.Monotonic.markNow()
+    /**
+     * A bounded inventory read without resuming or acknowledging. Each manual pass rechecks current
+     * live rows and requests. The cursor only remembers offsets within the same authority.
+     */
+    internal suspend fun pendingApprovalInbox(
+        cursor: CanonicalApprovalScanCursor = CanonicalApprovalScanCursor(),
+        nowNanos: () -> Long = System::nanoTime
+    ): CanonicalApprovalInbox {
+        val start = nowNanos()
         val inventory = sessionInventory(CanonicalSessionScope.Live)
         val owner = inventory.binding
+        val rows = inventory.rows.associateBy { it.sessionId }
         val notices = mutableListOf<CanonicalApprovalNotice>()
         var checked = 0
-        var truncated = inventory.mayHaveUnsearchedRows
-        for (session in inventory.rows) {
-            if (budget.elapsedNow() >= 18.seconds || notices.size == 128) break
-            val available = pendingApprovals(owner, session.sessionId) ?: continue
+        var hasNextBatch = false
+        for (session in cursor.sessions(inventory)) {
+            if (nowNanos() - start >= 18.seconds.inWholeNanoseconds || notices.size == 128) {
+                hasNextBatch = true
+                break
+            }
+            // Even a hard read timeout should allow the next manual check to reach a later session.
+            cursor.attempt(session)
+            val available = pendingApprovals(owner, session) ?: continue
             checked++
-            val remaining = 128 - notices.size
-            truncated = truncated || available.size > remaining
-            available.take(remaining).forEach { notices += CanonicalApprovalNotice(owner, session, it) }
+            val batch = cursor.requests(session, available, 128 - notices.size)
+            if (batch.size < available.size) hasNextBatch = true
+            val row = rows.getValue(session)
+            batch.forEach { notices += CanonicalApprovalNotice(owner, row, it) }
         }
         if (binding !== owner) throw CanonicalScopeChanged()
         return CanonicalApprovalInbox(owner, notices.toList(), checked, inventory.rows.size,
-            truncated || checked != inventory.rows.size)
+            inventory.mayHaveUnsearchedRows || hasNextBatch || checked != inventory.rows.size, hasNextBatch)
     }
 
     private suspend fun pendingApprovals(owner: CanonicalRuntimeBinding, sessionId: String): List<SharedApprovalNotice>? {

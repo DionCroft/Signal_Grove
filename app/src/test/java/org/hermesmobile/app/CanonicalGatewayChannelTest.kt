@@ -108,6 +108,8 @@ class CanonicalGatewayChannelTest {
                                 val fields = when {
                                     mode == "approval-unsupported" || mode == "approval-filter-missing" ->
                                         """"error":{"code":-32601,"message":"Method not found"}"""
+                                    mode == "approval-late" && session == JsonPrimitive("other") ->
+                                        """"result":{"approvals":[{"request_id":"later-request","command":"fixture read","description":"Read fixture","choices":["once","deny"],"allow_permanent":false}]}"""
                                     mode == "approval-partial" && session == JsonPrimitive("other") ->
                                         """"error":{"code":4001,"message":"not_found","data":{"reason":"not_found"}}"""
                                     session == JsonPrimitive("desktop") -> {
@@ -321,11 +323,16 @@ class CanonicalGatewayChannelTest {
                             }.toString())
                             if(mode.startsWith("host-invalid:")) ws.send(buildJsonObject {
                                 put("jsonrpc","2.0");put("method","event");put("params",buildJsonObject {
-                                    put("type",if(mode=="host-invalid:unknown") "unreviewed.changed" else "projects.changed")
-                                    put("session_id",if(mode=="host-invalid:session") "unreviewed" else "")
-                                    put("payload",if(mode=="host-invalid:payload") JsonArray(emptyList()) else JsonObject(emptyMap()))
-                                    if(mode=="host-invalid:sequence") put("seq",1)
-                                    if(mode=="host-invalid:authority") put("authority_epoch",7)
+                                    val fault = mode.substringAfter(':').substringBefore(':')
+                                    put("type",when {
+                                        mode=="host-invalid:unknown" -> "unreviewed.changed"
+                                        mode.count { it == ':' } == 2 -> mode.substringAfterLast(':')
+                                        else -> "projects.changed"
+                                    })
+                                    put("session_id",if(fault == "session") "unreviewed" else "")
+                                    put("payload",if(fault == "payload") JsonArray(emptyList()) else JsonObject(emptyMap()))
+                                    if(fault == "sequence") put("seq",1)
+                                    if(fault == "authority") put("authority_epoch",7)
                                 })
                             }.toString())
                             ws.send("""{"jsonrpc":"2.0","id":"1","result":$result}""")
@@ -412,6 +419,68 @@ class CanonicalGatewayChannelTest {
             val upgrade = fixture.server.takeRequest(3, TimeUnit.SECONDS)!!
             assertEquals("/prefix/api/ws", upgrade.path)
             for (header in listOf("Authorization", "Cookie", "Origin")) assertNull(upgrade.getHeader(header))
+        }
+    }
+
+    @Test fun manualApprovalPassRotatesPastADeadlineWithoutCombiningOldEvidence() = runBlocking {
+        Fixture("approval-late").use { fixture ->
+            withTimeout(4000) {
+                CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
+                    val cursor = CanonicalApprovalScanCursor()
+                    suspend fun oneSession(): org.hermesmobile.app.data.CanonicalApprovalInbox {
+                        val initial = fixture.calls.size
+                        return channel.pendingApprovalInbox(cursor) {
+                            if (fixture.calls.size >= initial + 2) 18_000_000_000L else 0L
+                        }
+                    }
+                    val first = oneSession()
+                    assertTrue(first.incomplete && first.hasNextBatch)
+                    assertEquals(1, first.checkedSessions)
+                    assertEquals("desktop-request", first.notices.single().request.id)
+                    assertEquals(3, fixture.calls.size)
+                    val next = oneSession()
+                    assertTrue(next.incomplete && next.hasNextBatch)
+                    assertEquals("later-request", next.notices.single().request.id)
+                    assertEquals("other", next.notices.single().session.sessionId)
+                    val all = channel.pendingApprovalInbox(cursor)
+                    assertFalse(all.incomplete || all.hasNextBatch)
+                    assertEquals(2, all.checkedSessions)
+                    assertEquals(2, all.notices.size)
+                }
+            }
+            assertEquals(listOf("runtime.describe", "session.list", "approval.pending", "session.list",
+                "approval.pending", "session.list", "approval.pending", "approval.pending"),
+                fixture.calls.map { it.getValue("method").jsonPrimitive.content })
+        }
+    }
+
+    @Test fun manualApprovalPassReachesThe129thRequestAndResetsForAnotherOwner() = runBlocking {
+        val cursor = CanonicalApprovalScanCursor()
+        for (actor in listOf("first", "replacement")) {
+            Fixture("approval-oversized").use { fixture ->
+                val target = fixture.target.copy(actor = actor)
+                withTimeout(4000) {
+                    CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, target, home()).use { channel ->
+                        val first = channel.pendingApprovalInbox(cursor)
+                        assertTrue(first.incomplete && first.hasNextBatch)
+                        assertEquals(128, first.notices.size)
+                        assertEquals(1, first.checkedSessions)
+                        assertTrue(first.notices.none { it.request.id == "desktop-request" })
+                        assertEquals(3, fixture.calls.size)
+                        val next = channel.pendingApprovalInbox(cursor)
+                        assertTrue(next.incomplete && next.hasNextBatch)
+                        assertEquals(128, next.notices.map { it.request.id }.distinct().size)
+                        assertEquals(2, next.checkedSessions)
+                        val exact = next.notices.single { it.request.id == "desktop-request" }
+                        assertEquals(target, exact.binding.target)
+                        assertEquals("desktop", exact.session.sessionId)
+                    }
+                }
+                assertEquals(listOf("desktop", "other", "desktop"),
+                    fixture.calls.filter { it["method"] == JsonPrimitive("approval.pending") }
+                        .map { it.getValue("params").jsonObject.getValue("session_id").jsonPrimitive.content })
+                assertEquals(6, fixture.calls.size)
+            }
         }
     }
 
@@ -558,6 +627,7 @@ class CanonicalGatewayChannelTest {
                 CanonicalGatewayChannel.connect(fixture.http, fixture.base, fixture.ticket, fixture.target, home()).use { channel ->
                     val inbox = channel.pendingApprovalInbox()
                     assertTrue(inbox.incomplete)
+                    assertFalse(inbox.hasNextBatch)
                     assertEquals(1, inbox.checkedSessions)
                     assertEquals(2, inbox.listedSessions)
                     assertEquals("desktop-request", inbox.notices.single().request.id)
@@ -950,7 +1020,14 @@ class CanonicalGatewayChannelTest {
     @Test fun boundedHostNotificationDoesNotSendOrInferAnApproval() = success("host-notification")
     @Test fun registeredEmptyScopeHostSignalsNeverBecomeReviewedTranscriptEvents() {
         listOf("sessions.changed","skin.changed","pet.changed","cron.changed","platforms.changed",
-            "projects.changed","pairing.changed","skills.changed","bot_relay.outbox.pending").forEach {success("host-empty:"+it)}
+            "projects.changed","pairing.changed","skills.changed","groups.changed","model_catalog.changed","bot_relay.outbox.pending").forEach {success("host-empty:"+it)}
+    }
+    @Test fun roomAndCatalogSignalsNeverAuthorizeScopedOrMalformedFrames() {
+        for (signal in listOf("groups.changed","model_catalog.changed")) {
+            for (fault in listOf("session","sequence","authority","payload")) {
+                refused("host-invalid:$fault:$signal", GatewayProtocolException::class.java)
+            }
+        }
     }
     @Test fun scopedHostNameCannotBypassTheUnattachedTranscriptGuard() = refused("host-invalid:session",GatewayProtocolException::class.java)
     @Test fun sequencedHostNameCannotBypassTheUnattachedTranscriptGuard() = refused("host-invalid:sequence",GatewayProtocolException::class.java)
