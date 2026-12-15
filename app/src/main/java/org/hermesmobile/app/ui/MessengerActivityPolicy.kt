@@ -44,7 +44,7 @@ internal fun SharedChatState.messengerSignal(now: Long, monotonicNow: Long): Mes
     return when {
         health.freshForMs(monotonicNow) == 0L ->
             if (worker) MessengerActivitySignal.WorkerQuiet else MessengerActivitySignal.ProviderQuiet
-        health.sample.recoveredAtMs != null ->
+        health.recentRecovery(monotonicNow) ->
             if (worker) MessengerActivitySignal.WorkerRecovered else MessengerActivitySignal.ProviderRecovered
         else -> MessengerActivitySignal.Active
     }
@@ -69,7 +69,7 @@ internal data class MessengerProgressWatch(
 ) {
     fun signal(elapsedMs: Long): MessengerActivitySignal = when {
         elapsedMs - sinceMs >= MessengerWaitMs -> MessengerActivitySignal.ProgressQuiet
-        resumed && elapsedMs - sinceMs in 0L until 10_000L -> MessengerActivitySignal.ProgressResumed
+        resumed && elapsedMs - sinceMs in 0L until MessengerRecoveryMs -> MessengerActivitySignal.ProgressResumed
         else -> MessengerActivitySignal.Active
     }
 }

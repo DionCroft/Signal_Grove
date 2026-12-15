@@ -78,8 +78,16 @@ private fun MessengerActivitySignal.summary(live: SharedChatState): LocalizedTex
     MessengerActivitySignal.WorkerRecovered, MessengerActivitySignal.ProviderRecovered,
     MessengerActivitySignal.ProgressResumed -> ActivityWords.Recovered
     MessengerActivitySignal.Unconfirmed -> SharedActivityWords.ReceiptUnknown
-    MessengerActivitySignal.Ended -> Words.HermesActivity
-    MessengerActivitySignal.Active -> live.activity?.events?.lastOrNull()?.stage() ?: Words.HermesActivity
+    MessengerActivitySignal.Ended -> live.messengerTerminal()
+    MessengerActivitySignal.Active -> if (live.activity?.status == SharedPromptStatus.Started ||
+        live.activity?.originatedHere != false && live.status == Words.SharedPromptStarted)
+        SharedActivityWords.ReceiptClaimed else Words.HermesActivity
+}
+
+@Composable
+private fun SharedAdmissionEvent.recordedStep(): String {
+    val text = label(stage()).replace("{time}", date(recordedAtMs))
+    return messengerToolName()?.let { it + " · " + text } ?: text
 }
 
 private fun date(value: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(value))
@@ -125,7 +133,14 @@ internal fun MessengerActivityPanel(
     }
     val signal = watch?.takeIf { it.point == point }?.signal(clock) ?: confirmed
     val step = activity?.events?.lastOrNull()
-    val summary = label(signal.summary(live)).replace("{time}", step?.let { date(it.recordedAtMs) }.orEmpty())
+    val report = live.healthCaption(signal)?.let {
+        label(it.words).replace("{device}", it.device.orEmpty()).replace("{time}", date(it.time))
+    }
+    val summary = when {
+        signal == MessengerActivitySignal.Active && step != null -> step.recordedStep()
+        signal != MessengerActivitySignal.Active && report != null -> report
+        else -> label(signal.summary(live))
+    }
     val elapsed = timing?.takeIf { running && now >= it.startedAt && signal != MessengerActivitySignal.Ended }
         ?.let { DateUtils.formatElapsedTime(it.elapsedAt(now) / 1_000) }
     val caption = when {
@@ -140,11 +155,14 @@ internal fun MessengerActivityPanel(
         Column(Modifier.weight(1f)) {
             Text(caption, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (approvals.isEmpty() && (signal == MessengerActivitySignal.ProgressQuiet ||
-                signal == MessengerActivitySignal.WorkerQuiet || signal == MessengerActivitySignal.ProviderQuiet)) {
-                val lastStep = if (step == null) label(SharedActivityWords.ReceiptClaimed)
-                    else label(step.stage()).replace("{time}", date(step.recordedAtMs))
-                Text(lastStep,
+            if (approvals.isEmpty() && signal == MessengerActivitySignal.Active && report != null) {
+                Text(report, Modifier.testTag("messenger-health-observation"),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            } else if (approvals.isEmpty() && (signal == MessengerActivitySignal.ProgressQuiet ||
+                signal == MessengerActivitySignal.WorkerQuiet || signal == MessengerActivitySignal.ProviderQuiet ||
+                signal == MessengerActivitySignal.WorkerRecovered || signal == MessengerActivitySignal.ProviderRecovered ||
+                signal == MessengerActivitySignal.ProgressResumed)) {
+                Text(step?.recordedStep() ?: label(SharedActivityWords.ReceiptClaimed),
                     Modifier.testTag("messenger-last-confirmed-step"), style = MaterialTheme.typography.labelSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -169,8 +187,7 @@ internal fun MessengerActivityPanel(
                     if (id != null) Text(label(Words.TodayApprovalRunId) + " · " + id, style = MaterialTheme.typography.labelMedium)
                     Text(summary)
                     viewer.heartbeatAt?.let { Text(label(ActivityWords.Heartbeat) + " · " + date(it)) }
-                    step?.let { Text(label(ActivityWords.LastEvent) + " · " +
-                        label(it.stage()).replace("{time}", date(it.recordedAtMs))) }
+                    step?.let { Text(label(ActivityWords.LastEvent) + " · " + it.recordedStep()) }
                     if (activity == null && live.pending?.admissionId != null) Text(label(ActivityWords.NoEvents))
                     // Preserve native health / recorded-at checks. Never repeat the reply or render
                     // raw event payloads and approval commands in a progress feed.
@@ -181,8 +198,7 @@ internal fun MessengerActivityPanel(
                 if (earlier.isNotEmpty()) {
                     item { Text(label(ActivityWords.Earlier), style = MaterialTheme.typography.titleSmall) }
                     items(earlier) { event ->
-                        Text(label(event.stage()).replace("{time}", date(event.recordedAtMs)),
-                            style = MaterialTheme.typography.bodySmall)
+                        Text(event.recordedStep(), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 item { MessengerActivityContext(viewer, owner) }
