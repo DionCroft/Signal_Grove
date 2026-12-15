@@ -107,10 +107,20 @@ def _followed_workspace(connection, session_id, revision, generation):
     try:
         # Only these durable columns are needed. A single read ties the cwd to
         # the same revision/generation. The live route can lag a commit briefly.
-        row = authority.db._read_one(
-            'SELECT cwd, runtime_revision, runtime_generation, archived FROM sessions WHERE id=?',
-            (session_id,),
-        )
+        if hasattr(authority, 'persistence'):
+            # Hermes 0.23.6 moved the authority to the storage interface.
+            # Never fall through to another store on a miss or a read error.
+            record = authority.persistence.sessions.get(session_id)
+            row = None if record is None else {
+                'cwd': record.cwd, 'archived': record.archived,
+                'runtime_revision': record.runtime_revision,
+                'runtime_generation': record.runtime_generation,
+            }
+        else:
+            row = authority.db._read_one(
+                'SELECT cwd, runtime_revision, runtime_generation, archived FROM sessions WHERE id=?',
+                (session_id,),
+            )
         if row is None or row['archived']:
             raise ReadRefused('DENIED')
         policy = policy_for_source(authority.runner, live.source)

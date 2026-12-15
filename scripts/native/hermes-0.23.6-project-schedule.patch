@@ -1,0 +1,362 @@
+diff --git a/cron/jobs.py b/cron/jobs.py
+--- a/cron/jobs.py
++++ b/cron/jobs.py
+@@ -2099,7 +2099,35 @@
+     updated["next_run_at"] = next_run
+
+
++def _project_cron_automatic_jobs():
++    from gateway.signal_grove_workspaces.cron_project_holds import automatic_jobs
++
++    store = _current_cron_store()
++    return automatic_jobs(get_hermes_home(), store.cron_dir, store.jobs_file)
++
++
++def _ordinary_cron_allowed(selected, *, automatic=None, stored=None):
++    from gateway.signal_grove_workspaces.cron_project_holds import matches_automatic
++
++    policy = _project_cron_automatic_jobs() if automatic is None else automatic
++    job_id = selected.get("id") if type(selected) is dict else selected
++    if type(job_id) is not str or job_id not in policy:
++        return False
++    if stored is None:
++        rows = _peek_jobs_unlocked()
++        if rows is None or any(type(row) is not dict for row in rows):
++            return False
++        matches = [row for row in rows if row.get("id") == job_id]
++        if len(matches) != 1:
++            return False
++        stored = matches[0]
++    return (matches_automatic(policy, stored)
++            and (type(selected) is not dict or matches_automatic(policy, selected)))
++
++
+ def _project_job_update(job_id, job, updates):
++    if any(updates.get(key) is not None for key in ("manual_run_at", "manual_run_restore_at", "manual_run_prompt")):
++        raise ValueError("This job requires scoped scheduler approval.")
+     _rederive_repeat_for_schedule_change(job, updates)
+     _normalize_job_updates(job, updates)
+     _apply_pin_update(job, updates)
+@@ -2514,6 +2542,9 @@
+     (cron/quota_hold.py, #89376).
+     """
+     def apply(jobs, _i, job):
++        claim = job.get("fire_claim")
++        if isinstance(claim, dict) and "signal_grove_project_occurrence" in claim:
++            return False
+         if execution_id is not None and execution_id in job.get("canonical_completions", []):
+             return True
+         if expected_fire_owner is not None:
+@@ -2586,6 +2617,8 @@
+     self-destructs fires at most ``repeat.times`` times instead of infinitely (issue #38758).
+     """
+     def apply(jobs, i, job):
++        if not _ordinary_cron_allowed(job_id, stored=job):
++            return False
+         repeat = job.get("repeat") or {}
+         times = repeat.get("times")
+         # Recurring jobs use advance_next_run(); no/infinite repeat limit always dispatches.
+@@ -2622,6 +2655,8 @@
+         logger.debug("Job '%s': claimed dispatch %d/%d", label, repeat["completed"], times)
+         return True
+
++    if not _ordinary_cron_allowed(job_id):
++        return False
+     claimed = _with_job(job_id, apply, missing=_MISSING)
+     if claimed is _MISSING:
+         logger.debug(
+@@ -2744,6 +2779,8 @@
+     clears the claim). Otherwise stamp ``fire_claim`` and, for recurring jobs, advance
+     ``next_run_at``; a re-delivery naming a slot a run already took (``occurrence``) loses too."""
+     def apply(jobs, _i, job):
++        if not _ordinary_cron_allowed(job_id, stored=job):
++            return False
+         if is_terminal_job(job) and not _is_recoverable_error_job(job):
+             return False
+         # Both enabled and pause markers must clear — a half-paused record must not claim. ``force``
+@@ -2821,6 +2858,8 @@
+     verify_store()
+
+     def apply(jobs, _index, job):
++        if not _ordinary_cron_allowed(job_id, stored=job):
++            return False
+         paused = job.get("state") == "paused" and job.get("enabled") is False
+         if (is_terminal_job(job) or not (paused or is_job_runnable(job))
+                 or job.get("fire_claim") is not None or job.get("run_claim") is not None
+@@ -2857,6 +2896,101 @@
+             return apply(rows, index, job)
+
+     return _under_fire_fence(job_id, locked)
++
++
++def _with_project_decision_job(job_id, apply):
++    from cron import executions
++
++    if type(job_id) is not str or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}", job_id) is None or job_id == "unknown":
++        raise ValueError("Invalid reviewed project job.")
++    directory = get_hermes_home().resolve() / "cron"
++    store = _current_cron_store()
++    ledger = directory / "executions.db"
++    if (executions.EXECUTIONS_FILE is not None or store.cron_dir.resolve() != directory
++            or store.jobs_file.resolve() != directory / "jobs.json" or ledger.resolve() != ledger):
++        raise ValueError("Reviewed project job and execution stores have different homes.")
++
++    def locked():
++        with _jobs_lock(require_cross_process=True):
++            stamp = _jobs_file_stamp(store.jobs_file)
++            rows = _peek_jobs_unlocked()
++            if rows is None or any(type(job) is not dict for job in rows):
++                raise ValueError("Invalid reviewed project job store.")
++            selected = [job for job in rows if job.get("id") == job_id]
++            if len(selected) != 1:
++                return False
++            _record_load_stamp(stamp)
++            return apply(rows, selected[0])
++
++    return _under_fire_fence(job_id, locked)
++
++
++def decide_reviewed_project_occurrence(job_id, *, occurrence_id, execution_id, instant, decision, authorize):
++    from cron import executions
++    from cron.occurrences import scheduled_instant
++
++    def apply(rows, job):
++        now = _hermes_now()
++        if (job.get("enabled") is not True or job.get("state") != "scheduled" or _has_pause_marker(job)
++                or any(job.get(key) is not None for key in ("run_claim", "fire_claim", "pending_slot",
++                       "manual_run_at", "manual_run_restore_at", "manual_run_prompt"))
++                or type(instant) is not str or scheduled_instant(instant) != instant
++                or scheduled_instant(job.get("next_run_at")) != instant or datetime.fromisoformat(instant) > now):
++            return False
++        if decision not in ("approve", "deny") or authorize(copy.deepcopy(job)) is not True:
++            return False
++
++        advanced = None
++        if decision == "deny" and job["schedule"].get("kind") in ("cron", "interval"):
++            advanced = compute_next_run(job["schedule"], now.isoformat(), timezone=job.get("timezone"))
++            if advanced is None or datetime.fromisoformat(scheduled_instant(advanced)) <= now:
++                raise ValueError("Could not safely advance a denied schedule.")
++
++        executions.record_project_decision(job_id, occurrence_id=occurrence_id, execution_id=execution_id,
++                                           instant=instant, decision=decision)
++        if decision == "approve":
++            job["fire_claim"] = {"at": now.isoformat(), "by": f"{_machine_id()}:{uuid.uuid4().hex}",
++                                 "signal_grove_project_occurrence": execution_id}
++        elif advanced is not None:
++            job["next_run_at"] = advanced
++        else:
++            job.update(enabled=False, state="paused", next_run_at=None, paused_at=now.isoformat(),
++                       paused_reason="Scheduled occurrence denied.")
++        save_jobs(rows)
++        return dict(copy.deepcopy(job), _scheduled_instant=instant, execution_id=execution_id)
++
++    return _with_project_decision_job(job_id, apply)
++
++
++def settle_reviewed_project_occurrence(job_id, owner, execution_id, status):
++    from cron import executions
++    from cron.occurrences import scheduled_instant
++
++    if status not in ("completed", "failed"):
++        return False
++
++    def apply(rows, job):
++        claim = job.get("fire_claim")
++        if (type(claim) is not dict or claim.get("by") != owner or
++                claim.get("signal_grove_project_occurrence") != execution_id):
++            return False
++        decision = executions.project_decision_record(execution_id)
++        if (decision is None or decision["job_id"] != job_id or decision["decision"] != "approve"
++                or decision["scheduled_instant"] != scheduled_instant(job.get("next_run_at"))):
++            return False
++        detail = None if status == "completed" else "Reviewed project worker reported failure."
++        if decision["outcome"] is None:
++            executions.finish_execution(execution_id, success=status == "completed", error=detail)
++            decision = executions.project_decision_record(execution_id)
++        if decision is None or decision["outcome"] != status:
++            return False
++        now = _hermes_now().isoformat()
++        _record_run_outcome(job, status == "completed", detail, None, None, now)
++        _advance_after_run(job, now)
++        save_jobs(rows)
++        return True
++
++    return _with_project_decision_job(job_id, apply)
+
+
+ def heartbeat_fire_claim(job_id: str, *, expected_owner: str) -> bool:
+@@ -3337,6 +3471,9 @@
+
+ def _get_due_jobs_locked() -> list[dict[str, Any]]:
+     """Inner implementation of get_due_jobs(); must be called with _jobs_lock held."""
++    automatic = _project_cron_automatic_jobs()
++    if not automatic:
++        return []
+     raw_jobs = load_jobs()
+     scan = _DueScan(raw_jobs, _hermes_now())
+     scan.needs_save = _normalize_due_scan_records(raw_jobs)
+@@ -3361,6 +3498,8 @@
+                 continue
+             if _has_pause_marker(job):
+                 _self_disable_half_paused(job, scan)
++                continue
++            if not _ordinary_cron_allowed(job, automatic=automatic, stored=scan.find(job.get("id"))):
+                 continue
+             if _evaluate_due_job(job, scan, run_claim_ttl):
+                 due.append(job)
+diff --git a/cron/executions.py b/cron/executions.py
+--- a/cron/executions.py
++++ b/cron/executions.py
+@@ -88,6 +88,24 @@
+            )"""
+     )
+     _widen_status_check(conn)
++    conn.execute('''
++        CREATE TABLE IF NOT EXISTS signal_grove_project_decisions (
++            execution_id TEXT PRIMARY KEY, occurrence_id TEXT NOT NULL UNIQUE,
++            job_id TEXT NOT NULL, scheduled_instant TEXT NOT NULL,
++            decision TEXT NOT NULL CHECK(decision IN ('approve','deny')),
++            outcome TEXT CHECK(outcome IN ('completed','failed','cancelled','unknown')),
++            UNIQUE(job_id, scheduled_instant)
++        )
++    ''')
++    conn.execute('''
++        CREATE TRIGGER IF NOT EXISTS signal_grove_project_outcome
++        AFTER UPDATE OF status ON executions
++        WHEN NEW.source = 'signal-grove-project-occurrence-v1'
++            AND NEW.status IN ('completed','failed','cancelled','unknown')
++        BEGIN
++            UPDATE signal_grove_project_decisions SET outcome=NEW.status WHERE execution_id=NEW.id;
++        END
++    ''')
+     add_column_if_missing(
+         conn, "executions", "handoff_pending",
+         "handoff_pending INTEGER NOT NULL DEFAULT 0",
+@@ -279,6 +297,59 @@
+         record = _fetch(conn, execution_id)
+     _emit_execution_state(record)
+     return record  # type: ignore[return-value]
++
++
++def project_decision_record(execution_id):
++    with _transaction() as conn:
++        row = conn.execute("SELECT * FROM signal_grove_project_decisions WHERE execution_id=?",
++                           (execution_id,)).fetchone()
++        return dict(row) if row is not None else None
++
++
++def mark_project_execution_unknown(execution_id):
++    with _transaction() as conn:
++        cursor = conn.execute(
++            "UPDATE executions SET status='unknown', finished_at=?, error=?, handoff_pending=0, handoff_started_at=NULL "
++            "WHERE id=? AND source='signal-grove-project-occurrence-v1' AND status IN ('claimed','running') "
++            "AND process_id=? AND pid=?",
++            (_hermes_now().isoformat(), "Scoped worker outcome was not verified.", execution_id, _PROCESS_ID, os.getpid()),
++        )
++        record = _fetch(conn, execution_id) if cursor.rowcount == 1 else None
++        if record is not None:
++            _prune_unlocked(conn)
++    if record is not None:
++        _emit_execution_state(record)
++
++
++def record_project_decision(job_id, *, occurrence_id, execution_id, instant, decision):
++    from cron.occurrences import scheduled_instant
++
++    if (type(job_id) is not str or not job_id
++            or any(type(value) is not str or len(value) != 32 or any(char not in "0123456789abcdef" for char in value)
++                   for value in (occurrence_id, execution_id))
++            or type(instant) is not str or scheduled_instant(instant) != instant or decision not in ("approve", "deny")):
++        raise ValueError("Invalid reviewed project decision.")
++    now = _hermes_now().isoformat()
++    denied = decision == "deny"
++    status = "cancelled" if denied else "claimed"
++    pid = os.getpid()
++    with _transaction() as conn:
++        conn.execute(
++            "INSERT INTO signal_grove_project_decisions "
++            "(execution_id, occurrence_id, job_id, scheduled_instant, decision, outcome) VALUES (?, ?, ?, ?, ?, ?)",
++            (execution_id, occurrence_id, job_id, instant, decision, status if denied else None),
++        )
++        conn.execute(
++            "INSERT INTO executions (id, job_id, source, process_id, pid, process_started_at, "
++            "status, claimed_at, scheduled_instant, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (execution_id, job_id, "signal-grove-project-occurrence-v1", _PROCESS_ID, pid,
++             _process_start_time(pid), status, now, instant, now if denied else None),
++        )
++        record = _fetch(conn, execution_id)
++        if denied:
++            _prune_unlocked(conn)
++    _emit_execution_state(record)
++    return record
+
+
+ def set_execution_occurrence(execution_id: str, instant: Optional[str]) -> None:
+diff --git a/cron/scheduler.py b/cron/scheduler.py
+--- a/cron/scheduler.py
++++ b/cron/scheduler.py
+@@ -2450,6 +2450,11 @@
+     ``extra_prompt``: optional per-run context from ``cronjob(action='run', prompt=...)`` (#57331). Appended
+     to the stored prompt for this fire only — never persisted to the job definition.
+     """
++    from cron.jobs import _ordinary_cron_allowed
++
++    if extra_prompt is not None or not _ordinary_cron_allowed(job):
++        return False, "", "", "This job requires scoped scheduler approval."
++
+     from gateway.session_cron import current_execution
+     owner_execution = current_execution()
+     if owner_execution is not None and owner_execution[2:] != (job['id'], execution_id):
+@@ -2680,6 +2685,11 @@
+     claim (callers use the store CAS) but keeps it alive. True if processed (a job failure is
+     recorded via ``mark_job_run``), False only if processing raised. ``cancel_event``: optional
+     transport-level cancel (dashboard drain)."""
++    from cron.jobs import _ordinary_cron_allowed
++
++    if extra_prompt is not None or not _ordinary_cron_allowed(job):
++        return False
++
+     # Every gateway path (built-in scheduler, external providers, and direct
+     # API fires) crosses this seam.  Ensure the detached worker has a durable
+     # attempt to adopt before any launch can occur.
+diff --git a/cron/scheduler_provider.py b/cron/scheduler_provider.py
+--- a/cron/scheduler_provider.py
++++ b/cron/scheduler_provider.py
+@@ -219,6 +219,9 @@
+         if run_elsewhere_for_home(get_hermes_home()) is not None:
+             return None
+
++        from cron.jobs import _ordinary_cron_allowed
++        if not _ordinary_cron_allowed(job_id):
++            return None
+         execution = create_execution(job_id, source=self.name)
+         claim_kwargs = {"return_job": True}
+         if force:
+diff --git a/gateway/signal_grove_workspaces/native_workspace_adapter.py b/gateway/signal_grove_workspaces/native_workspace_adapter.py
+--- a/gateway/signal_grove_workspaces/native_workspace_adapter.py
++++ b/gateway/signal_grove_workspaces/native_workspace_adapter.py
+@@ -107,10 +107,20 @@
+     try:
+         # Only these durable columns are needed. A single read ties the cwd to
+         # the same revision/generation. The live route can lag a commit briefly.
+-        row = authority.db._read_one(
+-            'SELECT cwd, runtime_revision, runtime_generation, archived FROM sessions WHERE id=?',
+-            (session_id,),
+-        )
++        if hasattr(authority, 'persistence'):
++            # Hermes 0.23.6 moved the authority to the storage interface.
++            # Never fall through to another store on a miss or a read error.
++            record = authority.persistence.sessions.get(session_id)
++            row = None if record is None else {
++                'cwd': record.cwd, 'archived': record.archived,
++                'runtime_revision': record.runtime_revision,
++                'runtime_generation': record.runtime_generation,
++            }
++        else:
++            row = authority.db._read_one(
++                'SELECT cwd, runtime_revision, runtime_generation, archived FROM sessions WHERE id=?',
++                (session_id,),
++            )
+         if row is None or row['archived']:
+             raise ReadRefused('DENIED')
+         policy = policy_for_source(authority.runner, live.source)
