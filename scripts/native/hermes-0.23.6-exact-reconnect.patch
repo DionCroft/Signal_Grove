@@ -1,0 +1,481 @@
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -410,7 +410,7 @@
+                 raise AuthorityRefusal('not_found') from None
+             raise
+
+-    async def attach(self, actor, ref, *, history=True, replay_from=None):
++    async def attach(self, actor, ref, *, history=True, replay_from=None, exact=None):
+         """Join *ref*'s event stream and snapshot it. ``history=False``: the snapshot carries no transcript
+         (``history == ()``), only the physical ``transcript_target``, so the display-row lineage read is
+         skipped; for a viewer that pages the transcript itself (Desktop over REST).
+@@ -423,21 +423,32 @@
+         # The last await before the viewer joins: a fresh launch's claim is taken back with no yield
+         # before the join, and a delete already past it answers not_found below.
+         await keep_from_discard(self, ref.session_id)
++        if exact is not None:
++            # authorize() can restore a missing session. For a rejoin we must never do that.
++            exact.require_live(self, actor, ref)
+         # A delete or eviction can land during those awaits: re-check, so it answers not_found, never a KeyError.
+         self.authorize(actor, ref, 'session:read')
+         live = self.sessions[ref.session_id]
+         from gateway.session_queued_controls import pending_rows
+         with live.event_stream.lock:
+             handle = self._handle(ref)  # before the viewer joins: a delete committed meanwhile is not_found
++            if exact is not None:
++                # Check the same live stream and logical route before any viewer or fanout change.
++                target = exact.checked_target(self, actor, ref)
+             subscription = next((key for key, member in live.subscribers.items()
+                                  if member == actor), None) or uuid.uuid4().hex
++            if exact is not None:
++                # Pin this dedicated socket before the first mutation. Keep the fence even after
++                # detach or an error building the snapshot: an old replay must never restore a new route.
++                exact.link._exact_attachment = exact
+             live.subscribers[subscription] = actor
+             live.viewer_revision += 1
+             self.pending_closes.pop(ref.session_id, None)
+             from gateway.session_viewer_close import cancel_orphan_close
+             cancel_orphan_close(self, ref.session_id)
+-            from agent.subagents.background import allow_for_session
+-            allow_for_session((self.profile_id, ref.session_id))  # a closed session's work may start again
++            if exact is None:  # a rejoin must not lift the session's background work fence
++                from agent.subagents.background import allow_for_session
++                allow_for_session((self.profile_id, ref.session_id))  # a closed session's work may start again
+             transport = self.events.get(actor.transport_id)
+             if transport is not None:
+                 if replay_from is not None and not live.event_stream.fanout.contains(transport):
+@@ -449,6 +460,8 @@
+             epoch, sequence = live.event_stream.watermark()
+             if history:
+                 history, target = self.unless_deleted(ref, lambda: tuple(local_history(self, ref, prepared))), None
++            elif exact is not None:
++                history = ()  # the guarded physical target was read without adoption or publication
+             else:
+                 history, target = (), self.unless_deleted(ref, lambda: transcript_target(self, ref))
+             snapshot = SubscriptionSnapshot(subscription, handle, epoch, sequence, history,
+@@ -456,8 +469,9 @@
+                                         transcript_target=target)
+         from gateway.session_viewer_close import cancel_persisted_close
+         await asyncio.to_thread(cancel_persisted_close, self, ref.session_id)  # the viewer cancels it
+-        from gateway.session_deferred_pick import reask_on_attach
+-        await reask_on_attach(self, ref, live)
++        if exact is None:  # asking again can wake the drain and apply a pending model or level
++            from gateway.session_deferred_pick import reask_on_attach
++            await reask_on_attach(self, ref, live)
+         return snapshot
+
+     def _retire_overflowed(self, session_id, transport):
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -9,6 +9,7 @@
+ import uuid
+
+ from gateway.config import Platform
++from gateway import session_exact_reconnect as exact_reconnect
+ from gateway.session_contract import CANONICAL_GATEWAY_PROTOCOL, SessionActor, SessionRef, Submission
+ from gateway.session_llm_oneshot import DeferredReply
+ from gateway.session_persistence import authority_persistence
+@@ -121,6 +122,8 @@
+                             'approval.actionable', 'approval.outcome'}
+ # Both opt-in clarify verbs stay on the authenticated home and require a pre-existing live attachment.
+ _ATTACHMENT_ONLY = _ATTACHED_ACTIVITY_READS | {'clarify.current', 'clarify.respond_exact'}
++# No caller-selected profile and no implicit adoption before the exact reconnect guard.
++_NO_ROUTE_OR_ADOPTION = _ATTACHMENT_ONLY | {exact_reconnect.PROBE, exact_reconnect.METHOD}
+ # Verbs whose param sets are closed and never carried a ``profile`` key.
+ _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
+                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
+@@ -281,6 +284,7 @@
+                     'worker.persist': self.worker_persist,
+                     'setup.status': self.setup_status, 'setup.runtime_check': self.setup_runtime_check,
+                     'session.resume': self.resume, 'session.detach': self.detach,
++                    exact_reconnect.PROBE: self.reconnect_probe, exact_reconnect.METHOD: self.reconnect_exact,
+                     'prompt.submit': self.submit,
+                     'prompt.receipt': self.receipt, _LATEST_ACTIVITY: self.latest_activity,
+                     _WAITING_ACTIVITY: self.waiting_activity, _ACTIVITY_HEALTH: self.activity_health,
+@@ -358,6 +362,9 @@
+             return None
+         rid = request.get('id')
+         method = request.get('method')
++        # Spend on the very next RPC, including a malformed or refused one. Never reuse a stale cursor.
++        proof = getattr(self, '_exact_replay', None)
++        self._exact_replay = None
+         params = request.get('params') or {}
+         if not isinstance(params, dict):
+             # Every handler indexes params as a mapping; refuse the frame before ``.get``.
+@@ -376,7 +383,8 @@
+             return {'jsonrpc': '2.0', 'id': rid, 'error': {
+                 'code': 4001, 'message': 'invalid_params', 'data': {'reason': 'invalid_params'}}}
+         # The attached-only read never routes a caller-selected profile.
+-        profile = None if method in _ATTACHMENT_ONLY else params.get('profile')
++        joined_replay = method == 'session.events.since' and getattr(self, '_exact_attachment', None) is not None
++        profile = None if joined_replay or method in _NO_ROUTE_OR_ADOPTION else params.get('profile')
+         if isinstance(profile, str) and profile:
+             try:
+                 routed = self._sibling_for(profile)
+@@ -410,7 +418,7 @@
+         contract = contract or METHODS.get(method)
+         authority = self.authority
+         # Activity discovery must never adopt an unattached session.
+-        if (method not in _ATTACHMENT_ONLY and method not in REPLY_VOICE_METHODS
++        if (not joined_replay and method not in _NO_ROUTE_OR_ADOPTION and method not in REPLY_VOICE_METHODS
+                 and isinstance(ref.session_id, str) and ref.session_id
+                 and not getattr(authority, 'retiring', False)
+                 and ref.profile_id == getattr(authority, 'profile_id', None)
+@@ -420,6 +428,8 @@
+             from gateway.session_local_adoption import adopt_before_restore
+             await adopt_before_restore(authority, ref.session_id)
+         handlers = self.handlers()
++        if method == exact_reconnect.METHOD:
++            handlers[method] = partial(handlers[method], proof=proof)
+         try:
+             from gateway.session_group_controls import GROUP_METHODS, dispatch_group_control
+             # Every handler reads config/jobs/policy for the OWNING profile: enter its home so
+@@ -451,6 +461,9 @@
+             return {'jsonrpc': '2.0', 'id': rid, 'result': result}
+         except AuthorityRefusal as exc:
+             _log_refusal(getattr(self.actor, 'profile_id', None), method, exc)
++            if method == exact_reconnect.METHOD and type(exc) is exact_reconnect.ExactReconnectRefused:
++                return {'jsonrpc': '2.0', 'id': rid, 'error': {
++                    'code': 4001, 'message': exc.reason, 'data': {'reason': exc.reason, 'attached': False}}}
+             # A connector refusal keeps the legacy handlers' code and message (gateway/session_connections.py).
+             return {'jsonrpc': '2.0', 'id': rid, 'error': {
+                 'code': getattr(exc, 'wire_code', 4001), 'message': getattr(exc, 'wire_message', exc.reason),
+@@ -649,7 +662,7 @@
+                                  DELIVERY_IDENTITY_CAPABILITY, 'session-private-notes-v1', 'session-private-files-v1',
+                                  INLINE_MEDIA_CAPABILITY, COMPLETION_MEDIA_CAPABILITY,
+                                  SCHEDULED_IMAGE_CAPABILITY, SCHEDULED_DOCUMENT_CAPABILITY,
+-                                 *reply_voice_capabilities(self)],
++                                 *reply_voice_capabilities(self), *exact_reconnect.capabilities(self)],
+                 'session_create': {'sources': sorted(SURFACES),
+                                    'parameters': sorted(CREATE_FIELDS | {'title'})},
+                 # Main's ``gateway.ready.skin``: the canonical client's own ready carries it.
+@@ -813,6 +826,19 @@
+         finally:
+             if opening is not None:  # not fired (a refusal, a messaging lane, a history mount): nothing waits
+                 opening.release()
++        return await self._resume_result(ref, snapshot, info, params, omit)
++
++    async def reconnect_probe(self, ref, params):
++        return exact_reconnect.probe(self, ref, params)
++
++    async def reconnect_exact(self, ref, params, *, proof=None):
++        cursor = exact_reconnect.validate(self, proof, ref, params)
++        snapshot = await self.authority.attach(self.actor, ref, history=False, replay_from=cursor, exact=proof)
++        self.subscriptions[ref.session_id] = snapshot.subscription_id
++        info = {'desktop_protocol': CANONICAL_GATEWAY_PROTOCOL, **exact_reconnect.workspace(self, proof)}
++        return await self._resume_result(ref, snapshot, info, {}, True)
++
++    async def _resume_result(self, ref, snapshot, info, params, omit):
+         from gateway.session_connections import pending_connection
+         from gateway.session_server_requests import open_requests
+         history, display = list(snapshot.history), {}
+@@ -869,6 +895,9 @@
+         return result
+
+     async def events_since(self, ref, params):
++        joined = getattr(self, '_exact_attachment', None)
++        if joined is not None:
++            exact_reconnect.check_joined_replay(self, joined, ref, params)
+         self.authority.authorize(self.actor, ref, 'session:read')
+         sequence = params.get('last_sequence', params.get('last_seen', 0))
+         epoch = params.get('replay_epoch')
+@@ -876,6 +905,8 @@
+             raise AuthorityRefusal('invalid_params')
+         from gateway.session_server_requests import open_requests
+         stream = self.authority.sessions[ref.session_id].event_stream
++        if joined is not None:
++            return exact_reconnect.bounded(self.authority, ref, stream, epoch, sequence)
+         replay = stream.since(epoch, sequence)
+         # A read by a viewer holding the session (clarify recovery), or one this connection itself
+         # detached (a backgrounded tab's probe), is no reconnect: its next resume is a real open. A
+diff --git a/gateway/session_exact_reconnect.py b/gateway/session_exact_reconnect.py
+new file mode 100644
+--- /dev/null
++++ b/gateway/session_exact_reconnect.py
+@@ -0,0 +1,257 @@
++"""Optional authenticated rejoin of the exact logical owner already read on this socket.
++
++Trusted startup must install this per authority. No replay, descriptor or RPC enables it.
++Never resolve an alias, adopt history, refresh launch policy, open a plugin or dispatch a turn.
++"""
++from dataclasses import dataclass
++import json
++import re
++from weakref import ref as weak
++
++from gateway.config import Platform
++from gateway.owner_identity import host_owner_subject
++from persistence.core.errors import AuthorityRefusal
++
++CAPABILITY = 'session-reconnect-exact-v1'
++PROBE = 'session.reconnect_probe'
++METHOD = 'session.reconnect_exact'
++
++
++class ExactReconnectRefused(AuthorityRefusal):
++    # Raised exclusively by the guards before any subscription or join effect.
++    def __init__(self):
++        super().__init__('exact_reconnect_refused')
++
++
++@dataclass(frozen=True, repr=False)
++class _Installed:
++    authority: object
++    profile: str
++    instance: str
++    epoch: int
++    store: object
++
++
++def install(authority):
++    """Trusted, in-memory setup. Never inherit consent across a replacement authority."""
++    if authority.retiring or authority.retired or authority.persistence is None:
++        return False
++    authority._exact_reconnect = _Installed(authority, authority.profile_id, authority.instance_id,
++                                             authority.epoch, authority.persistence)
++    return True
++
++
++def capabilities(connection):
++    try:
++        owner, actor = connection.authority, connection.actor
++        state = getattr(owner, '_exact_reconnect', None)
++        if (type(state) is _Installed and owner is state.authority and not owner.retiring and not owner.retired
++                and owner.persistence is state.store and owner.epoch == state.epoch
++                and owner.profile_id == state.profile == actor.profile_id and owner.instance_id == state.instance
++                and {'session:read', 'session:submit'} <= actor.capabilities and actor.subject == host_owner_subject()
++                and connection.transport is not None and owner.events.get(actor.transport_id) is connection.transport):
++            return [CAPABILITY]
++    except Exception:
++        pass  # No optional feature on uncertain scope.
++    return []
++
++
++def _target(owner, ref, live):
++    """Read the binding without calling any resolver that can adopt or publish a different route."""
++    sid = ref.session_id
++    store = owner.persistence
++    row = store.sessions.get(sid)
++    if live.source is None or owner.logical_owner(sid) != sid or row is None or row.session_key != live.route:
++        raise ExactReconnectRefused()
++    target = store.lineage.tip(sid)
++    if live.source.platform == Platform.LOCAL:
++        from gateway.session_local_recovery import owned_receipt
++        from gateway.session_local_adoption import _binding
++        receipt, source, route, entry = owned_receipt(owner, sid)
++        if (route != live.route or source.chat_id != live.source.chat_id or source.user_id != live.source.user_id
++                or entry.session_id != target):
++            raise ExactReconnectRefused()
++        store.bindings.validate_lineage(_binding(receipt))
++    else:
++        from gateway.session_route_recovery import messaging_owner_ref
++        from persistence.authority.vocabulary import LEGACY_LOCAL_SOURCES
++        if row.source in LEGACY_LOCAL_SOURCES | {Platform.LOCAL.value} or messaging_owner_ref(owner, ref) != ref:
++            raise ExactReconnectRefused()
++    return target
++
++
++@dataclass(frozen=True, repr=False)
++class _Replay:
++    state: _Installed
++    link: object
++    actor: object
++    transport: object
++    session: object
++    stream: object
++    route: str
++    target: str
++    ref: object
++    epoch: str
++    start: int
++    tail: int
++
++    def require_live(self, owner, actor, ref, *, joined=False):
++        link, live = self.link, self.session()
++        if (not capabilities(link) or self.state is not getattr(owner, '_exact_reconnect', None)
++                or owner is not link.authority or actor is not link.actor or actor is not self.actor
++                or link.transport is not self.transport or link.handed_back or (link.subscriptions and not joined)
++                or ref != self.ref or ref.profile_id != self.state.profile
++                or live is None or owner.sessions.get(ref.session_id) is not live
++                or live.event_stream is not self.stream() or live.route != self.route):
++            raise ExactReconnectRefused()
++        return live
++
++    def checked_target(self, owner, actor, ref):
++        # Called under the same stream lock as fanout registration. No yield between proof and join.
++        live = self.require_live(owner, actor, ref)
++        try:
++            target = _target(owner, ref, live)
++            replay = bounded(owner, ref, live.event_stream, self.epoch, self.start)
++        except Exception:
++            raise ExactReconnectRefused() from None
++        if (target != self.target or replay['snapshot_required'] or replay['truncated']
++                or replay['replay_epoch'] != self.epoch
++                or replay['last_sequence'] < self.tail):
++            raise ExactReconnectRefused()
++        return target
++
++
++def _check_params(ref, params):
++    if (set(params) != {'session_id', 'instance_id', 'authority_epoch', 'replay_epoch', 'last_sequence'}
++            or any(type(params[k]) is not str or not params[k].strip() or len(params[k]) > 512
++                   for k in ('session_id', 'instance_id', 'replay_epoch'))
++            or type(params['authority_epoch']) is not int or params['authority_epoch'] < 1
++            or type(params['last_sequence']) is not int or params['last_sequence'] < 0
++            or re.fullmatch(r'local-[0-9a-f]{16}', ref.session_id)):
++        raise ExactReconnectRefused()
++
++
++def probe(link, ref, params):
++    _check_params(ref, params)
++    owner = link.authority
++    live = owner.sessions.get(ref.session_id)
++    if (not capabilities(link) or live is None or link.subscriptions or link.handed_back
++            or getattr(link, '_exact_attachment', None) is not None
++            or ref.profile_id != owner.profile_id or params['instance_id'] != owner.instance_id
++            or params['authority_epoch'] != owner.epoch):
++        raise ExactReconnectRefused()
++    # A missing or evicted session must not reach authorize(), which can restore or adopt it.
++    with live.event_stream.lock:
++        try:
++            owner.authorize(link.actor, ref, 'session:read')
++            target = _target(owner, ref, live)
++        except Exception:
++            raise ExactReconnectRefused() from None
++        stream = live.event_stream
++        epoch, start = params['replay_epoch'], params['last_sequence']
++        replay = bounded(owner, ref, stream, epoch, start)
++        if not replay['snapshot_required'] and not replay['truncated'] and replay['replay_epoch'] == epoch:
++            link._exact_replay = _Replay(owner._exact_reconnect, link, link.actor, link.transport, weak(live),
++                                         weak(stream), live.route, target, ref, epoch, start, replay['last_sequence'])
++        return replay
++
++
++def validate(link, proof, ref, params):
++    _check_params(ref, params)
++    if (type(proof) is not _Replay or proof.link is not link or proof.ref != ref
++            or (params['instance_id'], params['authority_epoch']) != (proof.state.instance, proof.state.epoch)
++            or (params['replay_epoch'], params['last_sequence']) != (proof.epoch, proof.start)):
++        raise ExactReconnectRefused()
++    owner = link.authority
++    live = proof.require_live(owner, link.actor, ref)
++    try:
++        owner.authorize(link.actor, ref, 'session:read')
++    except AuthorityRefusal:
++        raise ExactReconnectRefused() from None
++    with live.event_stream.lock:
++        proof.checked_target(owner, link.actor, ref)
++    return proof.epoch, proof.tail
++
++
++def check_joined_replay(link, proof, ref, params):
++    # No eligibility for a pre-join refusal once attach has succeeded. A lost binding is uncertain.
++    try:
++        if 'profile' in params:
++            raise AuthorityRefusal('permission_denied')
++        owner = link.authority
++        live = proof.require_live(owner, link.actor, ref, joined=True)
++        key = link.subscriptions.get(ref.session_id)
++        if (not key or live.subscribers.get(key) is not link.actor or not live.event_stream.fanout.contains(link.transport)
++                or _target(owner, ref, live) != proof.target):
++            raise AuthorityRefusal('permission_denied')
++    except Exception:
++        raise AuthorityRefusal('permission_denied') from None
++
++
++def _depth_ok(value, depth=1):
++    if not isinstance(value, (dict, list)):
++        return True
++    return depth <= 32 and all(_depth_ok(child, depth + 1)
++                               for child in (value.values() if isinstance(value, dict) else value))
++
++
++def bounded(owner, ref, stream, epoch, start):
++    """Budget the full suffix from the saved cursor, across all generations, including any late tail."""
++    from gateway.session_server_requests import open_requests
++    replay = stream.since(epoch, start)
++    gap = {**replay, 'events': [], 'count': 0, 'truncated': True, 'snapshot_required': True, 'open_requests': []}
++    events = replay['events']
++    if (replay['snapshot_required'] or replay['truncated'] or replay['replay_epoch'] != epoch
++            or len(events) > 256 or replay['last_sequence'] != start + len(events)):
++        return gap
++    try:
++        remaining = 2 * 1024 * 1024
++        for seq, frame in enumerate(events, start + 1):
++            if (frame['session_id'] != ref.session_id or frame['replay_epoch'] != epoch
++                    or type(frame['seq']) is not int or frame['seq'] != seq or type(frame['payload']) is not dict
++                    or frame['type'] == 'session.replay_gap' or type(frame['type']) is not str
++                    or not frame['type'].strip() or len(frame['type'].encode('utf-16-le')) > 512
++                    or re.search(r'[\x00-\x1f\x7f-\x9f]', frame['type'])):
++                return gap
++            for name in ('authority_epoch', 'execution_generation'):
++                number = frame.get(name)
++                if number is not None and (type(number) is not int or not 0 <= number < 2**63
++                                           or name == 'authority_epoch' and number != owner.epoch):
++                    return gap
++            size = len(json.dumps(frame, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode())
++            if size > 256 * 1024 or size > remaining:
++                return gap
++            remaining -= size
++        response = {**replay, 'open_requests': open_requests(stream, ref.session_id)}
++        # Native Webapp transport includes spaces. Reserve the RPC envelope and a full Android Long ID.
++        envelope = {'jsonrpc': '2.0', 'id': '9' * 20, 'result': response}
++        if not _depth_ok(envelope) or len(json.dumps(envelope, ensure_ascii=False, allow_nan=False).encode()) > 2097152:
++            return gap
++        return response
++    except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
++        return gap
++
++
++def workspace(link, proof):
++    """Read only an already-authorized LOCAL adapter policy. Never create adapters or resolve a path."""
++    from gateway.session_local import LocalSessionAdapter
++    try:
++        owner, ref = link.authority, proof.ref
++        live = proof.require_live(owner, link.actor, ref, joined=True)
++        key = link.subscriptions.get(ref.session_id)
++        if (not key or live.subscribers.get(key) is not link.actor or live.source.platform != Platform.LOCAL
++                or live.pending_workspace is not None or _target(owner, ref, live) != proof.target):
++            return {}
++        runner = owner.runner
++        registry = getattr(runner, 'session_authorities', None)
++        name = registry.profile_name(owner) if registry is not None else None
++        adapters = runner.adapters if name is None else runner._profile_adapters.get(name, {})
++        adapter = adapters.get(Platform.LOCAL)
++        if (isinstance(adapter, LocalSessionAdapter) and adapter.authority is owner
++                and adapter.authorize_source(live.source)):
++            cwd = adapter.policies[live.source.chat_id].cwd
++            if type(cwd) is str and cwd.strip() and len(cwd.encode()) <= 8192 and not re.search(r'[\x00-\x1f\x7f-\x9f]', cwd):
++                return {'cwd': cwd}
++    except Exception:
++        pass
++    return {}
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -58,6 +58,14 @@
+     client: CanonicalClientIdentity | None = None
+
+
++class ExactReconnectParams(Params):
++    session_id: str
++    instance_id: str
++    authority_epoch: int
++    replay_epoch: str
++    last_sequence: int
++
++
+ class CanonicalResumeParams(ProfileParams):
+     session_id: str = ''
+     title: str | None = None
+@@ -444,6 +452,8 @@
+ for _name, _params, _result in (
+     ('session.create', CanonicalCreateParams, CanonicalSnapshot),
+     ('session.resume', CanonicalResumeParams, CanonicalSnapshot),
++    ('session.reconnect_probe', ExactReconnectParams, CanonicalEventsResult),
++    ('session.reconnect_exact', ExactReconnectParams, CanonicalSnapshot),
+     ('session.list', CanonicalListParams, CanonicalListResult),
+     ('session.interrupt', CanonicalControlParams, CanonicalSessionHandle),
+     ('session.steer', CanonicalCorrectionParams, CanonicalCorrectionResult),
