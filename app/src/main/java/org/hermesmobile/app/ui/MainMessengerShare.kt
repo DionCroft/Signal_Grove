@@ -1,5 +1,8 @@
 package org.hermesmobile.app.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -172,12 +175,12 @@ internal fun MainMessengerShareGate(
                 }
                 close()
             }, Modifier.testTag("main-messenger-share-confirm")) {
-                Text(label(if (warning == null) OutgoingWords.Select else Words.Close))
+                Text(label(if (warning == null) OutgoingWords.Select else Words.Close), Modifier.width(96.dp), textAlign = TextAlign.Center)
             }
         },
         dismissButton = {
             if (warning == null) TextButton(::close, Modifier.testTag("main-messenger-share-cancel")) {
-                Text(label(Words.Cancel))
+                Text(label(Words.Cancel), Modifier.width(96.dp), textAlign = TextAlign.Center)
             }
         })
 }

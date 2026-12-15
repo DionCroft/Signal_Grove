@@ -8,6 +8,9 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,7 +204,8 @@ private fun MessengerConversations(
     val more by vm.sessionsHasMore.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
-    val focus = LocalFocusManager.current
+    val resultsFocus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
     val (labels, toggle) = rememberPhoneLabels()
     var archived by remember { mutableStateOf(false) }
@@ -248,7 +251,10 @@ private fun MessengerConversations(
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, label(Words.Close)) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+            keyboardActions = KeyboardActions(onSearch = {
+                keyboard?.hide()
+                resultsFocus.requestFocus()
+            }))
         if (archived || archiveCount > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!archived, { archived = false }, { Text(label(MessengerWords.Threads)) })
@@ -257,7 +263,8 @@ private fun MessengerConversations(
         }
         Spacer(Modifier.height(10.dp))
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().focusRequester(resultsFocus).focusable(),
+            contentPadding = PaddingValues(bottom = 12.dp)) {
             items(shown, key = { it.key }) { chat ->
                 val readOnly = SessionOrigin.readOnly(chat)
                 val origin = SessionOrigin.source(chat)
@@ -296,7 +303,9 @@ private fun MessengerConversations(
             .heightIn(min = 52.dp).testTag("messenger-new"), enabled = enabled) {
             Icon(Icons.Outlined.Add, null)
             Spacer(Modifier.width(8.dp))
-            Text(label(MessengerWords.New))
+            Text(label(MessengerWords.New), Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.width(32.dp))
         }
     }
 }
