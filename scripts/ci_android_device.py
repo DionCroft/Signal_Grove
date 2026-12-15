@@ -450,6 +450,38 @@ def ensure_device_disk_space(sdk: Path, work: Path, env: dict, minimum_bytes: in
     if free<minimum_bytes:raise ValueError('Insufficient emulator disk space after bounded NDK cleanup.')
 
 
+def ensure_owned_display_awake(device, timeout: float = 30) -> None:
+    """Only send a wake key if needed. Confirm the global state, even after an input error."""
+    deadline = time.monotonic() + timeout
+    wake_exit = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f'Emulator did not report an awake display (wake exit {wake_exit}).')
+        try:
+            observed = device('shell', 'dumpsys', 'power', timeout=min(8, remaining), check=False)
+            # Newer images also print numeric per-group values in their power dump.
+            awake = re.findall(r'^[ \t]*mWakefulness=([A-Za-z]+)\s*$', observed.stdout, re.M)
+            states = re.findall(r'^[ \t]*Display Power: state=(\w+)\s*$', observed.stdout, re.M)
+            if observed.returncode == 0 and awake == ['Awake'] and all(state == 'ON' for state in states):
+                print(f'Owned emulator reports awake (wake exit {wake_exit}).', flush=True)
+                return
+            if wake_exit is None and observed.returncode == 0 and len(awake) == 1 and (
+                awake[0] in ('Asleep', 'Dozing', 'Dreaming') or
+                (awake[0] == 'Awake' and states == ['OFF'])
+            ):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    continue
+                wake_exit = 'unknown'
+                result = device('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP',
+                                timeout=min(10, remaining), check=False)
+                wake_exit = result.returncode
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+
+
 def wait_for_owned_device(process, probe, timeout: float = 180, *, boot: bool = False,
                           expected_api: int | None = None) -> None:
     """Observe the owned process, checking the boot flag and API in the same poll."""
@@ -553,7 +585,7 @@ def main() -> int:
             device('shell','settings','put','system','font_scale','1.3' if args.api==26 else '1.0')
             for setting in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):
                 device('shell','settings','put','global',setting,'0')
-            device('shell','input','keyevent','KEYCODE_WAKEUP')
+            ensure_owned_display_awake(device)
             device('shell','wm','dismiss-keyguard',check=False)
             device('install','-r',app,timeout=120)
             device('install','-r',tests,timeout=120)

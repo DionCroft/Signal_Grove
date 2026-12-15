@@ -16,6 +16,45 @@ LOCKSCREEN_GATE = 'org.hermesmobile.app.ScheduledInboxLockedScreenTest'
 LOCKSCREEN_OPT_IN = 'check(InstrumentationRegistry.getArguments().getString("scheduledInboxLockscreenFixture") == "true")'
 
 
+class OwnedDisplayTest(unittest.TestCase):
+    def read(self, value, rc=0):
+        return Mock(stdout=value, returncode=rc)
+
+    def test_already_awake_skips_injection_on_both_display_formats(self):
+        for state in ('  mWakefulness=Awake\r\nDisplay Power: state=ON\n',
+                      '  mWakefulness=Awake\nmWakefulness=1\n'):
+            with self.subTest(state=state):
+                device = Mock(return_value=self.read(state))
+                device_ci.ensure_owned_display_awake(device)
+                device.assert_called_once_with('shell', 'dumpsys', 'power', timeout=8, check=False)
+
+    @patch.object(device_ci.time, 'sleep')
+    def test_one_key_only_and_verified_state_after_input_failure(self, _sleep):
+        for failure in (self.read('', 255), subprocess.TimeoutExpired(['owned-device'], 10)):
+            device = Mock(side_effect=[self.read('mWakefulness=Asleep'), failure,
+                                       self.read('mWakefulness=Asleep'), self.read('mWakefulness=Awake')])
+            device_ci.ensure_owned_display_awake(device)
+            self.assertEqual(1, sum('KEYCODE_WAKEUP' in c.args for c in device.call_args_list))
+            self.assertEqual(('shell', 'dumpsys', 'power'), device.call_args_list[-1].args)
+
+    @patch.object(device_ci.time, 'sleep')
+    def test_unknown_or_failed_power_output_is_never_proof(self, _sleep):
+        device = Mock(side_effect=[self.read('mWakefulness=Awake', 1), self.read('mWakefulness=1'),
+                                  self.read('mWakefulness=Awake\nmWakefulness=Asleep'),
+                                  self.read('mWakefulness=Awake')])
+        device_ci.ensure_owned_display_awake(device)
+        self.assertEqual(4, device.call_count)
+        self.assertTrue(all(c.args == ('shell', 'dumpsys', 'power') for c in device.call_args_list))
+
+    @patch.object(device_ci.time, 'sleep')
+    def test_wake_exit_zero_alone_cannot_pass(self, _sleep):
+        device = Mock(side_effect=[self.read('mWakefulness=Awake\nDisplay Power: state=OFF'), self.read('')])
+        with patch.object(device_ci.time, 'monotonic', side_effect=[0, 1, 2, 3, 31]):
+            with self.assertRaisesRegex(TimeoutError, 'wake exit 0'):
+                device_ci.ensure_owned_display_awake(device)
+        self.assertEqual(2, device.call_count)
+
+
 class DeviceSdkSetupTest(unittest.TestCase):
     def test_complete_instrumentation_runs_once_and_requires_positive_summary(self):
         with tempfile.TemporaryDirectory() as directory:
