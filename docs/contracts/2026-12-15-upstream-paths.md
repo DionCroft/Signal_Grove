@@ -22,3 +22,15 @@ Both trees drop all four watched catalog install fields. The [MCP auth route](ht
 The local Python 3.14.2 replay supplied saved Git tree metadata for these commits to the [checker](../../scripts/check_hermes_contract.py) and used its normal blob verification, AST extraction and comparison. It checked 261 distinct files per pin, 298 distinct Git blobs across the pair. The focused suite passed 228 tests, including [negative checks](../../scripts/tests/test_hermes_upstream_paths.py) that omit each required file in turn. No upstream code was executed. This static review leaves the hosted workflow, installed servers and live interoperability unverified.
 
 To repeat against GitHub, use the two full SHAs above as `stable_commit` and `main_commit` in the [Hermes compatibility workflow](../../.github/workflows/hermes-compatibility.yml). The expected reports flag review on both commits. An incomplete read still exits 3.
+
+## Check the two saved reports offline
+
+Extract the JSON artifacts from the exact-pin run above. Confirm that each original inspection exited 2. From the repository root, supply their paths to the [evidence verifier](../../scripts/verify_hermes_drift_evidence.py).
+
+```sh
+python -I -B scripts/verify_hermes_drift_evidence.py --stable hermes-contract-latest.json --main hermes-contract-main.json
+```
+
+Exit 0 confirms only that both reports reproduce these **open findings**. The result retains `mobile_review_required: true` and `compatibility_accepted: false`. The verifier compares the original baseline ID and both exact refs, then checks SHA-256 digests of each contract and the rest of the report, including every finding. It permits different cache hit and download counts totaling 265 source lookups per pin, including shared paths. Missing files, changed content or inconsistent counters produce exit 3.
+
+This checks saved evidence only. It cannot authenticate the original run or certify a server. Keep the original compatibility gate and its exit status.
