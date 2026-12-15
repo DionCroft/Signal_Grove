@@ -18,6 +18,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
@@ -127,7 +128,8 @@ class MessengerCameraReviewTest {
                 MaterialTheme {
                     MessengerOutgoingHost(vm, management, inbox) {
                         Column {
-                            MessengerOutgoingComposer(vm, vm.profileScope.value, "", rememberMessengerDraft(key), true, true) {
+                            val scope = vm.profileScope.collectAsStateWithLifecycle().value
+                            MessengerOutgoingComposer(vm, scope, "", rememberMessengerDraft(key), true, true) {
                                 sends.incrementAndGet()
                             }
                         }
