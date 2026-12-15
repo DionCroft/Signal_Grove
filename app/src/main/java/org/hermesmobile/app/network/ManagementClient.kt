@@ -265,8 +265,8 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
         return rows.map {row ->val name=row.text("name");require(name.isNotBlank() && name.length<=128 && name.none(Char::isISOControl));ManagedProfile(name,row.text("display_name").take(160),if(name in duplicates) null else org.hermesmobile.app.data.PluginHome.project(row["path"]))}.distinctBy {it.name}
     }
     suspend fun startMcpOAuth(tokens:ManagementTokens,profile:String,name:String)=json("api/mcp/servers",tokens.access,JsonObject(emptyMap()),profile,tail=listOf(name,"auth"))
-    suspend fun mcpOAuthFlow(tokens:ManagementTokens,id:String):JsonObject {require(McpOAuthSnapshot.validId(id));return json("api/mcp/oauth/flows",tokens.access,tail=listOf(id))}
-    suspend fun cancelMcpOAuth(tokens:ManagementTokens,id:String):JsonObject {require(McpOAuthSnapshot.validId(id));return json("api/mcp/oauth/flows",tokens.access,method="DELETE",tail=listOf(id))}
+    suspend fun mcpOAuthFlow(tokens:ManagementTokens,profile:String,id:String):JsonObject {require(McpOAuthSnapshot.validId(id));return json("api/mcp/oauth/flows",tokens.access,profile=profile,tail=listOf(id))}
+    suspend fun cancelMcpOAuth(tokens:ManagementTokens,profile:String,id:String):JsonObject {require(McpOAuthSnapshot.validId(id));return json("api/mcp/oauth/flows",tokens.access,profile=profile,method="DELETE",tail=listOf(id))}
     suspend fun catalog(tokens:ManagementTokens,profile:String)=json("api/mcp/catalog",tokens.access,profile=profile)
     suspend fun installCatalog(tokens:ManagementTokens,profile:String,request:McpCatalogInstall)=json("api/mcp/catalog/install",tokens.access,request.body(profile),profile)
     suspend fun createMcp(tokens:ManagementTokens,profile:String,creation:McpCreation)=json("api/mcp/servers",tokens.access,creation.body(profile),profile)

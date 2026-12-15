@@ -38,8 +38,8 @@ class McpOAuthFlowTest {
                     request.path=="/dashboard/api/profiles"->json("""{"profiles":[{"name":"worker"}]}""")
                     request.path=="/dashboard/api/mcp/servers?profile=worker"->json("""{"servers":[{"name":"OAuth fixture","transport":"http","auth":"oauth","source":"config","enabled":true}]}""")
                     request.path=="/dashboard/api/mcp/servers/OAuth%20fixture/auth?profile=worker"->{writes.incrementAndGet();json("""{"flow_id":"$flowId","server_name":"OAuth fixture","status":"authorization_required","authorization_url":"https://provider.example/authorize?state=private-state-fixture"}""")}
-                    request.path=="/dashboard/api/mcp/oauth/flows/$flowId" && request.method=="GET"->json("""{"flow_id":"$flowId","server_name":"OAuth fixture","status":"$reported","authorization_url":"https://provider.example/authorize?state=private-state-fixture","tools":[{"name":"fixture_tool","description":"private-description-fixture"}]}""")
-                    request.path=="/dashboard/api/mcp/oauth/flows/$flowId" && request.method=="DELETE"->{cancels.incrementAndGet();MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)}
+                    request.path=="/dashboard/api/mcp/oauth/flows/$flowId?profile=worker" && request.method=="GET"->json("""{"flow_id":"$flowId","server_name":"OAuth fixture","status":"$reported","authorization_url":"https://provider.example/authorize?state=private-state-fixture","tools":[{"name":"fixture_tool","description":"private-description-fixture"}]}""")
+                    request.path=="/dashboard/api/mcp/oauth/flows/$flowId?profile=worker" && request.method=="DELETE"->{cancels.incrementAndGet();MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)}
                     else->json("{}").setResponseCode(404)
                 }
             }

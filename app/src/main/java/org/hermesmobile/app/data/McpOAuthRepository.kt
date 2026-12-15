@@ -34,7 +34,7 @@ class McpOAuthRepository(private val dao:HermesDao,private val ready:Deferred<Un
     }
     suspend fun read(target:ManagementTarget,key:String,api:ManagementClient,tokens:ManagementTokens,allowHttp:Boolean=false):McpOAuthSnapshot {
         check(target,api,tokens);val (receipt,id)=original(target,key);api.identity(tokens)
-        val response=try {api.mcpOAuthFlow(tokens,id)} catch(e:HermesHttpException) {if(e.code==404) throw McpOAuthUnavailable() else throw e}
+        val response=try {api.mcpOAuthFlow(tokens,receipt.profile,id)} catch(e:HermesHttpException) {if(e.code==404) throw McpOAuthUnavailable() else throw e}
         val snapshot=McpOAuthSnapshot.parse(response,receipt.target,id,allowHttp)
         // Reported flow status may reopen after approval/error; it is not a run terminal state.
         dao.updateMcpOAuthObservation(key,snapshot.summary())
@@ -47,7 +47,7 @@ class McpOAuthRepository(private val dao:HermesDao,private val ready:Deferred<Un
         val record=receipt(target,"OAuthCancel",original.target,buildJsonObject {put("start_key",key)}.toString())
         try {
             dao.claimManagementOperation(record);currentCoroutineContext().ensureActive()
-            val result=McpOAuthSnapshot.cancellation(api.cancelMcpOAuth(tokens,id),id)
+            val result=McpOAuthSnapshot.cancellation(api.cancelMcpOAuth(tokens,original.profile,id),id)
             dao.finishManagementOperation(record.key,"acknowledged",result)
             return dao.managementOperation(record.key)!!
         } catch(e:Exception) {unknown(record.key);throw e}

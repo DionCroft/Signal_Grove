@@ -28,7 +28,7 @@ class McpOAuthStorageTest {
                         "/dashboard/api/auth/me"->json("""{"provider":"password","user_id":"fixture"}""")
                         "/dashboard/api/mcp/servers?profile=worker"->json(inventory)
                         "/dashboard/api/mcp/servers/OAuth%20fixture/auth?profile=worker"->{starts.incrementAndGet();assertEquals("POST",request.method);assertEquals("OAuthStart",runBlocking {db.dao().unresolvedManagementOperations(targetScope(server)).single().action});json(snapshot("authorization_required"))}
-                        "/dashboard/api/mcp/oauth/flows/$id"->if(request.method=="DELETE") {cancels.incrementAndGet();json("""{"ok":true,"status":"approved"}""")} else {reads.incrementAndGet();if(expired) json("{}").setResponseCode(404) else json(snapshot(status))}
+                        "/dashboard/api/mcp/oauth/flows/$id?profile=worker"->if(request.method=="DELETE") {cancels.incrementAndGet();json("""{"ok":true,"status":"approved"}""")} else {reads.incrementAndGet();if(expired) json("{}").setResponseCode(404) else json(snapshot(status))}
                         else->json("{}").setResponseCode(404)
                     }
                 }
@@ -43,6 +43,10 @@ class McpOAuthStorageTest {
                 status="authorization_required";assertEquals(status,reopened.read(target,record.key,api,tokens).status);assertEquals(status,Json.parseToJsonElement(db.dao().managementOperation(record.key)!!.resultSummary).jsonObject.text("status"))
                 assertTrue(runCatching {reopened.read(target.copy(profile="other"),record.key,api,tokens)}.isFailure)
                 assertTrue(runCatching {reopened.read(target.copy(actor="password · other"),record.key,api,tokens)}.isFailure);assertEquals(2,reads.get())
+                val beforeMismatch=server.requestCount
+                assertTrue(runCatching {reopened.cancel(target.copy(profile="other"),record.key,api,tokens)}.isFailure)
+                assertEquals(beforeMismatch,server.requestCount)
+                assertEquals(0,cancels.get())
                 expired=true;assertTrue(runCatching {reopened.read(target,record.key,api,tokens)}.exceptionOrNull() is McpOAuthUnavailable);assertEquals(3,reads.get());assertEquals(1,starts.get());expired=false
                 val cancellation=reopened.cancel(target,record.key,api,tokens);assertEquals("acknowledged",cancellation.state);assertTrue(cancellation.resultSummary.contains("\"status\":\"approved\""));assertEquals(1,cancels.get());assertEquals(1,starts.get())
             } finally {db.close()}
