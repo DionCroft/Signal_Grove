@@ -133,6 +133,8 @@ class MessengerTransferRecoveryTest {
                     assertTrue(chat.state.value.draft.isEmpty())
                 } else {
                     assertEquals(0, transfer.submissions)
+                    assertNull(chat.state.value.terminalAdmission)
+                    assertNotEquals(Words.SharedPromptCompleted, chat.state.value.status)
                     assertEquals("Report", chat.state.value.draft)
                 }
             } finally { chat.close() }

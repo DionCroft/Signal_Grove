@@ -74,7 +74,16 @@ internal class CanonicalCompletionMedia private constructor(
         fun offersForRow(
             owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?,
             includePlayableMedia: Boolean = true, includePictures: Boolean = false, includeDocuments: Boolean = false
-        ): List<CanonicalCompletionMedia> {
+        ): List<CanonicalCompletionMedia> =
+            projectOffers(owner, row, deliveryId, includePlayableMedia, includePictures, includeDocuments).orEmpty()
+
+        /** Null means an authenticated scheduled row had an invalid negotiated attachment batch.
+         * Missing, empty and unnegotiated fields reveal nothing. Never expose a rejected sibling.
+         */
+        fun projectOffers(
+            owner: CanonicalFeedOwner, row: JsonObject, deliveryId: String?,
+            includePlayableMedia: Boolean, includePictures: Boolean, includeDocuments: Boolean
+        ): List<CanonicalCompletionMedia>? {
             if (deliveryId == null || !digestPattern.matches(deliveryId) ||
                 row["row_kind"] != JsonPrimitive("message") || row["role"] != JsonPrimitive("user") ||
                 row["display_kind"] != JsonPrimitive(HermesInternalNotificationKind) ||
@@ -85,19 +94,19 @@ internal class CanonicalCompletionMedia private constructor(
                 delivery["id"] != JsonPrimitive(deliveryId)
             ) return emptyList()
             val playable = if (includePlayableMedia) {
-                parseOffers(owner, deliveryId, row, "playable_media", picture = false) ?: return emptyList()
+                parseOffers(owner, deliveryId, row, "playable_media", picture = false) ?: return null
             } else emptyList()
             val pictures = if (includePictures) {
-                parseOffers(owner, deliveryId, row, "scheduled_images", picture = true) ?: return emptyList()
+                parseOffers(owner, deliveryId, row, "scheduled_images", picture = true) ?: return null
             } else emptyList()
             val documents = if (includeDocuments && owner.target.url.startsWith("https://")) {
                 parseOffers(owner, deliveryId, row, "scheduled_documents", picture = false, document = true)
-                    ?: return emptyList()
+                    ?: return null
             } else emptyList()
             val offers = playable + pictures + documents
             return offers.takeIf {
                 it.size <= MaxPerDelivery && it.map { offer -> offer.id }.distinct().size == it.size
-            }.orEmpty()
+            }
         }
 
         fun replyVoiceOffer(

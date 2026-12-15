@@ -10,6 +10,26 @@ import org.junit.Test
 class MessengerAttachmentBudgetTest {
     private fun file(name: String, mime: String, size: Int) = MessengerReviewedFile(name, mime, ByteArray(size))
 
+    @Test fun guidanceFollowsReviewedMimeEvenWithMisleadingNamesOrContainerSuffixes() {
+        for ((mime, expected) in listOf(
+            "image/jpeg" to AttachmentWords.Vision,
+            "image/webp" to AttachmentWords.Vision,
+            "audio/mp4" to AttachmentWords.Audio,
+            "audio/wav" to AttachmentWords.Audio,
+            "video/mp4" to AttachmentWords.Video,
+            "video/webm" to AttachmentWords.Video,
+            "text/plain" to AttachmentWords.TextFile,
+            "text/markdown" to AttachmentWords.TextFile,
+            "application/json" to AttachmentWords.TextFile,
+            "application/pdf" to AttachmentWords.Document,
+            "application/vnd.oasis.opendocument.text" to AttachmentWords.Document
+        )) {
+            file("vision-enabled.mp4", mime, 1).use { reviewed ->
+                assertEquals(mime, expected, reviewed.modelGuidance())
+            }
+        }
+    }
+
     @Test fun standardBudgetNeverWidensProtocolLimits() {
         val max = listOf(file("paper.pdf", "application/pdf", MessengerFilePolicy.MaxFile),
             file("pic.png", "image/png", MessengerFilePolicy.MaxImages))

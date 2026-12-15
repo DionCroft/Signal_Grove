@@ -30,6 +30,21 @@ internal enum class AttachmentWords(
         "Zhīchí sīmì shàngchuán. Hermes shàng wèi quèrèn móxíng néng dúqǔ nǎxiē wénjiàn."),
     Vision("Hermes has not confirmed whether this model can see images.",
         "Hermes 尚未确认此模型是否支持图像。", "Hermes shàng wèi quèrèn cǐ móxíng shìfǒu zhīchí túxiàng."),
+    Audio("Model audio support is unconfirmed. Add a transcript if needed.",
+        "尚未确认模型能否处理音频。必要时请附上文字稿。",
+        "Shàng wèi quèrèn móxíng néngfǒu chǔlǐ yīnpín. Bìyào shí qǐng fù shàng wénzìgǎo."),
+    Video("Model video support is unconfirmed. Describe key scenes.",
+        "尚未确认模型能否处理视频。请描述关键画面。",
+        "Shàng wèi quèrèn móxíng néngfǒu chǔlǐ shìpín. Qǐng miáoshù guānjiàn huàmiàn."),
+    TextFile("The model may not read attached text. Paste key lines into your message.",
+        "模型可能无法读取附件中的文字。请将关键内容粘贴到消息中。",
+        "Móxíng kěnéng wúfǎ dúqǔ fùjiàn zhōng de wénzì. Qǐng jiāng guānjiàn nèiróng zhāntiē dào xiāoxi zhōng."),
+    Document("Document text extraction is unconfirmed. Paste key passages.",
+        "尚未确认能否提取文档文字。请粘贴关键段落。",
+        "Shàng wèi quèrèn néngfǒu tíqǔ wéndàng wénzì. Qǐng zhāntiē guānjiàn duànluò."),
+    Prepared("Ready on this phone. Upload starts when you tap Send.",
+        "文件已在本机准备好。点按“发送”后才会上传。",
+        "Wénjiàn yǐ zài běnjī zhǔnbèi hǎo. Diǎn’àn “Fāsòng” hòu cái huì shàngchuán."),
     Converted("This photo will be sent as a JPEG copy.",
         "此照片将以 JPEG 副本发送。", "Cǐ zhàopiàn jiāng yǐ JPEG fùběn fāsòng."),
     AccessLost("Signal Grove can’t read one of these files. Select the files again to grant access.",
@@ -39,6 +54,15 @@ internal enum class AttachmentWords(
         "无法准备这些文件。请检查格式和大小，减少文件数量或关闭减小附件大小。",
         "Wúfǎ zhǔnbèi zhèxiē wénjiàn. Qǐng jiǎnchá géshì hé dàxiǎo, jiǎnshǎo wénjiàn shùliàng huò guānbì jiǎnxiǎo fùjiàn dàxiǎo."),
     Preview("Preview files", "预览文件", "Yùlǎn wénjiàn")
+}
+
+/** Describe the reviewed bytes. A successful preview or transfer cannot prove model support. */
+internal fun MessengerReviewedFile.modelGuidance(): AttachmentWords = when {
+    mime.startsWith("image/") -> AttachmentWords.Vision
+    mime.startsWith("audio/") -> AttachmentWords.Audio
+    mime.startsWith("video/") -> AttachmentWords.Video
+    MessengerFilePolicy.isText(mime) -> AttachmentWords.TextFile
+    else -> AttachmentWords.Document
 }
 
 /** Apply a stricter local budget only. The server capability, type checks and protocol limits still apply. */

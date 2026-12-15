@@ -32,13 +32,24 @@ private enum class CanonicalMediaWords(
     override val en: String, override val zh: String, override val pin: String
 ) : LocalizedText {
     OpenLink("Open link", "打开链接", "Dǎkāi liànjiē"),
+    Unavailable("Attachments unavailable. Signal Grove couldn’t verify them.",
+        "附件不可用。Signal Grove 无法验证这些附件。",
+        "Fùjiàn bù kě yòng. Signal Grove wúfǎ yànzhèng zhèxiē fùjiàn."),
     LinkUnavailable("No browser could open this link.", "没有浏览器能够打开此链接。", "Méiyǒu liúlǎnqì nénggòu dǎkāi cǐ liànjiē.")
+}
+
+@Composable
+internal fun UnavailableAttachments(message: CanonicalTranscriptMessage) {
+    if (message.attachmentsUnavailable) {
+        Text(label(CanonicalMediaWords.Unavailable), Modifier.testTag("canonical-attachments-unavailable"))
+    }
 }
 
 @Composable
 internal fun CanonicalTranscriptAttachments(
     message: CanonicalTranscriptMessage, canOpenLink: () -> Boolean = { true }
 ) {
+    UnavailableAttachments(message)
     if (message.role == TranscriptRole.Assistant) {
         message.images.forEachIndexed { index, image ->
             key(image) { CanonicalTranscriptImagePreview(image, index) }

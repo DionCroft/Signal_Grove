@@ -30,7 +30,8 @@ internal class CanonicalTranscriptMessage(
     val images: List<CanonicalTranscriptImage> = emptyList(),
     val completionMedia: List<CanonicalCompletionMedia> = emptyList(),
     val timestampMillis: Long? = null,
-    val deliveryRead: CanonicalDeliveryRead? = null
+    val deliveryRead: CanonicalDeliveryRead? = null,
+    val attachmentsUnavailable: Boolean = false
 ) {
     override fun toString() = "CanonicalTranscriptMessage(redacted)"
 }
@@ -128,28 +129,27 @@ internal class CanonicalTranscriptPage(
                 val text = (valueToShow as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
                     .filter { it == '\n' || it == '\t' || !it.isISOControl() }
                 val inline = images[index].orEmpty()
-                val offers = mediaOwner?.let {
-                    CanonicalCompletionMedia.offersForRow(
-                        it, row, deliveryId, includePlayableMedia = playableMediaOwner != null,
-                        includePictures = pictureOwner != null, includeDocuments = documentOwner != null
-                    )
-                }.orEmpty()
+                val offers = if (mediaOwner == null) emptyList() else CanonicalCompletionMedia.projectOffers(
+                    mediaOwner, row, deliveryId, includePlayableMedia = playableMediaOwner != null,
+                    includePictures = pictureOwner != null, includeDocuments = documentOwner != null
+                )
                 if (text.isBlank()) {
                     // An explicit empty display override is redaction. Never reveal that assistant's media.
                     if (role == TranscriptRole.Assistant && "display_content" in row) return@mapIndexedNotNull null
                     // Accept a missing caption only for verified, negotiated foreground media.
                     // A blank delivery without a usable offer must not advance the inbox cursor.
-                    if (deliveryId != null && offers.isEmpty()) throw GatewayProtocolException()
-                    if (inline.isEmpty() && offers.isEmpty()) return@mapIndexedNotNull null
+                    if (deliveryId != null && offers.isNullOrEmpty()) throw GatewayProtocolException()
+                    if (inline.isEmpty() && offers.isNullOrEmpty()) return@mapIndexedNotNull null
                 }
                 val clip = text.take(32_768).trimEnd(Char::isHighSurrogate)
                 val trimmedByHermes = row["truncated"]?.let(::flag) ?: false
                 CanonicalTranscriptMessage(
-                    role, clip, trimmedByHermes || clip.length < text.length, deliveryId, inline, offers,
+                    role, clip, trimmedByHermes || clip.length < text.length, deliveryId, inline, offers.orEmpty(),
                     timestampMillis = (row["timestamp"] as? JsonPrimitive)?.takeUnless { it.isString }
                         ?.doubleOrNull?.takeIf { it in 1.0..253402300799.0 }?.let { (it * 1_000).toLong() },
                     deliveryRead = if (privateNoteOwner != null && reads != null && deliveryId != null && rowId != null)
-                        CanonicalDeliveryRead(privateNoteOwner, deliveryId, rowId, deliveryId in reads) else null
+                        CanonicalDeliveryRead(privateNoteOwner, deliveryId, rowId, deliveryId in reads) else null,
+                    attachmentsUnavailable = offers == null
                 )
             }
             if (order == TranscriptOrder.Latest && reads != null && !deliveryIds.containsAll(reads))

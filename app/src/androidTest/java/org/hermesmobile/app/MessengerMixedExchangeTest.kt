@@ -118,7 +118,7 @@ class MessengerMixedExchangeTest {
         return approved.map { PrivateUpload(it.name, it.mime, it.bytes) }
     }
 
-    private class Owner(
+    private open class Owner(
         snapshot: CanonicalSessionSnapshot,
         val samples: List<Sample>,
         val caption: String,
@@ -224,6 +224,142 @@ class MessengerMixedExchangeTest {
 
     @Test fun reviewedMixedFilesInNewNativeChat() = exchange(newId)
     @Test fun reviewedMixedFilesInExistingNativeChat() = exchange(existingId)
+    @Test fun cancelledUploadAndInterruptedDownloadInNewChat() = interrupted(newId)
+    @Test fun cancelledUploadAndInterruptedDownloadInExistingChat() = interrupted(existingId)
+
+    private fun interrupted(id: String) = runBlocking<Unit> {
+        withTimeout(30_000) {
+            val chat = snapshot(id)
+            val sample = Sample("project.md", "text/markdown", "# End of stage\n".repeat(15_000).toByteArray())
+            cancelThenReselect(chat, sample)
+            // A captionless delivery must retain exactly one reviewed identity on reconnect.
+            val row = delivery(1, listOf(sample))
+            val bubble = liveBubbles(page(chat.owner, listOf(row))).single()
+            assertEquals("", bubble.text)
+            val offer = (bubble.incoming as MessengerIncoming.Live).message.completionMedia.single()
+            assertEquals(chat.owner, offer.owner)
+            assertEquals(sample.id, offer.id)
+            assertEquals("1".repeat(64), offer.deliveryId)
+            for (result in Resume.entries) resumeDownload(offer, sample, result)
+        }
+    }
+
+    /** The first writer stores two ranges before losing its second ACK. Only a fresh
+     * review can reuse those ranges, and only the original chat may receive the manifest.
+     */
+    private suspend fun cancelThenReselect(snapshot: CanonicalSessionSnapshot, sample: Sample) = coroutineScope {
+        val blocked = CompletableDeferred<Unit>()
+        val offsets = mutableListOf<Int>()
+        val manifests = mutableSetOf<JsonObject>()
+        val chunk = MessengerFileProtocol.Chunk
+        val link = object : Owner(snapshot, listOf(sample), "", false) {
+            var retained = 0
+            override suspend fun stageFiles(files: List<PrivateUpload>, progress: (Int, Int) -> Unit): UploadedBatch =
+                MessengerFileProtocol.upload(snapshot.owner.sessionId, files, progress) { request ->
+                    assertEquals(JsonPrimitive(snapshot.owner.sessionId), request["session_id"])
+                    val meta = request.getValue("file").jsonObject
+                    manifests += meta
+                    assertEquals(JsonPrimitive(sample.digest), meta["sha256"])
+                    val offset = request.getValue("offset").jsonPrimitive.int
+                    val part = Base64.getDecoder().decode(request.getValue("data").jsonPrimitive.content)
+                    assertTrue(offset <= retained)
+                    assertArrayEquals(sample.bytes.copyOfRange(offset, offset + part.size), part)
+                    retained = maxOf(retained, offset + part.size)
+                    offsets += offset
+                    if (offsets.size == 2) {
+                        blocked.complete(Unit)
+                        awaitCancellation()
+                    }
+                    val done = retained == sample.bytes.size
+                    if (done) verified.add(meta)
+                    buildJsonObject {
+                        put("session_id", snapshot.owner.sessionId)
+                        put("file_id", meta.getValue("file_id"))
+                        put("next", retained)
+                        put("verified", if (done) JsonPrimitive(sample.digest) else JsonNull)
+                    }
+                }
+        }
+        val controller = SharedChatController(this, { _, _ -> })
+        try {
+            controller.attach(link) { true }
+            controller.start()
+            val first = reviewed(listOf(sample))
+            controller.sendWithFiles(first, null)
+            blocked.await()
+            assertNotNull(controller.state.value.uploadPercent)
+            controller.cancelUpload()
+            val cancelled = controller.state.first { !it.busy }
+            assertEquals(TransferWords.Stopped, cancelled.status)
+            assertTrue(first.single().bytes.all { it == 0.toByte() })
+            assertNull(cancelled.pending)
+            assertEquals(0, link.submissions)
+            controller.sendWithFiles(reviewed(listOf(sample)), null)
+            val completed = controller.state.first { !it.busy }
+            assertEquals(Words.SharedPromptCompleted, completed.status)
+            assertEquals(listOf(0, chunk, 0, 2 * chunk), offsets)
+            assertEquals(manifests.single(), link.verified.single())
+            assertEquals(1, link.submissions)
+        } finally {
+            controller.close()
+        }
+    }
+
+    private enum class Resume { Valid, ForeignProfile, Corrupt, Cancel }
+
+    private suspend fun resumeDownload(offer: CanonicalCompletionMedia, sample: Sample, result: Resume) {
+        val offsets = mutableListOf<Int>()
+        var connections = 0
+        var closes = 0
+        var checks = 0
+        val failure = runCatching {
+            offer.readWithReconnect {
+                val attempt = ++connections
+                val reader = if (attempt == 2 && result == Resume.ForeignProfile)
+                    offer.owner.copy(target = offer.owner.target.copy(profile = "other")) else offer.owner
+                object : CompletionMediaReader {
+                    override suspend fun checkAccess() {
+                        checks++
+                        if (reader != offer.owner) throw CanonicalReviewChanged()
+                    }
+                    override suspend fun read(request: CanonicalCompletionMediaRead): JsonObject {
+                        assertTrue(request.belongsTo(reader))
+                        assertEquals(JsonPrimitive(sample.id), request.params()["attachment_id"])
+                        assertEquals(JsonPrimitive(offer.deliveryId), request.params()["delivery_id"])
+                        assertEquals(JsonPrimitive(reader.sessionId), request.params()["session_id"])
+                        offsets += request.offset
+                        if (request.offset > 0 && attempt == 1) {
+                            if (result == Resume.Cancel) throw CancellationException()
+                            throw GatewayUnavailable()
+                        }
+                        if (attempt == 2 && result == Resume.Corrupt) {
+                            val altered = sample.bytes.copyOf().apply { this[lastIndex] = 32 }
+                            return response(offer, Sample(sample.name, sample.mime, altered), request)
+                        }
+                        return response(offer, sample, request)
+                    }
+                    override fun close() { closes++ }
+                }
+            }.use { verified ->
+                assertSame(offer, verified.offer)
+                val data = ByteArray(sample.bytes.size)
+                assertEquals(data.size, verified.readAt(0, data, 0, data.size))
+                assertArrayEquals(sample.bytes, data)
+            }
+        }.exceptionOrNull()
+        val second = CanonicalCompletionMedia.MaxChunkBytes
+        val resumed = result == Resume.Valid || result == Resume.Corrupt
+        assertEquals(if (resumed) listOf(0, second, second) else listOf(0, second), offsets)
+        assertEquals(if (result == Resume.Cancel) 1 else 2, connections)
+        assertEquals(connections, closes)
+        assertEquals(connections + if (result == Resume.Valid) 1 else 0, checks)
+        when (result) {
+            Resume.Valid -> assertNull(failure)
+            Resume.ForeignProfile -> assertTrue(failure is CanonicalReviewChanged)
+            Resume.Corrupt -> assertTrue(failure is GatewayProtocolException)
+            Resume.Cancel -> assertTrue(failure is CancellationException)
+        }
+    }
 
     private fun exchange(id: String) = runBlocking<Unit> {
         withTimeout(30_000) {
@@ -330,5 +466,19 @@ class MessengerMixedExchangeTest {
         }
         val tooMany = delivery(1, listOf(png, pdf, audio))
         assertThrows(GatewayProtocolException::class.java) { page(owner, listOf(tooMany)) }
+        val file = row.getValue("scheduled_documents").jsonArray.single().jsonObject
+        val duplicate = JsonObject(file + ("id" to JsonPrimitive(first.id)))
+        val unsupported = JsonObject(file + ("mime_type" to JsonPrimitive("application/unsupported")))
+        val invalid = listOf(tooMany) + listOf(duplicate, unsupported).map { descriptor ->
+            JsonObject(row + ("scheduled_documents" to JsonArray(listOf(descriptor))))
+        }
+        for (bad in invalid) {
+            val captioned = JsonObject(bad + ("text" to JsonPrimitive("Report available")))
+            val bubble = liveBubbles(page(owner, listOf(captioned))).single()
+            assertEquals("Report available", bubble.text)
+            val message = (bubble.incoming as MessengerIncoming.Live).message
+            assertTrue(message.attachmentsUnavailable)
+            assertTrue(message.completionMedia.isEmpty())
+        }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import org.hermesmobile.app.data.AppPreferences
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.ui.*
 import org.junit.Assert.*
@@ -81,10 +82,18 @@ class MessengerFileOptionsTest {
             ready(approve).assertIsDisplayed()
             compose.onNodeWithTag("messenger-file-destination").assertTextContains("fixture-chat", substring = true)
             compose.onNodeWithTag("messenger-file-caption").assertTextEquals(caption)
+            fun guidance(expected: AttachmentWords) {
+                compose.onNodeWithTag("messenger-file-model").performScrollTo().assertIsDisplayed()
+                    .assertTextEquals(expected.localized(AppPreferences(chinese = true, pinyin = true)))
+                ready(approve).assertIsDisplayed()
+            }
             compose.onNodeWithText("grove.jpg").assertExists()
+            compose.onNodeWithTag("messenger-file-prepared").assertTextContains(AttachmentWords.Prepared.en, substring = true)
+            guidance(AttachmentWords.Vision)
             assertEquals(before + issued.size, opens())
             ready(approve).performClick()
             compose.onNodeWithText("notes.md").assertExists()
+            guidance(AttachmentWords.TextFile)
             compose.runOnIdle { assertEquals(0, accepted); assertTrue(draft.files.isEmpty()) }
             if (revoke) {
                 withdraw(photo)
@@ -93,11 +102,14 @@ class MessengerFileOptionsTest {
                     .assertTextContains(AttachmentWords.AccessLost.en, substring = true)
                 compose.onNodeWithTag(approve).assertDoesNotExist()
                 compose.onNodeWithText("notes.md").assertDoesNotExist()
+                compose.onNodeWithTag("messenger-file-model").assertDoesNotExist()
+                compose.onNodeWithTag("messenger-file-prepared").assertDoesNotExist()
                 compose.onNodeWithText(Words.Cancel.en, substring = true).performClick()
                 compose.runOnIdle { assertEquals(0, accepted); assertTrue(draft.files.isEmpty()) }
             } else {
                 ready(approve).performClick()
                 compose.onNodeWithText("voice.wav").assertExists()
+                guidance(AttachmentWords.Audio)
                 ready("messenger-file-audio").assertIsEnabled()
                 compose.runOnIdle { assertEquals(0, accepted); assertTrue(draft.files.isEmpty()) }
                 ready(approve).performClick()

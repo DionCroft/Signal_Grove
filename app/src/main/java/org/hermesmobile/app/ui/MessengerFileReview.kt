@@ -591,6 +591,8 @@ private fun FileReviewDialog(
                                 Modifier.testTag("messenger-file-destination"), style = MaterialTheme.typography.bodySmall)
                             Text(file.name, style = MaterialTheme.typography.titleMedium)
                             Text(file.mime + " · " + Formatter.formatFileSize(context, file.size.toLong()))
+                            Text(label(file.modelGuidance()), Modifier.testTag("messenger-file-model"),
+                                style = MaterialTheme.typography.bodySmall)
                             preview.bitmap?.let { bitmap ->
                                 Image(bitmap.asImageBitmap(), label(Words.ImagePreview),
                                     Modifier.fillMaxWidth().heightIn(max = 220.dp), contentScale = ContentScale.Fit)
@@ -602,7 +604,8 @@ private fun FileReviewDialog(
                             val converted = file.mime.startsWith("image/") && (compact || share.camera != null)
                             Text(label(if (converted) AttachmentWords.Converted else FileWords.Disclosure))
                             if (index == 0) {
-                                Text(label(AttachmentWords.FileSupport), style = MaterialTheme.typography.bodySmall)
+                                Text(label(AttachmentWords.Prepared), Modifier.testTag("messenger-file-prepared"),
+                                    style = MaterialTheme.typography.bodySmall)
                                 Text(label(TransferWords.Files) + " · " + Formatter.formatFileSize(context,
                                     pending.sumOf { it.file.size.toLong() }), Modifier.testTag("messenger-file-total"))
                             }

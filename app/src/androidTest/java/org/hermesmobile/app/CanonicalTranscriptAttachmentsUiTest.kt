@@ -7,6 +7,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +18,8 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.data.CanonicalTranscriptPage
+import org.hermesmobile.app.data.CanonicalTranscriptMessage
+import org.hermesmobile.app.data.TranscriptRole
 import org.hermesmobile.app.ui.CanonicalTranscriptAttachments
 import org.hermesmobile.app.ui.decodeCanonicalTranscriptImage
 import org.junit.Assert.*
@@ -61,6 +65,20 @@ class CanonicalTranscriptAttachmentsUiTest {
             })
         }, "fixture", null, withMedia = true
     ).messages.single()
+
+    @Test fun rejectedBatchShowsOnlyAnInertWarningForTheCurrentMessage() {
+        val message = mutableStateOf(CanonicalTranscriptMessage(TranscriptRole.Activity,
+            "Your report", false, "a".repeat(64), attachmentsUnavailable = true))
+        compose.setContent { MaterialTheme { CanonicalTranscriptAttachments(message.value) } }
+        val warning = compose.onNodeWithTag("canonical-attachments-unavailable")
+        warning.assertHasNoClickAction().assertTextContains("Attachments unavailable", substring = true)
+        compose.onNodeWithTag("canonical-transcript-link-0").assertDoesNotExist()
+        compose.onNodeWithTag("canonical-transcript-image-0").assertDoesNotExist()
+        compose.runOnIdle {
+            message.value = CanonicalTranscriptMessage(TranscriptRole.Activity, "Another message", false)
+        }
+        warning.assertDoesNotExist()
+    }
 
     @Test fun renderDecodesOnlyInMemoryAndBrowserOpensOnlyTheTappedLink() {
         val state = mutableStateOf(storedImage(

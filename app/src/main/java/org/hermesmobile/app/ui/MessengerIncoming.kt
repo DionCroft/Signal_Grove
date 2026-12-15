@@ -76,7 +76,8 @@ internal fun messengerStoredIncoming(message: ChatMessage): MessengerIncoming.St
 }
 
 internal fun messengerLiveIncoming(message: CanonicalTranscriptMessage): MessengerIncoming.Live? =
-    if (message.images.isEmpty() && message.completionMedia.isEmpty()) null else MessengerIncoming.Live(message)
+    if (message.images.isEmpty() && message.completionMedia.isEmpty() && !message.attachmentsUnavailable) null
+    else MessengerIncoming.Live(message)
 
 /** The link target, including its actual host, is shown for review before an external app sees it. */
 internal class MessengerDestination private constructor(val host: String, val address: String) {
@@ -292,6 +293,7 @@ internal fun MessengerIncomingContent(bubble: MessengerBubble, thread: String) {
         }
         is MessengerIncoming.Live -> if (host != null && host.contains(thread, incoming.message)) {
             val message = incoming.message
+            UnavailableAttachments(message)
             if (message.role == TranscriptRole.Assistant) message.images.forEachIndexed { index, image ->
                 key(image) { MessengerInlineImage(image, index) { host.contains(thread, message) } }
             }

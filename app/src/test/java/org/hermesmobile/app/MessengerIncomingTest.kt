@@ -168,6 +168,43 @@ class MessengerIncomingTest {
         assertThrows(GatewayProtocolException::class.java) { page(invalid, playable = true) }
     }
 
+    @Test fun unsupportedOrAmbiguousScheduledAttachmentsPreserveOnlyCaptionAndWarning() {
+        fun sound(id: String, mime: String = "audio/wav") = buildJsonObject {
+            put("kind", "audio"); put("mime_type", mime); put("id", id.repeat(64))
+            put("size_bytes", 60); put("sha256", "e".repeat(64))
+        }
+        fun row(items: JsonElement) = buildJsonObject {
+            put("row_kind", "message"); put("role", "user"); put("row_id", 1)
+            put("display_kind", HermesInternalNotificationKind)
+            put("delivery", buildJsonObject { put("kind", "scheduled"); put("id", "a".repeat(64)) })
+            put("text", "Your report"); put("playable_media", items)
+        }
+        val valid = sound("1")
+        val bad = sound("2", "audio/unknown")
+        for (items in listOf(
+            JsonArray(listOf(valid, bad)), JsonArray(listOf(valid, valid)),
+            JsonArray(listOf(valid, sound("2"), sound("3"))),
+            JsonObject(mapOf("url" to JsonPrimitive("https://private.invalid/file")))
+        )) {
+            val source = row(items)
+            val bubble = liveBubbles(page(source, playable = true)).single()
+            val message = (bubble.incoming as MessengerIncoming.Live).message
+            assertEquals("Your report", bubble.text)
+            assertTrue(message.attachmentsUnavailable)
+            assertTrue(message.completionMedia.isEmpty())
+            assertTrue(message.images.isEmpty())
+            assertTrue(messengerLinks(bubble.text).isEmpty())
+            assertFalse(message.toString().contains("private.invalid"))
+            assertThrows(GatewayProtocolException::class.java) {
+                page(JsonObject(source + ("text" to JsonPrimitive(""))), playable = true)
+            }
+            assertNull(liveBubbles(page(source)).single().incoming)
+            assertNull(liveBubbles(page(JsonObject(source - "delivery"), playable = true)).single().incoming)
+        }
+        assertNull(liveBubbles(page(row(JsonArray(emptyList())), playable = true)).single().incoming)
+        assertFalse(page(row(JsonArray(listOf(valid))), playable = true).messages.single().attachmentsUnavailable)
+    }
+
     @Test fun seekIsBoundedAndSpeedReturnsToNormal() {
         var playback = CanonicalPlaybackPosition(0, 9000, 1f)
         assertEquals(0L, playback.seekTarget(-1f))
