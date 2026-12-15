@@ -40,6 +40,10 @@ To reproduce, isolate `AuthorityConnection.events_since`, `resume` and, where pr
 
 Known changed identities and invalid replays require review. A remap during the resume call can still trigger an opening before Android rejects the different snapshot. Closing that race requires a host-side atomic identity check. These probes exercised method logic only. Real plugin callbacks, authentication, the [optional dashboard relay](https://github.com/NousResearch/hermes-agent/blob/0d1146454c1f98757ec420f14ab480c29dc8367e/hermes_cli/web_routers/chat_ws.py#L669-L683) and physical reconnects need separate tests.
 
+## Follow-up on the maintained runtime
+
+Signal Grove now requires a new review on stock hosts. The optional [exact reconnect patch](2026-12-15-exact-reconnect.md) for 0.23.6 checks the live owner and original checkpoint on a dedicated socket. The isolated host suite rejected remaps, evictions and oversized replays. It left deferred model choices untouched. This does not change the upstream findings or enable the patch on the Pi.
+
 ## Reproduce
 
 Run `python -B scripts/verify_hermes_drift_evidence.py --stable stable.json --main main.json` with the two pinned CLI reports. Compare the keys and values of `mobile_relevant_changes.changed_used_handlers`. Filter keys beginning with `api:`. For each named function compare the Python AST line range from `lineno` through `end_lineno` in `gateway/platforms/api_server.py` against the 0.23.6 file (SHA-256 `7bc7b308dac36b3e6f6f8e4c7e5870972d2fb634d52cdc52880a8e962623c4a0`). Check `HistoryProjectionTest` and `ClosedHistoryContractTest.truncatedSecondPagePreservesSavedMessagesAndOriginalSession` using synthetic data. This review verified source bytes, report digests and function differences. Both upstream runtimes and the remaining handler groups still need validation.

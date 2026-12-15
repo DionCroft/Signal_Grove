@@ -8,7 +8,7 @@
 
 ## Development checkpoint · 15 December
 
-**16 of 18 tasks have passed their scoped implementation checks.** The remaining two cover compatibility, regression tests and release preparation. A tick records an isolated check. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
+**17 of 18 tasks have passed their scoped implementation checks.** The local regression suite passed at `5a0cf96`. Final candidate verification remains open after two test changes. Live activation, phone acceptance and publication have separate requirements below. A tick records an isolated check. [Read the results and limitations](VALIDATION.md#p0-messaging-implementation). Beta.19 remains the public preview.
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
 | 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
 | 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth and a private signed Demo upgrade on both APIs | Resolve contract differences, full test union, final signed upgrades, rollout and release |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Verify final source, review remaining upstream changes, test the live system, upgrade the phone and publish after acceptance |
 
 ## Working agreement
 
@@ -72,8 +72,10 @@
 ## 6. Privacy, compatibility and release preparation
 
 - [x] **6A — Data.** Review Room database and cache protection, test upgrade migration, configurable retention, deletion and access after profile changes. Assess biometric locking. Document who can read content. Make no end-to-end encryption claim.
-- [ ] **6B — Regression.** Investigate [Android 8 shard 0](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133), which exceeded 6,000 seconds. Capture per-case progress, isolate slow or hanging classes and verify the exact test union on both APIs. Reconcile [missing upstream Hermes source paths](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229239) against the deployed protocol without dropping assertions. Preserve the passing pinned SDK, shutdown and Windows provider checks.
+- [x] **6B — Regression.** Investigate [Android 8 shard 0](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229197/job/151471354133), which exceeded 6,000 seconds. Capture per-case progress, isolate slow or hanging classes and verify the exact test union on both APIs. Reconcile [missing upstream Hermes source paths](https://github.com/DionCroft/Signal_Grove/actions/runs/49231229239) against the deployed protocol without dropping assertions. Preserve the passing pinned SDK, shutdown and Windows provider checks.
 - [ ] **6C — Candidate.** Run the JVM, policy, lint, debug and instrumentation builds, full device matrix and separate fixtures. Test the signed beta.19-to-candidate upgrade on both emulators. Check identity, data retention and updater selection against a fixture feed. Preserve the release key and use a higher version code.
+
+**Scope of 6B.** The [14 missing paths](contracts/2026-12-15-upstream-paths.md) are accounted for on both pinned trees. The checker still reports changes for review. The exact local test union passed on both API levels. The longest recorded Android 8 case in the previously stalled partition was under 22 seconds. The old timeout has no established root cause. [Current validation](VALIDATION.md#p0-messaging-implementation) lists the older hosted failures separately. General compatibility and live shutdown behavior remain open.
 
 **Exit test.** Record passes, skips, failures and outstanding physical checks against the candidate commit. Keep the quality of synthetic transport evidence distinct from model or hardware acceptance.
 

@@ -2,7 +2,9 @@
 
 ## Private messaging · 15 December 2026
 
-The first beta.20 rehearsal at `97a7861` passed the in-place Demo upgrade and 160 focused checks on both Android versions. The next commit fixes missing approval reviews beyond the first batch and keeps room notifications out of chat replay. Rebuild and repeat release checks on the final source. The preview is still private.
+**Next action.** Verify the exact candidate with the revised instrumentation companion on both API levels and check hosted policy results. The [local baseline](docs/VALIDATION.md#p0-messaging-implementation) at `5a0cf96` passed 2,895 standard cases, two in-place signed Demo upgrades and preview selection from a synthetic feed. The test-only change `c447bf5` addresses two older failures. Beta.20 remains private.
+
+Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 
 Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 
