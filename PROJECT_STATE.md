@@ -2,6 +2,8 @@
 
 ## Private messaging · 15 December 2026
 
+The first beta.20 rehearsal at `97a7861` passed the in-place Demo upgrade and 160 focused checks on both Android versions. The next commit fixes missing approval reviews beyond the first batch and keeps room notifications out of chat replay. Rebuild and repeat release checks on the final source. The preview is still private.
+
 Development is on `feature/p0-private-messaging`. The published main app is still beta.19. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 
 The latest local checks cover camera grant revocation, offline voice-note transcription, foreground inbox recovery and bounded approval scans. Android 8 navigation checks now require the selected destination. See [the results by commit](docs/VALIDATION.md#p0-messaging-implementation) for counts and earlier hosted failures. Keep the release on hold pending the exact-source matrix, signed upgrade and live and physical checks.

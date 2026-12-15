@@ -2,6 +2,8 @@
 
 ## Private messaging · 15 December 2026
 
+The [P0 validation table](docs/VALIDATION.md#p0-messaging-implementation) records the superseded `97a7861` upgrade rehearsal, lock and device-switch tests, and the `14daa4d` approval and broadcast fixes. Use the [exact hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49565756967) only for the revision it names.
+
 [Offline transcription](docs/contracts/2026-12-15-phone-voice-notes.md) and [gateway reply observations](docs/contracts/2026-12-15-reply-phases.md) have separate test boundaries. The transcription test uses prerecorded audio on both Android versions. Streaming is tested on an isolated host.
 
 [Development validation](docs/VALIDATION.md#p0-messaging-implementation) records receipt recovery after process loss, dual-device inbox and System UI results, worker isolation and unresolved cases. [Host notices](docs/contracts/2026-12-15-private-watch.md) documents trusted producer inputs and bounds on recovery. [Implementation plan](docs/P0_IMPLEMENTATION_PLAN.md) keeps emulator and live gates distinct.

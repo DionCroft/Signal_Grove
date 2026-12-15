@@ -17,7 +17,7 @@
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
 | 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
 | 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Resolve contract differences, full test union, signed upgrades, rollout and release |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth and a private signed Demo upgrade on both APIs | Resolve contract differences, full test union, final signed upgrades, rollout and release |
 
 ## Working agreement
 

@@ -2,6 +2,8 @@
 
 ## P0 feature branch · 15 December 2026
 
+The original signing identity and a Demo task survived a private upgrade on both emulator versions. Do not distribute that rehearsal APK. Repeat the [release checks](docs/VALIDATION.md#p0-messaging-implementation) on the accepted source. Keep live and Xiaomi checks open. For a partial approval listing, use **Check next batch** and verify the original alert before acting.
+
 Resume from the [P0 plan](docs/P0_IMPLEMENTATION_PLAN.md) and [latest validation](docs/VALIDATION.md#p0-messaging-implementation). On a fresh launch with a saved Hermes connection the new build opens Messenger. Use Back for Home and classic Chat. Settings can restore Home startup. On-device startup keeps priority. External shares require review, destination selection and an explicit send. Unknown outcomes must be checked against the original receipt. Never submit a prompt to recreate a missing acknowledgement. A confirmed failed turn can offer **Restore draft text** in the original account and chat. Check for partial actions before any new send. If Hermes paused a queue, review it in Hermes and reopen the chat before sending.
 
 For a first attachment on a compatible test host, review [creating a shared file chat](docs/contracts/2026-12-14-private-files-candidate.md#start-a-shared-file-chat). Check the original creation receipt if the viewer fails to open. A cancelled or interrupted transfer can require reselecting the same files. Always review the destination again.
