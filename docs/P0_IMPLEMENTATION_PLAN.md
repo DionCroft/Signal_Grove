@@ -13,11 +13,11 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
 | 1 | One prompt and receipt after process loss, held draft and reviewed writer transfer, both owners in four simulated worker states, unavailable API model and reviewed failed text | Real writer release, inference loss on a shared session and live worker routing |
-| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, mixed file review, pins, quotes, archive and profile isolation for file and notification intents across process loss | Complete connected entry matrix and rerun compact dialogs on both APIs |
-| 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery and optional verified endpoint, model and page facts | Writing and voice phases, supervised producers, live file read and actual model observations |
-| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Full transfer matrix, model use, actual microphone and p239 delivery |
-| 5 | Swipe and retap, sign-in revocation, blocked channel recovery, scoped native choices, single-question review, workspace and scheduler receipt simulation | Live worker scope, background delivery and device restart |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Remaining handler review, full test union, signed upgrades, rollout and release |
+| 2 | Connected launch, classic and on-device routes, compact trilingual share, account isolation, mixed file review, pins, quotes, archive and profile isolation for file and notification intents across process loss | Live intent routing and final compact regression on signed builds |
+| 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
+| 4 | Size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Mixed live transfers, model use, actual microphone and p239 delivery |
+| 5 | Swipe and retap, sign-in revocation, blocked channel recovery, scoped native choices, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, background delivery and device restart |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues and profile-bound OAuth | Resolve contract differences, full test union, signed upgrades, rollout and release |
 
 ## Working agreement
 
@@ -39,8 +39,8 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 ## 2. One Messages destination
 
-- [ ] **2A — Navigation.** Make Messages the default for connected messaging users. Keep classic Chat and offline AI accessible. Preserve drafts, search, quote, regenerate, pins, archive, timestamps and read-only reasons in API and shared chats.
-- [ ] **2B — Android entry points.** Route notification taps and reviewed external shares through `MainActivity`. Port the standalone document, text, photo, audio, video and multi-item share cases into the production manifest and main-app tests. Show destination, unsupported items and file limits before Send.
+- [x] **2A — Navigation.** Make Messages the default for connected messaging users. Keep classic Chat and offline AI accessible. Preserve drafts, search, quote, regenerate, pins, archive, timestamps and read-only reasons in API and shared chats.
+- [x] **2B — Android entry points.** Route notification taps and reviewed external shares through `MainActivity`. Port the standalone document, text, photo, audio, video and multi-item share cases into the production manifest and main-app tests. Show destination, unsupported items and file limits before Send.
 - [x] **2C — Isolation.** Change the selected profile with a draft, file or pending notification. Require a fresh match before opening. Verify cancel, app restart and repeated intents leave other conversations and the local-only flow unchanged.
 
 **Exit test.** Cold launch, Back, sharing from another app and an alert all return to the intended destination. No intent automatically sends a message. Test both languages and pinyin on a compact screen.
@@ -49,7 +49,7 @@ Ticks below refer only to scoped implementation checks. [Read the results and li
 
 - [x] **3A — Incoming first.** Connect trusted producers for independent notes, scheduled messages, job results, questions and alerts to the isolated gateway. Bind owner, source event and conversation. An idle phone can receive a message without sending first.
 - [x] **3B — Durable catch-up.** Use `CanonicalInbox` and the existing read receipts. Start both emulators on one synthetic account. Disconnect one, deliver three ordered messages, acknowledge one on the other and replay an overlapping page. Reopen after process loss. Both devices must agree on order, unread count and exact read state. Repeat with a second profile that sees nothing.
-- [ ] **3C — Activity.** Persist ordered run and event IDs and a separate heartbeat. Show local receipt, gateway waiting, acceptance, actual model and host, safe tool summaries, progress only when reported, approval waits, writing, voice generation and final outcome. Show elapsed time and the last confirmed timestamp. Keep text events usable by another client.
+- [x] **3C — Activity.** Persist ordered run and event IDs and a separate heartbeat. Show local receipt, gateway waiting, acceptance, actual model and host, safe tool summaries, progress only when reported, approval waits, writing, voice generation and final outcome. Show elapsed time and the last confirmed timestamp. Keep text events usable by another client.
 
 **Exit test.** Simulate a delay before the first claim, a long read and an accepted worker that stops reporting. Advance a test clock across the stale threshold. Switch emulators mid-run, resume events and verify recovery and one final reply without a new prompt. Keep the real long read on the live checklist.
 

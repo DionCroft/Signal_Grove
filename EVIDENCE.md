@@ -6,6 +6,8 @@
 
 The [terminal model report](docs/contracts/2026-12-15-terminal-reply-facts.md), [actionable requests](docs/contracts/2026-12-15-approval-actionable.md), [decision evidence](docs/contracts/2026-12-15-approval-outcome.md) and [clarification protocol](docs/contracts/2026-12-15-exact-clarification.md) describe opt-in candidate behavior. The code is staged independently from the live gateway.
 
+See [project action receipts](docs/contracts/2026-12-15-project-action-proof.md), [reply progress](docs/contracts/2026-12-15-reply-phases.md) and [handler changes](docs/contracts/2026-12-15-p0-upstream-impact.md) for the follow-up isolated checks and remaining limits.
+
 Additional evidence covers [Android file-chat transport](docs/contracts/2026-12-14-private-files-candidate.md#android-transport-check), [notification restart checks](docs/VALIDATION.md#two-devices-and-alerts), [storage privacy](docs/P0_PRIVACY_REVIEW.md), [workspace scheduling](docs/contracts/2026-12-15-project-schedule-proof.md), [cross-device progress](scripts/paired_activity.py), [upstream paths](docs/contracts/2026-12-15-upstream-paths.md), [contract review](docs/contracts/2026-12-15-messaging-compatibility.md) and [picker and upgrade results](docs/VALIDATION.md#storage-picker-and-installer-checks).
 
 ## Integrated Messenger — 14 December 2026
