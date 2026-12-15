@@ -211,10 +211,26 @@ class OkHttpHermesApiClient(private val config: ServerConfig, debugBuild: Boolea
     }
     override suspend fun respondControl(control: PendingControl,response: String) {
         val ack=json("v1/runs/${segment(control.runId)}/${if(control.kind=="approval") "approval" else "clarify"}",ControlProtocol.responseBody(control,response))
-        val request=ack.text("prompt_id").ifBlank {ack.text("request_id")}
-        val resolved=ack.text("status") in listOf("resolved","already_resolved") ||
-            (ack["resolved"] as? JsonPrimitive)?.booleanOrNull==true || ((ack["resolved"] as? JsonPrimitive)?.intOrNull ?: 0)>0
-        require(resolved && request==control.requestId && ack.text("run_id")==control.runId) {"The server did not confirm this exact response. Refresh run status before trying again."}
+        require(confirmsControl(ack, control, response)) {
+            "The server did not confirm this exact response. Refresh run status before trying again."
+        }
+    }
+
+    private fun confirmsControl(ack: JsonObject, control: PendingControl, response: String): Boolean {
+        val ids = listOfNotNull(ack["prompt_id"], ack["request_id"])
+        if (ack["run_id"] != JsonPrimitive(control.runId) || ids.isEmpty() ||
+            ids.any { it != JsonPrimitive(control.requestId) }) return false
+        // Hermes may omit the generation. An explicit echo must match the reviewed numeric identity.
+        if ("execution_generation" in ack && (control.generation == null ||
+            ack["execution_generation"] != JsonPrimitive(control.generation))) return false
+        if ("kind" in ack && ack["kind"] != JsonPrimitive(control.kind)) return false
+        if ("choice" in ack && (control.kind != "approval" || ack["choice"] != JsonPrimitive(response))) return false
+        if ("answer" in ack && (control.kind != "clarify" || ack["answer"] != JsonPrimitive(response))) return false
+
+        // The authority sends status. Older approvals acknowledge one resolved request.
+        if ("status" in ack && ack.text("status") !in setOf("resolved", "already_resolved")) return false
+        if ("resolved" in ack && ack["resolved"] != JsonPrimitive(true) && ack["resolved"] != JsonPrimitive(1)) return false
+        return "status" in ack || "resolved" in ack
     }
     override suspend fun resolveUnknown(run: String,admission: String,generation: Long) = json("v1/runs/${segment(run)}/resolve-unknown",buildJsonObject {put("admission_id",admission);put("execution_generation",generation)})
     override fun stream(path: String, body: JsonObject?, key: String,lastEventId: Long?,channelKey: String): Flow<StreamUpdate> = callbackFlow {

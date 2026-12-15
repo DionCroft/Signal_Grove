@@ -32,6 +32,37 @@ object ControlProtocol {
         return if(j.text("status")=="waiting_for_approval" && approval!=null) listOf(prompt(approval,run,"approval",generation)) else emptyList()
     }
     fun matches(a: PendingControl,b: ControlRequest) = a.runId==b.runId && a.requestId.isNotBlank() && a.requestId==b.requestId && a.generation==b.generation && a.kind==b.kind && a.prompt==b.prompt && a.limited==b.limited && a.choices()==b.choices
+    /** Display parsing tolerates partial replies. Sending requires one unambiguous live control. */
+    internal fun currentDecision(run: JsonObject, conversation: Conversation, expected: PendingControl): ControlRequest? {
+        if (conversation.runId != expected.runId || conversation.key != expected.sessionKey) return null
+        if (conversation.executionGeneration != null && conversation.executionGeneration != expected.generation) return null
+        fun consistent(row: JsonObject): Boolean =
+            ("run_id" !in row || row["run_id"] == JsonPrimitive(expected.runId)) &&
+            ("session_id" !in row || row["session_id"] == JsonPrimitive(conversation.remoteId)) &&
+            ("admission_id" !in row || conversation.admissionId.isBlank() ||
+                row["admission_id"] == JsonPrimitive(conversation.admissionId)) &&
+            ("execution_generation" !in row || (expected.generation != null &&
+                row["execution_generation"] == JsonPrimitive(expected.generation)))
+
+        if (!consistent(run)) return null
+        val id = JsonPrimitive(expected.requestId)
+        val raw = if ("pending_controls" in run) {
+            if (expected.generation == null || run.text("status") !in
+                setOf("running", "waiting_for_input", "waiting_for_approval")) return null
+            val rows = run["pending_controls"] as? JsonArray ?: return null
+            // Check aliases before filtering by kind so a second row cannot hide the same ID.
+            rows.filterIsInstance<JsonObject>().singleOrNull {
+                it["prompt_id"] == id || it["request_id"] == id
+            }?.takeIf { it["kind"] == JsonPrimitive(expected.kind) } ?: return null
+        } else {
+            if (run.text("status") != "waiting_for_approval" || expected.kind != "approval") return null
+            run["approval"] as? JsonObject ?: return null
+        }
+        if (!consistent(raw) || ("prompt_id" in raw && raw["prompt_id"] != id) ||
+            ("request_id" in raw && raw["request_id"] != id)) return null
+        return snapshot(run, expected.runId).singleOrNull { it.requestId == expected.requestId }
+            ?.takeIf { matches(expected, it) }
+    }
     fun responseBody(control: PendingControl,response: String): JsonObject {
         require(control.runId.isNotBlank() && control.requestId.isNotBlank()) {"The server did not provide an exact prompt identity. Refresh the run."}
         if(control.kind=="approval") {
