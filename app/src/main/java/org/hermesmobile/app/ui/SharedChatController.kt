@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 
@@ -122,7 +123,8 @@ internal class SharedChatController(
     private val now: () -> Long = System::currentTimeMillis,
     private val elapsedNow: () -> Long = SystemClock::elapsedRealtime,
     private val decisions: SharedDecisionStore? = null,
-    private val decisionFresh: () -> Boolean = { true }
+    private val decisionFresh: () -> Boolean = { true },
+    private val withdrawApproval: (CanonicalFeedOwner, ApprovalAlertKey) -> Unit = { _, _ -> }
 ) {
     val state = MutableStateFlow(SharedChatState())
     private var attached: CanonicalViewerLink? = null
@@ -142,6 +144,29 @@ internal class SharedChatController(
     private var minimumApprovalGeneration = 0L
     private var retainedDecision: SharedDecisionReceipt? = null
     private val spent = linkedSetOf<Pair<String, Long>>()
+
+    // A settlement carries only an ID and generation. Keep the digest after the controls
+    // disappear. Two different descriptors for one slot make its settlement ambiguous.
+    private val approvalAlerts = linkedMapOf<Pair<String, Long>, ApprovalAlertKey?>()
+    private var approvalSequence = 0L
+
+    private fun trackAlert(owner: CanonicalFeedOwner, request: SharedApproval) {
+        val slot = request.id to request.generation
+        val key = ApprovalAlertKey.from(owner, request)
+        if (slot !in approvalAlerts) approvalAlerts[slot] = key
+        else if (approvalAlerts[slot] != key) approvalAlerts[slot] = null
+        if (approvalAlerts.size > 256) approvalAlerts.remove(approvalAlerts.keys.first())
+    }
+
+    private fun confirmedClosure(link: CanonicalViewerLink, id: String, generation: Long) {
+        if (!current(link)) return
+        val key = approvalAlerts.remove(id to generation) ?: return
+        try {
+            withdrawApproval(link.attachment.snapshot.owner, key)
+        } catch (_: Exception) {
+            // Failure to dismiss a local notice cannot invalidate a gateway acknowledgement.
+        }
+    }
 
     private fun rememberSpent(id: String, generation: Long) {
         spent.add(id to generation)
@@ -185,6 +210,9 @@ internal class SharedChatController(
         val previous = retainedDecision?.takeIf {
             notice == null && snapshot.owner == it.owner && snapshot.requestedSessionId == it.owner.sessionId
         }
+        approvalSequence = snapshot.cursor.sequence
+        if (previous == null) approvalAlerts.clear()
+        candidates.forEach { trackAlert(snapshot.owner, it) }
         retainedDecision = null
         previous?.let { rememberSpent(it.requestId, it.generation) }
         blocked.forEach { rememberSpent(it.id, it.generation) }
@@ -296,6 +324,10 @@ internal class SharedChatController(
         var confirmedPendingRows = false
         for (event in events) {
             if (event.sequence <= snapshotSequence) continue
+            if (event.type == "approval.request" || event.type == "approval.settled") {
+                if (event.sequence <= approvalSequence) continue
+                approvalSequence = event.sequence
+            }
             // Prompt submission can restart paused work. Hold until a fresh attachment,
             // even on gateways without the optional activity journal.
             if (event.type == "session.info" && CanonicalSessionProtocol.holdsQueue(event.payload)) {
@@ -338,7 +370,17 @@ internal class SharedChatController(
                 }
                 "approval.request" -> {
                     val approval = SharedChatProtocol.approval(event.payload)
+                    if (approval != null && (exact == null || approval.id == exact.id && approval.generation == exact.generation) &&
+                        approval.generation >= minimumApprovalGeneration &&
+                        ((approval.id to approval.generation) !in spent ||
+                            (approval.id to approval.generation) in approvalAlerts)) {
+                        trackAlert(owner, approval)
+                    }
                     if (approval == null) {
+                        // An unsupported replacement cannot supply the original fingerprint.
+                        for (slot in approvalAlerts.keys) {
+                            if (event.payload["prompt_id"] == JsonPrimitive(slot.first)) approvalAlerts[slot] = null
+                        }
                         // A replacement without a supported action must retire the old review.
                         approvals = approvals.filterNot { event.payload["prompt_id"] == JsonPrimitive(it.id) }
                     } else if (approval.generation >= minimumApprovalGeneration &&
@@ -355,6 +397,12 @@ internal class SharedChatController(
                         SharedChatProtocol.settled(it, event.payload).also { closed -> if (closed) rememberSpent(it.id, it.generation) }
                     }
                     decision = decision?.settled(event.payload)
+                    val id = (event.payload["prompt_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    val generation = (event.payload["execution_generation"] as? JsonPrimitive)
+                        ?.takeUnless { it.isString }?.longOrNull
+                    if (id != null && generation != null && event.payload["execution_generation"] == JsonPrimitive(generation)) {
+                        confirmedClosure(link, id, generation)
+                    }
                 }
                 "session.info" -> if (exact == null && link.admissionActivityVersion != null) {
                     val payload = event.payload
@@ -862,7 +910,12 @@ internal class SharedChatController(
                 // The exact settled event may have arrived before a lost RPC reply.
                 if (state.value.decision?.status == DecisionWords.Closed) DecisionWords.Closed else Words.SharedApprovalUnknown
             }
-            if (current(link)) publish(outcome)
+            if (current(link)) {
+                publish(outcome)
+                if (outcome == Words.SharedApprovalRecorded || outcome == Words.SharedApprovalAlreadyResolved) {
+                    confirmedClosure(link, approval.id, approval.generation)
+                }
+            }
         }
     }
 
@@ -968,6 +1021,8 @@ internal class SharedChatController(
                     it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null,
                         replyPhases = emptyList(), confirmedApprovals = emptyList())) }
         }
+        val retained = retainedDecision?.let { it.requestId to it.generation }
+        approvalAlerts.keys.retainAll(listOfNotNull(retained))
         ready = false
         approvalOnly = null
         attached = null
@@ -988,6 +1043,7 @@ internal class SharedChatController(
     }
 
     fun discardRetainedActivity() {
+        if (attached == null) approvalAlerts.clear()
         retainedDecision = null
         retainedActivity = null
     }

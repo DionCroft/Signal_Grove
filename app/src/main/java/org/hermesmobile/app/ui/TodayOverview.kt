@@ -125,7 +125,7 @@ internal fun TodayOverview(
         }
         if (approvalControlsVisible) {
             TodayLiveApprovals(vm, scope, connectionGeneration, connected, connecting || busy || controlBusy,
-                date.first, formatted, management, approvalAlert, approvalHandled)
+                date.first, formatted, management, approvalAlert, approvalHandled = approvalHandled)
         }
         if (activeRuns.isNotEmpty()) {
             Word(Words.TodayCompleted)

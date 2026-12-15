@@ -30,7 +30,8 @@ import java.util.Date
 
 @Composable internal fun CanonicalSessionsDialog(
     controller:CanonicalViewerController,available:Boolean,pending:Boolean,selection:CanonicalViewerSelection?=null,
-    continuing: Boolean = false, approvalMayPresent: () -> Boolean = { true }, close:()->Unit
+    continuing: Boolean = false, approvalMayPresent: () -> Boolean = { true },
+    afterDecision: (() -> Unit)? = null, close:()->Unit
 ) {
     val s by controller.state.collectAsStateWithLifecycle()
     val shared by controller.sharedChat.state.collectAsStateWithLifecycle()
@@ -357,7 +358,15 @@ import java.util.Date
             SharedChatComposer(shared, controller.sharedChat)
         }
       }
-    },confirmButton={TextButton(close,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-close")) {Text(label(Words.Close))}})
+    },confirmButton={
+        TextButton(close,modifier=Modifier.heightIn(min=48.dp).testTag("canonical-close")) { Text(label(Words.Close)) }
+    }, dismissButton = {
+        if (approval != null && afterDecision != null) {
+            TextButton(afterDecision, Modifier.heightIn(min = 48.dp).testTag("approval-alert-continue")) {
+                Text(label(Words.SharedChatOpen))
+            }
+        }
+    })
     s.projectFiles?.takeIf { s.phase == CanonicalViewerPhase.Following }?.let {
         CanonicalProjectFilesDialog(it, controller)
     }

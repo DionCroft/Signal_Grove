@@ -197,6 +197,17 @@ class ManagementViewModel(application:Application):AndroidViewModel(application)
                         // Notification delivery is separate from the authenticated chat stream.
                     }
                 }
+            }, withdrawApproval = closed@ { owner, key ->
+                val origin = storedLogin ?: return@closed
+                viewModelScope.launch {
+                    try {
+                        org.hermesmobile.app.background.ApprovalAlert.withdraw(app, owner, key, origin)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // A notification failure never changes a verified decision or sends it again.
+                    }
+                }
             }, managementGrantRevision = reviewGeneration,
             decisions = SharedDecisionStore(java.io.File(app.noBackupFilesDir, "messenger-decisions-v1")))
     }

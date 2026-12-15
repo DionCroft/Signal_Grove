@@ -306,7 +306,7 @@ private fun MessengerActivityContext(viewer: CanonicalViewerState, owner: Canoni
 }
 
 @Composable
-private fun MessengerDecisionDialog(
+internal fun MessengerDecisionDialog(
     request: SharedApproval,
     owner: CanonicalFeedOwner,
     selected: CanonicalViewerSelection,

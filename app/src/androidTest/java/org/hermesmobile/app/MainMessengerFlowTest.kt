@@ -286,6 +286,22 @@ class MainMessengerFlowTest {
         unsent(draft)
         compose.onNode(dialog and hasText(Words.Close.localized(prefs))).performClick()
 
+        // A different alert cannot abandon the draft, claim a writer or consume the pending share.
+        ready(gate)
+        deliver(Intent(compose.activity, MainActivity::class.java)
+            .setAction("org.hermesmobile.app.action.REVIEW_APPROVAL")
+            .setData(Uri.parse("signal-grove-approval://review/" + "e".repeat(64) + ".1"))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        val signedOut = Words.TodayApprovalSignIn.localized(prefs)
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasTestTag("approval-alert-status") and hasText(signedOut)).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithTag("approval-alert-action").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithTag("messenger-approval-once").assertDoesNotExist()
+        compose.onNodeWithTag(gate).assertDoesNotExist()
+        unsent(draft)
+        compose.onNode(dialog and hasText(Words.Close.localized(prefs))).performClick()
+
         // Resume the very same offer and inspect the actual selected title and server before insertion.
         ready(gate).assertTextContains(OutgoingWords.Select.localized(prefs)).performClick()
         ready("messenger-share-review").assertIsDisplayed()

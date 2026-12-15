@@ -2,6 +2,7 @@ package org.hermesmobile.app.ui
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 import kotlinx.serialization.json.*
@@ -145,10 +146,11 @@ internal class CanonicalViewerController(
     private val heartbeatDeadline:Long=20_000,
     private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> },
     private val managementGrantRevision: StateFlow<Long>? = null,
-    decisions: SharedDecisionStore? = null
+    decisions: SharedDecisionStore? = null,
+    withdrawApproval: (CanonicalFeedOwner, ApprovalAlertKey) -> Unit = { _, _ -> }
 ) {
     val state=MutableStateFlow(CanonicalViewerState())
-    val sharedChat = SharedChatController(scope, guard, decisions = decisions, decisionFresh = {
+    val sharedChat = SharedChatController(scope, guard, decisions = decisions, withdrawApproval = withdrawApproval, decisionFresh = {
         val viewer = state.value
         val beat = viewer.heartbeatAt
         viewer.phase == CanonicalViewerPhase.Following && !viewer.workspaceChanging &&

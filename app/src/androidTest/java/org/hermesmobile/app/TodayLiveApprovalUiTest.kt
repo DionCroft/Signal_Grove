@@ -16,7 +16,7 @@ import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
 import org.hermesmobile.app.network.SharedApproval
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import java.net.InetAddress
@@ -235,6 +235,7 @@ class TodayLiveApprovalUiTest {
                 val posted = notifications.activeNotifications.single { it.tag == tag }
                 assertEquals(Words.ApprovalAlertText.localized(optedIn),
                     posted.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+                assertEquals(0, posted.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL)
                 posted.notification.contentIntent.send()
                 compose.waitUntil(15_000) {
                     compose.onAllNodesWithText(Words.ApprovalAlertText.localized(optedIn))

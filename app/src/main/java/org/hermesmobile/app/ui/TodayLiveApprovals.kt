@@ -42,7 +42,9 @@ private data class ApprovalCheck(
 internal fun TodayLiveApprovals(
     vm: HermesViewModel, scope: String, generation: Long, connected: Boolean, busy: Boolean,
     now: Instant, formatted: DateTimeFormatter, management: ManagementViewModel,
-    approvalAlert: ApprovalAlertOpen? = null, approvalHandled: () -> Unit = {}
+    approvalAlert: ApprovalAlertOpen? = null, overlay: Boolean = false, inMessenger: Boolean = false,
+    openMessages: ((CanonicalViewerSelection) -> NoticeRouteResult)? = null,
+    approvalHandled: () -> Unit = {}
 ) {
     LaunchedEffect(management, scope) { management.bind(scope) }
     val state by management.state.collectAsStateWithLifecycle()
@@ -61,6 +63,31 @@ internal fun TodayLiveApprovals(
     var selection by remember(scope, managementGeneration, generation) { mutableStateOf<CanonicalViewerSelection?>(null) }
     var alertSelection by remember(approvalAlert, scope, managementGeneration, generation) {
         mutableStateOf<CanonicalViewerSelection?>(null)
+    }
+
+    val controller = management.canonicalViewer
+    var verifiedOnce by remember(scope, approvalAlert) { mutableStateOf(false) }
+    LaunchedEffect(scope, approvalAlert, reason, state.signedIn) {
+        if (overlay && approvalAlert != null && reason == Words.ManagementVerify && !verifiedOnce &&
+            state.signedIn && state.apiScope == scope && mayOpenAlert() &&
+            controller.state.value.phase == CanonicalViewerPhase.Closed) {
+            verifiedOnce = true
+            management.refreshSharedChatAccess(scope)
+        }
+    }
+    var active by remember(approvalAlert, scope, managementGeneration, generation) {
+        mutableStateOf<ActiveApprovalReview?>(null)
+    }
+    var route by remember(approvalAlert, scope, managementGeneration, generation) {
+        mutableStateOf<CanonicalViewerSelection?>(null)
+    }
+    var problem by remember(approvalAlert, scope, managementGeneration, generation, request) {
+        mutableStateOf<LocalizedText?>(null)
+    }
+    fun signedIn(session: String): CanonicalViewerSelection? {
+        if (!mayOpenAlert() || vm.profileScope.value != scope || vm.connectionStatus.value != "connected" ||
+            vm.todayConnectionGeneration.value != generation) return null
+        return management.sharedChatSelection(scope, session)
     }
 
     LaunchedEffect(scope, managementGeneration, generation, reason, request, approvalAlert) {
@@ -100,6 +127,8 @@ internal fun TodayLiveApprovals(
         if (reason != null) {
             selection = null
             alertSelection = null
+            active = null
+            route = null
         }
     }
     LaunchedEffect(approvalAlert) {
@@ -112,13 +141,39 @@ internal fun TodayLiveApprovals(
     val alert = approvalAlert?.key
     val matchingNotice = if (fresh && alert != null) inbox?.notices?.singleOrNull(alert::matches) else null
     val selectedAlert = alertSelection?.takeIf { reason == null }
-    if (selectedAlert != null) {
-        CanonicalSessionsDialog(management.canonicalViewer, available = true, pending = false,
-            selection = selectedAlert, continuing = true, approvalMayPresent = mayOpenAlert) {
+    val onWriter = active
+    val pendingRoute = route
+    if (onWriter != null && inMessenger && reason == null) {
+        ActiveApprovalDialog(onWriter, controller, { signedIn(onWriter.selection.sessionId) }, approvalHandled)
+    } else if (pendingRoute != null && reason == null) {
+        // The restricted reader has left composition and released its lease before this runs.
+        LaunchedEffect(pendingRoute) {
+            val outcome = if (signedIn(pendingRoute.sessionId) == pendingRoute)
+                openMessages?.invoke(pendingRoute) else null
+            when (outcome) {
+                NoticeRouteResult.Open -> approvalHandled()
+                NoticeRouteResult.Occupied -> problem = ScheduledInboxAlertWords.Occupied
+                else -> problem = ScheduledInboxAlertWords.Unavailable
+            }
+            route = null
+        }
+    } else if (selectedAlert != null && alert != null) {
+        val viewer by controller.state.collectAsStateWithLifecycle()
+        val live by controller.sharedChat.state.collectAsStateWithLifecycle()
+        val completed = completedAlertChat(alert, selectedAlert, viewer, live)
+        val after: (() -> Unit)? = if (openMessages == null || completed == null) null else ({
+            if (signedIn(completed.sessionId) == completed &&
+                completedAlertChat(alert, selectedAlert, controller.state.value, controller.sharedChat.state.value) == completed) {
+                alertSelection = null
+                route = completed
+            }
+        })
+        CanonicalSessionsDialog(controller, available = true, pending = false,
+            selection = selectedAlert, continuing = true, approvalMayPresent = mayOpenAlert, afterDecision = after) {
             if (mayOpenAlert()) approvalHandled()
         }
     } else if (alert != null) {
-        val status = reason ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {
+        val status = reason ?: problem ?: cached?.takeIf { it.alert == approvalAlert }?.failure ?: when {
             !fresh -> Words.TodayChecking
             matchingNotice == null && inbox?.incomplete == true -> Words.TodayApprovalPartial
             matchingNotice == null -> Words.ApprovalAlertUnavailable
@@ -132,21 +187,31 @@ internal fun TodayLiveApprovals(
                 TextButton({
                     if (!mayOpenAlert()) return@TextButton
                     val notice = matchingNotice?.forAlert(alert.generation)
-                    if (notice != null && vm.profileScope.value == scope &&
-                        vm.todayConnectionGeneration.value == generation &&
-                        vm.connectionStatus.value == "connected") {
-                        alertSelection = management.reviewTodayApproval(scope, notice)
-                    } else if (reason == Words.ManagementVerify) {
+                    if (problem != null) {
+                        request++
+                    } else if (notice != null && cached != null && System.currentTimeMillis() - cached.observedAt in 0..120_000L) {
+                        val session = signedIn(notice.session.sessionId)
+                        val selected = management.reviewTodayApproval(scope, notice)
+                        if (session == null || selected == null || selected.copy(approval = null) != session) {
+                            problem = Words.ManagementReviewChanged
+                        } else if (controller.state.value.phase == CanonicalViewerPhase.Closed) {
+                            alertSelection = selected
+                        } else {
+                            val review = if (inMessenger) ActiveApprovalReview.from(alert, selected, controller, session) else null
+                            if (review != null) active = review else problem = ScheduledInboxAlertWords.Occupied
+                        }
+                    } else if (reason == Words.ManagementVerify && controller.state.value.phase == CanonicalViewerPhase.Closed) {
                         management.refreshSharedChatAccess(scope)
                     } else request++
                 }, Modifier.testTag("approval-alert-action"), enabled = !loading && (reason == null || reason == Words.ManagementVerify)) {
-                    Text(label(if (matchingNotice == null) Words.Refresh else Words.SharedApprovalReview))
+                    Text(label(if (matchingNotice == null || problem != null) Words.Refresh else Words.SharedApprovalReview))
                 }
             },
             dismissButton = { TextButton(approvalHandled) { Text(label(Words.Close)) } }
         )
     }
 
+    if (overlay) return
     Word(Words.TodayLiveApprovals)
     if (state.apiScope == scope && state.profile.isNotBlank()) Text(state.profile, style = MaterialTheme.typography.labelMedium)
     TextButton({ request++ }, Modifier.testTag("today-live-approval-refresh"), enabled = reason == null && !loading) {

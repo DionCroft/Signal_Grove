@@ -123,37 +123,53 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
             handled()
         }
     }
-    LaunchedEffect(approvalAlert, navigationReady) {
-        if (approvalAlert != null && navigationReady && current != "Home") go("Home")
-    }
     sharedImages?.let {ImageShareReview(vm,it,shareHandled) {go("Chat")}}
+    val openMessages: (CanonicalViewerSelection) -> NoticeRouteResult = open@ { selection ->
+        val scope = vm.profileScope.value
+        val previous = vm.selected.value
+        val route = MessengerNoticeRoute.prepare(selection, scope, vm.todayConnectionGeneration.value,
+            previous, vm.conversations.value)
+        val controller = management.canonicalViewer
+        val viewer = controller.state.value
+        val active = viewer.phase != CanonicalViewerPhase.Closed
+        val here = nav.currentDestination?.route == "Messenger"
+        if (notice != null || !vm.canOpenNotice() || sharedImages != null || !navigationReady ||
+            viewer.busy || viewer.workspaceChanging || controller.sharedChat.state.value.busy ||
+            active && (!here || route == null || route.key != previous || viewer.sessionId != selection.sessionId))
+            return@open NoticeRouteResult.Occupied
+        if (here) {
+            val currentEntry = nav.currentBackStackEntry ?: return@open NoticeRouteResult.Occupied
+            val inbox = ViewModelProvider(currentEntry)[MessengerOutgoingInbox::class.java]
+            if (inbox.pending != null || inbox.selection != null || inbox.prompt != null)
+                return@open NoticeRouteResult.Occupied
+        }
+        if (route == null) return@open NoticeRouteResult.ReaderOnly
+        if (!here) go("Messenger")
+        if (nav.currentDestination?.route != "Messenger") return@open NoticeRouteResult.Occupied
+        notice = route
+        NoticeRouteResult.Open
+    }
     if (privateNotificationsVisible && approvalAlert == null) {
         ScheduledInboxAlertHost(vm, management, scheduledAlert, scheduledAlertMayPresent,
-            openMessages = open@ { selection ->
-                val scope = vm.profileScope.value
-                val previous = vm.selected.value
-                val route = MessengerNoticeRoute.prepare(selection, scope, vm.todayConnectionGeneration.value,
-                    previous, vm.conversations.value)
-                val controller = management.canonicalViewer
-                val viewer = controller.state.value
-                val active = viewer.phase != CanonicalViewerPhase.Closed
-                val here = nav.currentDestination?.route == "Messenger"
-                if (notice != null || !vm.canOpenNotice() || sharedImages != null || !navigationReady ||
-                    viewer.busy || viewer.workspaceChanging || controller.sharedChat.state.value.busy ||
-                    active && (!here || route == null || route.key != previous || viewer.sessionId != selection.sessionId))
-                    return@open NoticeRouteResult.Occupied
-                if (here) {
-                    val currentEntry = nav.currentBackStackEntry ?: return@open NoticeRouteResult.Occupied
-                    val inbox = ViewModelProvider(currentEntry)[MessengerOutgoingInbox::class.java]
-                    if (inbox.pending != null || inbox.selection != null || inbox.prompt != null)
-                        return@open NoticeRouteResult.Occupied
-                }
-                if (route == null) return@open NoticeRouteResult.ReaderOnly
-                if (!here) go("Messenger")
-                if (nav.currentDestination?.route != "Messenger") return@open NoticeRouteResult.Occupied
-                notice = route
-                NoticeRouteResult.Open
-            }, handled = scheduledAlertHandled)
+            openMessages = openMessages, handled = scheduledAlertHandled)
+    }
+    if (privateNotificationsVisible && navigationReady && approvalAlert != null) {
+        // A pending intent is only a hint. Verify it on the current screen without closing a writer.
+        val scope by vm.profileScope.collectAsStateWithLifecycle()
+        val generation by vm.todayConnectionGeneration.collectAsStateWithLifecycle()
+        val connecting by vm.connecting.collectAsStateWithLifecycle()
+        val controlling by vm.controlBusy.collectAsStateWithLifecycle()
+        val now by produceState(java.time.Instant.now(), approvalAlert) {
+            while (true) {
+                kotlinx.coroutines.delay(15_000)
+                value = java.time.Instant.now()
+            }
+        }
+        key(approvalAlert) {
+            TodayLiveApprovals(vm, scope, generation, connection == "connected", busy || connecting || controlling,
+                now, java.time.format.DateTimeFormatter.ISO_INSTANT, management, approvalAlert,
+                overlay = true, inMessenger = messaging, openMessages = openMessages, approvalHandled = approvalHandled)
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelPaper(MaterialTheme.colorScheme.onBackground)) {
         val wide=maxWidth>=840.dp
@@ -216,7 +232,7 @@ val destinations=listOf(Destination(Words.Home,Icons.Outlined.Home),Destination(
                     if(!messaging && busy && current!="Chat") TextButton({go("Chat")},Modifier.fillMaxWidth()) { Text(label(Words.Running)) }
                     NavHost(nav,"Home",Modifier.fillMaxSize(),enterTransition={if(reduced) EnterTransition.None else fadeIn(tween(180))+slideInHorizontally(tween(220)) {it/24}},exitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))},popEnterTransition={if(reduced) EnterTransition.None else fadeIn(tween(160))},popExitTransition={if(reduced) ExitTransition.None else fadeOut(tween(120))+slideOutHorizontally(tween(180)) {it/24}}) {
                         composable("Home") {
-                            HomeScreen(vm, management, approvalAlert, approvalHandled, privateNotificationsVisible) { go(it) }
+                            HomeScreen(vm, management, null, approvalHandled, privateNotificationsVisible) { go(it) }
                         }
                         composable("Chat") { ChatScreen(vm, management) }
                         composable("Messenger") {

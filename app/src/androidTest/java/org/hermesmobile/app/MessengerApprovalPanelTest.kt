@@ -9,6 +9,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.*
+import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.data.*
 import org.hermesmobile.app.network.*
 import org.hermesmobile.app.ui.*
@@ -157,6 +158,8 @@ class MessengerApprovalPanelTest {
     private val once = "messenger-approval-once"
     private val deny = "messenger-approval-deny"
 
+    private var forwarded by mutableStateOf<ActiveApprovalReview?>(null)
+
     private fun install() {
         compose.runOnUiThread {
             val tokens = ManagementTokens("fixture-access", "fixture-refresh", "fixture", "owner", 4102444800)
@@ -170,6 +173,7 @@ class MessengerApprovalPanelTest {
             val state by viewer.state.collectAsState()
             val chat by live.state.collectAsState()
             HermesAppTheme(AppPreferences(chinese = false, pinyin = false, reducedMotion = true)) {
+                forwarded?.let { ActiveApprovalDialog(it, viewer, { selection }) { forwarded = null } }
                 MessengerActivityPanel(chat, live, selection, state, online = true) { selection == initial }
             }
         }
@@ -238,6 +242,66 @@ class MessengerApprovalPanelTest {
         val status = CanonicalFeedStatus(CanonicalFeedPhase.Following, next, null, 0)
         events.trySend(CanonicalFeedDelivery(status, listOf(event))).getOrThrow()
         compose.waitUntil(10_000) { viewer.state.value.cursor == next }
+    }
+
+    private fun reviewed(request: SharedApproval): CanonicalViewerSelection {
+        val fingerprint = SharedChatProtocol.approvalFingerprint(
+            request.id, request.command, request.description, request.choices)
+        val notice = CanonicalApprovalNotice(inventory.binding, inventory.rows.single(),
+            SharedApprovalNotice(request.id, true, fingerprint))
+        return initial.copy(approval = notice.forAlert(request.generation))
+    }
+
+    @Test fun verifiedAlertUsesTheOpenWriterAndOnlyTheConfirmedRequestCanContinue() {
+        install()
+        listReviewedRoot()
+        val approval = live.state.value.approvals.single()
+        val hint = ApprovalAlertKey.from(owner, approval)
+        val verified = reviewed(approval)
+        val original = viewer.state.value.workspaceSnapshot
+        compose.runOnIdle {
+            assertNull(ActiveApprovalReview.from(hint.copy(generation = 4), verified, viewer, initial))
+            assertNull(ActiveApprovalReview.from(hint, reviewed(approval.copy(command = "changed")), viewer, initial))
+            assertNull(ActiveApprovalReview.from(hint, verified, viewer, initial.copy(contextGeneration = 2)))
+            assertNull(ActiveApprovalReview.from(hint, verified.copy(sessionId = "other"), viewer, initial))
+            forwarded = checkNotNull(ActiveApprovalReview.from(hint, verified, viewer, initial))
+        }
+        compose.onNodeWithTag(check).performScrollTo().assertIsOff()
+        compose.onNodeWithTag(deny).assertIsNotEnabled()
+        assertTrue(decisions.isEmpty())
+        assertNull(completedAlertChat(hint, verified, viewer.state.value, live.state.value))
+        compose.onNodeWithTag(check).performClick()
+        compose.onNodeWithTag(deny).performClick()
+        assertRecorded(approval, "deny")
+        compose.runOnIdle {
+            val state = viewer.state.value
+            assertSame(original, state.workspaceSnapshot)
+            assertEquals(CanonicalViewerPhase.Following, state.phase)
+            assertNull(ActiveApprovalReview.from(hint, verified, viewer, initial))
+            val decided = live.state.value
+            assertEquals(initial, completedAlertChat(hint, verified, state, decided))
+            assertNull(completedAlertChat(hint.copy(generation = 4), verified, state, decided))
+            for (status in listOf(DecisionWords.Waiting, Words.SharedApprovalUnknown, Words.ManagementReviewChanged)) {
+                val unverified = SharedDecisionReceipt(owner, approval.id, approval.generation, status)
+                assertNull(completedAlertChat(hint, verified, state, decided.copy(decision = unverified)))
+            }
+            val foreign = SharedDecisionReceipt(owner.copy(authorityEpoch = 8), approval.id, approval.generation,
+                Words.SharedApprovalRecorded)
+            assertNull(completedAlertChat(hint, verified, state, decided.copy(decision = foreign)))
+        }
+    }
+
+    @Test fun changingIdentityClosesAnAlertOnTheActiveWriterWithoutAnswering() {
+        install()
+        val request = live.state.value.approvals.single()
+        val key = ApprovalAlertKey.from(owner, request)
+        compose.runOnIdle { forwarded = checkNotNull(ActiveApprovalReview.from(key, reviewed(request), viewer, initial)) }
+        compose.onNodeWithTag(check).performScrollTo().performClick()
+        compose.runOnIdle { selection = initial.copy(contextGeneration = 2) }
+        compose.waitUntil(5_000) { forwarded == null }
+        compose.onNodeWithTag(once).assertDoesNotExist()
+        assertTrue(decisions.isEmpty())
+        assertEquals(CanonicalViewerPhase.Following, viewer.state.value.phase)
     }
 
     @Test fun workerAppearsOnlyAfterRootListingAndAllowOnceRecordsOneDecision() {

@@ -28,6 +28,9 @@ import java.security.MessageDigest
 /** Navigation hint only. The current authority supplies and revalidates all review details. */
 internal data class ApprovalAlertKey(val digest: String, val generation: Long) {
     val value get() = "$digest.$generation"
+    val notificationTag get() = "approval:$value"
+    val postedReceipt get() = "approval-posted-v2:$value"
+    val closedReceipt get() = "approval-closed-v1:$value"
 
     fun matches(notice: CanonicalApprovalNotice): Boolean {
         val owner = notice.binding
@@ -101,6 +104,29 @@ internal object ApprovalAlert {
     private fun uri(key: ApprovalAlertKey): Uri = Uri.Builder().scheme(scheme).authority(host)
         .appendPath(key.value).build()
 
+    /** Only the original grant can withdraw this one opaque Android tag. */
+    suspend fun withdraw(
+        app: HermesApplication, owner: CanonicalFeedOwner, key: ApprovalAlertKey, origin: StoredManagementLogin
+    ): Unit = withContext(Dispatchers.IO) {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val dao = app.database.dao()
+        delivery.settle(
+            key = key,
+            allowed = {
+                approvalSignInCurrent(owner.target, origin, app.credentials.activeManagement(owner.target.apiScope),
+                    System.currentTimeMillis() / 1_000, BuildConfig.DEBUG)
+            },
+            recordClosed = {
+                // A posted receipt already prevents duplicates. A closure first needs a separate
+                // marker so a delayed monitor read cannot recreate the exact alert.
+                if (!dao.notificationPosted(key.postedReceipt)) {
+                    dao.claimNotification(NotificationReceipt(key.closedReceipt, System.currentTimeMillis()))
+                }
+            },
+            cancel = { tag -> manager.cancel(tag, 0) }
+        )
+    }
+
     suspend fun post(
         app: HermesApplication, owner: CanonicalFeedOwner, request: SharedApproval,
         origin: StoredManagementLogin, monitorCurrent: (() -> Boolean)? = null
@@ -118,9 +144,7 @@ internal object ApprovalAlert {
         BackgroundChecks.channel(app, preferences)
         val manager = app.getSystemService(NotificationManager::class.java)
         val key = ApprovalAlertKey.from(owner, request)
-        val tag = "approval:${key.value}"
-        // Earlier builds recorded these before Android could accept them.
-        val receiptKey = "approval-posted-v2:${key.value}"
+        val tag = key.notificationTag
         val dao = app.database.dao()
         val intent = Intent(app, privateNotificationActivity()).setAction(action).setData(uri(key))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -133,7 +157,7 @@ internal object ApprovalAlert {
         val alert = NotificationCompat.Builder(app, BackgroundChecks.CHANNEL)
             .setLocalOnly(true)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
-            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+            .setContentIntent(open).setAutoCancel(false).setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build()
 
         delivery.post(
@@ -143,7 +167,8 @@ internal object ApprovalAlert {
                         it.importance != NotificationManager.IMPORTANCE_NONE
                     } == true
             },
-            alreadyPosted = { dao.notificationPosted(receiptKey) },
+            key = key,
+            alreadyPosted = { dao.notificationPosted(key.postedReceipt) || dao.notificationPosted(key.closedReceipt) },
             notify = {
                 try {
                     AppNotifications.post(manager, 0, alert, tag)
@@ -153,7 +178,7 @@ internal object ApprovalAlert {
                 }
             },
             recordPosted = {
-                dao.claimNotification(NotificationReceipt(receiptKey, System.currentTimeMillis()))
+                dao.claimNotification(NotificationReceipt(key.postedReceipt, System.currentTimeMillis()))
             },
             withdraw = { manager.cancel(tag, 0) }
         )
