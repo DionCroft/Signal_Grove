@@ -25,6 +25,32 @@ import os
 import tempfile
 
 REPO = 'NousResearch/hermes-agent'
+# Only these complete trees were checked for the additional splits and catalog removal.
+CATALOG_RETIREMENT_PINS = frozenset({
+    '0d1146454c1f98757ec420f14ab480c29dc8367e',
+    'fa49b1d5b6d0339d12539b5d41043a5dc33df76d',
+})
+# Both pins have this identical router, including the empty GET and HTTP 410 POST.
+RETIRED_CATALOG_ROUTER_SHA256 = '4b1c11e85376f05a66733235e6ad07dc9a1099a2d0d2bf9434600e1ffbd8f18c'
+SPLIT_MODULES = {
+    'plugin_legacy': ('hermes_cli/left_core_migration.py', 'hermes_cli/left_core_migration/__init__.py'),
+    'mcp_oauth': ('tools/mcp_dashboard_oauth.py', 'tools/mcp/auth/flows.py'),
+    'hosted_room_legacy_import': ('gateway/hosted_rooms_legacy_import.py',
+                                  'persistence/sqlite/gateway/_hosted_rooms_legacy_import.py'),
+}
+SPLIT_DEPENDENCIES = {
+    **{f'plugin_legacy_{part}': f'hermes_cli/left_core_migration/{part}.py'
+       for part in ('feature_use', 'hints', 'homes', 'locks', 'migrate', 'notices',
+                    'platform_use', 'provider_use', 'rows')},
+    'mcp_auth_package': 'tools/mcp/auth/__init__.py',
+    'mcp_auth_coordinator': 'tools/mcp/auth/coordinator.py',
+    'mcp_auth_storage': 'tools/mcp/auth/storage.py',
+    'mcp_auth_worker': 'tools/connectors/mcp_oauth.py',
+    'room_store_contract': 'persistence/gateway/hosted_rooms.py',
+    'room_store_repository': 'persistence/sqlite/gateway/hosted_rooms.py',
+    'room_store_common': 'persistence/sqlite/gateway/_hosted_rooms_common.py',
+    'room_store_schema': 'persistence/sqlite/gateway/_hosted_rooms_schema.py',
+}
 # Exact stable and main trees verified for the ten source relocations.
 # This does not authorize handler or transitive behavior changes.
 REVIEWED_SOURCE_RELOCATIONS = frozenset({
@@ -43,7 +69,7 @@ REVIEWED_SOURCE_RELOCATIONS = frozenset({
     'de2b0590f87b2131b51557b3f30aefeec421be2c',
     '30bff5e45c389bdc3b6cd42515ab5bb8f2f083d6',
     '646c982ea7354261b355874781999b8a292a6013',
-})
+}) | CATALOG_RETIREMENT_PINS
 LEGACY_CRON_FORMAT_PATH = 'tools/cronjob_job_args.py'
 CRON_FORMAT_PATH = 'cron/job_args.py'
 REVIEWED_CRON_FORMAT_MOVES = frozenset({
@@ -259,6 +285,7 @@ EXTRA_SOURCES.update(PLUGIN_UPDATE_CONTRACT_SOURCES)
 # Official complete trees and Contents 404s prove this dependency is absent at ONLY these pins.
 # A missing dependency at any other commit is an incomplete inspection, never empty success.
 REVIEWED_SOURCE_ABSENCES = {
+    'mcp_catalog': ('hermes_cli/mcp_catalog.py', CATALOG_RETIREMENT_PINS),
     'canonical_transcript_rows': ('gateway/session_transcript_rows.py', frozenset(('f0d94882e89ab8d4098b5bb2f166adfb9ee0a0ab', 'b200f5bc60e31588ba2cb60e288029c4a54ba5fa', 'bf0203a794a07aac3ff764972ab9087baa4e4f4e', '2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19'))),
     'canonical_plugin_rpc': ('gateway/session_plugin_rpc.py', frozenset(('f0d94882e89ab8d4098b5bb2f166adfb9ee0a0ab', 'b200f5bc60e31588ba2cb60e288029c4a54ba5fa', 'bf0203a794a07aac3ff764972ab9087baa4e4f4e', '2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19'))),
     'canonical_picker': ('gateway/session_picker_fields.py', frozenset(('f0d94882e89ab8d4098b5bb2f166adfb9ee0a0ab', 'b200f5bc60e31588ba2cb60e288029c4a54ba5fa', 'bf0203a794a07aac3ff764972ab9087baa4e4f4e', '2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19'))),
@@ -681,6 +708,17 @@ def contract_source_paths(commit: str) -> dict[str, str]:
     if commit in PERSISTENCE_LAYOUT_PINS and PERSISTENCE_SOURCE_MOVES.keys() <= paths.keys():
         paths.update(PERSISTENCE_SOURCE_MOVES)
         paths.update(PERSISTENCE_SOURCE_DEPENDENCIES)
+    if commit in CATALOG_RETIREMENT_PINS and SPLIT_MODULES.keys() & paths.keys():
+        for name, (legacy, replacement) in SPLIT_MODULES.items():
+            if paths.get(name) != legacy:
+                raise ValueError('Unexpected original path for reviewed source relocation')
+            paths[name] = replacement
+        if SPLIT_DEPENDENCIES.keys() & paths.keys():
+            raise ValueError('Duplicate source key for reviewed split')
+        paths.update(SPLIT_DEPENDENCIES)
+    if commit in CATALOG_RETIREMENT_PINS and 'mcp_catalog' in paths:
+        if paths.get('mcp') != 'hermes_cli/web_routers/mcp.py' or paths['mcp_catalog'] != 'hermes_cli/mcp_catalog.py':
+            raise ValueError('Unexpected MCP catalog source path')
     return paths
 
 
@@ -758,6 +796,21 @@ def source_cache_publishable(cache: Path) -> bool:
     except (OSError,UnicodeDecodeError):return False
 
 
+def removed_catalog_evidence(contract: dict, absences: list, commit: str) -> dict:
+    # Route names alone survived. Neither path still offers the original catalog behavior.
+    missing = {'source': 'mcp_catalog', 'path': 'hermes_cli/mcp_catalog.py', 'commit': commit}
+    routes = {'GET /api/mcp/catalog', 'POST /api/mcp/catalog/install'}
+    handlers = {'mcp:list_removed_catalog', 'mcp:install_removed_catalog_entry'}
+    if (commit not in CATALOG_RETIREMENT_PINS or absences != [missing]
+            or contract['source_hashes'].get('mcp_catalog') != hashlib.sha256(b'').hexdigest()
+            or contract['source_hashes'].get('mcp') != RETIRED_CATALOG_ROUTER_SHA256
+            or not routes.issubset(contract['management_routes'])
+            or not handlers.issubset(contract['handlers'])):
+        raise ValueError('Unverified MCP catalog removal')
+    return {'module': missing['path'], 'list_behavior': 'empty', 'install_http_status': 410,
+            'router_sha256': RETIRED_CATALOG_ROUTER_SHA256}
+
+
 def snapshot(ref: str, source_cache: Path | None = None) -> dict:
     resolved, sha = resolve(ref)
     paths = contract_source_paths(sha)
@@ -798,6 +851,10 @@ def snapshot(ref: str, source_cache: Path | None = None) -> dict:
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         sources = dict(pool.map(download, paths.items()))
     result={'requested_ref':ref,'resolved_ref':resolved,'commit':sha,'contract':extract(sources),'reviewed_source_absences':sorted(absences,key=lambda entry:entry['source'])}
+    if sha in CATALOG_RETIREMENT_PINS and 'mcp_catalog' in paths:
+        result['removed_mcp_catalog'] = removed_catalog_evidence(result['contract'], absences, sha)
+    if SPLIT_DEPENDENCIES.keys() <= paths.keys():
+        result['watched_split_dependencies'] = dict(SPLIT_DEPENDENCIES)
     original_paths = SOURCES | EXTRA_SOURCES
     relocations = [
         dict(source=name, original_path=original_paths[name], path=path, commit=sha)
@@ -948,6 +1005,12 @@ def compare(baseline: dict, current: dict) -> dict:
     relevant = {'removed_used_routes': sorted(set(removed) & used), 'changed_used_flags': {key: value for key, value in flags.items() if key in baseline['mobile_used_static_flags']}, 'changed_job_constraints': constraints, 'removed_used_job_update_fields': sorted((set(old['job_update_fields']) & set(baseline['mobile_used_job_update_fields'])) - set(new['job_update_fields']))}
     removed_management = sorted(set(old.get('management_routes', []))-set(new.get('management_routes', [])))
     relevant['removed_used_management_routes'] = sorted(set(removed_management) & set(baseline.get('mobile_used_management_routes', [])))
+    if ('removed_mcp_catalog' in current or
+            (current.get('commit') in CATALOG_RETIREMENT_PINS and 'mcp_catalog' in new.get('source_hashes', {}))):
+        evidence = removed_catalog_evidence(new, current.get('reviewed_source_absences', []), current['commit'])
+        if evidence != current.get('removed_mcp_catalog'):
+            raise ValueError('Inconsistent MCP catalog removal evidence')
+        relevant['removed_mcp_catalog'] = evidence
     accepted, guarded_variants = reviewed_handler_variants(baseline, current)
     introduced_absences=baseline.get('reviewed_handler_absences',{})
     if not isinstance(introduced_absences,dict):raise ValueError('Invalid reviewed handler absences')
@@ -977,6 +1040,11 @@ def compare(baseline: dict, current: dict) -> dict:
     # A split module must stay reviewable even when no directly watched handler changes.
     persistence_sources = PERSISTENCE_SOURCE_MOVES.keys() | PERSISTENCE_SOURCE_DEPENDENCIES.keys()
     before_sources, after_sources = old.get('source_hashes', {}), new.get('source_hashes', {})
+    if SPLIT_DEPENDENCIES.keys() & (before_sources.keys() | after_sources.keys()):
+        relevant['changed_split_sources'] = sorted(
+            name for name in SPLIT_MODULES.keys() | SPLIT_DEPENDENCIES.keys()
+            if before_sources.get(name) != after_sources.get(name)
+        )
     if PERSISTENCE_SOURCE_DEPENDENCIES.keys() & (before_sources.keys() | after_sources.keys()):
         relevant['changed_persistence_sources'] = sorted(
             name for name in persistence_sources if before_sources.get(name) != after_sources.get(name)
@@ -992,7 +1060,7 @@ def main() -> int:
     parser.add_argument('--output', type=Path)
     parser.add_argument('--snapshot-only', action='store_true')
     parser.add_argument('--source-cache',type=Path,help='Optional public-source blob cache; fresh commit/tree identities and all cached bytes are verified on every run.')
-    parser.add_argument('--request-interval',type=float,default=1.0,help='Minimum seconds between GitHub request starts (0–5; default 1).')
+    parser.add_argument('--request-interval',type=float,default=1.0,help='Minimum seconds between GitHub request starts (0â€“5; default 1).')
     args = parser.parse_args()
     if not math.isfinite(args.request_interval) or not 0<=args.request_interval<=5:
         parser.error('--request-interval must be finite and between 0 and 5 seconds')
