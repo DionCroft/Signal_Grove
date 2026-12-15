@@ -134,6 +134,7 @@ class MainMessengerFlowTest {
         val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
         val unexpected = AtomicInteger()
         val checked = AtomicInteger()
+        val historyReads = AtomicInteger()
         val row = """{"id":"kept","title":"Earlier conversation","source":"api_server","last_active":101}"""
         val question = "A single message"
         val answer = "Saved server answer"
@@ -162,6 +163,7 @@ class MainMessengerFlowTest {
                         "/test/api/sessions" -> json("""{"data":[$row],"has_more":false}""")
                         "/test/api/sessions/kept" -> json("""{"session":$row}""")
                         "/test/api/sessions/kept/messages" -> {
+                            historyReads.incrementAndGet()
                             val newRows = if (sent.isEmpty()) "" else
                                 """,{"id":"u","role":"user","content":"$question","timestamp":3},{"id":"a","role":"assistant","content":"$answer","timestamp":4}"""
                             json("""{"session_id":"kept","data":[{"id":"old","role":"assistant","content":"Before sending","timestamp":2}$newRows]}""")
@@ -193,9 +195,38 @@ class MainMessengerFlowTest {
                 compose.waitUntil(20_000) { sent.isNotEmpty() && !vm.busy.value && vm.selected.value == key }
                 compose.runOnUiThread { vm.dismissError() }
                 if (dropAdmission) {
-                    ready("messenger-check-saved").performClick()
-                    compose.waitUntil(15_000) { compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1 }
-                    ready("messenger-saved-close").performClick()
+                    val preview = hasTestTag("messenger-saved-text")
+                    fun count(target: SemanticsMatcher) = compose.onAllNodes(target).fetchSemanticsNodes().size
+                    fun awaitPreview(stage: String, condition: () -> Boolean) {
+                        try {
+                            compose.waitUntil(15_000) { condition() }
+                        } catch (timeout: ComposeTimeoutException) {
+                            // Only bounded state and counters. Never log transcript text or request identities.
+                            throw AssertionError(
+                                "Saved preview $stage posts=${sent.size} reads=${historyReads.get()} " +
+                                    "checks=${checked.get()} unexpected=${unexpected.get()} " +
+                                    "selected=${vm.selected.value == key} busy=${vm.busy.value} " +
+                                    "loading=${vm.historyLoading.value} banner=${count(hasTestTag("error-banner"))} " +
+                                    "dialogs=${count(preview)} answers=${count(hasText(answer))}",
+                                timeout
+                            )
+                        }
+                    }
+                    // The Room observation and banner removal can trail the send coroutine.
+                    awaitPreview("receipt") {
+                        vm.conversations.value.any { it.key == key && it.status == "unknown" && it.runId.isBlank() } &&
+                            count(hasTestTag("error-banner")) == 0
+                    }
+                    val before = historyReads.get()
+                    ready("messenger-check-saved").assertIsDisplayed().performClick()
+                    awaitPreview("history GET") { historyReads.get() > before && count(preview) == 1 }
+                    // The first lazy item is the explanation. The newest row can be off screen.
+                    compose.onNode(preview).performScrollToIndex(1)
+                    awaitPreview("answer") {
+                        compose.onAllNodesWithText(answer).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNode(hasText(answer) and hasAnyAncestor(preview)).assertIsDisplayed()
+                    ready("messenger-saved-close").assertIsDisplayed().performClick()
                     compose.onNodeWithText(answer).assertDoesNotExist()
                 }
                 ready("messenger-back").performClick()
