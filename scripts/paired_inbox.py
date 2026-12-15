@@ -4,6 +4,8 @@ No network listener, app credentials or APK installation. The host owns one
 synthetic account and relays transcript frames and an exact read via ADB.
 Use --run-paired-inbox only on dedicated test AVDs. It force-stops the debug
 app on the second emulator while the first page is committed and Room is open.
+With --reboot-between-pages, both named test AVDs also restart before recovery.
+This option is for disposable emulators with no screen credential.
 """
 
 import argparse
@@ -12,6 +14,7 @@ import json
 import re
 import subprocess
 import threading
+import time
 import uuid
 
 PACKAGE = "org.hermesmobile.app.debug"
@@ -70,6 +73,7 @@ class Emulator:
     def __init__(self, adb, serial, expected_avd, sdk):
         require(re.fullmatch(r"emulator-\d+", serial), "emulator serial required")
         self.prefix = [adb, "-s", serial]
+        self.avd = expected_avd
         self.sdk = sdk
         self.cursor = None
         self.last_pid = None
@@ -88,6 +92,38 @@ class Emulator:
         self.call("shell", "am", "force-stop", PACKAGE)
         pid = subprocess.run([*self.prefix, "shell", "pidof", PACKAGE], capture_output=True, timeout=15)
         require(pid.returncode in (0, 1) and not pid.stdout.strip() and not pid.stderr.strip(), "app still running")
+
+    def boot_count(self):
+        value = self.call("shell", "settings", "get", "global", "boot_count")
+        require(re.fullmatch(r"[0-9]{1,9}", value), "missing Android boot counter")
+        return int(value)
+
+    def restart(self):
+        # Revalidate the serial immediately before reboot. An unsettled reboot is never retried.
+        before = self.boot_count()
+        Emulator(self.prefix[0], self.prefix[-1], self.avd, self.sdk)
+        self.call("reboot")
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            try:
+                if self.call("shell", "getprop", "sys.boot_completed") != "1":
+                    continue
+                value = self.boot_count()
+                if value == before:
+                    continue
+                require(value == before + 1, "unexpected additional Android restart")
+                Emulator(self.prefix[0], self.prefix[-1], self.avd, self.sdk)
+                unlocked = self.call("shell", "dumpsys", "user")
+                if "RUNNING_UNLOCKED" not in unlocked:
+                    continue
+            except subprocess.SubprocessError:
+                # The transport or Android services can still be starting up.
+                continue
+            print(f"API {self.sdk} restart confirmed by Android boot counter", flush=True)
+            self.last_pid = None  # Android may reuse a PID after a restart.
+            return
+        raise RuntimeError(f"API {self.sdk} boot could not be confirmed")
 
     def send(self, stage, payload):
         encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
@@ -132,7 +168,7 @@ class Emulator:
                     proc.kill()
 
 
-def run(first, second):
+def run(first, second, *, reboot_between_pages=False):
     run_id = uuid.uuid4().hex
     store = Store()
 
@@ -163,6 +199,9 @@ def run(first, second):
     step(first, "read", 3)
     step(first, "confirm", 2)
     step(second, "interrupt", 1)
+    if reboot_between_pages:
+        for device in (first, second):
+            device.restart()
     step(second, "catchup", 3)
     expected = dict(order=IDS, read=[IDS[1]], unread=2, pending=[IDS[0], IDS[2]])
     for device in (first, second):
@@ -176,6 +215,9 @@ if __name__ == "__main__":
     parser.add_argument("--run-paired-inbox", action="store_true", required=True)
     parser.add_argument("--api26", nargs=2, metavar=("SERIAL", "AVD"), required=True)
     parser.add_argument("--api37", nargs=2, metavar=("SERIAL", "AVD"), required=True)
+    parser.add_argument("--reboot-between-pages", action="store_true",
+                        help="Reboot both disposable emulators once before reading back the interrupted inbox.")
     args = parser.parse_args()
     require(args.api26[0] != args.api37[0] and args.api26[1] != args.api37[1], "distinct AVDs required")
-    run(Emulator(args.adb, *args.api26, 26), Emulator(args.adb, *args.api37, 37))
+    run(Emulator(args.adb, *args.api26, 26), Emulator(args.adb, *args.api37, 37),
+        reboot_between_pages=args.reboot_between_pages)
