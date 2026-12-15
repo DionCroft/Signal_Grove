@@ -35,6 +35,9 @@ internal object HistoryReadProjection {
         }
         val storedRole = row.text("role")
         if (kind == "hidden" || storedRole !in setOf("user", "assistant")) return null
+        // A shortened visible row would replace the complete saved transcript, including on later pages.
+        // Older servers omit this field. Accept only a real JSON false when it is present.
+        row["content_truncated"]?.let { if (it != JsonPrimitive(false)) invalid() }
         val role = if (storedRole == "user" && kind == HermesInternalNotificationKind &&
             row["id"].transcriptRowId() != null
         ) HermesActivityChatRole else storedRole

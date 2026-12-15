@@ -114,6 +114,45 @@ class ClosedHistoryContractTest {
             }.toString())
         }
     }
+    @Test fun truncatedSecondPagePreservesSavedMessagesAndOriginalSession() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HermesDatabase::class.java).build()
+        try {
+            MockWebServer().use { server ->
+                val config = ServerConfig(server.url("p/default/").toString(), "fixture", true)
+                val saved = Conversation("cached", config.scope, "root")
+                val prior = ChatMessage("old", saved.key, "assistant", "retained complete reply", 1)
+                db.dao().save(saved)
+                db.dao().saveMessages(listOf(prior))
+                fun page(rows: List<JsonObject>) = MockResponse().setBody(buildJsonObject {
+                    put("session_id", "tip")
+                    put("data", JsonArray(rows))
+                }.toString())
+                server.enqueue(page((1..500).map { id -> buildJsonObject {
+                    put("id", id)
+                    put("role", "user")
+                    put("content", "Earlier message")
+                } }))
+                server.enqueue(page(listOf(buildJsonObject {
+                    put("id", 501)
+                    put("role", "assistant")
+                    put("content", "Partial reply")
+                    put("content_truncated", true)
+                })))
+                val client = OkHttpHermesApiClient(config, true)
+                val failure = runCatching { HermesSessionRepository(db.dao()).importMessages(client, saved) }.exceptionOrNull()
+                assertTrue(failure is HistoryReadInvalid)
+                assertEquals(saved, db.dao().conversation(saved.key))
+                assertEquals(listOf(prior), db.dao().history(saved.key))
+                assertEquals(2, server.requestCount)
+                assertTrue(server.takeRequest().path!!.contains("/root/"))
+                assertTrue(server.takeRequest().path!!.contains("/tip/"))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun incompleteHistoryReadPreservesExactExistingRoomCache()=runBlocking {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val db=Room.inMemoryDatabaseBuilder(context,HermesDatabase::class.java).build()

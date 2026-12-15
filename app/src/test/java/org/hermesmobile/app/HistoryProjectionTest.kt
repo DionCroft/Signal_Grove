@@ -87,6 +87,47 @@ class HistoryProjectionTest {
             assertEquals(Words.HistoryInvalid.en,historyReadError(error,AppPreferences(chinese=false,pinyin=false)));assertEquals(1,s.requestCount)
         }
     }
+    @Test fun visibleTruncationCannotBeCoercedOrExposedAsCompleteHistory() {
+        for (role in listOf("user", "assistant")) {
+            for (flag in listOf(JsonPrimitive(true), JsonNull, JsonPrimitive(0), JsonPrimitive("false"),
+                JsonArray(emptyList()), JsonObject(emptyMap()))) {
+                val partial = JsonObject(row(1) + mapOf(
+                    "role" to JsonPrimitive(role), "content" to JsonPrimitive("private-short-prefix"),
+                    "content_bytes" to JsonPrimitive(5000), "content_chars" to JsonPrimitive(4000),
+                    "content_truncated" to flag
+                ))
+                val error = assertThrows(HistoryReadInvalid::class.java) {
+                    HistoryReadProjection.message(partial, "fallback")
+                }
+                assertFalse(error.toString().contains("private-short-prefix"))
+                assertNull(error.cause)
+            }
+        }
+    }
+
+    @Test fun hiddenOrToolTruncationStillCountsTowardTheNextPage() = runBlocking {
+        MockWebServer().use { server ->
+            val omitted = (1..500).map { id ->
+                JsonObject(row(id, hidden = id % 2 == 0) + mapOf(
+                    "role" to JsonPrimitive(if (id % 2 == 0) "assistant" else "tool"),
+                    "content_truncated" to JsonPrimitive(true)
+                ))
+            }
+            val complete = JsonObject(row(501) + ("content_truncated" to JsonPrimitive(false)))
+            server.enqueueJson(page("saved", omitted))
+            server.enqueueJson(page("saved", listOf(complete, row(502)), 500))
+            assertEquals(listOf("501", "502"), client(server).history("saved").rows.map { it.id })
+            assertEquals(2, server.requestCount)
+            for (offset in listOf(0, 500)) {
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals(offset.toString(), request.requestUrl!!.queryParameter("offset"))
+                assertEquals("Bearer history-fixture-token", request.getHeader("Authorization"))
+                assertNull(request.getHeader("Cookie"))
+            }
+        }
+    }
+
     @Test fun malformedDisplayKindIsNotCoercedOrRendered()=runBlocking {
         for(kind in listOf(JsonPrimitive(true),JsonObject(emptyMap()),JsonPrimitive("bad\nkind"))) MockWebServer().use {s->
             s.enqueueJson(page("saved",listOf(JsonObject(row(1)+("display_kind" to kind)))))
