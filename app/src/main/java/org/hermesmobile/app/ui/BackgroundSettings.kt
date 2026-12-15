@@ -4,7 +4,6 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.*
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -20,10 +19,10 @@ import org.hermesmobile.app.background.*
 @Composable internal fun BackgroundSettings(vm: HermesViewModel, openManagement: () -> Unit) {
     val p by vm.preferences.collectAsStateWithLifecycle()
     val context=LocalContext.current
-    var permissionBlocked by remember {mutableStateOf(false)}
+    var access by rememberAlertDeliveryAccess { AlertDeliveryAccess.read(context) }
     var queued by remember {mutableStateOf(false)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {allowed ->
-        permissionBlocked=!allowed
+        access = AlertDeliveryAccess.read(context)
         if(allowed) vm.updatePreferences(vm.preferences.value.copy(notifications=true))
     }
     HermesCard {
@@ -32,13 +31,22 @@ import org.hermesmobile.app.background.*
             if(p.notifications) vm.updatePreferences(p.copy(notifications=false),p)
             else if(Build.VERSION.SDK_INT>=33 && !BackgroundChecks.permitted(context)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             else if(BackgroundChecks.permitted(context)) vm.updatePreferences(p.copy(notifications=true),p)
-            else permissionBlocked=true
+            else access = AlertDeliveryAccess.read(context)
         }) {Text(label(if(p.notifications) Words.DisableNotifications else Words.EnableNotifications))}
-        if(permissionBlocked || (p.notifications && !BackgroundChecks.permitted(context))) Text(label(Words.PermissionNeeded))
-        TextButton({context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))}) {Text(label(Words.NotificationSettings))}
+        access.problem?.let { Text(label(it), Modifier.testTag("alerts-blocked")) }
+        TextButton({
+            try {
+                context.startActivity(access.settings(context.packageName))
+            } catch (_: ActivityNotFoundException) {
+                context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", context.packageName, null)))
+            }
+        }, Modifier.testTag("alerts-settings")) {
+            Text(label(if (access == AlertDeliveryAccess.ChannelBlocked) AlertAccessWords.ChannelSettings else Words.NotificationSettings))
+        }
         if (!org.hermesmobile.app.BuildConfig.MESSENGER) {
         Row(Modifier.fillMaxWidth()) {Text(label(Words.MonitorRuns),Modifier.weight(1f));Switch(p.monitorRuns,{vm.updatePreferences(p.copy(monitorRuns=it),p)},enabled=p.notifications)}
-        TextButton({BackgroundChecks.checkNow(context);queued=true},enabled=p.notifications && BackgroundChecks.permitted(context)) {Text(label(Words.CheckNow))}
+        TextButton({BackgroundChecks.checkNow(context);queued=true},enabled=p.notifications && access == AlertDeliveryAccess.Ready) {Text(label(Words.CheckNow))}
         if(queued) Text(label(Words.CheckQueued))
         }
     }
@@ -47,7 +55,7 @@ import org.hermesmobile.app.background.*
         val running = ApprovalMonitorService.running(monitor)
         Word(Words.ApprovalMonitorTitle)
         Text(label(Words.ApprovalMonitorInfo))
-        Text(label(monitor))
+        Text(label(access.monitorLabel(monitor, Words.ApprovalMonitorInactive, p.notifications)))
         if (monitor == Words.ApprovalMonitorSignIn || monitor == Words.ManagementExpired ||
             monitor == Words.ManagementSignInAgain) {
             TextButton(openManagement, Modifier.heightIn(min = 48.dp).testTag("approval-monitor-management")) {
@@ -57,7 +65,7 @@ import org.hermesmobile.app.background.*
         TextButton(onClick = {
             if (running) ApprovalMonitorService.stop(context) else ApprovalMonitorService.start(context, p)
         }, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-monitor-toggle"),
-            enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
+            enabled = access.canToggle(running, p)) {
             Text(label(if (running) Words.ApprovalMonitorStop else Words.ApprovalMonitorStart))
         }
     }
@@ -66,7 +74,7 @@ import org.hermesmobile.app.background.*
         val running = ScheduledInboxMonitorService.running(monitor)
         Text(label(ScheduledInboxWords.MonitorTitle), style = MaterialTheme.typography.titleMedium)
         Text(label(ScheduledInboxWords.MonitorInfo))
-        Text(label(monitor))
+        Text(label(access.monitorLabel(monitor, ScheduledInboxWords.MonitorInactive, p.notifications)))
         if (monitor == ScheduledInboxWords.MonitorSignIn || monitor == Words.ManagementExpired ||
             monitor == Words.ManagementSignInAgain) {
             TextButton(openManagement, Modifier.heightIn(min = 48.dp)) { Text(label(Words.Management)) }
@@ -74,10 +82,10 @@ import org.hermesmobile.app.background.*
         TextButton(onClick = {
             if (running) ScheduledInboxMonitorService.stop(context) else ScheduledInboxMonitorService.start(context, p)
         }, modifier = Modifier.heightIn(min = 48.dp).testTag("scheduled-inbox-monitor-toggle"),
-            enabled = running || (p.notifications && !p.demo && BackgroundChecks.permitted(context))) {
+            enabled = access.canToggle(running, p)) {
             Text(label(if (running) ScheduledInboxWords.MonitorStop else ScheduledInboxWords.MonitorStart))
         }
-        if (!p.notifications || !BackgroundChecks.permitted(context)) Text(label(Words.PermissionNeeded))
+        if (!p.notifications) Text(label(AlertAccessWords.Off))
     }
     if (org.hermesmobile.app.BuildConfig.MESSENGER) return
     HermesCard {

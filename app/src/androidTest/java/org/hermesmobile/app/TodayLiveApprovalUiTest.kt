@@ -10,6 +10,8 @@ import kotlinx.coroutines.runBlocking
 import org.hermesmobile.app.background.ApprovalAlert
 import org.hermesmobile.app.background.ApprovalAlertKey
 import org.hermesmobile.app.background.ApprovalMonitorService
+import org.hermesmobile.app.background.alertPrefs
+import org.hermesmobile.app.background.muteKey
 import org.hermesmobile.app.data.CanonicalFeedOwner
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
@@ -210,6 +212,18 @@ class TodayLiveApprovalUiTest {
                 runBlocking {
                     app.preferences.patchUserSettings(optedIn, previous)
                     val origin = checkNotNull(app.credentials.activeManagement(scope))
+                    // A muted chat must keep its receipt vacant so that a later check can post once.
+                    val prefs = app.alertPrefs()
+                    val mute = muteKey(owner.target, owner.homeId, owner.sessionId)
+                    val existing = if (prefs.contains(mute)) prefs.getBoolean(mute, false) else null
+                    try {
+                        prefs.edit().putBoolean(mute, true).apply()
+                        ApprovalAlert.post(app, owner, approval, origin)
+                        assertFalse(app.database.dao().notificationPosted("approval-posted-v2:" + key.value))
+                    } finally {
+                        if (existing == null) prefs.edit().remove(mute).apply()
+                        else prefs.edit().putBoolean(mute, existing).apply()
+                    }
                     // A queued post for a different selection of this exact API must not consume the receipt.
                     ApprovalAlert.post(app, owner, approval, origin.copy(connectionRevision = origin.connectionRevision + 1))
                     assertFalse(app.database.dao().notificationPosted("approval-posted-v2:" + key.value))
@@ -356,6 +370,8 @@ class TodayLiveApprovalUiTest {
                 assertEquals(Words.ApprovalAlertText.localized(optedIn),
                     posted.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertTrue(posted.actions.isNullOrEmpty())
+                assertTrue((posted.flags and Notification.FLAG_LOCAL_ONLY) != 0)
+                assertTrue((posted.publicVersion.flags and Notification.FLAG_LOCAL_ONLY) != 0)
                 assertTrue(fixture.calls.any { it["method"] == JsonPrimitive("session.events.since") })
                 assertTrue(fixture.calls.none { it["method"] in listOf(
                     JsonPrimitive("session.resume"), JsonPrimitive("approval.respond"), JsonPrimitive("approval.received")) })
