@@ -48,6 +48,7 @@ class Journal:
         self.run = uuid.uuid4().hex
         self.tool = uuid.uuid4().hex
         self.events = []
+        self.phases = []
         self.rows = []
 
     def append(self, seq, kind, delay, tool=False):
@@ -60,12 +61,14 @@ class Journal:
         self.events.append(event)
 
     def step(self, client, stage, after, steps, signals):
-        frame = dict(run=self.run, stage=stage, events=self.events)
+        frame = dict(run=self.run, stage=stage, events=self.events, phases=self.phases)
         if len(self.rows) == 2:
             frame["transcript"] = dict(session_id="chat", rows=self.rows, reset=False, next_cursor=None)
         result = client.send(stage, frame)
         expected = [[e["sequence"], e["recorded_at_ms"], e["event_id"]] for e in self.events]
         require(result["events"] == expected, "event order, identities or timestamps changed")
+        require(result["phases"] == [[p["event_id"], p["kind"], p["after_sequence"], p["recorded_at_ms"]]
+                                     for p in self.phases], "reply observations changed or duplicated")
         require(result["after"] == after and result["steps"] == steps, "wrong resume cursor")
         require(result["signals"] == signals, "unexpected signal transition")
         require(result["replies"] == int(len(self.rows) == 2), "missing or repeated reply")
@@ -90,13 +93,16 @@ def run(first, second):
     # Second observer attaches while read_file is silent. Its fixture releases the remaining
     # events only after the stale original step and separate heartbeat recovery were checked.
     journal.append(258, "tool_completed", 183_000, tool=True)
+    for kind, delay in (("text_started", 183_250), ("saving_reply", 183_500)):
+        journal.phases.append(dict(event_id=f"{journal.run}:2:{kind}", kind=kind, after_sequence=258,
+                                   recorded_at_ms=BASE + delay))
     journal.append(384, "terminal", 184_000)
     journal.rows.append(dict(row_kind="message", row_id=2, role="assistant", text=ANSWER))
-    journal.step(second, "switch", [0, 257, 257, 257, 258, 384], [257, 258, 384, 384],
+    journal.step(second, "switch", [0, 257, 257, 257, 258, 258, 258, 384], [257, 258, 258, 258, 384, 384],
                  ["WorkerQuiet", "WorkerRecovered", "WorkerRecovered", "Ended"])
     journal.step(first, "owner", [0, 384], [384, 384], ["Ended"])
     journal.step(second, "reader", [0, 384], [384], ["Ended"])
-    print("Synthetic paired activity passed. One prompt, five ordered events and one reply on both clients.")
+    print("Synthetic paired activity passed. One prompt, five ordered events, two reply phases and one reply on both clients.")
 
 
 if __name__ == "__main__":

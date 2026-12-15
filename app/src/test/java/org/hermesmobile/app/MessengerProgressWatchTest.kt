@@ -30,6 +30,19 @@ class MessengerProgressWatchTest {
         assertEquals(256L, first.point.cursor)
     }
 
+    @Test fun aVerifiedReplyPhaseAtTheSameCursorCanEndAStallOnlyOnce() {
+        val start = checkNotNull(point(observed)).observe(null, 0)
+        val phase = SharedReplyPhase("id", SharedReplyPhaseKind.TextStarted, step.sequence, 7_100,
+            SharedAdmissionExecution(1, 1))
+        val writing = observed.copy(activity = activity.copy(replyPhases = listOf(phase)))
+        val resumed = checkNotNull(point(writing)).observe(start, 71_000)
+        assertEquals(MessengerActivitySignal.ProgressResumed, resumed.signal(71_000))
+        assertSame(resumed, checkNotNull(point(writing)).observe(resumed, 125_000))
+        assertEquals(MessengerActivitySignal.ProgressQuiet, resumed.signal(131_000))
+        assertEquals(start.point.cursor, resumed.point.cursor)
+        assertFalse(start.point.observe(resumed, 131_000).resumed)
+    }
+
     @Test fun onlyANewerStepOnTheSameRunReportsRecovery() {
         val start = checkNotNull(point(observed)).observe(null, 0)
         val reading = step.copy(sequence = 257, kind = SharedAdmissionEventKind.ToolStarted, recordedAtMs = 90_000)

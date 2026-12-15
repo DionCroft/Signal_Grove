@@ -64,6 +64,7 @@ internal data class SharedChatActivityView(
     val recordedTiming: SharedChatTiming? = null,
     val completedReply: Boolean = false,
     val confirmedApprovals: List<ConfirmedApproval> = emptyList(),
+    val replyPhases: List<SharedReplyPhase> = emptyList(),
     val replyFacts: SharedReplyFacts? = null,
     val retryAfterHeartbeat: Boolean = false
 ) {
@@ -433,6 +434,7 @@ internal class SharedChatController(
                 originatedHere = originatedHere,
                 status = status ?: retained.status,
                 checkedAt = null,
+                replyPhases = emptyList(),
                 replyFacts = null,
                 confirmedApprovals = emptyList(),
                 completedReply = false,
@@ -489,7 +491,7 @@ internal class SharedChatController(
                 // Keep the full latest claim for validation even when its start and completion span pages.
                 val limit = if (page.version == SharedAdmissionActivityVersion.V2) {
                     SharedChatProtocol.verifyToolActivity(events, events.firstOrNull()?.sequence?.minus(1) ?: 0L)
-                    SharedChatProtocol.ActivityToolLimit + 1
+                    SharedChatProtocol.ActivityToolLimit + 2 // Claim, all tools and terminal.
                 } else 40
                 if (current(link) && state.value.activity === working) {
                     finalObservedReads?.takeIf { it.admission == working.admission }?.let { followUp ->
@@ -506,6 +508,18 @@ internal class SharedChatController(
                         it.epoch == link.attachment.snapshot.owner.authorityEpoch && (it.generation ?: 0) > 0 &&
                         events.lastOrNull { event -> event.kind == SharedAdmissionEventKind.Claimed }?.execution == it
                 }
+                val witnessed = events.lastOrNull { it.kind == SharedAdmissionEventKind.Claimed }
+                // A terminal page carries execution identity on the final event only.
+                val phaseSource = if (page.status == SharedPromptStatus.Terminal) {
+                    events.lastOrNull()?.takeIf { it.kind == SharedAdmissionEventKind.Terminal }?.execution
+                } else page.execution
+                val phaseClaim = phaseSource?.takeIf {
+                    page.version == SharedAdmissionActivityVersion.V2 && link.replyPhasesAvailable &&
+                        (page.status == SharedPromptStatus.Started || page.status == SharedPromptStatus.Terminal) &&
+                        witnessed?.execution == it && events.lastOrNull()?.execution == it &&
+                        (it.generation ?: 0L) > 0L && (it.epoch ?: 0L) in 1L..link.attachment.snapshot.owner.authorityEpoch &&
+                        (page.status == SharedPromptStatus.Terminal || it.epoch == link.attachment.snapshot.owner.authorityEpoch)
+                }
                 val observed = working.copy(
                     status = page.status,
                     events = events.takeLast(limit),
@@ -516,15 +530,32 @@ internal class SharedChatController(
                         page.events.size == SharedChatProtocol.AdmissionActivityLimit &&
                         page.events.none { it.kind == SharedAdmissionEventKind.Terminal },
                     healthEvidence = working.healthEvidence?.takeIf { it.claim == claim },
+                    replyPhases = working.replyPhases.takeIf {
+                        phaseClaim != null && working.events.lastOrNull { e -> e.kind == SharedAdmissionEventKind.Claimed } == witnessed
+                    }.orEmpty(),
                     recordedTiming = working.timingAfter(page),
                     replyFacts = null,
                     confirmedApprovals = emptyList(),
                     completedReply = page.completedReply
                 )
                 if (!publish(working, observed)) return@launch
+                var enriched = observed
+                if (phaseClaim != null) {
+                    // This read never advances the journal or settles the prompt. A new phase may
+                    // be visible at the same cursor. Retain prior confirmations on transport loss.
+                    val phases = optionalEvidence {
+                        SharedReplyPhases.verified(observed.events,
+                            link.readReplyPhases(observed.admission, phaseClaim), observed.replyPhases)
+                    }
+                    if (!current(link) || state.value.activity !== enriched) return@launch
+                    if (phases != null && phases != observed.replyPhases) {
+                        enriched = observed.copy(replyPhases = phases)
+                        if (!publish(observed, enriched)) return@launch
+                    }
+                }
                 if (claim != null) {
-                    val health = readHealth(link, observed, claim)
-                    publish(observed, observed.copy(healthEvidence = health))
+                    val health = readHealth(link, enriched, claim)
+                    publish(enriched, enriched.copy(healthEvidence = health))
                 } else if (observed.status == SharedPromptStatus.Terminal) {
                     // A terminal receipt can arrive before the last page of the journal.
                     val terminal = observed.events.lastOrNull()?.takeIf { it.kind == SharedAdmissionEventKind.Terminal }
@@ -532,12 +563,12 @@ internal class SharedChatController(
                         (it.epoch ?: 0L) in 1L..link.attachment.snapshot.owner.authorityEpoch && (it.generation ?: 0L) > 0L
                     } ?: return@launch
                     // Both reads are optional. Neither may invalidate a delivered answer or send a decision.
-                    var enriched = observed
                     if (link.approvalOutcomesAvailable) {
                         val answers = optionalEvidence { link.readApprovalOutcomes(observed.admission, execution) }
                         if (!answers.isNullOrEmpty()) {
-                            enriched = observed.copy(confirmedApprovals = answers)
-                            if (!publish(observed, enriched)) return@launch
+                            val updated = enriched.copy(confirmedApprovals = answers)
+                            if (!publish(enriched, updated)) return@launch
+                            enriched = updated
                         }
                     }
                     if (observed.completedReply && current(link) && state.value.activity === enriched &&
@@ -934,7 +965,8 @@ internal class SharedChatController(
             retainedActivity = before.activity
                 ?.takeIf { approvalOnly == null && it.events.isNotEmpty() && !it.unavailable }
                 ?.let { RetainedChatActivity(owner,
-                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null, confirmedApprovals = emptyList())) }
+                    it.copy(healthEvidence = it.healthEvidence?.copy(reported = false), replyFacts = null,
+                        replyPhases = emptyList(), confirmedApprovals = emptyList())) }
         }
         ready = false
         approvalOnly = null

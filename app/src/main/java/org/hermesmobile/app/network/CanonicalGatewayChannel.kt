@@ -327,6 +327,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     ): JsonObject = requests.withLock {
         check((method == ProjectActionProtocol.Decide) == (decision != null))
         val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods ||
+            method == SharedReplyPhases.Method ||
             method in MessengerFileProtocol.methods || method == ProjectActionProtocol.Current ||
             method == ProjectActionProtocol.Decide || method == ProjectActionProtocol.Receipt
         require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume", "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
@@ -1074,6 +1075,22 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             put("execution_generation", requireNotNull(execution.generation))
         })
         return SharedChatProtocol.confirmedApprovals(expected.owner, admission, execution, result)
+    }
+
+    internal val replyPhasesAvailable get() = verified?.let {
+        it.target.url.startsWith("https://") && SharedReplyPhases.Capability in it.capabilities &&
+            SharedAdmissionActivityVersion.negotiate(it.capabilities) == SharedAdmissionActivityVersion.V2
+    } == true
+
+    internal suspend fun readReplyPhases(
+        expected: CanonicalSessionSnapshot, admission: SharedAdmissionReference, execution: SharedAdmissionExecution
+    ): List<SharedReplyPhase> {
+        if (!replyPhasesAvailable) throw CanonicalNotSupported()
+        val result = sharedCall(expected, SharedReplyPhases.Method, buildJsonObject {
+            put("session_id", expected.owner.sessionId)
+            put("admission_id", admission.id)
+        })
+        return SharedReplyPhases.parse(expected.owner, admission, execution, result)
     }
 
     internal val replyFactsAvailable get() =

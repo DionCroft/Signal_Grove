@@ -48,6 +48,8 @@ private enum class ActivityWords(
     PagesRead("Web pages read", "已读取的网页数", "Yǐ dúqǔ de wǎngyè shù"),
     SelectedModel("Saved chat model", "已保存的对话模型", "Yǐ bǎocún de duìhuà móxíng"),
     Heartbeat("Gateway responded", "网关已响应", "Wǎngguān yǐ xiǎngyìng"),
+    Writing("Reply text started", "已开始生成回复", "Yǐ kāishǐ shēngchéng huífù"),
+    Saving("Saving reply", "正在保存回复", "Zhèngzài bǎocún huífù"),
     LastEvent("Last recorded step", "最后记录的步骤", "Zuìhòu jìlù de bùzhòu"),
     NoEvents("Detailed activity is unavailable for this request.", "此请求暂无详细活动。", "Cǐ qǐngqiú zàn wú xiángxì huódòng."),
     Context("These details describe the chat. The request does not independently verify the execution host or project.",
@@ -97,6 +99,15 @@ private fun SharedAdmissionEvent.recordedStep(): String {
     return messengerToolName()?.let { it + " · " + text } ?: text
 }
 
+@Composable
+private fun SharedReplyPhase.recordedStep(): String {
+    val action = when (kind) {
+        SharedReplyPhaseKind.TextStarted -> ActivityWords.Writing
+        SharedReplyPhaseKind.SavingReply -> ActivityWords.Saving
+    }
+    return label(action) + " · " + date(recordedAtMs)
+}
+
 private fun date(value: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(value))
 
 /** One request at a time, identified by the receipt, independent of transcript paging. */
@@ -140,11 +151,13 @@ internal fun MessengerActivityPanel(
     }
     val signal = watch?.takeIf { it.point == point }?.signal(clock) ?: confirmed
     val step = activity?.events?.lastOrNull()
+    val lastStep = activity?.replyPhases?.lastOrNull()?.takeIf { it.afterSequence == step?.sequence }
+        ?.recordedStep() ?: step?.recordedStep()
     val report = live.healthCaption(signal)?.let {
         label(it.words).replace("{device}", it.device.orEmpty()).replace("{time}", date(it.time))
     }
     val summary = when {
-        signal == MessengerActivitySignal.Active && step != null -> step.recordedStep()
+        signal == MessengerActivitySignal.Active && lastStep != null -> lastStep
         signal != MessengerActivitySignal.Active && report != null -> report
         else -> label(signal.summary(live))
     }
@@ -169,7 +182,7 @@ internal fun MessengerActivityPanel(
                 signal == MessengerActivitySignal.WorkerQuiet || signal == MessengerActivitySignal.ProviderQuiet ||
                 signal == MessengerActivitySignal.WorkerRecovered || signal == MessengerActivitySignal.ProviderRecovered ||
                 signal == MessengerActivitySignal.ProgressResumed)) {
-                Text(step?.recordedStep() ?: label(SharedActivityWords.ReceiptClaimed),
+                Text(lastStep ?: label(SharedActivityWords.ReceiptClaimed),
                     Modifier.testTag("messenger-last-confirmed-step"), style = MaterialTheme.typography.labelSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -229,12 +242,16 @@ internal fun MessengerActivityPanel(
                         }
                     }
                     viewer.heartbeatAt?.let { Text(label(ActivityWords.Heartbeat) + " · " + date(it)) }
-                    step?.let { Text(label(ActivityWords.LastEvent) + " · " + it.recordedStep()) }
+                    lastStep?.let { Text(label(ActivityWords.LastEvent) + " · " + it) }
                     if (activity == null && live.pending?.admissionId != null) Text(label(ActivityWords.NoEvents))
                     // Preserve native health / recorded-at checks. Never repeat the reply or render
                     // raw event payloads and approval commands in a progress feed.
                     SharedChatStatus(live.copy(reply = "", replyTruncated = false, pending = null,
                         available = online), controller, showApprovalActions = false)
+                }
+                items(activity?.replyPhases.orEmpty(), key = { it.id }) { phase ->
+                    Text(phase.recordedStep(), Modifier.testTag("messenger-phase-${phase.kind.wire}"),
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 val earlier = activity?.events.orEmpty().dropLast(4)
                 if (earlier.isNotEmpty()) {

@@ -42,7 +42,7 @@ class MessengerCrossDeviceActivityTest {
         val stage = frame.getValue("stage").jsonPrimitive.content
         val id = frame.getValue("run").jsonPrimitive.content
         require(id.matches(Regex("[0-9a-f]{32}")))
-        val fixture = Journal(stage, id, frame.getValue("events").jsonArray)
+        val fixture = Journal(stage, id, frame.getValue("events").jsonArray, frame["phases"]?.jsonArray.orEmpty())
         val result = withTimeout(10_000) { exercise(fixture, frame) }
         if (paired) {
             InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
@@ -54,7 +54,9 @@ class MessengerCrossDeviceActivityTest {
 
     // Only the transport, clock and pending-key lookup are synthetic. Every read goes through
     // the production wire parser, controller, stale-state policy and (at completion) bubble projection.
-    private inner class Journal(val stage: String, val id: String, val rows: JsonArray) : CanonicalViewerLink {
+    private inner class Journal(
+        val stage: String, val id: String, val rows: JsonArray, val phases: List<JsonElement>
+    ) : CanonicalViewerLink {
         val admission = SharedAdmissionReference(id, 9)
         val pending = SharedChatPending("submission-$id", id, 9, base)
         val release = CompletableDeferred<Unit>()
@@ -72,6 +74,21 @@ class MessengerCrossDeviceActivityTest {
         private val queued get() = elapsed < 121_000L
         private val cursor = CanonicalReplayCursor("ring", 0)
         override val sharedChatAvailable = true
+        override val replyPhasesAvailable = true
+        override suspend fun readReplyPhases(
+            admission: SharedAdmissionReference, execution: SharedAdmissionExecution
+        ): List<SharedReplyPhase> {
+            assertFalse(queued)
+            assertEquals(this.admission, admission)
+            assertEquals(SharedAdmissionExecution(owner.authorityEpoch, 3), execution)
+            val visible = phases.filter { it.jsonObject.getValue("recorded_at_ms").jsonPrimitive.long <= wall }
+            return SharedReplyPhases.parse(owner, admission, execution, buildJsonObject {
+                put("phases", if (visible.isEmpty()) JsonNull else buildJsonObject {
+                    for ((key, value) in metadata()) if (key != "status" && key != "outcome") put(key, value)
+                    put("events", JsonArray(visible))
+                })
+            })
+        }
         override val approvalOutcomesAvailable = true
         var outcomeReads = 0
         override suspend fun readApprovalOutcomes(
@@ -289,6 +306,12 @@ class MessengerCrossDeviceActivityTest {
                     read(183_000, 258)
                     assertEquals(SharedAdmissionEventKind.ToolCompleted, activity().events.last().kind)
                     signal(MessengerActivitySignal.WorkerRecovered)
+                    assertTrue(activity().replyPhases.isEmpty())
+                    read(183_250, 258)
+                    assertEquals(SharedReplyPhaseKind.TextStarted, activity().replyPhases.single().kind)
+                    read(183_500, 258)
+                    assertEquals(listOf(SharedReplyPhaseKind.TextStarted, SharedReplyPhaseKind.SavingReply),
+                        activity().replyPhases.map { it.kind })
                     read(184_000, 384)
                 }
                 "owner" -> {
@@ -303,6 +326,8 @@ class MessengerCrossDeviceActivityTest {
                 }
             }
             val done = link.terminal
+            val phases = activity().replyPhases
+            assertEquals(if (done) 2 else 0, phases.size)
             assertEquals(done, link.outcomeReads > 0)
             val choices = if (done) listOf(ConfirmedChoice.Once, ConfirmedChoice.Deny) else emptyList()
             assertEquals(choices, activity().confirmedApprovals.map { it.choice })
@@ -318,6 +343,7 @@ class MessengerCrossDeviceActivityTest {
                 assertNull(facts.webPagesRead)
                 val before = activity().events
                 read(184_000, 384, automatic = false)
+                assertEquals(phases, activity().replyPhases)
                 assertEquals(before, activity().events)
                 val page = CanonicalTranscriptPage.parse(frame.getValue("transcript").jsonObject, owner.sessionId, null)
                 messengerReplyRows(emptyList(), CanonicalTranscriptRead(page), state(), following = true).also {
@@ -338,6 +364,14 @@ class MessengerCrossDeviceActivityTest {
                 put("signals", JsonArray(signals.map { JsonPrimitive(it) }))
                 put("after", JsonArray(link.cursors.map { JsonPrimitive(it) }))
                 put("steps", JsonArray(checkpoints.map { JsonPrimitive(it) }))
+                put("phases", JsonArray(phases.map { phase ->
+                    buildJsonArray {
+                        add(phase.id)
+                        add(phase.kind.wire)
+                        add(phase.afterSequence)
+                        add(phase.recordedAtMs)
+                    }
+                }))
                 put("events", JsonArray(events.map { event ->
                     buildJsonArray {
                         add(event.sequence)

@@ -54,11 +54,15 @@ internal fun SharedChatState.messengerSignal(now: Long, monotonicNow: Long): Mes
 
 // Some hosts expose the request journal without a worker or model heartbeat. Keep a
 // separate local observation window. Neither a successful poll nor a gateway ping is a step.
-internal data class MessengerProgressPoint(val admission: SharedAdmissionReference, val cursor: Long) {
+internal data class MessengerProgressPoint(
+    val admission: SharedAdmissionReference, val cursor: Long, val phaseCount: Int = 0
+) {
     fun observe(previous: MessengerProgressWatch?, elapsedMs: Long): MessengerProgressWatch {
         if (previous != null && previous.point.admission == admission && elapsedMs >= previous.sinceMs) {
             if (previous.point == this) return previous
-            if (cursor > previous.point.cursor && elapsedMs - previous.sinceMs >= MessengerWaitMs) {
+            val advanced = cursor > previous.point.cursor ||
+                (cursor == previous.point.cursor && phaseCount > previous.point.phaseCount)
+            if (advanced && elapsedMs - previous.sinceMs >= MessengerWaitMs) {
                 return MessengerProgressWatch(this, elapsedMs, resumed = true)
             }
         }
@@ -84,7 +88,7 @@ internal fun SharedChatState.progressPoint(signal: MessengerActivitySignal): Mes
         if (pending != null && (pending.admissionId != remote.admission.id || pending.sequence != remote.admission.sequence)) {
             return null
         }
-        return MessengerProgressPoint(remote.admission, remote.cursor)
+        return MessengerProgressPoint(remote.admission, remote.cursor, remote.replyPhases.size)
     }
     // A verified started receipt can arrive before the journal, or on a host with no journal.
     if (status != Words.SharedPromptStarted || remote?.originatedHere == false) return null
