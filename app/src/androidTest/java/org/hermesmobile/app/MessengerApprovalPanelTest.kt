@@ -1,0 +1,240 @@
+package org.hermesmobile.app
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.serialization.json.*
+import org.hermesmobile.app.data.*
+import org.hermesmobile.app.network.*
+import org.hermesmobile.app.ui.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** Real attachment, worker-root review, feed and decision controller. Only the transport is synthetic. */
+class MessengerApprovalPanelTest {
+    @get:Rule val compose = createComposeRule()
+    @get:Rule val markers = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+
+    private val target = ManagementTarget("a".repeat(64), "https://fixture.invalid/", "default", "fixture · owner")
+    private val profile = "/fixture/approval"
+    private val home = checkNotNull(PluginHome.project(JsonPrimitive(profile))).identity()
+    private val session = "fixture-history"
+    private val owner = CanonicalFeedOwner(target, home, profile, "runtime", session, 7)
+    private val initial = CanonicalViewerSelection(target, home, 1, session)
+    private var selection by mutableStateOf(initial)
+    private var access: CanonicalViewerAccess? = null
+    private val project = AttachedWorkerProject("fixture-project", "WORKER-A", "E:\\fixture\\checkout",
+        "11111111-2222-4333-8444-555555555555")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val decisions = CopyOnWriteArrayList<Pair<SharedApproval, String>>()
+    private val cursor = CanonicalReplayCursor("ring", 0)
+    private val events = Channel<CanonicalFeedDelivery>(Channel.UNLIMITED)
+    private val inventory = CanonicalSessionInventory(
+        CanonicalRuntimeBinding(target, home, profile, owner.instanceId, owner.authorityEpoch),
+        listOf(CanonicalStoredSession(session, session, session, "Fixture chat", "cli", null, 2, 1.0, true, "fixture"))
+    )
+
+    private fun request(generation: Long) = buildJsonObject {
+        put("kind", "approval")
+        put("prompt_id", "fixture-request")
+        put("execution_generation", generation)
+        put("command", "read fixture.txt")
+        put("description", "Inspect a fixture")
+        put("choices", buildJsonArray { add("once"); add("deny"); add("always") })
+    }
+
+    private inner class Transport : CanonicalViewerLink, CanonicalViewerRepository {
+        override val sharedChatAvailable = true
+        private val snapshot = CanonicalSessionSnapshot(owner, session, session, "subscription", cursor, 2, 3,
+            true, 2, true, CanonicalWorkspaceDirectory.Reported("/fixture/server"), JsonArray(listOf(request(3))))
+        override val attachment = CanonicalGatewayChannel.Attachment(snapshot,
+            CanonicalFeedDelivery(CanonicalFeedStatus(CanonicalFeedPhase.Following, cursor, null, 0), emptyList()))
+        override val receipt = ManagementOperation("test-resume", target.resourceScope, target.apiScope,
+            target.url, target.profile, target.actor, CanonicalResumeAction.Id, session,
+            inventory.review(session).summary(), "confirmed", snapshot.receiptSummary(), 1, home)
+        override fun observations() = events.receiveAsFlow()
+        override suspend fun heartbeat() = Unit
+        override fun close() { events.close() }
+
+        override suspend fun prepare(target: ManagementTarget, homeId: String, api: ManagementClient,
+                                     tokens: ManagementTokens, scope: CanonicalSessionScope) = inventory
+        override suspend fun adopt(review: CanonicalResumeReview, api: ManagementClient, tokens: ManagementTokens,
+                                   previous: CanonicalReplayCheckpoint?, requireHeartbeat: Boolean): CanonicalViewerLink {
+            review.consume(inventory)
+            return this
+        }
+        override suspend fun lastApplied(target: ManagementTarget, homeId: String, requested: String): CanonicalReplayCheckpoint? = null
+        override suspend fun recordApplied(key: String, owner: CanonicalFeedOwner, cursor: CanonicalReplayCursor) = Unit
+        override suspend fun readContext(owner: CanonicalFeedOwner, api: ManagementClient, tokens: ManagementTokens) =
+            throw CanonicalNotSupported()
+        override suspend fun describeWorker() = project
+        override suspend fun prepareWorker(project: AttachedWorkerProject) = AttachedWorkerBinding(project, "b".repeat(64))
+        override suspend fun listWorker(binding: AttachedWorkerBinding, entry: AttachedWorkerEntry?): AttachedWorkerListing {
+            assertSame(project, binding.project)
+            assertNull(entry)
+            return AttachedWorkerListing("", listOf(AttachedWorkerEntry("fixture.txt", "fixture.txt", false,
+                "c".repeat(64))), false, 0)
+        }
+        override suspend fun answerApproval(approval: SharedApproval, choice: String): Boolean {
+            decisions.add(approval to choice)
+            return true
+        }
+    }
+
+    private val viewer by lazy {
+        CanonicalViewerController(scope, Transport(), { access }, { _, _ -> }, decisions = SharedDecisionStore(markers.root))
+    }
+    private val live get() = viewer.sharedChat
+    private val check = "messenger-approval-checked"
+    private val once = "messenger-approval-once"
+    private val deny = "messenger-approval-deny"
+
+    private fun install() {
+        compose.runOnUiThread {
+            val tokens = ManagementTokens("fixture-access", "fixture-refresh", "fixture", "owner", 4102444800)
+            access = CanonicalViewerAccess(target, home, 1, ManagementClient(target.url, false), tokens)
+            viewer.loadSelection(initial, continueChat = true)
+        }
+        compose.waitUntil(10_000) { viewer.state.value.review != null }
+        compose.runOnUiThread { viewer.approve(checkNotNull(viewer.state.value.review), fresh = true) }
+        compose.waitUntil(10_000) { viewer.state.value.phase == CanonicalViewerPhase.Following }
+        compose.setContent {
+            val state by viewer.state.collectAsState()
+            val chat by live.state.collectAsState()
+            HermesAppTheme(AppPreferences(chinese = false, pinyin = false, reducedMotion = true)) {
+                MessengerActivityPanel(chat, live, selection, state, online = true) { selection == initial }
+            }
+        }
+    }
+
+    private fun listReviewedRoot() {
+        compose.runOnIdle { viewer.reviewProjectFiles() }
+        compose.waitUntil(10_000) { viewer.state.value.projectFiles is CanonicalProjectFiles.Review }
+        assertNull(viewer.state.value.verifiedWorkspace)
+        compose.runOnIdle { viewer.openProjectFiles(viewer.state.value.projectFiles as CanonicalProjectFiles.Review) }
+        compose.waitUntil(10_000) { viewer.state.value.verifiedWorkspace != null && !viewer.state.value.projectReading }
+        compose.runOnIdle { viewer.closeProjectFiles() }
+    }
+
+    private fun openReview(verified: Boolean): SharedApproval {
+        val approval = live.state.value.approvals.single()
+        compose.onNodeWithText(approval.command).assertDoesNotExist()
+        compose.onNodeWithTag("messenger-activity").performClick()
+        compose.onNodeWithTag("messenger-approval-detail").assertIsDisplayed()
+        compose.onNodeWithText(Words.TodayApprovalRequestId.en + " · " + approval.id).assertExists()
+        compose.onNodeWithText(Words.TodayApprovalGeneration.en + " · " + approval.generation).assertExists()
+        compose.onNodeWithText(approval.command).assertExists()
+        compose.onNodeWithText(target.profile + " · " + target.actor).assertExists()
+        compose.onNodeWithText(session).assertExists()
+        compose.onNodeWithText(DecisionWords.Scope.en).assertExists()
+        compose.onNodeWithText(DecisionWords.Execution.en).assertExists()
+        val worker = compose.onNodeWithText(project.projectId + " · " + project.device)
+        val root = compose.onNodeWithText(project.root)
+        val unknown = compose.onNodeWithText(DecisionWords.NoWorker.en)
+        if (verified) {
+            worker.performScrollTo().assertIsDisplayed()
+            root.performScrollTo().assertIsDisplayed()
+            unknown.assertDoesNotExist()
+        } else {
+            worker.assertDoesNotExist()
+            root.assertDoesNotExist()
+            unknown.performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag(once).assertIsNotEnabled()
+        compose.onNodeWithTag(deny).assertIsNotEnabled()
+        compose.onNodeWithTag(check).performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag(once).assertIsEnabled()
+        compose.onNodeWithTag(deny).assertIsEnabled()
+        return approval
+    }
+
+    private fun assertRecorded(request: SharedApproval, choice: String) {
+        compose.waitUntil(10_000) { live.state.value.decision?.status == Words.SharedApprovalRecorded }
+        val receipt = checkNotNull(live.state.value.decision)
+        assertTrue(receipt.matches(request))
+        assertEquals(owner, receipt.owner)
+        compose.onNodeWithTag(once).assertDoesNotExist()
+        compose.runOnIdle { live.decide(request, choice) }
+        assertEquals(listOf(request to choice), decisions.toList())
+    }
+
+    private fun deliver(seq: Long, type: String, payload: JsonObject) {
+        val event = CanonicalFeedEvent.parse(buildJsonObject {
+            put("session_id", session)
+            put("replay_epoch", cursor.epoch)
+            put("seq", seq)
+            put("type", type)
+            put("payload", payload)
+        }, owner, cursor, 8192)
+        val next = cursor.copy(sequence = seq)
+        val status = CanonicalFeedStatus(CanonicalFeedPhase.Following, next, null, 0)
+        events.trySend(CanonicalFeedDelivery(status, listOf(event))).getOrThrow()
+        compose.waitUntil(10_000) { viewer.state.value.cursor == next }
+    }
+
+    @Test fun workerAppearsOnlyAfterRootListingAndAllowOnceRecordsOneDecision() {
+        install()
+        openReview(verified = false)
+        compose.onNodeWithText(Words.Cancel.en).performClick()
+        assertTrue(decisions.isEmpty())
+        listReviewedRoot()
+        val approval = openReview(verified = true)
+        compose.onNodeWithTag(once).performClick()
+        assertRecorded(approval, "once")
+    }
+
+    @Test fun advancedGenerationWithdrawsCheckedReviewAndCannotBorrowOldWorkspace() {
+        install()
+        listReviewedRoot()
+        val old = openReview(verified = true)
+        fun progress(epoch: Long) = buildJsonObject {
+            put("stored_session_id", session)
+            put("authority_epoch", epoch)
+            put("desktop_protocol", "hermes-gateway-v1")
+            put("execution_generation", 4)
+            put("running", true)
+            put("pending", JsonArray(emptyList()))
+        }
+        deliver(1, "session.info", progress(owner.authorityEpoch - 1))
+        compose.onNodeWithTag(check).assertIsOn()
+        deliver(2, "session.info", progress(owner.authorityEpoch))
+        compose.onNodeWithTag(once).assertDoesNotExist()
+        compose.runOnIdle { live.decide(old, "once") }
+        deliver(3, "approval.request", request(3))
+        assertTrue(live.state.value.approvals.isEmpty())
+        assertTrue(decisions.isEmpty())
+        deliver(4, "approval.request", request(4))
+        val current = openReview(verified = false)
+        assertEquals(4L, current.generation)
+        compose.onNodeWithTag(deny).performClick()
+        assertRecorded(current, "deny")
+    }
+
+    @Test fun changingProfilesClosesTheCheckedReviewWithoutRevealingOrAnsweringIt() {
+        install()
+        listReviewedRoot()
+        val old = openReview(verified = true)
+        compose.runOnIdle {
+            access = null
+            selection = initial.copy(target = target.copy(profile = "other"), contextGeneration = 2)
+        }
+        compose.onNodeWithTag("messenger-activity").assertDoesNotExist()
+        compose.onNodeWithTag("messenger-approval-detail").assertDoesNotExist()
+        compose.onNodeWithText(old.command).assertDoesNotExist()
+        compose.onNodeWithText(project.root).assertDoesNotExist()
+        compose.runOnIdle { live.decide(old, "deny") }
+        assertTrue(decisions.isEmpty())
+    }
+
+    @After fun close() {
+        compose.runOnUiThread { viewer.close(); scope.cancel() }
+    }
+}

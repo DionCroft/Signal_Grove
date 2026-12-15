@@ -137,6 +137,7 @@ internal class SharedChatController(
     val activityReadInFlight get() = activityRead?.isActive == true
     private var ready = false
     private var approvalOnly: SharedApproval? = null
+    private var minimumApprovalGeneration = 0L
     private var retainedDecision: SharedDecisionReceipt? = null
     private val spent = linkedSetOf<Pair<String, Long>>()
 
@@ -191,6 +192,7 @@ internal class SharedChatController(
         attached = link
         isCurrent = current
         approvalOnly = exact
+        minimumApprovalGeneration = snapshot.executionGeneration
         ready = false
         canDiscoverLatest = notice == null && pending == null && link.latestAdmissionActivityAvailable &&
             !snapshot.reportedRunning && snapshot.pendingPromptRows.isEmpty()
@@ -297,6 +299,14 @@ internal class SharedChatController(
             if (event.type == "session.info" && event.payload["stored_session_id"] == JsonPrimitive(owner.sessionId) &&
                 event.payload["authority_epoch"] == JsonPrimitive(owner.authorityEpoch)) {
                 val generation = event.payload["execution_generation"]
+                // A new execution can overtake the previous approval's settlement. Retire its
+                // controls without inferring an answer, even if the old request is replayed.
+                val next = (generation as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                if (event.payload["desktop_protocol"] == JsonPrimitive("hermes-gateway-v1") &&
+                    next != null && next > minimumApprovalGeneration) {
+                    minimumApprovalGeneration = next
+                    approvals = approvals.filter { it.generation >= next }
+                }
                 questions = questions.filter { event.payload["running"] != JsonPrimitive(false) &&
                     (generation == null || generation == JsonPrimitive(it.generation)) }
             }
@@ -309,7 +319,7 @@ internal class SharedChatController(
                         id == JsonPrimitive(it.id) && (event.type == "clarify.request" || generation == JsonPrimitive(it.generation))
                     }
                     if (event.type == "clarify.request") {
-                        ExactQuestionProtocol.parse(event.payload)?.let { questions = (questions + it).takeLast(8) }
+                        ExactQuestionProtocol.parse(event.payload)?.takeIf { it.generation >= minimumApprovalGeneration }?.let { questions = (questions + it).takeLast(8) }
                     }
                 }
                 "approval.request" -> {
@@ -317,7 +327,8 @@ internal class SharedChatController(
                     if (approval == null) {
                         // A replacement without a supported action must retire the old review.
                         approvals = approvals.filterNot { event.payload["prompt_id"] == JsonPrimitive(it.id) }
-                    } else if ((approval.id to approval.generation) !in spent) {
+                    } else if (approval.generation >= minimumApprovalGeneration &&
+                        (approval.id to approval.generation) !in spent) {
                         if (exact == null) {
                             approvals = (approvals.filterNot { it.id == approval.id } + approval).takeLast(64)
                         } else if (approval.id == exact.id && approval != exact) {
