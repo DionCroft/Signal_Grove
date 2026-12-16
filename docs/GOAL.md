@@ -1,13 +1,17 @@
 # Signal Grove goal
 
-**P0 · 15 December 2026.** Replace Discord with private Hermes and Kat messaging in the full Signal Grove app. Follow the [emulator-first implementation plan](P0_IMPLEMENTATION_PLAN.md) and [live acceptance checklist](PRIVATE_MESSAGING_P0.md). Build on the released main app and use the [standalone trial](HERMES_MESSENGER_BETA19.md) as a reference. Commit and push tested changes in coherent chunks. Start with worker-independent conversation recovery. Use disposable Android 8 and 17 emulators and synthetic Hermes fixtures while the phone is unavailable. Preserve the original chat and profile, require explicit decisions and reconcile uncertain receipts. Keep production activation and physical acceptance separate. Defer new offline AI features and the next P0 release until the required checks pass.
+**P0 · 16 December 2026.** Replace Discord for everyday private messaging with Hermes and Kat in the main Android app. [Beta.20](releases/1.1.0-beta.20.md) is an experimental preview. All 18 implementation tasks passed in isolation. On the Xiaomi, one prompt and one answer survived reopening the original chat after process loss. Live P0 acceptance remains open.
+
+**[Copy the current goal](P0_NEXT_GOAL.md)** · [Remaining work in order](P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) · [Physical evidence](VALIDATION.md#beta20-on-xiaomi)
+
+Start with Xiaomi sign-in, network recovery and finding the newest reply. Then prove reliable conversation handoff, prepare a separately approved host rollout, and verify two-way media, activity, private alerts, approvals and scheduled receipts. Keep credentials, private content and execution scope protected. Implement each group first, then validate, commit and push it. Respect the weekly stop at 50% remaining. Preserve existing connections, local AI, history and signing identity. Pause for review after the accepted preview. Defer new offline AI features and stable promotion.
 
 ## P0 — Private two-way Hermes messaging
 
 Make Signal Grove the private inbox for the owner's AI models. Complete
 this before the stable release work below.
 
-1. **First priority** — keep [the same Hermes conversation usable](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
+1. **Conversation continuity** — keep [the same Hermes conversation usable](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
    when either or both Windows workers are offline. Prove one phone message,
    one reply and one receipt without starting, moving or replaying project work.
 2. Let Hermes initiate messages from approved jobs or events. Route them

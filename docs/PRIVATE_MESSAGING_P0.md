@@ -1,12 +1,12 @@
 # Private messaging with Hermes and Kat
 
-**14 December 2026 · Signal Grove beta.19 · Messaging preview**
+**16 December 2026 · [Signal Grove beta.20](releases/1.1.0-beta.20.md) · Experimental messaging preview**
 
-Use the [15 December implementation plan](P0_IMPLEMENTATION_PLAN.md) for the next changes and the [focused emulator results](VALIDATION.md#p0-emulator-baseline) for the current test baseline. The checklist below tracks live acceptance.
+See the [remaining work](P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) and [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in). The checklist below tracks live acceptance.
 
 The full app now includes the Messenger conversation view. Existing chats use the same private Hermes Webapp and profile. The available actions depend on server support. Verify delivery, media and approvals on your own server before relying on them as your only communication channel.
 
-**Development build after beta.19.** If you see **Open this chat**, check the destination again after a disconnect. Automatic reconnection is available only when Hermes advertises the exact-session extension and the chat identity matches. It requires a saved position in the same conversation. A failed check leaves the chat for review. A recovered draft still requires a tap to send.
+**Reconnecting in beta.20.** If you see **Open this chat**, check the destination again after a disconnect. Automatic reconnection is available only when Hermes advertises the exact-session extension and the chat identity matches. It requires a saved position in the same conversation. A failed check leaves the chat for review. A recovered draft still requires a tap to send.
 
 ## Worker-independent messaging
 
@@ -48,7 +48,7 @@ Classic Chat keeps the original controls. Use the conversation bubbles to open M
 
 ## Experimental development history and outstanding server checks
 
-The [implementation plan](P0_IMPLEMENTATION_PLAN.md) tracks scoped emulator work. The [validation log](VALIDATION.md#p0-messaging-implementation) separates synthetic results, known failures and open release checks. Earlier percentage estimates described a different scope. The following changes are on the development branch. The downloadable beta.19 predates them.
+The [implementation plan](P0_IMPLEMENTATION_PLAN.md) tracks scoped emulator work. The [validation log](VALIDATION.md#p0-messaging-implementation) separates synthetic results, known failures and open release checks. Earlier percentage estimates described a different scope. The beta.20 app includes client changes. Optional server patches still require separate deployment.
 
 | Workflow | Development branch | Evidence still needed |
 | --- | --- | --- |
@@ -108,4 +108,4 @@ Use dedicated owner test conversations and harmless fixtures. Keep chat content,
 | Operate without Discord | Original text path verified. Repeat across all delivery types. |
 | Avoid duplicate deliveries and executions | Individual text and isolated transfer results only. Verify failures, decisions and scheduled occurrence recovery end to end. |
 
-Beta.19 is the published integration preview. Use the checks above to qualify the next P0 preview before publication. Keep the separate Messenger experiment off the public updater.
+Beta.20 is an experimental preview. Complete the live checks before relying on it as the only channel. Keep the standalone Messenger experiment off the public updater.

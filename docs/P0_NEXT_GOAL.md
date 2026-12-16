@@ -1,0 +1,10 @@
+Finish Signal Grove P0 so I can use the main Android app for everyday private messaging with Hermes and Kat without Discord. Start from the published beta.20 preview and the live checklist in docs/P0_IMPLEMENTATION_PLAN.md. Preserve the verified one-prompt, one-reply behavior and saved history.
+
+1. Fix Xiaomi sign-in while Firefox is in front, stale connection status, recovery after Wi-Fi or VPN loss and visibility of new replies. Test losing the acknowledgement during process death. Recover one prompt, one reply and one receipt in the same chat without automatic replay.
+2. Verify continuity across two phones and safe Desktop handoff. Prove ordinary chat works for both project owners with both Windows workers awake, either awake and both asleep. Confirm the serving model, worker and workspace. Never silently move or repeat work.
+3. Compare the Pi and tested extensions. Require separate approval, a verified encrypted backup, rollback plan and idle window before live activation. Verify access and profile isolation first. Prove proactive messages, unread sync and live activity across devices, including long reads, stalls and recovery.
+4. Test Android sharing and two-way links, images, documents, audio, video and p239 voice. Verify comprehension, interrupted transfers, private retention and deletion.
+5. Prove private lock-screen alerts over Wi-Fi and mobile data, reboot recovery, Allow once and Deny on separate harmless requests, and one scheduled project receipt after reconnect with no duplicate or denied effects.
+6. Close privacy and Hermes compatibility gaps. Repeat Android 8 and 17 checks, signed physical upgrade, data retention and updater installation. Publish the accepted preview with evidence and pause for review.
+
+Implement first, validate each group, commit and push. Distinguish isolated checks, deployment and phone evidence. Preserve the original signer, connections, models and history. Stop for review at 50% weekly allowance remaining. Defer stable promotion and new offline AI features.

@@ -2,6 +2,8 @@
 
 ## P0 feature branch · 16 December 2026
 
+[Beta.20 is public](docs/releases/1.1.0-beta.20.md). Use the [next goal](docs/P0_NEXT_GOAL.md) and the [ordered live checks](docs/P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) when development resumes. No server activation accompanied this preview.
+
 **Xiaomi beta.20 is installed.** [Physical results](docs/VALIDATION.md#live-test-chat-and-private-sign-in) include one confirmed exchange, a cold restart, reviewed reconnect and assisted VPN recovery. The owner requested that the VPN remain connected. Keep Signal Grove visible in a floating window during browser authorization if the device freezes it. Start a fresh login after an expired code. Never copy the callback URL. The saved default profile was verified. Do not repeat the completed prompt.
 
 The latest monitor binds each status update and notification Stop action to one run. After stopping and restarting, a delayed callback must leave the new status intact. The keyboard can obscure Save on the personal task editor. Dismiss it before saving. Do not infer that a synthetic task or alert establishes real personal data retention.

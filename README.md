@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.19/hermes-agent-mobile-1.1.0-beta.19.apk"><strong>Download beta.19 preview APK</strong></a>
+  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.20/hermes-agent-mobile-1.1.0-beta.20.apk"><strong>Download beta.20 preview APK</strong></a>
   · <a href="https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0">Stable release</a>
   · <a href="docs/SETUP_GUIDE.md">Setup guide</a>
 </p>
@@ -28,7 +28,7 @@ Signal Grove runs on **Android 8.0 and later**. It is an independent community a
 
 | Channel | Version | Download |
 | --- | --- | --- |
-| **Preview** | **1.1.0-beta.19**, version code 124 | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.19/hermes-agent-mobile-1.1.0-beta.19.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.19) |
+| **Preview** | **1.1.0-beta.20**, version code 125 | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.20/hermes-agent-mobile-1.1.0-beta.20.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.20) |
 | **Stable** | **1.0.0** | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.0.0/hermes-agent-mobile-1.0.0.apk) · [Release notes and assets](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0) |
 
 For an in-place update, install the matching production APK over your existing production installation. Matching the package and signing key preserves its data. Preview builds with the updater can check **Settings → App updates**. Enable **Include preview releases** to find betas, review the download, and confirm the installation in Android. [Update and migration guide](docs/APP_UPDATES.md)
@@ -50,7 +50,13 @@ For an in-place update, install the matching production APK over your existing p
 
 Hermes controls depend on the connected runtime, authentication, and configured capabilities. Workspace browsing also needs an enrolled worker. The [compatibility guide](docs/COMPATIBILITY.md) and [feature matrix](docs/FEATURES.md) explain availability by area.
 
-## New in beta.19 · Messenger
+## New in beta.20 · Private messaging preview
+
+Open an existing conversation and choose **Continue in Hermes**. Review shared text or files before sending. After a disconnect, check delivery in the original conversation. The tested phone retained one prompt and reply after a cold restart. Sign-in on Xiaomi may need a floating window, and VPN recovery can require manual reconnection.
+
+Attachments, proactive messages, progress and approvals depend on server support. The live test chat supported text and links. It had no private inbox or binary uploads. [Download and known limits](docs/releases/1.1.0-beta.20.md) · [Remaining live checks](docs/P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20)
+
+## Beta.19 · Messenger
 
 Open **Home → Messenger** or tap the conversation bubbles at the top of **Chat**.
 Search for an existing thread, check the signed-in profile and continue the conversation.

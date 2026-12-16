@@ -1,5 +1,13 @@
 # Current development validation — audit follow-up
 
+## Beta.20 public preview
+
+**16 December 2026.** The [experimental prerelease](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.20) publishes the exact signed APK tested on Xiaomi. The tag points to the passing revision `02b909b`. The APK was built from `b4154f5`. The two source archives differ only in one instrumentation test and four documents. The release includes the public certificate, SHA256SUMS, runtime SBOM and build provenance.
+
+All five GitHub asset digests and sizes matched the local files. An unauthenticated download matched all 119,814,168 bytes by SHA-256 and passed Android v2 and v3 signature verification with the original certificate. The first anonymous preview feed still listed beta.19. A later request to the same endpoint listed beta.20. The compiled release selector accepted the exact filename, URL, size and digest for version inputs beta.17, beta.18 and beta.19 and restored the saved selection. It offered no update to beta.20 or stable-only users. The stable endpoint remained at 1.0.0.
+
+These checks used the public feeds and the app's release selector on the JVM. A second phone installation through Android's updater remains open. See the [remaining P0 work](P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20).
+
 ## Beta.20 on Xiaomi
 
 **16 December 2026 · Private signed APK · Physical Android 17 device.** The public beta.19 to beta.20 rehearsal below used two emulators. The owner’s main app on the phone was still on beta.17. The main, trial, debug and standalone Messenger packages have separate storage.
@@ -25,7 +33,7 @@ One dedicated existing conversation on the default profile was used for the sign
 | Wi-Fi loss | A 14-second interruption with mobile data off left the connection label showing live at an early sample. The live view later stopped while history stayed readable. Wi-Fi returned, but the tunnel failed both DNS and direct HTTPS checks. Foregrounding the VPN alone provided only temporary relief. Reconnecting the existing VPN profile restored both HTTPS routes. | **Assisted recovery.** The saved profile refreshed without another login. After review, the same chat was live with an empty, enabled composer and the original test pair. Final host counts still showed one delivery. Improve stale status and recovery guidance. No cellular handover was attempted. |
 | Available controls | The live chat offered text, links and insertion of text from a file. It explicitly reported that image, PDF, audio and video uploads were unavailable and the chat had no private inbox. Matching optional protocol markers were absent from the inspected host contract and control files. | **Deployment gap.** No new Pi code was activated. No media was sent, notification permission granted, approval answered or scheduled work started. |
 
-The owner requested that the private VPN stay connected. The phone returned to full screen with its original Wi-Fi, airplane mode and cellular settings. No global battery policy was changed. Verify background sign-in and reconnect on this device again before publication.
+The owner requested that the private VPN stay connected. The phone returned to full screen with its original Wi-Fi, airplane mode and cellular settings. No global battery policy was changed. Verify background sign-in and reconnect on this device again before final P0 acceptance.
 
 ## P0 messaging implementation
 

@@ -2,6 +2,8 @@
 
 ## Private messaging · 16 December 2026
 
+[Public preview verification](docs/VALIDATION.md#beta20-public-preview) covers the exact signed download, five asset digests and the Android release selector against live GitHub feeds.
+
 [Live test and recovery](docs/VALIDATION.md#live-test-chat-and-private-sign-in) distinguishes one confirmed text exchange from the remaining private inbox, media and approval checks.
 
 [Xiaomi upgrade](docs/VALIDATION.md#beta20-on-xiaomi) records the actual beta.17 baseline and original-key beta.20 installation separately from the beta.19 emulator upgrades.

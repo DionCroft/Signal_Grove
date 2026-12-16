@@ -1,6 +1,6 @@
 # P0 implementation plan · Private messaging in Signal Grove
 
-**15 December 2026 · Emulator first · Main app from [beta.19](releases/1.1.0-beta.19.md)**
+**16 December 2026 · [Beta.20 experimental preview](releases/1.1.0-beta.20.md) · [Current goal](P0_NEXT_GOAL.md)**
 
 **Outcome.** Continue the same Hermes conversation when either or both project computers are asleep. Let Kat initiate messages, exchange files and voice notes, show live progress and request decisions directly in Signal Grove. Preserve the existing offline experience. A user should be able to complete these workflows without Discord.
 
@@ -8,7 +8,7 @@
 
 ## Development checkpoint · 15 December
 
-**18 of 18 tasks passed their isolated implementation checks.** Both local emulators and [GitHub Actions](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) passed all 2,895 standard cases at `02b909b`. [Xiaomi testing](VALIDATION.md#beta20-on-xiaomi) started with a signed beta.17 to beta.20 upgrade. A tick records isolated evidence. Beta.19 remains public. The [live checklist](#live-acceptance-when-available) still applies.
+**18 of 18 tasks passed their isolated implementation checks.** Both local emulators and [GitHub Actions](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) passed all 2,895 standard cases at `02b909b`. [Xiaomi testing](VALIDATION.md#beta20-on-xiaomi) started with a signed beta.17 to beta.20 upgrade. A tick records isolated evidence. [Beta.20 is available](VALIDATION.md#beta20-public-preview). The [live checklist](#live-acceptance-when-available) still applies.
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
@@ -18,6 +18,17 @@
 | 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
 | 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
 | 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Review remaining upstream changes, finish phone and live tests and publish after acceptance |
+
+## Remaining work after beta.20
+
+Use the [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in) as the baseline. Keep each box open until its live evidence is recorded. Never repeat the completed physical prompt. Use fresh, distinct test requests for new cases.
+
+- [ ] **1. Fix phone reliability first.** Complete browser sign-in with the app in the background. On Wi-Fi or VPN loss, show the real connection state, retain the draft and recover the original chat when reachable. Bring the latest reply into view or offer a jump to it without disrupting someone reading older messages. Kill the process during an unacknowledged send. Recover the original request and receipt with one prompt and one answer, or show the uncertain outcome without sending again.
+- [ ] **2. Verify continuity.** Use two phones and Desktop to check the same account, chat ID, writer handoff and workspace. Test both owners in all four worker availability states, including an active project goal. Record the actual serving model. Keep chat available when worker actions must wait. Prove no duplicate dispatch after a worker returns.
+- [ ] **3. Enable the private inbox and activity safely.** Follow the [deployment decision](PRIVATE_MESSAGING_P0.md#next-live-decision) and obtain separate authorization. Verify profile boundaries and ordinary text first. Test unsolicited delivery, ordered unread recovery and the same live activity on both devices. Distinguish delayed gateway pickup from a stalled worker and show recovery. One long read must reach its final answer without another prompt.
+- [ ] **4. Prove two-way media.** Test shared links, camera images, files, audio and video in new and existing conversations. Check real comprehension, p239 replies, interrupted transfers, privacy, deletion and playback as described in group 4.
+- [ ] **5. Test background delivery and decisions.** Use both Wi-Fi and mobile data, locked screens, restart and revoked access. Open the exact private request after unlock. Verify one allowed effect, zero denied or stale effects, and one scheduled occurrence with the correct worker and workspace after reconnect.
+- [ ] **6. Qualify the next preview.** Review privacy, pinned upstream compatibility and shutdown recovery. Repeat exact Android 8 and 17 inventories and separate fixtures, the physical signed upgrade, retention, a real Android installer update and public download checks. Publish accepted results and pause for review.
 
 ## Working agreement
 
@@ -99,6 +110,6 @@
 | Approved private Pi | Compare the current runtime and database with the isolated candidate. The earlier comparison covered 19 of 94 paths. Preserve routing, authentication and grants. Verify an encrypted backup, rollback and idle window, then obtain separate activation approval. Confirm authenticated routes, profile isolation and ordinary text before enabling additional flows. Reconcile new writes before rollback. |
 | Real Hermes and Spark | [One existing conversation passed](VALIDATION.md#live-test-chat-and-private-sign-in). Verify actual serving identity, both worker owners, real attachment comprehension using distinctive test content, independent delivery, p239 audio, long-read progress and one approved scheduled receipt after reconnect. |
 | Xiaomi | [Signed upgrade and sample retention checks passed](VALIDATION.md#beta20-on-xiaomi). Retest background sign-in, automatic recovery and the media flows. The first Wi-Fi interruption required manual VPN recovery. On both Wi-Fi and mobile data, lock the device, receive a generic notification, unlock to the right request, allow once and deny separate harmless actions. Check VPN recovery, battery restrictions, restart, microphone and Bluetooth. Restore original network preferences. |
-| Public preview | After acceptance on the final source, publish the original-key APK with release notes, checksums, certificate, SBOM and evidence. Verify a public download and the Android updater. Keep Discord available as a fallback until the owner accepts the replacement. |
+| Next accepted preview | After acceptance on the final source, publish the original-key APK with release notes, checksums, certificate, SBOM and evidence. Verify a public download and the Android updater. Keep Discord available as a fallback until the owner accepts the replacement. |
 
 New offline AI development and stable promotion remain separate. After live acceptance and preview publication, pause for product review.
