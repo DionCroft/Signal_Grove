@@ -4,7 +4,7 @@
 
 **Physical testing started.** The original-key beta.20 APK upgraded the main app from beta.17 in place. [Xiaomi evidence](docs/VALIDATION.md#beta20-on-xiaomi) covers saved API access, history, local model visibility and updater preferences. The [18 implementation tasks](docs/P0_IMPLEMENTATION_PLAN.md) passed in isolation at `02b909b`.
 
-**Next action.** Verify the private Webapp identity and default profile in the upgraded main app, then use a dedicated test conversation to check delivery. Keep beta.20 private pending live acceptance.
+**Next action.** Address the [Xiaomi sign-in and recovery findings](docs/VALIDATION.md#live-test-chat-and-private-sign-in). A real same-chat turn passed on the signed upgrade. Reopening after process death retained the exact pair. The Wi-Fi test needed manual VPN recovery. The live deployment lacks the private inbox and file upload support seen in isolation. Keep beta.20 private pending acceptance.
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 

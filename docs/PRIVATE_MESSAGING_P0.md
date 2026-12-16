@@ -92,18 +92,18 @@ Use dedicated owner test conversations and harmless fixtures. Keep chat content,
 | --- | --- |
 | Signed main app upgrade | [Xiaomi beta.17 to beta.20](VALIDATION.md#beta20-on-xiaomi) passed in place with the original key. |
 | Message the same chat with either or both workers off | Ordinary text passed in isolation. Full phone acceptance and blocked cases remain open. |
-| Continue an existing conversation | Proven on prior and current private builds. Original test conversation exchanged text. The selected personal chat was opened without sending. |
+| Continue an existing conversation | [Signed beta.20](VALIDATION.md#live-test-chat-and-private-sign-in) exchanged a single test prompt and exact reply on the original thread. Cold reopening retained both. |
 | Send and receive text and links | Text proven. Bidirectional link acceptance remains open. |
-| Send images, documents, audio and video | Client and isolated transport tests only. Verify actual processing in the same chat. |
+| Send images, documents, audio and video | The signed phone build reported these uploads unavailable in the live test chat. Isolated transport evidence only. |
 | Receive and open all four media groups | Partial client support. Document viewing and physical delivery remain open. |
-| Receive a Hermes-initiated message | Isolated producer only. Real event delivery pending. |
+| Receive a Hermes-initiated message | The live test chat reported no private inbox. Real delivery remains open. |
 | Receive a playable Kat voice note | No live p239 proof. |
 | Receive a private locked notification | No locked Xiaomi proof for this install. |
 | Allow once and deny harmless requests | Both real decisions and exact outcomes remain open. |
 | Observe tool and project activity | Verify elapsed time and last confirmed progress before and after a stall. |
 | Recover missed messages in order | Isolated replay proven. Repeat with real missed deliveries. |
-| Switch between Wi-Fi and mobile data | Private route required foreground help. Full transition remains open. |
-| Recover after app and device restarts | Draft and in-place reconnect evidence only. Check monitoring and unread restoration after reboot. |
+| Switch between Wi-Fi and mobile data | The Wi-Fi-only interruption needed manual VPN recovery. Cellular data was disabled. Full transition remains open. |
+| Recover after app and device restarts | The completed turn survived a cold process restart. Verify loss during a pending turn, unread restoration and monitoring across reboot. |
 | Retain the exact chat, profile and workspace | Chat and profile verified. Check the worker and authoritative working copy against the live receipt. |
 | Operate without Discord | Original text path verified. Repeat across all delivery types. |
 | Avoid duplicate deliveries and executions | Individual text and isolated transfer results only. Verify failures, decisions and scheduled occurrence recovery end to end. |

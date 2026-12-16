@@ -2,6 +2,8 @@
 
 ## Private messaging · 16 December 2026
 
+[Live test and recovery](docs/VALIDATION.md#live-test-chat-and-private-sign-in) distinguishes one confirmed text exchange from the remaining private inbox, media and approval checks.
+
 [Xiaomi upgrade](docs/VALIDATION.md#beta20-on-xiaomi) records the actual beta.17 baseline and original-key beta.20 installation separately from the beta.19 emulator upgrades.
 
 [Final isolated results](docs/VALIDATION.md#p0-messaging-implementation) for `02b909b` include both debug APK pairs, separate report hashes and signed build provenance. The [hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) and local tests each covered all 2,895 cases.

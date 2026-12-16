@@ -2,7 +2,7 @@
 
 ## P0 feature branch · 16 December 2026
 
-**Xiaomi beta.20 is installed.** The [upgrade checks](docs/VALIDATION.md#beta20-on-xiaomi) passed. The chat API connected with its saved settings. Verify the separate private Webapp session before considering a live send. Use a dedicated test conversation only. Keep the personal history intact.
+**Xiaomi beta.20 is installed.** [Physical results](docs/VALIDATION.md#live-test-chat-and-private-sign-in) include one confirmed exchange, a cold restart, reviewed reconnect and assisted VPN recovery. The owner requested that the VPN remain connected. Keep Signal Grove visible in a floating window during browser authorization if the device freezes it. Start a fresh login after an expired code. Never copy the callback URL. The saved default profile was verified. Do not repeat the completed prompt.
 
 The latest monitor binds each status update and notification Stop action to one run. After stopping and restarting, a delayed callback must leave the new status intact. The keyboard can obscure Save on the personal task editor. Dismiss it before saving. Do not infer that a synthetic task or alert establishes real personal data retention.
 
