@@ -1,8 +1,10 @@
 # Evidence navigation
 
-## Private messaging · 15 December 2026
+## Private messaging · 16 December 2026
 
-[Final isolated results](docs/VALIDATION.md#p0-messaging-implementation) for `02b909b` include both debug APK pairs, separate report hashes and signed build provenance. The [hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) and local tests each covered all 2,895 cases. The [18-task checklist](docs/P0_IMPLEMENTATION_PLAN.md) is complete in isolation. Phone testing, live services and publication are pending.
+[Xiaomi upgrade](docs/VALIDATION.md#beta20-on-xiaomi) records the actual beta.17 baseline and original-key beta.20 installation separately from the beta.19 emulator upgrades.
+
+[Final isolated results](docs/VALIDATION.md#p0-messaging-implementation) for `02b909b` include both debug APK pairs, separate report hashes and signed build provenance. The [hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) and local tests each covered all 2,895 cases.
 
 [Approval monitor candidate](docs/VALIDATION.md#p0-messaging-implementation) at `b4154f5` records both signed upgrades, interruption checks, paired replay and the local archive failure. Its [hosted checks](https://github.com/DionCroft/Signal_Grove/actions/runs/49607713816) use the earlier test companion. Keep final companion results separate.
 

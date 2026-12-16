@@ -8,7 +8,7 @@
 
 ## Development checkpoint · 15 December
 
-**18 of 18 tasks passed their isolated implementation checks.** Both local emulators and [GitHub Actions](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) passed all 2,895 standard cases at `02b909b`. A tick records isolated evidence. [Candidate results](VALIDATION.md#p0-messaging-implementation) cover the signed upgrade and remaining limits. **Paused before Xiaomi testing.** Beta.19 remains public. The [live checklist](#live-acceptance-when-available) still applies.
+**18 of 18 tasks passed their isolated implementation checks.** Both local emulators and [GitHub Actions](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) passed all 2,895 standard cases at `02b909b`. [Xiaomi testing](VALIDATION.md#beta20-on-xiaomi) started with a signed beta.17 to beta.20 upgrade. A tick records isolated evidence. Beta.19 remains public. The [live checklist](#live-acceptance-when-available) still applies.
 
 | Group | Working in isolation | Remaining proof |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 3 | Host producer functions, idle gateway delivery, paired inbox and paired activity replay, delayed pickup, recovery, confirmed writing and saving, reviewed voice progress and optional endpoint, model and page facts | Supervised producers, live file read, writing and p239 delivery with actual model observations |
 | 4 | Account-bound camera and picker, model limitations by file type, rejected-batch warnings, offline transcription, size options, zoom, grant loss, verified Downloads export, encrypted retention and deletion, playback controls, editable voice transcript, cancelled transfer reselection and one new file chat over authenticated emulator TLS | Live transfers, actual model comprehension, physical microphone and p239 delivery |
 | 5 | Foreground catch-up, partial scan reporting and rotation, Swipe and retap, sign-in revocation, blocked channel recovery, paired restarts, exact in-place decision review and alert withdrawal, simulated project approval and receipt, single-question review, workspace and scheduler receipt simulation | Live worker scope, Xiaomi background delivery, network changes and physical reboot |
-| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Upgrade the phone, review remaining upstream changes, test the live system and publish after acceptance |
+| 6 | Room upgrades and privacy review, debug updater, two pinned comparisons, paused queues, profile-bound OAuth, all 2,895 local standard cases, private signed Demo upgrade on both APIs and fixture updater selection | Review remaining upstream changes, finish phone and live tests and publish after acceptance |
 
 ## Working agreement
 
@@ -98,7 +98,7 @@
 | --- | --- |
 | Approved private Pi | Compare the current runtime and database with the isolated candidate. The earlier comparison covered 19 of 94 paths. Preserve routing, authentication and grants. Verify an encrypted backup, rollback and idle window, then obtain separate activation approval. Confirm authenticated routes, profile isolation and ordinary text before enabling additional flows. Reconcile new writes before rollback. |
 | Real Hermes and Spark | Verify actual serving identity, both worker owners, an existing conversation, real attachment comprehension using distinctive test content, independent delivery, p239 audio, long-read progress and one approved scheduled receipt after reconnect. |
-| Xiaomi | Install the signed upgrade in place. Confirm saved connections, chats, models, tasks and settings. Repeat the same-chat and media flows. On both Wi-Fi and mobile data, lock the device, receive a generic notification, unlock to the right request, allow once and deny separate harmless actions. Check VPN recovery, battery restrictions, restart, microphone and Bluetooth. Restore original network preferences. |
+| Xiaomi | [Signed upgrade and sample retention checks passed](VALIDATION.md#beta20-on-xiaomi). Repeat the same-chat and media flows. On both Wi-Fi and mobile data, lock the device, receive a generic notification, unlock to the right request, allow once and deny separate harmless actions. Check VPN recovery, battery restrictions, restart, microphone and Bluetooth. Restore original network preferences. |
 | Public preview | After acceptance on the final source, publish the original-key APK with release notes, checksums, certificate, SBOM and evidence. Verify a public download and the Android updater. Keep Discord available as a fallback until the owner accepts the replacement. |
 
-New offline AI development and stable promotion remain separate. Resume with the Xiaomi upgrade only when the owner is ready. After live acceptance and preview publication, pause for product review.
+New offline AI development and stable promotion remain separate. After live acceptance and preview publication, pause for product review.

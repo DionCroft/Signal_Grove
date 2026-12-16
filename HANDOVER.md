@@ -1,8 +1,8 @@
 # Signal Grove handover
 
-## P0 feature branch · 15 December 2026
+## P0 feature branch · 16 December 2026
 
-**Resume with the Xiaomi baseline.** Verify the device, package, installed version and signing certificate. Record counts and settings without copying personal messages or credentials. Check the [private beta.20 APK digest](docs/VALIDATION.md#p0-messaging-implementation) before updating in place. Preserve data and compare the saved connection, history, phone models, tasks and settings after the upgrade. Stop on a signer mismatch. Never uninstall to work around it.
+**Xiaomi beta.20 is installed.** The [upgrade checks](docs/VALIDATION.md#beta20-on-xiaomi) passed. The chat API connected with its saved settings. Verify the separate private Webapp session before considering a live send. Use a dedicated test conversation only. Keep the personal history intact.
 
 The latest monitor binds each status update and notification Stop action to one run. After stopping and restarting, a delayed callback must leave the new status intact. The keyboard can obscure Save on the personal task editor. Dismiss it before saving. Do not infer that a synthetic task or alert establishes real personal data retention.
 

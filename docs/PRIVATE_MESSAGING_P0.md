@@ -90,6 +90,7 @@ Use dedicated owner test conversations and harmless fixtures. Keep chat content,
 
 | Xiaomi and live Hermes requirement | Current evidence |
 | --- | --- |
+| Signed main app upgrade | [Xiaomi beta.17 to beta.20](VALIDATION.md#beta20-on-xiaomi) passed in place with the original key. |
 | Message the same chat with either or both workers off | Ordinary text passed in isolation. Full phone acceptance and blocked cases remain open. |
 | Continue an existing conversation | Proven on prior and current private builds. Original test conversation exchanged text. The selected personal chat was opened without sending. |
 | Send and receive text and links | Text proven. Bidirectional link acceptance remains open. |

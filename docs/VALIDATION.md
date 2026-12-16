@@ -1,5 +1,18 @@
 # Current development validation — audit follow-up
 
+## Beta.20 on Xiaomi
+
+**16 December 2026 · Private signed APK · Physical Android 17 device.** The public beta.19 to beta.20 rehearsal below used two emulators. The owner’s main app on the phone was still on beta.17. The main, trial, debug and standalone Messenger packages have separate storage.
+
+| Check | Observed result | Limits |
+| --- | --- | --- |
+| In-place installation | The original signing certificate matched. One USB replacement installed beta.20 (125) over beta.17 (122). Android retained the main UID and original installation time. The other installed Signal Grove package UIDs and versions matched the baseline. | No uninstall or data reset. The production APK came from `b4154f5`. |
+| Package verification | SHA-256 of the installed beta.20 APK matched `5ffc2e754f7074ede5bb5a82ce6814bce1e178de45fc1cfdccf90ccdfac357f5`. Microphone access remained granted. Notifications remained ungranted at first launch. | The USB installation does not establish a public GitHub update. |
+| Saved connection | The old install initially used saved offline data. After connecting the private VPN, Save & test connection succeeded with the original settings. Beta.20 launched directly into Conversations, with the same HTTPS address and a successful connection without API key entry. | No change to the Pi. Management identity is checked separately. |
+| History | The first visible conversation title matched a private keyed comparison from the old app. The new screen showed six conversation rows in the viewport. | A matching title alone cannot establish the underlying session ID, write access or a delivered reply. The full inventory was not counted. |
+| Phone data | The LFM3 entry and displayed installed size of 1.05 GB matched. Both screens showed completed phone history. An existing phone chat opened on beta.20 with no model loaded. The personal task count stayed at zero. | No model inference or byte-level model verification. A zero task count cannot prove nonempty task retention. |
+| Preferences | Daily checks and preview releases remained enabled. A manual update check reported no newer release. | No public beta.20 asset or upgrade through the updater was tested. |
+
 ## P0 messaging implementation
 
 15 December 2026 · [Plan](P0_IMPLEMENTATION_PLAN.md) · Development branch `feature/p0-private-messaging` · Full debug app on temporary Android 8 and 17 x86_64 emulators.
@@ -90,7 +103,7 @@ The published beta.19 remains the starting point. These checks used only synthet
 | Test companion | `dbc2d954ec2249ecaeba354753aa300d2ab4d48253436a5dd38a90ecb1522816` | `cea90d57bd8f4832b362c4f884bbcbb68baf0e9d312c0b4cb2156eda989461ef` |
 | `standard-device-coverage.json` | `731dac08792ea142f4058d4b1f61b8aeb521fd4aae9b2ac5c52172c2f452ac0e` | `97cf23b3df9740986b8632cb859dcaf4eaf465d39b11056654ab2e6f202ffbc2` |
 
-**Next phase.** The [Xiaomi and live checks](P0_IMPLEMENTATION_PLAN.md#live-acceptance-when-available) remain open. Demo retention covers one synthetic task. Keep beta.20 private until real saved data, delivery, approvals and receipt recovery have been verified. No new service was activated.
+**Next phase at the isolated checkpoint.** See the [physical results](#beta20-on-xiaomi) and the [remaining live checks](P0_IMPLEMENTATION_PLAN.md#live-acceptance-when-available).
 
 At `6cf417d`, 1,537 JVM tests and 36 integrated checks on each API passed locally. Debug lint flagged one direct StateFlow read in the new inference fixture and 58 warnings. The follow-up uses lifecycle-aware state collection. [The first hosted build](https://github.com/DionCroft/Signal_Grove/actions/runs/49525238559) failed on that lint error before device testing. [The next matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49526866785) targets `5af71bb`. Its verification job passed, but Android 8 shard 1 exited with status 255 on the wake command before installation. The updated runner first reads the display state, wakes only when needed and verifies the result. See the [new matrix at `7d13143`](https://github.com/DionCroft/Signal_Grove/actions/runs/49533999456). Neither matrix covers subsequent test additions.
 

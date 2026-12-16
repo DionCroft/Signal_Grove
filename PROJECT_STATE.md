@@ -1,10 +1,10 @@
 # Signal Grove project state
 
-## Private messaging · 15 December 2026
+## Private messaging · 16 December 2026
 
-**Paused after isolated validation.** All [18 implementation tasks](docs/P0_IMPLEMENTATION_PLAN.md) passed. At `02b909b` the local emulators and [GitHub](https://github.com/DionCroft/Signal_Grove/actions/runs/49624872013) each passed all 2,895 standard cases. The [private signed beta.20 upgrade](docs/VALIDATION.md#p0-messaging-implementation) used production code from `b4154f5` on both emulators.
+**Physical testing started.** The original-key beta.20 APK upgraded the main app from beta.17 in place. [Xiaomi evidence](docs/VALIDATION.md#beta20-on-xiaomi) covers saved API access, history, local model visibility and updater preferences. The [18 implementation tasks](docs/P0_IMPLEMENTATION_PLAN.md) passed in isolation at `02b909b`.
 
-**Next action.** When the owner resumes, check the Xiaomi’s installed version and signing certificate, then record the saved-data baseline before any in-place upgrade. Keep beta.20 private pending live acceptance.
+**Next action.** Verify the private Webapp identity and default profile in the upgraded main app, then use a dedicated test conversation to check delivery. Keep beta.20 private pending live acceptance.
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
 
@@ -14,7 +14,7 @@ The latest local checks cover camera grant revocation, offline voice-note transc
 
 The emulator branch now covers profile-bound grant loss after process death, mixed attachment consent, reported model facts, exact native approval choices, open-text questions and blocked notification channels. The fixed Close control passed three dedicated repeats on each API, followed by 112 combined cases per API. Verified notification routing, project decisions, mixed file transfer and writing progress now have focused evidence. The two-device activity check recovered one final answer with both reply steps preserved. The shared chat and approval features require matching server capabilities. No server rollout or store promotion has occurred.
 
-Both emulators passed a [new file chat over private loopback TLS](docs/contracts/2026-12-14-private-files-candidate.md#android-transport-check) and cross-profile notification tests after process loss. The handler was synthetic. Compare the [development CI matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49533999456) with the exact case inventory for its source. An earlier Android 8 shard stopped on a pre-install wake command. The earlier integrated run failed on a test lint error fixed in `d9b786e`. The [upstream contract report](docs/contracts/2026-12-15-upstream-paths.md) now distinguishes moved modules from a retired catalog. Compare [the follow-up matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49546889420) separately. These runs predate the mixed media checks. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. No Xiaomi checks have been performed on this source.
+Both emulators passed a [new file chat over private loopback TLS](docs/contracts/2026-12-14-private-files-candidate.md#android-transport-check) and cross-profile notification tests after process loss. The handler was synthetic. Compare the [development CI matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49533999456) with the exact case inventory for its source. An earlier Android 8 shard stopped on a pre-install wake command. The earlier integrated run failed on a test lint error fixed in `d9b786e`. The [upstream contract report](docs/contracts/2026-12-15-upstream-paths.md) now distinguishes moved modules from a retired catalog. Compare [the follow-up matrix](https://github.com/DionCroft/Signal_Grove/actions/runs/49546889420) separately. These runs predate the mixed media checks. The previous Android 8 timeout remains unexplained. Production activation needs a separate backup, rollback review and authorization. The current phone results are linked above.
 
 ## Main application beta.19 — 14 December 2026
 
