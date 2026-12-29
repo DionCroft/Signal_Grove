@@ -1,12 +1,18 @@
 # Signal Grove project state
 
+## Browser control and local AI · 29 December 2026
+
+**Planning complete.** The [new milestone](docs/BROWSER_BUILD_PLAN.md) takes priority over general client parity. [Read-only comparison](docs/HERMES_MOBILE_COMPATIBILITY.md) identified a different active gateway from the beta.20 phone trial. The official connector, browser execution, real phone sign-in and screen control remain unproven on that deployment. The historical messaging and physical evidence below retains its original scope.
+
+**Next action when development resumes.** Build the [synthetic order case](docs/contracts/browser-order-v1.json) and a separate read-only verifier on the execution worker. First demonstrate the reference driver's one-save, zero-denial and lost-response cases without a model. No live gateway change or model switch.
+
 ## Private messaging · 16 December 2026
 
 **Physical testing started.** The original-key beta.20 APK upgraded the main app from beta.17 in place. [Xiaomi evidence](docs/VALIDATION.md#beta20-on-xiaomi) covers saved API access, history, local model visibility and updater preferences. The [18 implementation tasks](docs/P0_IMPLEMENTATION_PLAN.md) passed in isolation at `02b909b`.
 
-**Next action.** Address the [Xiaomi sign-in and recovery findings](docs/VALIDATION.md#live-test-chat-and-private-sign-in). A real same-chat turn passed on the signed upgrade. Reopening after process death retained the exact pair. The Wi-Fi test needed manual VPN recovery. The live deployment lacks the private inbox and file upload support seen in isolation. [Beta.20 is publicly available as an experimental preview](docs/VALIDATION.md#beta20-public-preview). Follow the [remaining goal](docs/P0_NEXT_GOAL.md) before declaring P0 accepted.
+**Previous priority.** Address the [Xiaomi sign-in and recovery findings](docs/VALIDATION.md#live-test-chat-and-private-sign-in). A real same-chat turn passed on the signed upgrade. Reopening after process death retained the exact pair. The Wi-Fi test needed manual VPN recovery. The earlier test host lacked the private inbox and file upload support seen in isolation. [Beta.20 is publicly available as an experimental preview](docs/VALIDATION.md#beta20-public-preview). Retain the [open messaging checks](docs/P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20).
 
-Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No change has been activated on the Pi. A receipt without confirmed storage cannot establish that the final reply was saved.
+Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No Signal Grove extension was activated on the Pi during that test. A receipt without confirmed storage cannot establish that the final reply was saved.
 
 Development is on `feature/p0-private-messaging`. The beta.20 preview is tagged from this branch. The stable release remains 1.0.0. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 

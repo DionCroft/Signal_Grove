@@ -1,5 +1,11 @@
 # Signal Grove handover
 
+## Browser milestone · 29 December 2026
+
+[Goal](docs/P0_NEXT_GOAL.md) · [Plan](docs/BROWSER_BUILD_PLAN.md) · [Interface map](docs/HERMES_MOBILE_COMPATIBILITY.md)
+
+Use the synthetic order case first. Keep the active deployment, maintained source and experimental inference host distinct. Recheck the authorized route before connecting any phone. Do not reuse old Pi credentials on another host. Retain the beta.20 work, local histories and original key. No site, adapter, approval grant or model trial was created in the planning pass.
+
 ## P0 feature branch · 16 December 2026
 
 [Beta.20 is public](docs/releases/1.1.0-beta.20.md). Use the [next goal](docs/P0_NEXT_GOAL.md) and the [ordered live checks](docs/P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) when development resumes. No server activation accompanied this preview.

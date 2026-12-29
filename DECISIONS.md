@@ -1,5 +1,9 @@
 # Decisions
 
+## 29 December 2026 · Browser execution before mobile parity
+
+Keep the full Android app. Prefer the documented self-hosted gateway and official clients for standard operations. Use gateway Chromium for the first task and compare inference independently. Desktop preview actions require a renderer. A separate phone-local planner must prove itself with remote inference disabled. The [build plan](docs/BROWSER_BUILD_PLAN.md) defines how to verify a single save and preserve a separate decision boundary. Earlier messaging checks stay open. No live configuration change follows from this decision.
+
 ## 14 December 2026 · Resume private messaging
 
 Use the private Messenger package and experimental branch for P0. Keep the existing API and native Webapp transports behind one conversation list. Only the authenticated server can grant a live attachment. Preserve the original session if the selected source cannot accept a file. Never send the file through a different chat automatically.

@@ -1,5 +1,7 @@
 # Private messaging with Hermes and Kat
 
+**29 December 2026.** This is the beta.20 messaging record. The [current plan](BROWSER_BUILD_PLAN.md) focuses on the gateway browser and phone-local models. The [deployment comparison](HERMES_MOBILE_COMPATIBILITY.md) explains why earlier host checks do not prove current phone access.
+
 **16 December 2026 · [Signal Grove beta.20](releases/1.1.0-beta.20.md) · Experimental messaging preview**
 
 See the [remaining work](P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) and [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in). The checklist below tracks live acceptance.
@@ -80,7 +82,7 @@ Keystore-backed credential protection and encrypted retained media do not encryp
 
 The isolated candidate spans 94 distinct files across two layers. The saved historical snapshot establishes a known prior hash for only 19. See the [deployment comparison](VALIDATION.md#private-messaging-expansion).
 
-The current approval covers isolated staging and testing only. Leave the active gateway and its users in place. Before requesting a live change, compare the exact deployed generation with the candidate, preserve host-specific routing and authentication, review grants and database compatibility, verify a recoverable encrypted backup, identify the rollback generation and agree on an idle maintenance window. No restart or capability change is authorized by this document.
+The earlier approval covered isolated staging and testing on the previous host only. Leave the active gateway and its users in place. Before requesting a live change, compare the exact deployed generation with the candidate, preserve host-specific routing and authentication, review grants and database compatibility, verify a recoverable encrypted backup, identify the rollback generation and agree on an idle maintenance window. No restart or capability change is authorized by this document.
 
 After a separately approved activation, verify private routes, authenticated and unauthenticated access, profile boundaries, negotiated extensions and existing text chat first. Stop if an identity, capability or receipt is uncertain. On failure, reconcile new admissions before changing generations. Preserve newer data and check the original routes and outstanding receipts again. Never restore an older database over live messages or repeat an uncertain operation.
 

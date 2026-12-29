@@ -1,15 +1,16 @@
 # Signal Grove goal
 
-**P0 · 16 December 2026.** Replace Discord for everyday private messaging with Hermes and Kat in the main Android app. [Beta.20](releases/1.1.0-beta.20.md) is an experimental preview. All 18 implementation tasks passed in isolation. On the Xiaomi, one prompt and one answer survived reopening the original chat after process loss. Live P0 acceptance remains open.
+## Current priority · 29 December 2026
 
-**[Copy the current goal](P0_NEXT_GOAL.md)** · [Remaining work in order](P0_IMPLEMENTATION_PLAN.md#remaining-work-after-beta20) · [Physical evidence](VALIDATION.md#beta20-on-xiaomi)
+Make Signal Grove useful alongside the official Hermes client. The first milestone is one independently verified browser task controlled from Android, followed by a measured comparison of server and phone-local planners. Keep the beta.20 messaging and offline functionality working.
 
-Start with Xiaomi sign-in, network recovery and finding the newest reply. Then prove reliable conversation handoff, prepare a separately approved host rollout, and verify two-way media, activity, private alerts, approvals and scheduled receipts. Keep credentials, private content and execution scope protected. Implement each group first, then validate, commit and push it. Respect the weekly stop at 50% remaining. Preserve existing connections, local AI, history and signing identity. Pause for review after the accepted preview. Defer new offline AI features and stable promotion.
+**[Copy the current goal](P0_NEXT_GOAL.md)** · [Build plan](BROWSER_BUILD_PLAN.md) · [Gateway and mobile compatibility](HERMES_MOBILE_COMPATIBILITY.md) · [Common benchmark](contracts/browser-order-v1.json)
 
-## P0 — Private two-way Hermes messaging
+Begin with the disposable site, verifier and reference driver. Then prove the isolated gateway browser path, phone review and recovery. Require independent evidence for the exact saved result. Keep live services and approvals unchanged. Pause at the demo for review. The earlier Discord replacement plan remains a backlog. No previous live acceptance item is closed by this change of priority.
 
-Make Signal Grove the private inbox for the owner's AI models. Complete
-this before the stable release work below.
+## Earlier P0 — Private two-way Hermes messaging
+
+Retained messaging objectives from the previous plan follow. See the [acceptance record](P0_IMPLEMENTATION_PLAN.md) for what remains open.
 
 1. **Conversation continuity** — keep [the same Hermes conversation usable](PRIVATE_MESSAGING_P0.md#worker-independent-messaging)
    when either or both Windows workers are offline. Prove one phone message,

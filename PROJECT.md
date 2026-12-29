@@ -7,13 +7,14 @@ repository; deployment records retain machine-specific paths privately.
 
 ## Objective
 
-Deliver a native Android Hermes companion with optional on-device conversation,
-reviewed model management and a grounded setup/troubleshooting helper. Complete
-the retained interoperability audit in tested, committed and pushed chunks.
+Build a native Android companion for reviewing Hermes browser tasks and
+running models locally. Start with the [verified browser task](docs/BROWSER_BUILD_PLAN.md).
+Preserve working conversation, private history, model management and help.
+Use official clients as the reference for shared gateway features.
 
 ## Scope and acceptance
 
-[GOAL](docs/GOAL.md), [audit ledger](docs/AUDIT_EXECUTION_PLAN.md) and
+[GOAL](docs/GOAL.md), [browser benchmark](docs/contracts/browser-order-v1.json), [audit ledger](docs/AUDIT_EXECUTION_PLAN.md) and
 [on-device acceptance](docs/ON_DEVICE_AI_PLAN.md) retain every open requirement.
 The project state records the current bounded stage, not overall completion.
 

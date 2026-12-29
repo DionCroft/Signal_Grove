@@ -1,5 +1,7 @@
 # P0 implementation plan · Private messaging in Signal Grove
 
+**Planning update · 29 December 2026.** The [browser and on-device build plan](BROWSER_BUILD_PLAN.md) now sets the development order. This document preserves beta.20 coverage and unverified messaging requirements. The Pi-specific steps below describe the previous deployment. Do not activate those patches on the unified gateway. Compare the [current interfaces](HERMES_MOBILE_COMPATIBILITY.md) before considering a new rollout.
+
 **16 December 2026 · [Beta.20 experimental preview](releases/1.1.0-beta.20.md) · [Current goal](P0_NEXT_GOAL.md)**
 
 **Outcome.** Continue the same Hermes conversation when either or both project computers are asleep. Let Kat initiate messages, exchange files and voice notes, show live progress and request decisions directly in Signal Grove. Preserve the existing offline experience. A user should be able to complete these workflows without Discord.
@@ -21,7 +23,7 @@
 
 ## Remaining work after beta.20
 
-Use the [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in) as the baseline. Keep each box open until its live evidence is recorded. Never repeat the completed physical prompt. Use fresh, distinct test requests for new cases.
+Use the [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in) as historical evidence for the prior endpoint. Keep each box open until its live evidence is recorded. Never repeat the completed physical prompt. Use fresh, distinct test requests for new cases.
 
 - [ ] **1. Fix phone reliability first.** Complete browser sign-in with the app in the background. On Wi-Fi or VPN loss, show the real connection state, retain the draft and recover the original chat when reachable. Bring the latest reply into view or offer a jump to it without disrupting someone reading older messages. Kill the process during an unacknowledged send. Recover the original request and receipt with one prompt and one answer, or show the uncertain outcome without sending again.
 - [ ] **2. Verify continuity.** Use two phones and Desktop to check the same account, chat ID, writer handoff and workspace. Test both owners in all four worker availability states, including an active project goal. Record the actual serving model. Keep chat available when worker actions must wait. Prove no duplicate dispatch after a worker returns.
@@ -40,7 +42,7 @@ Use the [Xiaomi results](VALIDATION.md#live-test-chat-and-private-sign-in) as th
 
 ## 1. Same chat even when workers are offline
 
-**First change.** Extend `MainMessengerFlowTest` with a writable synthetic existing conversation. Its beta.19 history fixture rejects writes. Reuse the standalone `MessengerUiTest` and `MessengerProcessTest` patterns in the full-app test source set.
+**Original first change.** Extend `MainMessengerFlowTest` with a writable synthetic existing conversation. Its beta.19 history fixture rejects writes. Reuse the standalone `MessengerUiTest` and `MessengerProcessTest` patterns in the full-app test source set.
 
 - [x] **1A — Send and recover.** Persist the original submission ID before sending. Have the fixture accept the turn and drop the acknowledgement. Reopen from another process, check the original receipt and recover the reply without resending. Repeat for a lost stream, duplicate tap and missing receipt. Unknown stays visible until the original result is resolved.
 - [x] **1B — Separate messages from project actions.** In the maintained dispatcher, keep greetings and independent conversation available during an active goal or a missing worker receipt. Hold actions requiring the unavailable owner, clarify ambiguous requests and retain the original assignment. Preserve Spark automatic routing and explicit model locks. If inference is unreachable, retain the draft and explain why.

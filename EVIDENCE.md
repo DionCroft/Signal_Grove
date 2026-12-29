@@ -1,5 +1,11 @@
 # Evidence navigation
 
+## Browser plan · 29 December 2026
+
+The [interface comparison](docs/HERMES_MOBILE_COMPATIBILITY.md) distinguishes the official guide, pinned public contracts, installed source and prior device evidence. Read-only checks covered service status, launcher source and install stamp, Tailscale route targets, the established HTTPS root and unsigned identity response, and relevant generated methods. No authenticated session, browser or push assertion follows from those checks.
+
+The [fixture specification](docs/contracts/browser-order-v1.json) is synthetic. Recompute totals in integer pence for in-stock blue notebooks at quantity three. The unique minimum is B2 at 615 pence. The planned outcome table expects one write for approval or lost-response recovery, and zero for every refusal path. No model was run and no order was saved.
+
 ## Private messaging · 16 December 2026
 
 [Public preview verification](docs/VALIDATION.md#beta20-public-preview) covers the exact signed download, five asset digests and the Android release selector against live GitHub feeds.

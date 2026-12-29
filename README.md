@@ -22,6 +22,12 @@
 
 <p align="center"><em>Signal Grove’s wide layout and the phone model catalogue.</em> <a href="docs/screenshots.md">More screenshots</a></p>
 
+## Next experiment · Review a browser task from Android
+
+The [build plan](docs/BROWSER_BUILD_PLAN.md) starts with a disposable order. The phone will show what Hermes selected, ask before saving and check the saved result after reconnecting. We will compare gateway and phone-local reasoning on the same task. This is planned work. Beta.20 still uses the [existing messaging flow](docs/PRIVATE_MESSAGING_P0.md).
+
+[How this complements the official Hermes app](docs/HERMES_MOBILE_COMPATIBILITY.md) · [Benchmark case](docs/contracts/browser-order-v1.json)
+
 ## Install or update
 
 Signal Grove runs on **Android 8.0 and later**. It is an independent community app for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
