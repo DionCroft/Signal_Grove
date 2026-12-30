@@ -64,6 +64,9 @@ class ManagementAddressFlowTest {
         compose.waitForIdle()
         val viewModel = management
         compose.runOnUiThread {
+            // Home may have restored this same scope before the test reached the bind.
+            // Start a fresh restore in this UI turn, just as restoreFixtureManagement does.
+            viewModel.bind("demo")
             viewModel.bind(connection.scope)
             // Dismiss before the IO read can deliver its result back to the main thread.
             assertFalse(viewModel.state.value.signedIn)

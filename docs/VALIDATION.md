@@ -1,6 +1,16 @@
 # Current development validation — audit follow-up
 
 
+## Beta.21 signed candidate · 30 December 2026
+
+The build from [c07fc94](https://github.com/DionCroft/Signal_Grove/commit/c07fc9420b8a9ac1697853f46f2e3db3bf4f407e) used Gradle version overrides `1.1.0-beta.21` and `126`. The signed production APK is 120,018,968 bytes, SHA-256 `9759a1971936abd9710993dd69cd1bcb28fe7dfe4b9981a933157c4794579fdc`. Android verified the original certificate and v2 and v3 signatures. Both debug packages built. All 1,719 local JVM tests passed without skips. Both lint variants finished with zero errors and one hint each, with 58 debug and 57 release warnings.
+
+Android 8 and Android 17 emulators accepted an in-place upgrade from the published beta.20 APK. Each retained its UID and first installation time, matched the installed APK digest and launched into Demo mode. Against candidate metadata the compiled release selector offered the exact APK for beta.18 through beta.20 with previews enabled. It restored the saved selection and offered no update to beta.21 or stable-only users. This test used synthetic metadata. No physical phone, real profile or live Hermes session participated.
+
+[The first hosted Android run](https://github.com/DionCroft/Signal_Grove/actions/runs/52785540881) reported two failures in Android 8 shard 1. The profile test assumed Home had not already restored the saved scope. The search test checked the model menu while text focus could scroll the field back into view. Both passed in isolation with the original companion. The revised fixture starts a new restoration on the UI thread before cancel and rebind. The search test waits for the model control to become visible before its single click. All assertions remain. Both tests passed three consecutive times locally and the two complete classes passed all eight tests together on Android 8.
+
+The separate [upstream inspection](https://github.com/DionCroft/Signal_Grove/actions/runs/52785540834) failed on relocated files. A follow-up static inspection of the two pinned revisions identified management interface changes, including retirement of MCP catalogue installation. Compatibility remains open. The production package keeps browser controls disabled.
+
 ## Selection and refusal outcomes · 30 December 2026
 
 **The same 30/32 score concealed different decisions.** The [paired grader](contracts/browser-selection-v1.md#read-selection-and-stop-counts-separately) now breaks down the 20 catalogues with a winner and the 12 requiring a stop. Each refusal reason retains its own counts. The original paired scores, timing checks and restrictions on browser use remain in place.

@@ -48,7 +48,10 @@ class PhoneHistorySearchUiTest {
         compose.onNodeWithTag("phone-history-search-text").performScrollTo().performTextInput("[花园.*]")
         val models = compose.onNodeWithTag("phone-history-model-menu")
         val forest = compose.onNodeWithTag("phone-history-model-${second.modelSha256}")
-        models.performScrollTo().assertIsDisplayed().performClick()
+        // Text focus can scroll the field back into view while the keyboard opens.
+        // Wait for the menu to be visible before the single click.
+        compose.waitUntil(5_000) { models.performScrollTo().isDisplayed() }
+        models.assertIsDisplayed().performClick()
         compose.onNodeWithTag("phone-history-model-all").assertIsSelected()
         forest.performScrollTo().assertIsDisplayed().assertIsNotSelected().performClick()
         forest.assertDoesNotExist()
