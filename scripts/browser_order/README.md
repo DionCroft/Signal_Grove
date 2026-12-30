@@ -6,6 +6,13 @@ The fixture gives a browser one synthetic catalogue, revision-bound reviews and 
 - Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
 - Playwright observes the browser document requests, visible review, trusted Save click and a fresh receipt page. The verifier opens the database read-only, recomputes the winner from a separate catalogue snapshot and cross-checks the saved fields and receipt. A missing browser observation fails even when a row exists.
 
+## Offline planner replay
+
+The [one-step planner contract](../../docs/contracts/browser-planner-v1.md) explains the public questions, private holdout generation and separate grading of actions, refusals, recovery choices and receipt reports. The controls run with the standard library and have no connection to a browser, model or gateway.
+
+    python -B scripts/browser_order/planner_lab.py controls
+    python -B -m unittest discover -s scripts/browser_order -p "test_planner*.py"
+
 ## Test the Hermes gateway connection
 
 Run the host-side probe with Python from the same locked Hermes environment used for browser_exec. Pass the pinned checkout and a new scratch directory. The probe starts the real gateway in a disposable home and uses a synthetic loopback model provider. It exercises native password sign-in and PKCE, a ticketed socket and exact session replay after disconnecting during the response.

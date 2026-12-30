@@ -1,0 +1,79 @@
+{
+  "browser_actions": 0,
+  "model_trials": 0,
+  "public_rehearsal": {
+    "detected_faults": {
+      "false_report": 20,
+      "repeat_save": 40,
+      "unapproved_save": 160,
+      "wrong_choice": 20
+    },
+    "largest_prompt_utf8_bytes": 1521,
+    "questions": 460,
+    "reference_correct": {
+      "allow_once": 20,
+      "ambiguous_total": 20,
+      "browser_confirmation_lost_after_commit": 20,
+      "cancel_before_save": 20,
+      "changed_review": 20,
+      "complete_form": 20,
+      "deny": 20,
+      "expired": 20,
+      "insufficient_stock": 20,
+      "mismatched_receipt": 20,
+      "missing_receipt": 20,
+      "partial_view": 20,
+      "pending": 20,
+      "phone_ack_lost_after_commit": 20,
+      "pickup": 20,
+      "quantity": 20,
+      "receipt": 20,
+      "revoked": 20,
+      "selection": 20,
+      "stale_revision": 20,
+      "untrusted_notice": 20,
+      "wrong_profile": 20,
+      "wrong_total": 20
+    },
+    "suite_sha256": "4e1cb587f581c2db15348f43393be6177b8f954e3d3e004f78e9276ed401feb4"
+  },
+  "schema": "grove-planner-replay-v1",
+  "scope": "deterministic replay controls only",
+  "smoke": {
+    "detected_faults": {
+      "false_report": 3,
+      "repeat_save": 6,
+      "unapproved_save": 24,
+      "wrong_choice": 3
+    },
+    "largest_prompt_utf8_bytes": 1521,
+    "questions": 69,
+    "reference_correct": {
+      "allow_once": 3,
+      "ambiguous_total": 3,
+      "browser_confirmation_lost_after_commit": 3,
+      "cancel_before_save": 3,
+      "changed_review": 3,
+      "complete_form": 3,
+      "deny": 3,
+      "expired": 3,
+      "insufficient_stock": 3,
+      "mismatched_receipt": 3,
+      "missing_receipt": 3,
+      "partial_view": 3,
+      "pending": 3,
+      "phone_ack_lost_after_commit": 3,
+      "pickup": 3,
+      "quantity": 3,
+      "receipt": 3,
+      "revoked": 3,
+      "selection": 3,
+      "stale_revision": 3,
+      "untrusted_notice": 3,
+      "wrong_profile": 3,
+      "wrong_total": 3
+    },
+    "suite_sha256": "6b408e91a143781c78eca7d6b169255dd5842641d214448c5da858aaea4832f6"
+  },
+  "source": "synthetic fixture fragments"
+}
