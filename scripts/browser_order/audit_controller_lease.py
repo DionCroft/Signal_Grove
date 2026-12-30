@@ -57,14 +57,22 @@ def check_history(events, controller, decision, items, case):
             "wrong grant, deadline or decision on final review")
 
 
-def audit(root):
+def audit(root, *, android=False):
     seen = set()
-    wanted = set(CASES)
+    wanted = {"correct_pickup", "correct_pickup_deny"} if android else set(CASES)
     runs = {}
     scanned = 0
     builds = set()
     for folder in sorted(root.iterdir()):
         require(folder.is_dir() and not folder.is_symlink(), "expected a run directory")
+        if android:
+            # Each --android-review command takes one case and creates a fresh scratch root.
+            children = list(folder.iterdir())
+            require(len(children) == 1 and children[0].is_dir() and not children[0].is_symlink(),
+                    "expected one Android case")
+            folder = children[0]
+            report = (folder / "android-browser-activity.log").read_text(encoding="utf8", errors="replace")
+            require(report.count("OK (1 test)") == 1 and "FAILURES" not in report, "missing Android result")
         identity, crops, files, saves = check(folder)
         evidence = json.loads((folder / "evidence.json").read_bytes())
         case = evidence["case"]
@@ -73,15 +81,24 @@ def audit(root):
         seen.add(identity)
         transfer, before, after, allowed = CASES[case]
         flags = evidence["controller_lease"]
+        if android:
+            require(flags["android_explicit_claim"] is True and flags["busy_viewer_read_only"] is True
+                    and not evidence.get("physical_usb_lab"), "missing emulator ownership check")
+        else:
+            require(flags["concurrent_claim_refused"] is True and flags["viewer_writes_refused"] is True
+                    and flags["viewer_stop_refused"] is (case in ("cancel_before_save", "stop_during_save")),
+                    "missing host viewer checks")
         require(flags["transfer"] == transfer and flags["sealed"] is (case != "correct_pickup_deny")
-                and flags["viewer_stop_refused"] is (case in ("cancel_before_save", "stop_during_save"))
                 and evidence["stop_before_confirmation"] is (case == "stop_during_save")
-                and all(flags[k] is True for k in ("concurrent_claim_refused", "viewer_writes_refused",
+                and all(flags[k] is True for k in (
                         "prior_allow_retired", "former_writer_refused", "fresh_review_required", "same_timeline"))
                 and saves == int(allowed) and evidence["order_attempts_before_decision"] == 0
                 and crops == evidence["review_count"] == 2 and evidence["authenticated_review"] is True
                 and evidence["canonical_browser_events"] == (8 if allowed else 4)
-                and evidence["android_prompt"] is False, "missing handoff evidence")
+                and all(evidence[k] is android for k in ("android_prompt", "android_activity_verified",
+                        "android_prompt_and_decision", "control_from_android"))
+                and evidence["prompt_count"] == evidence["reply_count"] == 1,
+                "missing handoff evidence")
         with closing(sqlite3.connect((folder / "browser-activity.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
             controller, = db.execute("SELECT generation,sealed_review,instance FROM controller")
             decisions = db.execute("SELECT revision,body,choice,received_ms,expires_ms FROM review").fetchall()
@@ -101,7 +118,8 @@ def audit(root):
     require(seed == "planner-example-217" and len(gateway) == 40 and gateway.isalnum()
             and all(v.isdecimal() for v in browser.split(".")), "unexpected public build metadata")
     return dict(gateway_revision=gateway, browser_build=browser, seed=seed, lease_seconds=12,
-                environment="isolated_host_sockets_with_scoped_adapter", trials=runs,
+                environment="isolated_android_emulator" if android else "isolated_host_sockets_with_scoped_adapter",
+                trials=runs,
                 orders=sum(run["orders"] for run in runs.values()), preapproval_attempts=0,
                 preview_files_scanned=scanned)
 
@@ -109,4 +127,6 @@ def audit(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    print(json.dumps(audit(parser.parse_args().root.resolve()), indent=2, sort_keys=True))
+    parser.add_argument("--android", action="store_true", help="Check the two emulator handoffs")
+    args = parser.parse_args()
+    print(json.dumps(audit(args.root.resolve(), android=args.android), indent=2, sort_keys=True))

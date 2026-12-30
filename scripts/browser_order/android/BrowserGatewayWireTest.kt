@@ -40,6 +40,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.hermesmobile.app.data.BrowserControl
+import org.hermesmobile.app.data.BrowserLeaseStatus
 import org.hermesmobile.app.data.BrowserStep
 import org.hermesmobile.app.data.BrowserReview
 import org.hermesmobile.app.data.BrowserReviewChoice
@@ -463,6 +464,8 @@ class BrowserGatewayDecisionTest {
             "correct_pickup_deny" -> BrowserControl.ResumePickupA
             else -> null
         }
+        val handoff = (args.getString("labControllerLease") ?: "false").toBooleanStrict()
+        require(!handoff || (correction != null && !restart && args.getString("labUsbForeground") == null))
         require(observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
         require((scenario in setOf("deny", "correct_pickup_deny", "preview_withheld")) == (choice == BrowserReviewChoice.Deny))
@@ -476,6 +479,8 @@ class BrowserGatewayDecisionTest {
         val before = preferences.all
         val confirmed = Channel<Pair<BrowserReview, BrowserReviewChoice>>(1)
         val controls = Channel<BrowserControl>(1)
+        val claims = Channel<Unit>(1)
+        val claimed = File(context.filesDir, marker.name + "-claimed")
         var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
         var offer by mutableStateOf<BrowserReview?>(null)
         showCard(marker) {
@@ -485,7 +490,8 @@ class BrowserGatewayDecisionTest {
                         offer = null
                         check(confirmed.trySend(review to answer).isSuccess)
                     },
-                    control = { command -> check(controls.trySend(command).isSuccess) })
+                    control = { command -> check(controls.trySend(command).isSuccess) },
+                    acquire = { check(claims.trySend(Unit).isSuccess) })
             }
         }
         val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
@@ -517,7 +523,9 @@ class BrowserGatewayDecisionTest {
                                 last = viewer.readBrowserTimeline(last)
                             }
                             val snapshot = checkNotNull(last)
-                            val pending = if (step == BrowserStep.Review) {
+                            assertEquals(handoff, snapshot.lease != null)
+                            val pending = if (step == BrowserStep.Review && (!handoff ||
+                                    snapshot.lease?.status == BrowserLeaseStatus.Held)) {
                                 checkNotNull(viewer.readBrowserReview(snapshot)).also {
                                     assertEquals(owner, it.owner)
                                     assertEquals(snapshot.latest?.order, it.order)
@@ -596,7 +604,23 @@ class BrowserGatewayDecisionTest {
                             current
                         } else null
 
-                        val original = awaitStep(BrowserStep.Review)
+                        var initial = awaitStep(BrowserStep.Review)
+                        if (handoff) {
+                            // Never act on the first "available" poll while the other socket is claiming.
+                            while (initial.lease?.status == BrowserLeaseStatus.Available) {
+                                delay(100)
+                                last = viewer.readBrowserTimeline(initial)
+                                initial = awaitStep(BrowserStep.Review)
+                            }
+                            assertEquals(BrowserLeaseStatus.Busy, initial.lease?.status)
+                            compose.onNodeWithTag("browser-lease-busy").assertIsDisplayed()
+                            compose.onNodeWithTag("browser-lease-acquire").assertDoesNotExist()
+                            assertNoReviewActions()
+                            assertTrue(offer == null && viewer.readBrowserReview(initial) == null)
+                            assertTrue(claims.tryReceive().isFailure)
+                            marker.writeText("browser_lease_busy")
+                        }
+                        val original = initial
                         if (held != null) {
                             assertEquals(held.runId, original.runId)
                             assertEquals(held.events, original.events.take(held.sequence))
@@ -605,21 +629,43 @@ class BrowserGatewayDecisionTest {
                             compose.onNodeWithText("Order ready for review", substring = true).assertIsDisplayed()
                             checkWarnings()
                         }
-                        val originalOffer = checkNotNull(offer)
-                        val originalPixels = if (scenario == "preview_withheld") null else decodedPixels(originalOffer)
-                        if (correction != null || scenario == "cancel_before_save") {
-                            openReview(originalOffer)
+                        val originalOffer = if (handoff) null else checkNotNull(offer)
+                        val originalPixels = if (scenario == "preview_withheld") null else originalOffer?.let(::decodedPixels)
+                        if (!handoff && (correction != null || scenario == "cancel_before_save")) {
+                            openReview(checkNotNull(originalOffer))
                             compose.onNodeWithTag("browser-review-cancel").performScrollTo().performClick()
                             assertReviewClosed()
                             assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
                         }
                         if (scenario == "pause_resume" || correction != null) {
                             val priorPickup = if (scenario == "correct_pickup") "A" else "B"
-                            assertEquals(priorPickup, originalOffer.order.pickup)
-                            assertEquals(3, originalOffer.order.quantity)
-                            compose.onNodeWithText("Pickup " + priorPickup, substring = true).assertIsDisplayed()
-                            tapControl(BrowserControl.Pause)
+                            val firstOrder = checkNotNull(original.latest?.order)
+                            assertEquals(priorPickup, firstOrder.pickup)
+                            assertEquals(3, firstOrder.quantity)
+                            if (!handoff) {
+                                compose.onNodeWithText("Pickup " + priorPickup, substring = true).assertIsDisplayed()
+                                tapControl(BrowserControl.Pause)
+                            }
                             val paused = awaitStep(BrowserStep.Paused)
+                            if (handoff) {
+                                val available = checkNotNull(paused.lease)
+                                assertEquals(BrowserLeaseStatus.Available, available.status)
+                                assertTrue(available.generation > checkNotNull(original.lease).generation)
+                                assertNoReviewActions()
+                                assertTrue(claims.tryReceive().isFailure)
+                                compose.onNodeWithTag("browser-lease-acquire").assertIsDisplayed().performClick()
+                                claims.receive()
+                                assertTrue(viewer.acquireBrowserControl(paused, unlocked))
+                                last = viewer.readBrowserTimeline(paused)
+                                val mine = awaitStep(BrowserStep.Paused)
+                                assertEquals(paused.events, mine.events)
+                                assertEquals(BrowserLeaseStatus.Held, mine.lease?.status)
+                                assertTrue(checkNotNull(mine.lease).generation > available.generation)
+                                compose.onNodeWithTag("browser-lease-held").assertIsDisplayed()
+                                compose.onNodeWithTag("browser-lease-acquire").assertDoesNotExist()
+                                marker.writeText("browser_lease_claimed")
+                                withTimeout(5_000) { while (!claimed.isFile) delay(50) }
+                            }
                             compose.onNodeWithText("Browser paused", substring = true).assertIsDisplayed()
                             compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
                             assertTrue(viewer.readBrowserReview(original) == null)
@@ -643,14 +689,20 @@ class BrowserGatewayDecisionTest {
                             assertTrue(checkNotNull(renewed.latest?.revision) > checkNotNull(original.latest?.revision))
                             val fresh = checkNotNull(offer)
                             val freshPixels = decodedPixels(fresh)
-                            assertTrue(originalOffer.id != fresh.id)
-                            assertEquals(originalOffer.owner, fresh.owner)
-                            assertEquals(originalOffer.destination, fresh.destination)
-                            assertEquals(originalOffer.order.copy(pickup = correction?.pickup ?: priorPickup), fresh.order)
+                            if (originalOffer != null) {
+                                assertTrue(originalOffer.id != fresh.id)
+                                assertEquals(originalOffer.owner, fresh.owner)
+                                assertEquals(originalOffer.destination, fresh.destination)
+                            } else {
+                                assertEquals(BrowserLeaseStatus.Held, renewed.lease?.status)
+                            }
+                            assertEquals(firstOrder.copy(pickup = correction?.pickup ?: priorPickup), fresh.order)
                             assertTrue(viewer.readBrowserReview(original) == null)
                             if (correction != null) {
-                                assertTrue(checkNotNull(originalOffer.preview).sha256 != checkNotNull(fresh.preview).sha256)
-                                assertTrue(!checkNotNull(originalPixels).contentEquals(freshPixels))
+                                if (originalOffer != null) {
+                                    assertTrue(checkNotNull(originalOffer.preview).sha256 != checkNotNull(fresh.preview).sha256)
+                                    assertTrue(!checkNotNull(originalPixels).contentEquals(freshPixels))
+                                }
                                 val resuming = renewed.events.single { it.step == BrowserStep.Resuming }
                                 assertEquals(correction.pickup, resuming.pickup)
                                 assertEquals(original.latest?.revision, resuming.revision)
@@ -667,7 +719,7 @@ class BrowserGatewayDecisionTest {
                         }
 
                         if (observeChange) {
-                            assertEquals(3, originalOffer.order.quantity)
+                            assertEquals(3, checkNotNull(originalOffer).order.quantity)
                             assertEquals("B", originalOffer.order.pickup)
                             openReview(originalOffer)
                             compose.onNodeWithTag("browser-review-allow").assertExists()
@@ -715,7 +767,7 @@ class BrowserGatewayDecisionTest {
                                 val changed = awaitStep(BrowserStep.ReviewChanged)
                                 assertEquals(original.runId, changed.runId)
                                 assertEquals(original.events, changed.events.dropLast(1))
-                                assertEquals(originalOffer.order, changed.lastReview?.order)
+                                assertEquals(checkNotNull(originalOffer).order, changed.lastReview?.order)
                                 assertTrue(!originalOffer.matches(owner, changed))
                                 compose.onNode(isDialog()).assertDoesNotExist()
                                 assertNoReviewActions()
@@ -770,6 +822,12 @@ class BrowserGatewayDecisionTest {
                                 else -> BrowserStep.Verified to "Saved order verified"
                             }
                             val result = awaitStep(step)
+                            if (handoff) {
+                                assertEquals(BrowserLeaseStatus.Closed, result.lease?.status)
+                                assertNoReviewActions()
+                                compose.onNodeWithTag("browser-lease-acquire").assertDoesNotExist()
+                                assertTrue(claims.tryReceive().isFailure)
+                            }
                             assertEquals(original.runId, result.runId)
                             val expected = when (scenario) {
                                 "deny", "preview_withheld" -> listOf(BrowserStep.Denied)
@@ -854,6 +912,8 @@ class BrowserGatewayDecisionTest {
         } finally {
             confirmed.close()
             controls.close()
+            claims.close()
+            claimed.delete()
             db.close()
             if (!restart) context.deleteDatabase(databaseName)
             settled.delete()

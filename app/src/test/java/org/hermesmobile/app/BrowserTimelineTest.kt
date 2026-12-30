@@ -56,6 +56,87 @@ class BrowserTimelineTest {
     private fun reviewed() =
         checkNotNull(BrowserTimelineProtocol.read(timeline(4, received, gateway, catalogue, review), owner, null))
 
+    private fun withLease(source: JsonObject, version: JsonElement = JsonPrimitive(1)): JsonObject {
+        val run = JsonObject(source.getValue("run").jsonObject + ("controller_lease" to version))
+        return JsonObject(source + ("run" to run))
+    }
+
+    private fun response(status: String, generation: Long) = buildJsonObject {
+        put("version", 1)
+        put("status", status)
+        put("generation", generation)
+    }
+
+    @Test
+    fun leasedRunsRejectMissingStatusChangesOfModeAndOlderGenerations() {
+        val raw = timeline(4, received, gateway, catalogue, review)
+        val leased = withLease(raw)
+        val busy = BrowserLease(BrowserLeaseStatus.Busy, 3)
+        assertThrows(IllegalStateException::class.java) { BrowserTimelineProtocol.read(leased, owner, null) }
+        val viewed = checkNotNull(BrowserTimelineProtocol.read(leased, owner, null) {
+            assertEquals(runId, it)
+            busy
+        })
+        assertEquals(busy, viewed.lease)
+        for (bad in listOf(JsonNull, JsonPrimitive(false), JsonPrimitive("1"), JsonPrimitive(2))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(withLease(raw, bad), owner, null) { error("Unexpected lookup") }
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(4), owner, viewed)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(withLease(timeline(4)), owner, reviewed()) { error("Unexpected lookup") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(withLease(timeline(4)), owner, viewed) { busy.copy(generation = 2) }
+        }
+    }
+
+    @Test
+    fun claimingRequiresAnAvailableOfferAndExactNextGeneration() {
+        val socket = Any()
+        val available = BrowserLeaseProtocol.read(response("available", 0), socket)
+        val current = reviewed().copy(lease = available)
+        val query = BrowserLeaseProtocol.status(owner, runId)
+        assertEquals(Json.parseToJsonElement(
+            """{"session_id":"lab-session","profile":"default","run_id":"$runId","operation":"status"}"""
+        ), query)
+        val claim = BrowserLeaseProtocol.acquire(owner, current)
+        assertEquals(JsonObject(query + mapOf("operation" to JsonPrimitive("acquire"),
+            "sequence" to JsonPrimitive(4), "generation" to JsonPrimitive(0))), claim)
+        assertTrue(BrowserLeaseProtocol.acquired(response("held", 1), available))
+        assertFalse(BrowserLeaseProtocol.acquired(response("held", 2), available))
+        assertFalse(BrowserLeaseProtocol.acquired(response("busy", 1), available))
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserLeaseProtocol.acquire(owner, current.copy(events = current.events.take(2)))
+        }
+        val held = BrowserLeaseProtocol.read(response("held", 1), socket)
+        val writer = current.copy(lease = held)
+        assertEquals(JsonPrimitive(1), BrowserTimelineProtocol.control(owner, writer, BrowserControl.Pause)["generation"])
+        assertThrows(IllegalArgumentException::class.java) { BrowserLeaseProtocol.acquire(owner, writer) }
+        assertNotEquals(held, BrowserLeaseProtocol.read(response("held", 1), Any()))
+        for (status in listOf("closed", "busy", "available")) {
+            val viewer = current.copy(lease = BrowserLeaseProtocol.read(response(status, 1), socket))
+            assertFalse(viewer.permits(BrowserControl.Stop))
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.control(owner, viewer, BrowserControl.Pause)
+            }
+            assertThrows(IllegalArgumentException::class.java) { BrowserReviewProtocol.query(owner, viewer) }
+        }
+    }
+
+    @Test
+    fun malformedLeaseRepliesNeverGrantControl() {
+        val held = response("held", 1)
+        for (bad in listOf(response("held", 0), response("held", -1), response("unexpected", 1),
+            JsonObject(held - "generation"), JsonObject(held + ("generation" to JsonPrimitive("1"))),
+            JsonObject(held + ("extra" to JsonPrimitive(0))), JsonObject(held + ("version" to JsonPrimitive(2))))) {
+            assertThrows(RuntimeException::class.java) { BrowserLeaseProtocol.read(bad, Any()) }
+        }
+    }
+
     @Test
     fun controlsBindExactChatRunAndCursorAndOnlyValidCommandsAreAvailable() {
         val current = reviewed()

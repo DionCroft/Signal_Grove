@@ -15,17 +15,19 @@ internal class BrowserReview(
     internal val body: JsonObject,
     private val deadline: Long,
     val sequence: Int,
-    val preview: BrowserReviewPreview?
+    val preview: BrowserReviewPreview?,
+    val lease: BrowserLease? = null
 ) {
     fun fresh(elapsed: Long) = elapsed in 0 until deadline
     fun remainingMs(elapsed: Long) = if (fresh(elapsed)) deadline - elapsed else 0L
     fun matches(current: CanonicalFeedOwner, timeline: BrowserTimeline): Boolean {
         val event = timeline.latest?.takeIf { it.step == BrowserStep.Review } ?: return false
-        return owner == current && sequence == event.sequence && order == event.order &&
+        return timeline.canControl && lease == timeline.lease && owner == current && sequence == event.sequence && order == event.order &&
             body["run_id"] == JsonPrimitive(timeline.runId) &&
             body["revision"] == JsonPrimitive(checkNotNull(event.revision))
     }
-    fun same(other: BrowserReview?) = other != null && owner == other.owner && sequence == other.sequence && body == other.body
+    fun same(other: BrowserReview?) = other != null && owner == other.owner && sequence == other.sequence &&
+        lease == other.lease && body == other.body
     override fun toString() = "BrowserReview(redacted)"
 }
 
@@ -36,6 +38,7 @@ internal object BrowserReviewProtocol {
     private const val MaxLifetime = 60_000L
 
     fun query(owner: CanonicalFeedOwner, timeline: BrowserTimeline) = buildJsonObject {
+        require(timeline.canControl)
         val review = timeline.latest?.takeIf { it.step == BrowserStep.Review }
         put("session_id", owner.sessionId)
         put("profile", owner.target.profile)
@@ -45,6 +48,7 @@ internal object BrowserReviewProtocol {
     }
 
     fun read(result: JsonObject, owner: CanonicalFeedOwner, timeline: BrowserTimeline, elapsed: Long): BrowserReview? {
+        require(timeline.canControl)
         require(result.keys - "preview" == setOf("version", "server_ms", "review") && result["version"] == JsonPrimitive(1))
         val raw = result["review"]
         if (raw == JsonNull) return null
@@ -67,7 +71,7 @@ internal object BrowserReviewProtocol {
         if (remaining <= 0) return null
         require(remaining <= MaxLifetime && elapsed in 0 until (Long.MAX_VALUE - remaining))
         val preview = BrowserReviewPreview.read(result["preview"], row, event.sequence)
-        return BrowserReview(owner, id, order, destination, row, elapsed + remaining, event.sequence, preview)
+        return BrowserReview(owner, id, order, destination, row, elapsed + remaining, event.sequence, preview, timeline.lease)
     }
 
     fun decide(review: BrowserReview, choice: BrowserReviewChoice) = buildJsonObject {
@@ -75,6 +79,10 @@ internal object BrowserReviewProtocol {
         put("profile", review.owner.target.profile)
         put("review", review.body)
         put("choice", choice.wire)
+        review.lease?.let {
+            require(it.status == BrowserLeaseStatus.Held)
+            put("generation", it.generation)
+        }
     }
 
     fun recorded(result: JsonObject): Boolean {

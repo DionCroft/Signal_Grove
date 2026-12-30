@@ -100,6 +100,48 @@ def handover(stack, origin, authorization, context, activity, site, offer, case)
     return second, first
 
 
+def handover_to_android(stack, origin, authorization, activity, site, offer, observe, signal, case):
+    """Keep Android read-only until release or expiry retires the pending Allow."""
+    former = Peer(stack, origin, authorization, site)
+    before = former.events()
+    require(before[-1]["kind"] == "review", "missing first review")
+    sequence = before[-1]["sequence"]
+    start = monotonic()
+    former.acquire(sequence)
+    require(former.decide(offer) == "recorded", "missing pending decision")
+    observe("browser_lease_busy")
+    require(former.lease()["status"] == "held" and former.events() == before
+            and activity.decision(offer)[0] == "allow_once", "viewer changed the first review")
+    if CASES[case] == "release":
+        require(former.lease("release", sequence=sequence)["status"] == "released", "release failed")
+    else:
+        # No operation by the holder. The phone's status poll must discover expiry.
+        require(CASES[case] == "timeout", "unsupported Android handoff")
+    observe("browser_lease_claimed")
+    if CASES[case] == "timeout":
+        require(monotonic() - start >= DURATION_NS / 1e9, "phone acquired before expiry")
+    paused = former.events()
+    require(paused[:-1] == before and paused[-1]["kind"] == "paused"
+            and activity.decision(offer) is None, "old Allow survived release")
+    state = former.lease()
+    require(state["status"] == "busy" and state["generation"] > former.generation,
+            "Android did not take exclusive control")
+    former.generation = state["generation"]
+    require(former.call(PREFIX + "control", **former.scope, command="resume",
+                        sequence=paused[-1]["sequence"])["status"] == "changed"
+            and former.events() == paused, "former controller resumed the Android run")
+    signal("claimed")
+    return former
+
+
+def confirm_android_replay(former, offer, events, case):
+    require(former.events() == events and former.lease()["status"] == "closed"
+            and former.decide(offer) == "changed", "former controller reopened the result")
+    return dict(transfer=CASES[case], android_explicit_claim=True, busy_viewer_read_only=True,
+                prior_allow_retired=True, former_writer_refused=True, same_timeline=True,
+                fresh_review_required=True, sealed=events[-1]["kind"] == "verified")
+
+
 def refuse_viewer_stop(viewer, expected):
     event = viewer.events()[-1]
     require(event["kind"] == expected, "unexpected Stop boundary")

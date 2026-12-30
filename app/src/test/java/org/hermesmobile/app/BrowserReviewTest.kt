@@ -58,6 +58,37 @@ class BrowserReviewTest {
     }
 
     @Test
+    fun leasedReviewPinsTheExactConnectionAndGenerationUntilSealed() {
+        val lease = BrowserLease(BrowserLeaseStatus.Held, 3, Any())
+        val held = timeline.copy(lease = lease)
+        val parsed = checkNotNull(BrowserReviewProtocol.read(reply(review), owner, held, 500))
+        assertTrue(parsed.matches(owner, held))
+        assertFalse(parsed.matches(owner, timeline))
+        for (changed in listOf(lease.copy(generation = 5), lease.copy(connection = Any()))) {
+            val other = held.copy(lease = changed)
+            assertFalse(parsed.matches(owner, other))
+            assertFalse(parsed.same(BrowserReviewProtocol.read(reply(review), owner, other, 500)))
+        }
+        for (choice in BrowserReviewChoice.entries) {
+            val decision = BrowserReviewProtocol.decide(parsed, choice)
+            assertEquals(review, decision["review"])
+            assertEquals(JsonPrimitive(3), decision["generation"])
+        }
+        val seal = BrowserLeaseProtocol.seal(parsed)
+        assertEquals(JsonObject(BrowserLeaseProtocol.status(owner, run) + mapOf(
+            "operation" to JsonPrimitive("seal"), "sequence" to JsonPrimitive(4),
+            "review_id" to review.getValue("id"), "generation" to JsonPrimitive(3))), seal)
+        val confirmed = buildJsonObject { put("version", 1); put("status", "sealed"); put("generation", 3) }
+        assertTrue(BrowserLeaseProtocol.sealed(confirmed, lease))
+        assertFalse(BrowserLeaseProtocol.sealed(confirmed, lease.copy(generation = 5)))
+        val unsealed = JsonObject(confirmed + ("status" to JsonPrimitive("recorded")))
+        assertFalse(BrowserLeaseProtocol.sealed(unsealed, lease))
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserReviewProtocol.read(reply(review), owner, held.copy(lease = lease.copy(status = BrowserLeaseStatus.Busy)), 500)
+        }
+    }
+
+    @Test
     fun theSameOrderNeedsANewOfferWhenTheReviewChanges() {
         val parsed = checkNotNull(BrowserReviewProtocol.read(reply(review), owner, timeline, 500))
         assertTrue(parsed.matches(owner, timeline))

@@ -40,12 +40,14 @@ internal data class BrowserObservation(
 internal enum class BrowserProgress { Active, WaitingForGateway, WorkerStalled, NoNewStep, Disconnected, Finished }
 
 internal data class BrowserTimeline(
-    val runId: String, val serverMs: Long, val heartbeatMs: Long?, val events: List<BrowserObservation>
+    val runId: String, val serverMs: Long, val heartbeatMs: Long?, val events: List<BrowserObservation>,
+    val lease: BrowserLease? = null
 ) {
     val sequence get() = events.lastOrNull()?.sequence ?: 0
     val latest get() = events.lastOrNull()
     val lastReview get() = events.lastOrNull { it.step == BrowserStep.Review }
-    fun permits(command: BrowserControl) = command.available(latest?.step, lastReview)
+    val canControl get() = lease == null || lease.status == BrowserLeaseStatus.Held
+    fun permits(command: BrowserControl) = canControl && command.available(latest?.step, lastReview)
 
     fun progress(connected: Boolean, sinceReadMs: Long): BrowserProgress {
         val event = latest ?: return BrowserProgress.Active
@@ -86,6 +88,7 @@ internal object BrowserTimelineProtocol {
         put("run_id", timeline.runId)
         put("sequence", timeline.sequence)
         put("command", command.wire)
+        timeline.lease?.let { put("generation", it.generation) }
     }
 
     fun request(owner: CanonicalFeedOwner, previous: BrowserTimeline?) = buildJsonObject {
@@ -95,7 +98,12 @@ internal object BrowserTimelineProtocol {
         put("after", previous?.sequence ?: 0)
     }
 
-    fun read(result: JsonObject, owner: CanonicalFeedOwner, previous: BrowserTimeline?): BrowserTimeline? {
+    fun read(result: JsonObject, owner: CanonicalFeedOwner, previous: BrowserTimeline?): BrowserTimeline? =
+        read(result, owner, previous) { error("Lease status required") }
+
+    inline fun read(
+        result: JsonObject, owner: CanonicalFeedOwner, previous: BrowserTimeline?, resolve: (String) -> BrowserLease
+    ): BrowserTimeline? {
         require(result.keys == setOf("version", "session_id", "run"))
         require(result["version"] == JsonPrimitive(1) && result["session_id"] == JsonPrimitive(owner.sessionId))
         val raw = result["run"]
@@ -104,7 +112,10 @@ internal object BrowserTimelineProtocol {
             return null
         }
         val run = raw as? JsonObject ?: error("Invalid browser timeline")
-        require(run.keys == setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
+        require(run.keys - "controller_lease" == setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
+        val leased = "controller_lease" in run
+        if (leased) require(run["controller_lease"] == JsonPrimitive(1))
+        if (previous != null) require(leased == (previous.lease != null))
         require(run["profile"] == JsonPrimitive(owner.target.profile))
         val id = CanonicalFeedEvent.text(run, "run_id", 32).also { require(RunId.matches(it)) }
         val checked = previous?.also { require(it.runId == id) }
@@ -142,7 +153,10 @@ internal object BrowserTimelineProtocol {
             }
             events.add(event)
         }
-        return BrowserTimeline(id, now, beat, events.toList())
+        // Resolve only after validating the owner, run and entire delta. A failed status read is never legacy.
+        val lease = if (leased) resolve(id) else null
+        if (previous?.lease != null) require(checkNotNull(lease).generation >= previous.lease.generation)
+        return BrowserTimeline(id, now, beat, events.toList(), lease)
     }
 
     private fun observation(row: JsonObject, now: Long): BrowserObservation {

@@ -152,6 +152,7 @@ internal class CanonicalViewerController(
     private val alertApproval: (CanonicalFeedOwner, SharedApproval) -> Unit = { _, _ -> },
     private val managementGrantRevision: StateFlow<Long>? = null,
     decisions: SharedDecisionStore? = null,
+    private val browserElapsed: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     withdrawApproval: (CanonicalFeedOwner, ApprovalAlertKey) -> Unit = { _, _ -> }
 ) {
     val state=MutableStateFlow(CanonicalViewerState())
@@ -418,8 +419,9 @@ internal class CanonicalViewerController(
             if (connection !== link) return
             if (timeline != null) {
                 last = timeline
-                val observed = ObservedBrowserTimeline(owner, timeline, android.os.SystemClock.elapsedRealtime())
-                val review = if (!readReviews || timeline.latest?.step != BrowserStep.Review) null else try {
+                val observed = ObservedBrowserTimeline(owner, timeline, browserElapsed())
+                val review = if (!readReviews || !observed.writable(observed.readAt) ||
+                    timeline.latest?.step != BrowserStep.Review) null else try {
                     link.readBrowserReview(timeline)
                 } catch (_: CanonicalNotSupported) {
                     readReviews = false
@@ -428,34 +430,56 @@ internal class CanonicalViewerController(
                 requireCurrent(id, access)
                 if (connection !== link) return
                 state.update {
-                    if (observed.sameBoundary(it.browserTimeline)) it.copy(browserTimeline = observed, browserReview = review)
-                    else it.copy(browserTimeline = observed, browserReview = review,
+                    if (observed.sameBoundary(it.browserTimeline)) {
+                        // A pending Allow disappears from the inbox before the second, same-socket seal.
+                        // Keep its exact identity until the write finishes. The UI hides submitted offers.
+                        val pending = timeline.lease != null && it.browserDecision == BrowserDecisionFeedback.Sending
+                        it.copy(browserTimeline = observed, browserReview = if (pending && review == null) it.browserReview else review)
+                    } else it.copy(browserTimeline = observed, browserReview = review,
                         browserDecisionId = null, browserDecision = null, browserControlFeedback = null)
                 }
                 if (timeline.latest?.step?.finished == true) return
             }
-            delay(2_000)
+            delay(if (timeline?.lease != null) 1_000L else 2_000L)
+        }
+    }
+
+    fun acquireBrowserControl(observed: ObservedBrowserTimeline, foregroundUnlocked: () -> Boolean) {
+        if (!observed.claimable(browserElapsed())) return
+        requestBrowserControl(observed, foregroundUnlocked, { it.claimable(browserElapsed()) }) { link, permitted ->
+            link.acquireBrowserControl(observed.timeline, permitted)
         }
     }
 
     fun controlBrowser(observed: ObservedBrowserTimeline, command: BrowserControl, foregroundUnlocked: () -> Boolean) {
+        if (!observed.writable(browserElapsed()) || !observed.timeline.permits(command)) return
+        requestBrowserControl(observed, foregroundUnlocked, { it.writable(browserElapsed()) }) { link, permitted ->
+            link.controlBrowser(observed.timeline, command, permitted)
+        }
+    }
+
+    private fun requestBrowserControl(
+        observed: ObservedBrowserTimeline, foregroundUnlocked: () -> Boolean,
+        available: (ObservedBrowserTimeline) -> Boolean,
+        request: suspend (CanonicalViewerLink, () -> Boolean) -> Boolean
+    ) {
         val id = generation
         val access = acceptedContext ?: return
         val link = connection ?: return
-        val timeline = observed.timeline
         fun permitted(): Boolean {
             val view = state.value
+            val latest = view.browserTimeline ?: return false
             return current(id, access) && connection === link && view.phase == CanonicalViewerPhase.Following &&
-                view.browserTimeline?.connected == true && observed.sameBoundary(view.browserTimeline) &&
+                observed.sameBoundary(latest) && available(latest) &&
                 observed.owner == link.attachment.snapshot.owner && foregroundUnlocked()
         }
-        if (!observed.connected || !timeline.permits(command) || !permitted()) return
+        if (!permitted()) return
         val before = state.value
         if (before.browserControlFeedback != null || !observed.sameBoundary(before.browserTimeline) ||
             !state.compareAndSet(before, before.copy(browserControlFeedback = BrowserDecisionFeedback.Sending))) return
         scope.launch {
             val result = try {
-                if (link.controlBrowser(timeline, command, ::permitted)) BrowserDecisionFeedback.Recorded
+                if (request(link, ::permitted)) BrowserDecisionFeedback.Recorded
                 else BrowserDecisionFeedback.Refused
             } catch (error: CancellationException) {
                 throw error
@@ -464,7 +488,7 @@ internal class CanonicalViewerController(
             } catch (_: Exception) {
                 BrowserDecisionFeedback.Unknown
             }
-            // Acknowledgement cannot establish cancellation. Only the next journal entry changes the step.
+            // Acknowledgement alone never grants control or establishes a terminal browser result.
             if (current(id, access) && connection === link) state.update {
                 if (observed.sameBoundary(it.browserTimeline)) it.copy(browserControlFeedback = result) else it
             }
@@ -479,14 +503,15 @@ internal class CanonicalViewerController(
             val view = state.value
             val observed = view.browserTimeline ?: return false
             return current(id, access) && connection === link && view.phase == CanonicalViewerPhase.Following &&
-                view.browserControlFeedback == null && observed.connected &&
+                view.browserControlFeedback == null && observed.writable(browserElapsed()) &&
                 review.matches(observed.owner, observed.timeline) && foregroundUnlocked()
         }
 
         val before = state.value
         if (!permitted() || !review.same(before.browserReview) || before.browserDecisionId == review.id ||
-            !review.fresh(android.os.SystemClock.elapsedRealtime())) return
-        state.update { it.copy(browserDecisionId = review.id, browserDecision = BrowserDecisionFeedback.Sending) }
+            !review.fresh(browserElapsed())) return
+        if (!state.compareAndSet(before, before.copy(browserDecisionId = review.id,
+                browserDecision = BrowserDecisionFeedback.Sending))) return
         scope.launch {
             val result = try {
                 if (link.decideBrowserReview(review, choice) { permitted() && review.same(state.value.browserReview) }) {

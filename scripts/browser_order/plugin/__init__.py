@@ -19,6 +19,8 @@ def register(ctx):
     if home.name != "hermes-home" or database != home.parent / "browser-activity.sqlite":
         raise ValueError("Expected a disposable browser activity database")
 
+    leased = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_LEASE") == "1"
+
     def timeline(params, *, session_id):
         if (set(params) != {"session_id", "profile", "run_id", "after"}
                 or not session_id or params["profile"] != "default"
@@ -45,6 +47,7 @@ def register(ctx):
         return {"version": 1, "session_id": session_id, "run": {
             "run_id": run_id, "profile": "default", "server_ms": time.time_ns() // 1_000_000,
             "heartbeat_ms": heartbeat_ms, "latest_sequence": latest, "events": events,
+            **({"controller_lease": 1} if leased else {}),
         }}
 
     def review(params, *, session_id):
@@ -88,7 +91,7 @@ def register(ctx):
 
     ctx.register_rpc("timeline", timeline)
     ctx.register_rpc("review", review)
-    if os.environ.get("SIGNAL_GROVE_BROWSER_LAB_LEASE") == "1":
+    if leased:
         from .controller_lease import ControllerLease
         writer = ControllerLease(database)
         ctx.register_rpc("lease", writer.request)

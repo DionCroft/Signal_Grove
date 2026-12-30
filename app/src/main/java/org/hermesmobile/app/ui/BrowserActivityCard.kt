@@ -35,7 +35,14 @@ internal data class ObservedBrowserTimeline(
     val connected: Boolean = true
 ) {
     fun sameBoundary(other: ObservedBrowserTimeline?) = other != null && owner == other.owner &&
-        timeline.runId == other.timeline.runId && timeline.events == other.timeline.events
+        timeline.runId == other.timeline.runId && timeline.events == other.timeline.events &&
+        timeline.lease == other.timeline.lease
+
+    // A frozen poll must not leave an old claim actionable. Only the server knows the lease deadline.
+    fun current(elapsed: Long) = connected && (timeline.lease == null || elapsed - readAt in 0L until 4_000L)
+    fun writable(elapsed: Long) = current(elapsed) && timeline.canControl
+    fun claimable(elapsed: Long) = current(elapsed) && timeline.lease?.status == BrowserLeaseStatus.Available &&
+        (timeline.latest?.step == BrowserStep.Paused || timeline.latest?.step == BrowserStep.Review)
 
     override fun toString() = "ObservedBrowserTimeline(redacted)"
 }
@@ -80,6 +87,10 @@ private enum class BrowserWords(
     RefreshReview("Resume to request a new review.", "继续以请求重新审核。", "Jìxù yǐ qǐngqiú chóngxīn shěnhé."),
     Stop("Stop", "停止", "Tíngzhǐ"),
     CheckReceipt("Stopping now may still leave a saved order. Check the receipt.", "现在停止仍可能保存订单。请核对凭据。", "Xiànzài tíngzhǐ réng kěnéng bǎocún dìngdān. Qǐng héduì píngjù."),
+    Busy("Another device has control", "其他设备正在控制", "Qítā shèbèi zhèngzài kòngzhì"),
+    Acquire("Take control for 12 seconds", "接管 12 秒", "Jiēguǎn 12 miǎo"),
+    Held("This device has control", "本机正在控制", "Běnjī zhèngzài kòngzhì"),
+    Checking("Checking browser control…", "正在核实浏览器控制权…", "Zhèngzài héshí liúlǎnqì kòngzhìquán…"),
     ControlSending("Sending request…", "正在发送请求…", "Zhèngzài fāsòng qǐngqiú…"),
     ControlPending("Request received. Waiting for browser confirmation.", "已收到请求。正在等待浏览器确认。", "Yǐ shōudào qǐngqiú. Zhèngzài děngdài liúlǎnqì quèrèn."),
     ControlRefused("Request declined. Check the latest step.", "请求被拒绝。请查看最新步骤。", "Qǐngqiú bèi jùjué. Qǐng chákàn zuìxīn bùzhòu."),
@@ -129,7 +140,8 @@ internal fun BrowserActivityCard(
     feedback: BrowserDecisionFeedback? = null,
     decide: ((BrowserReview, BrowserReviewChoice) -> Unit)? = null,
     control: ((BrowserControl) -> Unit)? = null,
-    controlFeedback: BrowserDecisionFeedback? = null
+    controlFeedback: BrowserDecisionFeedback? = null,
+    acquire: (() -> Unit)? = null
 ) {
     val timeline = observation.timeline
     val last = timeline.latest ?: return
@@ -151,11 +163,13 @@ internal fun BrowserActivityCard(
     }
     val elapsed = clock - observation.readAt
     val progress = timeline.progress(online && observation.connected, elapsed)
+    val sampled = maxOf(clock, observation.readAt)
+    val writable = online && observation.writable(sampled)
     val offer = review?.takeIf {
-        online && observation.connected && decide != null && controlFeedback == null &&
+        writable && decide != null && controlFeedback == null &&
             it.matches(observation.owner, timeline) && it.fresh(clock)
     }
-    var showReview by remember(offer?.owner, offer?.body, offer?.sequence, offer?.preview?.sha256) {
+    var showReview by remember(offer?.owner, offer?.body, offer?.sequence, offer?.preview?.sha256, timeline.lease) {
         mutableStateOf(false)
     }
     val warning = when (progress) {
@@ -176,6 +190,23 @@ internal fun BrowserActivityCard(
                 Text(browserOrderLabel(witnessed), style = MaterialTheme.typography.bodySmall)
             }
             last.pickup?.let { PendingPickup(it) }
+            if (online && observation.connected && timeline.lease != null && !last.step.finished) {
+                val notice = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                when {
+                    !observation.current(sampled) ->
+                        Text(label(BrowserWords.Checking), notice, style = MaterialTheme.typography.bodySmall)
+                    timeline.lease.status == BrowserLeaseStatus.Busy ->
+                        Text(label(BrowserWords.Busy), notice.testTag("browser-lease-busy"),
+                            style = MaterialTheme.typography.bodySmall)
+                    writable ->
+                        Text(label(BrowserWords.Held), notice.testTag("browser-lease-held"),
+                            style = MaterialTheme.typography.bodySmall)
+                    acquire != null && controlFeedback == null && observation.claimable(sampled) ->
+                        TextButton(acquire, Modifier.testTag("browser-lease-acquire")) {
+                            Text(label(BrowserWords.Acquire))
+                        }
+                }
+            }
             if (offer != null) {
                 TextButton({ showReview = true }, Modifier.testTag("browser-review-open")) {
                     Text(label(BrowserWords.Inspect))
@@ -200,7 +231,7 @@ internal fun BrowserActivityCard(
             if (last.step == BrowserStep.Saving) {
                 Text(label(BrowserWords.CheckReceipt), style = MaterialTheme.typography.bodySmall)
             }
-            if (control != null && online && observation.connected && timeline.permits(BrowserControl.Stop)) {
+            if (control != null && writable && timeline.permits(BrowserControl.Stop)) {
                 BrowserControls(observation, controlFeedback, control)
             }
             warning?.let { Text(label(it), style = MaterialTheme.typography.bodySmall) }
@@ -342,7 +373,7 @@ private fun BrowserControls(
 ) {
     val timeline = observation.timeline
     // This local draft survives heartbeats only. Picking a chip cannot send an RPC.
-    var resume by remember(observation.owner, timeline.runId, timeline.events) {
+    var resume by remember(observation.owner, timeline.runId, timeline.events, timeline.lease) {
         mutableStateOf(BrowserControl.Resume)
     }
     val current = timeline.lastReview?.order?.pickup

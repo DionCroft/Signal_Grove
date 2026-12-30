@@ -1,5 +1,6 @@
 """Controller handoff checks with two simulated sockets, a real inbox and no network."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from browser_activity import BrowserActivity
 from order_site import OrderSite
+from plugin import register
 from plugin.controller_lease import ControllerLease, DURATION_NS
 from plugin.review_inbox import control, submit
 
@@ -38,6 +40,24 @@ class ControllerLeaseTests(unittest.TestCase):
         # Equal fields on two distinct objects must never imply the same peer.
         self.a = SimpleNamespace(closed=False)
         self.b = SimpleNamespace(closed=False)
+
+    def test_timeline_advertises_exclusive_control_only_with_the_registered_lease_handler(self):
+        home = self.activity.path.parent / "hermes-home"
+        home.mkdir()
+        for leased in (False, True):
+            handlers = {}
+            with patch.dict(os.environ, HERMES_HOME=str(home), SIGNAL_GROVE_BROWSER_LAB_DB=str(self.activity.path),
+                            SIGNAL_GROVE_BROWSER_LAB_LEASE="1" if leased else "0"):
+                register(SimpleNamespace(register_rpc=handlers.__setitem__))
+            self.assertEqual("lease" in handlers, leased)
+            for after in (0, 4):
+                run = handlers["timeline"](dict(self.scope, after=after), session_id=self.sid)["run"]
+                self.assertEqual(len(run["events"]), 4 - after)
+                if leased:
+                    self.assertIs(type(run["controller_lease"]), int)
+                    self.assertEqual(run["controller_lease"], 1)
+                else:
+                    self.assertNotIn("controller_lease", run)
 
     def request(self, peer, operation="status", **params):
         return self.lease.request(dict(self.scope, operation=operation, **params),

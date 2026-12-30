@@ -313,7 +313,7 @@ def saved_transcript(channel, scenario, sid, admission):
 
 @contextmanager
 def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None,
-                   case=None, restart=False, usb_apks=None):
+                   case=None, restart=False, usb_apks=None, controller_lease=False):
     if usb_apks is not None:
         require(choice and not restart, "USB lab requires Android review without a process restart")
         base, app = usb_target(adb, *usb_apks)
@@ -337,6 +337,10 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                  "-e", "labNonce", nonce, "-e", "labPassword", password]
     if usb_apks is not None:
         arguments += ["-e", "labUsbForeground", "true"]
+    if controller_lease:
+        require(usb_apks is None and choice and case in CORRECTION_CASES and not restart,
+                "Android controller handoff requires an emulator correction case")
+        arguments += ["-e", "labControllerLease", "true"]
     recovery_arguments = arguments.copy()
     if restart:
         require(case == "phone_ack_lost_after_commit" and choice == "allow_once",
@@ -799,7 +803,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         android_observe = None
         android_settled = None
         if android_review:
-            # The UI owns the only submitting socket. The host just reads events and receipts.
+            # Only Android submits the prompt. The optional handoff uses a separate initial controller.
             original.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
             android_observe, android_settled, stop_client = stack.enter_context(
@@ -917,7 +921,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(revised.revision > expected_review.revision and revised.action_id != expected_review.action_id,
                     "fixture did not change the exact reviewed order")
         viewer = None
-        if controller_lease:
+        if controller_lease and android_review:
+            viewer = lease_trial.handover_to_android(
+                stack, origin, authorization, activity, site, offer, android_observe, android_settled, case)
+        elif controller_lease:
             channel, viewer = lease_trial.handover(stack, origin, authorization, context, activity, site, offer, case)
         elif not android_review and (cancel or case == "pause_resume" or case in CORRECTION_CASES):
             # Force the race where Allow was already received but Save has not been dispatched.
@@ -972,7 +979,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             observe.review = observation["order"]
             require(offer["id"] != prior["id"] and activity.decision(offer) is None,
                     "a decision crossed review boundaries")
-            stale = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=prior, choice="allow_once")
+            challenger = viewer if controller_lease and android_review else channel
+            stale = challenger.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=prior, choice="allow_once")
             require(stale["status"] == "changed", "superseded review was accepted")
         if decision == "stopping":
             require(site.withdraw_pending(expected_review, "cancelled"), "stop did not close the pending order")
@@ -1088,7 +1096,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
                 and [row["sequence"] for row in tail["events"]] == list(range(5, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
-        if controller_lease:
+        if controller_lease and android_review:
+            result["controller_lease"] = lease_trial.confirm_android_replay(
+                viewer, offer, first_timeline["events"] + tail["events"], case)
+        elif controller_lease:
             result["controller_lease"] = lease_trial.confirm_replay(
                 channel, viewer, offer, first_timeline["events"] + tail["events"], case)
         if correction:
@@ -1183,7 +1194,7 @@ def main():
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
     parser.add_argument("--controller-lease", action="store_true",
-                        help="Two authenticated host peers on the disposable gateway with a scoped adapter")
+                        help="Exclusive control on the disposable gateway with host peers or one Android emulator")
     parser.add_argument("--reference-selector", action="store_true",
                         help="Split catalogue and review with an isolated deterministic choice, host controls only")
     parser.add_argument("--android-selector", choices=("reference", "steps", "models"),
@@ -1204,9 +1215,12 @@ def main():
     cases = args.case or RECOVERY_CASES
     if args.controller_lease:
         cases = args.case or tuple(lease_trial.CASES)
-        if (args.android_adb or args.android_review or args.android_selector or args.reference_selector
+        if (args.android_selector or args.reference_selector or args.usb_lab_apks or args.android_process_restart
                 or any(c not in lease_trial.CASES for c in cases)):
             parser.error("Controller lease requires a dedicated two-socket handoff case")
+        if (args.android_adb or args.android_review) and not (
+                args.android_adb and args.android_review and len(cases) == 1 and cases[0] in CORRECTION_CASES):
+            parser.error("Android handoff requires one emulator correction case and --android-review")
     if args.android_selector:
         if (args.reference_selector or args.android_adb or args.android_review or args.android_process_restart
                 or not args.selector_adb or not args.selector_dex):
@@ -1254,7 +1268,8 @@ def main():
                                  ) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
-                                           usb_apks=args.usb_lab_apks) if args.android_adb else None)
+                                           usb_apks=args.usb_lab_apks, controller_lease=args.controller_lease)
+                                   if args.android_adb else None)
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
                                                  activity, android, args.android_review, args.android_process_restart,

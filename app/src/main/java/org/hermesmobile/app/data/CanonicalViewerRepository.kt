@@ -26,6 +26,9 @@ internal interface CanonicalViewerLink:Closeable {
     val browserTimelineAvailable: Boolean get() = false
     suspend fun readBrowserTimeline(previous: BrowserTimeline?): BrowserTimeline? = throw CanonicalNotSupported()
     suspend fun readBrowserReview(timeline: BrowserTimeline): BrowserReview? = throw CanonicalNotSupported()
+    suspend fun acquireBrowserControl(
+        timeline: BrowserTimeline, permitted: () -> Boolean
+    ): Boolean = throw CanonicalNotSupported()
     suspend fun controlBrowser(
         timeline: BrowserTimeline, command: BrowserControl, permitted: () -> Boolean
     ): Boolean = throw CanonicalNotSupported()

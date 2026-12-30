@@ -54,6 +54,18 @@ class CanonicalViewerControllerTest {
         var pending: SharedChatPending? = null
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
         var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
+        override var browserTimelineAvailable = false
+        var browserRun: BrowserTimeline? = null
+        override suspend fun readBrowserTimeline(previous: BrowserTimeline?) = browserRun
+        var browserOffer: BrowserReview? = null
+        var reviewReads = 0
+        override suspend fun readBrowserReview(timeline: BrowserTimeline): BrowserReview? {
+            reviewReads++
+            return browserOffer
+        }
+        var claim: suspend (BrowserTimeline, () -> Boolean) -> Boolean = { _, _ -> error("Unexpected claim") }
+        override suspend fun acquireBrowserControl(timeline: BrowserTimeline, permitted: () -> Boolean) =
+            claim(timeline, permitted)
         var browserCommand: suspend (BrowserTimeline, BrowserControl, () -> Boolean) -> Boolean =
             { _, _, _ -> error("Unexpected browser control") }
         override suspend fun controlBrowser(
@@ -174,7 +186,8 @@ class CanonicalViewerControllerTest {
         val gates=mutableListOf<CompletableDeferred<Unit>>()
         var access:CanonicalViewerAccess?=CanonicalViewerAccess(f.target,f.home,1,ManagementClient(f.target.url,false),f.tokens)
         val viewer=CanonicalViewerController(tests,repo,{access},{owner,busy->if(busy) guards.add(owner) else guards.remove(owner)},
-            now={tests.testScheduler.currentTime},heartbeatDelay=100,heartbeatDeadline=200,decisions=decisions)
+            now={tests.testScheduler.currentTime},heartbeatDelay=100,heartbeatDeadline=200,decisions=decisions,
+            browserElapsed = { tests.testScheduler.currentTime })
         suspend fun loaded(scope:CanonicalSessionScope=CanonicalSessionScope.Live) {viewer.load(scope);tests.runCurrent();assertEquals(CanonicalViewerPhase.Inventory,viewer.state.value.phase)}
         suspend fun opened(fresh:Boolean=false) {loaded();viewer.review("history");viewer.approve(checkNotNull(viewer.state.value.review),fresh);tests.runCurrent()}
     }
@@ -246,6 +259,109 @@ class CanonicalViewerControllerTest {
             BrowserTimeline("c".repeat(32), 1010, 1005, listOf(event)), 200)
         viewer.state.value = viewer.state.value.copy(browserTimeline = observation)
         return observation
+    }
+
+    @Test fun browserClaimNeedsAnExplicitTapAndAHeldPollBeforeRunningACommand() = runTest {
+        exercise {
+            val link = repo.link
+            val paused = BrowserObservation(5, 1100, BrowserStep.Paused, null, null, null)
+            val timeline = BrowserTimeline("c".repeat(32), 1110, 1105, listOf(paused))
+            val socket = Any()
+            link.sharedChatAvailable = true
+            link.browserTimelineAvailable = true
+            link.browserRun = timeline.copy(lease = BrowserLease(BrowserLeaseStatus.Busy, 1, socket))
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            val busy = checkNotNull(viewer.state.value.browserTimeline)
+            viewer.acquireBrowserControl(busy) { true }
+            viewer.controlBrowser(busy, BrowserControl.Stop) { true }
+            assertNull(viewer.state.value.browserControlFeedback)
+            link.browserRun = timeline.copy(lease = BrowserLease(BrowserLeaseStatus.Available, 2, socket))
+            advanceTimeBy(1_001)
+            val available = checkNotNull(viewer.state.value.browserTimeline)
+            assertFalse(available.sameBoundary(busy))
+            var claims = 0
+            link.claim = { snapshot, permitted ->
+                claims++
+                assertEquals(link.browserRun, snapshot)
+                assertTrue(permitted())
+                true
+            }
+            viewer.acquireBrowserControl(available) { false }
+            assertNull(viewer.state.value.browserControlFeedback)
+            repeat(2) { viewer.acquireBrowserControl(available) { true } }
+            runCurrent()
+            assertEquals(1, claims)
+            assertEquals(BrowserDecisionFeedback.Recorded, viewer.state.value.browserControlFeedback)
+            assertFalse(checkNotNull(viewer.state.value.browserTimeline).writable(currentTime))
+            link.browserRun = timeline.copy(lease = BrowserLease(BrowserLeaseStatus.Held, 3, socket))
+            advanceTimeBy(1_000)
+            val held = checkNotNull(viewer.state.value.browserTimeline)
+            assertTrue(held.writable(currentTime))
+            assertNull(viewer.state.value.browserControlFeedback)
+            link.browserRun = timeline.copy(lease = BrowserLease(BrowserLeaseStatus.Available, 4, socket))
+            advanceTimeBy(1_000)
+            viewer.controlBrowser(held, BrowserControl.Resume) { true }
+            viewer.acquireBrowserControl(available) { true }
+            runCurrent()
+            assertEquals(1, claims)
+            assertNull(viewer.state.value.browserControlFeedback)
+        }
+    }
+
+    @Test fun lostBrowserLeaseDropsTheReviewEvenIfTheJournalDidNotAdvance() = runTest {
+        exercise {
+            val link = repo.link
+            val order = BrowserOrder("B2", 3, "B", 615)
+            val event = BrowserObservation(4, 1000, BrowserStep.Review, order, 1, 8)
+            val held = BrowserLease(BrowserLeaseStatus.Held, 3, Any())
+            val timeline = BrowserTimeline("c".repeat(32), 1010, 1005, listOf(event), held)
+            val body = buildJsonObject { put("run_id", timeline.runId); put("revision", 1) }
+            val owner = link.attachment.snapshot.owner
+            val offer = BrowserReview(owner, "d".repeat(32), order, "http://127.0.0.1/save", body, 35000, 4, null, held)
+            link.sharedChatAvailable = true
+            link.browserTimelineAvailable = true
+            link.browserRun = timeline
+            link.browserOffer = offer
+            viewer.loadSelection(CanonicalViewerSelection(f.target, f.home, 1, "history"), continueChat = true)
+            runCurrent()
+            viewer.approve(checkNotNull(viewer.state.value.review), false)
+            runCurrent()
+            assertSame(offer, viewer.state.value.browserReview)
+            link.browserRun = timeline.copy(lease = held.copy(status = BrowserLeaseStatus.Closed))
+            advanceTimeBy(1_001)
+            assertNull(viewer.state.value.browserReview)
+            assertEquals(1, link.reviewReads)
+            viewer.decideBrowserReview(offer, BrowserReviewChoice.AllowOnce) { true }
+            assertNull(viewer.state.value.browserDecision)
+        }
+    }
+
+    @Test fun browserClaimRechecksTheForegroundAndExpiresIfThePollFreezes() = runTest {
+        exercise {
+            opened()
+            val event = BrowserObservation(5, 1100, BrowserStep.Paused, null, null, null)
+            val lease = BrowserLease(BrowserLeaseStatus.Available, 2, Any())
+            val timeline = BrowserTimeline("c".repeat(32), 1110, 1105, listOf(event), lease)
+            val seen = ObservedBrowserTimeline(repo.link.attachment.snapshot.owner, timeline, currentTime)
+            viewer.state.value = viewer.state.value.copy(browserTimeline = seen)
+            var unlocked = true
+            repo.link.claim = { _, permitted ->
+                assertFalse(permitted())
+                throw CanonicalReviewChanged()
+            }
+            viewer.acquireBrowserControl(seen) { unlocked }
+            unlocked = false
+            runCurrent()
+            assertEquals(BrowserDecisionFeedback.Refused, viewer.state.value.browserControlFeedback)
+            viewer.state.value = viewer.state.value.copy(browserControlFeedback = null)
+            advanceTimeBy(4_000)
+            viewer.acquireBrowserControl(seen) { true }
+            assertNull(viewer.state.value.browserControlFeedback)
+            assertFalse(seen.sameBoundary(seen.copy(timeline = timeline.copy(lease = lease.copy(connection = Any())))))
+        }
     }
 
     @Test fun socketFailureDropsTheBrowserOfferBeforeCloseEvenIfCloseThrows() = runTest {

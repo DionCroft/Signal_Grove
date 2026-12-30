@@ -215,7 +215,8 @@ internal fun ColumnScope.MessengerSharedThread(
                 feedback = viewer.browserDecision,
                 decide = { review, choice -> controller.decideBrowserReview(review, choice, foregroundUnlocked) },
                 control = { command -> controller.controlBrowser(browser, command, foregroundUnlocked) },
-                controlFeedback = viewer.browserControlFeedback)
+                controlFeedback = viewer.browserControlFeedback,
+                acquire = { controller.acquireBrowserControl(browser, foregroundUnlocked) })
         }
         if (following && !read.older && live.activity?.completedReply == true) MessengerReplyVoice(controller)
         if (!following) viewer.workspaceNotice?.let { ThreadNotice(label(it)) }

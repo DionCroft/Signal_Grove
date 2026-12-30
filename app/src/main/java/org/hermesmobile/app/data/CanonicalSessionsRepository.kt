@@ -63,6 +63,9 @@ internal class CanonicalSessionConnection(
         withVerifiedScope { channel.readBrowserTimeline(it, previous) }
     override suspend fun readBrowserReview(timeline: BrowserTimeline) =
         withVerifiedScope { channel.readBrowserReview(it, timeline) }
+    override suspend fun acquireBrowserControl(
+        timeline: BrowserTimeline, permitted: () -> Boolean
+    ) = withVerifiedScope { channel.acquireBrowserControl(it, timeline, permitted) }
     override suspend fun controlBrowser(
         timeline: BrowserTimeline, command: BrowserControl, permitted: () -> Boolean
     ) = withVerifiedScope { channel.controlBrowser(it, timeline, command, permitted) }
