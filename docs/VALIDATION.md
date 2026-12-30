@@ -1,6 +1,34 @@
 # Current development validation — audit follow-up
 
 
+## Browser demo receipt audit · 30 December 2026
+
+The [read-only verifier](../scripts/browser_order/audit_demo.py) reconciled the [18 completed trials](contracts/browser-order-usb-evidence.json) with the saved Hermes conversations, activity records and disposable site ledger. Each session had one completed admission, one copy of the requested prompt and one final answer. The verifier matched all 38 browser calls to their stored results. No new order or inference was needed for this check.
+
+**Lost acknowledgement on Xiaomi.** The table uses the gateway's recorded times relative to receiving the request. The Android test drove the owner controls. The site held only synthetic records.
+
+| Elapsed | Observed event |
+| ---: | --- |
+| 0.568 s | Hermes started work. |
+| 2.316 s | The browser showed the catalogue. |
+| 2.890 s | The first review showed three B2 notebooks, Pickup B, £6.15 including shipping. |
+| 3.792 s | The gateway recorded Allow once for that review. |
+| 3.905 s | Saving began. |
+| 4.349 s | The gateway recorded the save. |
+| 5.445 s | Readback matched the approved order. |
+
+The fixture disconnected the phone after commit. The recovered conversation contained one Save call and one readback in a distinct browser tab. The reference and total in the final answer matched the single committed order. The activity clock measures the gateway steps. It does not measure when Android finished reconnecting.
+
+| Scope | Saved once | Zero submissions |
+| --- | ---: | --- |
+| Xiaomi, 14 runs | 7 | Three explicit refusals, one cancellation and three replaced reviews |
+| Host, 3 runs | 0 | Expiry, wrong profile and revocation |
+| Android 8 emulator, 1 run | 0 | One explicit refusal |
+
+All seven saves followed an unexpired one-use approval. The three host controls share the same terminal event label as an explicit refusal. The expired and wrong-profile trials recorded no decision and left their disposable site reviews pending. The revoked trial recorded Allow once and a revoked site review. The runner checked the profile error during execution. Stored records alone cannot identify who attempted the rejected request. A later valid decision against a pending review remains untested.
+
+The [replay procedure](../scripts/browser_order/README.md#reconcile-the-archived-xiaomi-demo) passed against the full pack and rejected an incomplete pack. Nine new regression tests and 298 existing Python tests passed. All 18 cases used the same sample catalogue and a fixed inference peer. The physical result covers a socket reconnect. The five cold restarts belong to the separate emulator experiment. No live gateway, new model run or release build was involved in this audit.
+
 ## Isolated browser reviews on Xiaomi · 30 December 2026
 
 **The physical Android 17 phone recovered one approved order after losing its connection to the test gateway.** The original admission produced one final reply and one matching browser receipt. The site recorded one submission and one order. Reopening the same run did not send another prompt or repeat Save.
