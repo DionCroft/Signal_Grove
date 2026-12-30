@@ -65,13 +65,19 @@ class ManagementAddressFlowTest {
         val viewModel = management
         compose.runOnUiThread {
             // Home may have restored this same scope before the test reached the bind.
-            // Start a fresh restore in this UI turn, just as restoreFixtureManagement does.
             viewModel.bind("demo")
-            viewModel.bind(connection.scope)
-            // Dismiss before the IO read can deliver its result back to the main thread.
-            assertFalse(viewModel.state.value.signedIn)
-            viewModel.cancel()
-            viewModel.bind(connection.scope)
+            // A fast IO read can finish before withContext even suspends. Hold only
+            // the fixture store's lock until dismissal, then let the real read run.
+            val store = app.credentials
+            val readLock = checkNotNull(store.javaClass.getDeclaredField("monitor").apply {
+                isAccessible = true
+            }.get(store))
+            synchronized(readLock) {
+                viewModel.bind(connection.scope)
+                assertFalse(viewModel.state.value.signedIn)
+                viewModel.cancel()
+                viewModel.bind(connection.scope)
+            }
         }
         compose.waitUntil(10_000) { viewModel.state.value.signedIn }
         val restored = viewModel.state.value

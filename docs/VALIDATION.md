@@ -9,6 +9,8 @@ Android 8 and Android 17 emulators accepted an in-place upgrade from the publish
 
 [The first hosted Android run](https://github.com/DionCroft/Signal_Grove/actions/runs/52785540881) reported two failures in Android 8 shard 1. The profile test assumed Home had not already restored the saved scope. The search test checked the model menu while text focus could scroll the field back into view. Both passed in isolation with the original companion. The revised fixture starts a new restoration on the UI thread before cancel and rebind. The search test waits for the model control to become visible before its single click. All assertions remain. Both tests passed three consecutive times locally and the two complete classes passed all eight tests together on Android 8.
 
+[The second hosted run](https://github.com/DionCroft/Signal_Grove/actions/runs/52803032716) still caught a race in the profile test on Android 8. A fast read could finish before the test closed the dialog. The test now holds the fixture store’s lock through dismissal and rebind, then waits for the real restore after releasing it. No production code changed. The two focused tests passed together five times on the Android 8 emulator, followed by all eight tests in both classes. The local unit test and lint tasks succeeded. These results do not replace the hosted checks.
+
 The separate [upstream inspection](https://github.com/DionCroft/Signal_Grove/actions/runs/52785540834) failed on relocated files. A follow-up static inspection of the two pinned revisions identified management interface changes, including retirement of MCP catalogue installation. Compatibility remains open. The production package keeps browser controls disabled.
 
 ## Selection and refusal outcomes · 30 December 2026
