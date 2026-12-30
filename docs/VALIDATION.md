@@ -1,6 +1,29 @@
 # Current development validation — audit follow-up
 
 
+## Android offline catalogue selection · 30 December 2026
+
+**The Android engine completed four offline runs on the public catalogue.** Each had 20 price comparisons and 12 cases requiring a stop. The [sanitized results](contracts/browser-selection-android-evidence.json) cover 128 outcomes on the same 32 questions across two models and two formats. [Reproduction instructions](../scripts/browser_order/android/offline/README.md) include the build, exact configuration and scoring commands.
+
+| Model | Output format | Correct item | Correct refusal | Hit cap | Invalid | Time (p50) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen2.5 0.5B | Original | 4/20 | 0/12 | 3 | 1 | 6.58 s |
+| Qwen2.5 0.5B | Constrained | 2/20 | 2/12 | 0 | 0 | 7.87 s |
+| LFM3 1.7B | Original | 0/20 | 0/12 | 32 | 0 | 9.59 s |
+| LFM3 1.7B | Constrained | 6/20 | 0/12 | 0 | 0 | 7.31 s |
+
+**Original format.** Qwen chose the first row in 26 of its 28 valid choices. It picked an item on 11 blocked questions. Of the other mistakes with valid choices, eight selected a higher total, three selected the wrong colour and two selected items with insufficient stock. LFM3 reached 128 tokens on every question without visible final text. An empty final answer does not establish what the model would have chosen.
+
+**Constrained format.** Each model produced 32 answers in the required format. LFM3 chose the first row 28 times and missed all 12 required stops. Qwen stopped on two of those 12 cases and on nine catalogues with a valid answer. Always picking the first row would score 5/20 on these balanced catalogues and 0/12 on the stop cases. The constrained format made grading easier, but neither model showed reliable selection or refusal. Keep the independent checks for colour, stock, total cost, ties and missing rows. Do not use either model to authorize a browser action.
+
+**What the check proved.** The original and constrained runs used identical synthetic items, prices, row order, revisions and objectives. A separate offline check recomputed the expected result and compared it with the recorded outcomes. Only correct, in-budget choices passed the independent price and stock check. The controller rejected every previously correct choice when replayed against a new observation. No answer reached a browser, approval mechanism or live gateway.
+
+**Runtime.** The Android 8 x86_64 guest had four virtual cores and 5 GiB of configured RAM. Wi-Fi, mobile data and the virtual modem were off, with no active default network before and after each run. Host and guest file hashes matched. The lab used the app's unchanged JNI source and pinned llama.cpp archive with static CPU libraries. A separate clean CMake build matched the compile settings and exports, with different binary hashes. The framework launcher resolved a bare VM initialization error before the first model loaded. The Android settings flag alone left Wi-Fi active, so the lab verified actual connectivity after the virtual switch was turned off.
+
+Each question used a fresh 4,096-token context, up to 1,024 input tokens and 128 generated tokens. The nearest-rank p50 is the 16th fastest of all 32 outcomes, including failures. It excludes model loading. Some other build work overlapped the trial. Timings are descriptive for this emulator. They cannot establish ARM64 speed, battery drain, peak memory, heat or performance inside the full app. The constrained run changed both instructions and sampling after inspecting the original results. Its 32 public questions are distinct from the private matched comparison.
+
+**Regression checks.** All 127 Python tests passed across planner, review inbox, order and preview suites. The [matched trial tool](contracts/browser-selection-v1.md#matched-selection-comparison) also passed a serial four-block rehearsal with synthetic timeout, error and invalid-answer records. A fresh 32-question private packet was split and checked offline. No candidate has seen it. New Spark inference and profile changes remain subject to separate approval.
+
 ## Catalogue selection and recovery · 30 December 2026
 
 **The isolated controller saved exactly once in each of three approved cases.** It also stopped two bad proposals before review. A deterministic reference made the selection. The [evidence](contracts/browser-selection-v1-evidence.json) separates those trials from the prior model scores.

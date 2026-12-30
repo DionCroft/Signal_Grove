@@ -30,7 +30,9 @@
 
 **Item selection and recovery.** The [isolated controller](docs/VALIDATION.md#catalogue-selection-and-recovery--30-december-2026) accepted one typed choice from a deterministic reference. Incorrect and stale choices stopped before review. All ten original outcomes passed. The three approved runs each saved once, including both lost confirmations. The controller rendered the receipt only after independent readback. The [selection packet](docs/contracts/browser-selection-v1.md) is ready for offline comparison.
 
-**Next action.** Review the isolated demo. Agree on a fresh private batch and matched model, runtime, tokenizer and template evidence with Experimental Testing. Keep browser execution disconnected from model output. New live inference, model switches, phone trials and rollout need separate approval.
+**Offline Android evaluation.** The [two-format public rehearsal](docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026) ran LFM3 and Qwen through the app's native engine on an offline Android 8 emulator. All 128 outcomes were accounted for. No model response ran as a browser action. The [paired comparison tool](docs/contracts/browser-selection-v1.md#matched-selection-comparison) is ready with separate, unused inputs.
+
+**Next action.** Review the model results with Experimental Testing and verify checkpoint, runtime, template, tokenizer and serving identity for stock and uncensored Nemotron before a separately approved matched trial. Keep browser execution disconnected from model output. Physical phone testing, deployment changes and rollouts still need explicit approval.
 
 ## Private messaging · 16 December 2026
 

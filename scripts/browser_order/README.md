@@ -23,6 +23,10 @@ The optional host mode stops after opening the catalogue. The observer compares 
 
 Use the ordinary runner for Android, delay and correction cases. Neither runner accepts generated programs or external model responses. These checks use a new session for every synthetic trial. The host socket test covers a client disconnect while the gateway stays running.
 
+## Offline Android selection
+
+Use the [standalone emulator probe](android/offline/README.md) to grade the app's actual native inference code on the public catalogue. It records a separate journal for each model and output format. The Android app, gateway and browser stay outside this test. See [measured results](../../docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026) and the [matched candidate protocol](../../docs/contracts/browser-selection-v1.md#matched-selection-comparison) for the separate host comparison.
+
 ## Offline planner replay
 
 The [one-step planner contract](../../docs/contracts/browser-planner-v1.md) explains the public questions, private holdout generation and separate grading of actions, refusals, recovery choices and receipt reports. The controls run with the standard library and have no connection to a browser, model or gateway.

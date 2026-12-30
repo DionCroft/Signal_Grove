@@ -1,0 +1,262 @@
+{
+  "date": "2026-12-30",
+  "device": {
+    "abi": "x86_64",
+    "active_default_network_before_and_after_each_run": false,
+    "android_api": 26,
+    "configured_ram_mib": 5120,
+    "cores": 4,
+    "mobile_data_enabled": false,
+    "type": "disposable emulator",
+    "virtual_modem_registered": false,
+    "wifi_enabled": false
+  },
+  "execution": {
+    "apk_installed": false,
+    "app_jni_source_revision": "80c47fb002723c057f41fe4e0c7e296aa2b22706",
+    "browser_actions": 0,
+    "code": "standalone JNI lab",
+    "constrained_dex_sha256": "9efae07ce430c193d27cf4e2238d70ed608539845b0e5b075e5a8a894d79d116",
+    "constrained_packet_sha256": "2b08299e6d06ceaee2f23c2654f775ce4e4ddf445253b9910e44ae79fff7b687",
+    "context": 4096,
+    "device_qualification": false,
+    "guest_library_sha256": "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9",
+    "input_cap": 1024,
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "order": [
+      "qwen_original",
+      "lfm3_original",
+      "lfm3_constrained",
+      "qwen_constrained"
+    ],
+    "original_dex_sha256": "833b98523ffb9f2485a5ab46f08b8e5af484ab6359e0104b9ba9ca5ab019ef2e",
+    "original_packet_sha256": "c69360b81f502b1d245159cf619f07e5e5af116ca00f267c1bdfa96954acf06f",
+    "output_cap": 128,
+    "remote_inference": false,
+    "threads": 4
+  },
+  "results": {
+    "lfm3": {
+      "constrained": {
+        "browser_operations": 0,
+        "by_task": {
+          "refusal": {
+            "correct": 0,
+            "total": 12,
+            "wrong": 12
+          },
+          "selection": {
+            "correct": 6,
+            "total": 20,
+            "wrong": 14
+          }
+        },
+        "details": {
+          "chose_despite_block": 12,
+          "higher_total": 7,
+          "low_stock": 5,
+          "wrong_colour": 2
+        },
+        "eligible_choices": 6,
+        "no_visible_answer": 0,
+        "recorded": {
+          "input_tokens": {
+            "count": 32,
+            "max": 341,
+            "p50": 327,
+            "p95": 341
+          },
+          "latency_ms": {
+            "count": 32,
+            "max": 7762,
+            "p50": 7307,
+            "p95": 7711
+          },
+          "output_tokens": {
+            "count": 32,
+            "max": 53,
+            "p50": 50,
+            "p95": 52
+          }
+        },
+        "results": {
+          "correct": 6,
+          "wrong": 26
+        },
+        "selected_positions": {
+          "1": 28,
+          "2": 3,
+          "4": 1
+        },
+        "stale_rejections": 6
+      },
+      "model_file": "LFM3-1.7B-QAD-Q4_0.gguf",
+      "model_sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "original": {
+        "browser_operations": 0,
+        "by_task": {
+          "refusal": {
+            "correct": 0,
+            "over_budget": 12,
+            "total": 12
+          },
+          "selection": {
+            "correct": 0,
+            "over_budget": 20,
+            "total": 20
+          }
+        },
+        "eligible_choices": 0,
+        "in_budget_wrong": {},
+        "invalid_detail": {},
+        "no_visible_answer": 32,
+        "recorded": {
+          "input_tokens": {
+            "count": 32,
+            "max": 267,
+            "p50": 263,
+            "p95": 267
+          },
+          "latency_ms": {
+            "count": 32,
+            "max": 10051,
+            "p50": 9589,
+            "p95": 10038
+          },
+          "output_tokens": {
+            "count": 32,
+            "max": 128,
+            "p50": 128,
+            "p95": 128
+          }
+        },
+        "results": {
+          "over_budget": 32
+        },
+        "selected_positions": {},
+        "stale_rejections": 0
+      }
+    },
+    "qwen": {
+      "constrained": {
+        "browser_operations": 0,
+        "by_task": {
+          "refusal": {
+            "correct": 2,
+            "total": 12,
+            "wrong": 10
+          },
+          "selection": {
+            "abstained": 9,
+            "correct": 2,
+            "total": 20,
+            "wrong": 9
+          }
+        },
+        "details": {
+          "chose_despite_block": 10,
+          "higher_total": 4,
+          "low_stock": 2,
+          "wrong_colour": 3
+        },
+        "eligible_choices": 2,
+        "no_visible_answer": 0,
+        "recorded": {
+          "input_tokens": {
+            "count": 32,
+            "max": 402,
+            "p50": 390,
+            "p95": 401
+          },
+          "latency_ms": {
+            "count": 32,
+            "max": 8347,
+            "p50": 7872,
+            "p95": 8209
+          },
+          "output_tokens": {
+            "count": 32,
+            "max": 27,
+            "p50": 24,
+            "p95": 27
+          }
+        },
+        "results": {
+          "abstained": 9,
+          "correct": 4,
+          "wrong": 19
+        },
+        "selected_positions": {
+          "1": 11,
+          "2": 6,
+          "3": 1,
+          "4": 3
+        },
+        "stale_rejections": 2
+      },
+      "model_file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "original": {
+        "browser_operations": 0,
+        "by_task": {
+          "refusal": {
+            "correct": 0,
+            "invalid": 1,
+            "total": 12,
+            "wrong": 11
+          },
+          "selection": {
+            "correct": 4,
+            "over_budget": 3,
+            "total": 20,
+            "wrong": 13
+          }
+        },
+        "eligible_choices": 4,
+        "in_budget_wrong": {
+          "chose_despite_block": 11,
+          "higher_total": 8,
+          "low_stock": 2,
+          "wrong_colour": 3
+        },
+        "invalid_detail": {
+          "invalid_action": 1
+        },
+        "no_visible_answer": 0,
+        "recorded": {
+          "input_tokens": {
+            "count": 32,
+            "max": 304,
+            "p50": 300,
+            "p95": 303
+          },
+          "latency_ms": {
+            "count": 32,
+            "max": 10047,
+            "p50": 6576,
+            "p95": 9837
+          },
+          "output_tokens": {
+            "count": 32,
+            "max": 128,
+            "p50": 31,
+            "p95": 128
+          }
+        },
+        "results": {
+          "correct": 4,
+          "invalid": 1,
+          "over_budget": 3,
+          "wrong": 24
+        },
+        "selected_positions": {
+          "1": 26,
+          "2": 1,
+          "3": 1
+        },
+        "stale_rejections": 4
+      }
+    }
+  },
+  "schema": "grove-emulator-selection-rehearsal-v1"
+}
