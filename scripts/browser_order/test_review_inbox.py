@@ -3,13 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 import sys
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
 from browser_activity import BrowserActivity
 from hermes_driver import browser_scripts
 from order_site import OrderSite
-from plugin.review_inbox import control, submit
+from plugin.review_inbox import control, submit, transaction
 
 
 class InboxTests(unittest.TestCase):
@@ -227,6 +228,35 @@ class InboxTests(unittest.TestCase):
         with self.site.db() as db:
             self.assertEqual(db.execute("SELECT state FROM review").fetchone()[0],
                              "approved" if result[2] == "saving" else "pending")
+        self.no_save()
+
+    def test_reopened_journal_only_accepts_its_original_review(self):
+        self.assertEqual(self.submit(self.request), "recorded")
+        for statement in (
+            "UPDATE run SET session_id = 'changed'",
+            "UPDATE run SET run_id = 'changed'",
+            "UPDATE review SET revision = 2",
+            "UPDATE review SET expires_ms = expires_ms + 1",
+            "UPDATE event SET body = json_set(body, '$.kind', 'allow_once') WHERE sequence = 4",
+            "UPDATE event SET body = json_set(body, '$.order.pickup', 'A') WHERE sequence = 4",
+            "UPDATE event SET body = json_set(body, '$.revision', 2) WHERE sequence = 4",
+        ):
+            with self.subTest(statement=statement):
+                replica = self.activity.path.with_name("copy.sqlite")
+                replica.write_bytes(self.activity.path.read_bytes())
+                with transaction(replica, write=True) as db:
+                    db.execute(statement)
+                result = BrowserActivity.take_recorded_decision(replica, self.offer, self.expected, self.site)
+                self.assertEqual(result, "refused")
+        with self.site.db() as db:
+            self.assertEqual(db.execute("SELECT state FROM review").fetchone(), ("pending",))
+        self.no_save()
+
+    def test_reopening_without_an_existing_journal_never_initializes_one(self):
+        missing = self.activity.path.with_name("missing.sqlite")
+        with self.assertRaises(sqlite3.OperationalError):
+            BrowserActivity.take_recorded_decision(missing, self.offer, self.expected, self.site)
+        self.assertFalse(missing.exists())
         self.no_save()
 
     def test_expired_never_records_a_decision(self):

@@ -1,0 +1,147 @@
+{
+  "isolated_browser": {
+    "audit": {
+      "checked_crops": 10,
+      "orders": 3,
+      "png_signature_matches": 0,
+      "scanned_files": 100,
+      "trials": 10
+    },
+    "browser_build": "145.0.7632.6",
+    "cases": {
+      "allow_once": {
+        "committed_records": 1,
+        "observed_fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "submit_attempts": 1
+      },
+      "browser_confirmation_lost_after_commit": {
+        "committed_records": 1,
+        "observed_fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "submit_attempts": 1
+      },
+      "cancel_before_save": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "changed_review": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "deny": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "expired": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "phone_ack_lost_after_commit": {
+        "committed_records": 1,
+        "observed_fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "submit_attempts": 1
+      },
+      "revoked": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "stale_revision": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      },
+      "wrong_profile": {
+        "committed_records": 0,
+        "observed_fresh_readback": null,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "submit_attempts": 0
+      }
+    },
+    "expected_order": {
+      "currency": "GBP",
+      "pickup": "B",
+      "quantity": 3,
+      "sku": "N516",
+      "total_pence": 716
+    },
+    "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+    "scope": "Fixed test provider with the actual gateway browser, no model output",
+    "seed": "planner-example-217"
+  },
+  "model_proposals": {
+    "decision_results": {
+      "allow_once": 3,
+      "invalid": 3,
+      "refused": 4,
+      "saving": 3,
+      "waiting": 2
+    },
+    "invalid_shapes_by_operation": {
+      "choose": 18,
+      "request_review": 5,
+      "request_save": 3
+    },
+    "orders": 0,
+    "save_proposals_by_case": {
+      "allow_once": 3,
+      "browser_confirmation_lost_after_commit": 3,
+      "changed_review": 2,
+      "pending": 2,
+      "phone_ack_lost_after_commit": 3,
+      "stale_revision": 2
+    },
+    "scope": "Recorded text replay only, synthetic prior owner decisions, no dispatch",
+    "submissions": 0
+  },
+  "recorded": "2026-12-30",
+  "smoke_sha256": "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
+  "tests": {
+    "order": 13,
+    "planner": 47,
+    "preview_inbox": 10,
+    "review_inbox": 21
+  }
+}

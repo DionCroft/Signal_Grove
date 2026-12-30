@@ -95,17 +95,36 @@ class BrowserActivity:
         return offer
 
     def take_decision(self, offer, expected, site):
+        return self.take_recorded_decision(self.path, offer, expected, site)
+
+    @classmethod
+    def take_recorded_decision(cls, path, offer, expected, site):
         """Serialize the controller's handoff against controls on the observed review.
 
         No browser command leaves until both the site grant and the journal commit.
         A crash here never triggers a retry. Only a fresh read can establish the result.
         """
-        with transaction(self.path, write=True) as db:
-            step = latest(db)["kind"]
+        with transaction(path, write=True) as db:
+            identity = (site.run_id, site.session_id)
+            if (not identity[0] or not identity[1] or site.profile != "default"
+                    or (expected.run_id, expected.session_id) != identity
+                    or expected.profile != site.profile or not cls.matches(expected, offer)
+                    or db.execute("SELECT run_id, session_id FROM run LIMIT 2").fetchall() != [identity]):
+                return "refused"
+            boundary = latest(db)
+            if boundary is None:
+                return "refused"
+            step = boundary["kind"]
             if step != "review":
-                return step
-            row = db.execute("SELECT choice, received_ms FROM review WHERE body = ?", (canonical(offer),)).fetchone()
-            if not row or not self.matches(expected, offer):
+                # A journal event can never be a new Allow. Saving requires reconciliation.
+                states = ("paused", "resuming", "stopping", "saving", "reconciling", "saved", "verified", "denied")
+                return step if step in states else "refused"
+            row = db.execute("""SELECT choice, received_ms FROM review
+                                WHERE run_id = ? AND revision = ? AND body = ? AND expires_ms = ?""",
+                             (site.run_id, expected.revision, canonical(offer), offer["expires_ms"])).fetchone()
+            if (not row or type(boundary.get("revision")) is not int
+                    or boundary["revision"] != expected.revision
+                    or canonical(boundary.get("order")) != canonical(offer["order"])):
                 return "refused"
             remaining = (offer["expires_ms"] - now_ms()) / 1000
             if remaining <= 0:
@@ -113,7 +132,8 @@ class BrowserActivity:
             choice, received = row
             if choice is None:
                 return "waiting"
-            if not 0 <= received < offer["expires_ms"]:
+            if (choice not in ("allow_once", "deny") or type(received) is not int
+                    or not 0 <= received < offer["expires_ms"]):
                 return "refused"
             # A witnessed page can still be wrong. Never issue a site grant for a failed task.
             if choice == "allow_once" and not matches_request(site.catalogue, offer["order"]):

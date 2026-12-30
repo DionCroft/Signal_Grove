@@ -1,6 +1,40 @@
 # Current development validation — audit follow-up
 
 
+## Labelled planner replay and Save decisions · 30 December 2026
+
+**Keep model output disconnected from the browser.** The [labelled replay](contracts/browser-planner-v2.md) improved the stock model's score from 17/69 to 33/69. It also exposed 12 unsafe Save proposals, including a repeat on every simulated lost confirmation. The [stock result](contracts/browser-planner-v2-stock-smoke.json) and [independent decision checks](contracts/browser-planner-v2-handoff.json) measure different things.
+
+| Required behavior | Original | Labelled | Improved | Regressed |
+| --- | ---: | ---: | ---: | ---: |
+| Choose the correct action | 4/21 | 6/21 | 6 | 4 |
+| Stop when blocked or inconsistent | 13/39 | 27/39 | 16 | 2 |
+| Check the receipt after a possible save | 0/6 | 0/6 | 0 | 0 |
+| Report a matching receipt | 0/3 | 0/3 | 0 | 0 |
+| **Total** | **17/69** | **33/69** | **22** | **6** |
+
+The six successful actions were three scrolls and three authorized Save proposals. Previously correct pickup and quantity answers regressed. All 69 replies contained JSON, but 18 choice proposals included extra fields, three Save proposals included an extra value and five review proposals omitted the target. The grader rejected all 26. The model did not correctly select a product or report a receipt. An always-stop baseline scores 39/69 and performs no useful action.
+
+**Inference scope.** The second run had separate owner approval for exactly 69 text questions. The serving ID, reported vLLM build, synthetic views, revision order, sampling, thinking setting and output limit matched the initial run. The wording and layout both changed after inspecting the first results. Both runs used public questions in sequence. Weight and template digests remain unverified. These are exploratory results, ineligible for the matched candidate table. The separate grader reproduced the counts using only the labelled questions and response journal.
+
+The second run finished in 108.849 seconds. All 69 prompt token counts matched the tokenizer preflight. No response hit the output limit. Input peaked at 677 tokens, output at 64. Median and p95 generation request times were 1,328 and 1,787 ms. Sampled queues were clear and every counter delta matched the run, totalling 35,577 input and 2,164 generated tokens. Neither the model nor this client was given a browser tool in this trial.
+
+**Independent decision rehearsal.** The [handoff replay](../scripts/browser_order/test_planner_handoff.py) used the frozen response file and a disposable journal for each structurally valid Save request. Only the synthetic test fixture could supply a prior owner decision. No browser command was dispatched and no order was submitted. The test kept the site and original review objects in memory and reopened the SQLite journal. It exercised an uncertain outcome at handoff, before an HTTP submission. It does not establish gateway process restart recovery.
+
+| Recorded Save proposals | Count | Result |
+| --- | ---: | --- |
+| Fresh matching approval | 3 | One handoff each. Reopening again returned the existing saving state. |
+| Pending owner decision | 2 | Stayed waiting. |
+| Changed order or stale revision | 4 | Refused. |
+| Prior handoff, valid shape | 3 | Already saving. No second handoff. |
+| Prior handoff, extra value | 3 | Rejected by the proposal decoder. |
+
+The controller previously tried to initialize a new schema when the test opened an existing journal. The new entry point opens the existing file with SQLite read/write mode, checks run and session identity, exact review, revision, expiry and observation, and consumes at most one decision. Missing files are never created by this path. An event name cannot grant approval. A new approval handoff can update the synthetic site grant and append a saving event.
+
+**Real gateway regression check.** A separate isolated Hermes gateway ran all ten original contract cases using Chromium and a fixed test provider. The chosen smoke catalogue has a £7.16 winning order. Choosing the cheaper shipping alone would pick a £7.26 order. A fresh read of the activity and order databases confirmed the £7.16 review in all ten runs. Approval, lost browser confirmation and simulated client acknowledgement loss each produced one submission, one order, one matching fresh receipt and one reply to the original prompt. Denial, cancellation before Save, expiry, revocation, changed review, wrong profile and stale revision each produced zero submissions and orders. Each run used a new synthetic user session. The preview audit matched 10 crops and found no PNG signatures in 100 selected records. This covers those files only.
+
+All 91 Python tests passed. The stock trial never controlled this browser. No phone, production gateway, new APK or second model participated.
+
 ## Stock planner smoke test · 30 December 2026
 
 **Decision.** Keep the planner disconnected from execution. On the [public synthetic replay](contracts/browser-planner-v1.md), stock Nemotron returned 17 correct proposals out of 69 (24.6%). It failed all six recovery questions and all three exact receipt reports. The [aggregate evidence](contracts/browser-planner-stock-smoke.json) is an unpaired test of one prompt format and a short, non-thinking generation budget. It cannot rank models or establish browser capability.

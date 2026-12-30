@@ -26,7 +26,9 @@
 
 **Planner replay.** The [offline controls](docs/contracts/browser-planner-v1.md) passed 529 independent questions. In a separately authorized [stock text-only smoke test](docs/VALIDATION.md#stock-planner-smoke-test--30-december-2026), Nemotron answered 17/69 correctly, including 0/6 recovery choices and 0/3 receipt reports. All 69 calls were reconciled. No browser operations or phone tests ran in this trial.
 
-**Next action.** Keep execution disabled. Review a second, explicitly labelled observation format with Experimental Testing against the same tasks. Freeze matched inputs and verify checkpoint, tokenizer and template identity before a paired trial. Prove separate executor confinement before native model-driven browsing. Further live tests, model switches and rollout require separate authorization.
+**Labelled replay.** A separately approved [second stock test](docs/VALIDATION.md#labelled-planner-replay-and-save-decisions--30-december-2026) scored 33/69. All six uncertain outcomes prompted a repeat Save proposal. Replaying the recorded proposals against independent synthetic decisions left all 12 unsafe proposals without a new handoff. No model action ran. In a separate isolated gateway, all ten original order cases passed with fixed actions, including single-save recovery after both confirmation losses.
+
+**Next action.** Keep browser execution disconnected from model output. Review controller-owned receipt reconciliation and a separate selection-only experiment with Experimental Testing. Retain the two public baselines, require independent identity pins for comparison and isolate any future native browser executor. Further live testing, switches and rollout require separate authorization.
 
 ## Private messaging · 16 December 2026
 
