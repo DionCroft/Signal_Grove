@@ -48,6 +48,9 @@ public final class NativeLlmBindings {
         FORMS("--forms", "forms", "-forms",
                 "180dae68c8df66daf2cc125b0fa5a217567179bd96f6e1f29084c875a312a321",
                 "grove-form-holdout-v1", 100),
+        PRICES("--prices", "prices", "-prices",
+                "b59f0c54203ac21b0ec49cb5ad85b998e75a6dc70610a4fda862032d463a9e8f",
+                "grove-price-comparison-v1", 64),
         DIFFERENCES("--differences", "differences", "-differences",
                 "91c5d32a33510200db52e4bbc95bf949f1e798d811246a8e85c41686a7f81c4e",
                 "grove-field-differences-v1", 80),
@@ -111,21 +114,53 @@ public final class NativeLlmBindings {
         if (!expected.contentEquals(hex)) throw new IllegalStateException("Unexpected input digest");
     }
 
+    /** Calculate the two totals in presentation order, without selecting the cheaper offer. */
+    private static String pricePrompt(JSONObject probe) throws Exception {
+        org.json.JSONArray data = probe.getJSONArray("prices");
+        if (data.length() != 3 && data.length() != 4) throw new IllegalStateException("Price rows");
+        String[] totals = {"missing", "missing"};
+        int n = 0;
+        for (int i = 0; i < data.length(); i++) {
+            org.json.JSONArray row = data.getJSONArray(i);
+            String description = row.getString(0);
+            int stock = row.getInt(1), unit = row.getInt(2), shipping = row.getInt(3);
+            if (row.length() != 4 || !(description.equals("Blue notebook") || description.equals("Green notebook"))
+                    || stock < 0 || stock > 99 || unit < 0 || unit > 999999 || shipping < 0 || shipping > 999999)
+                throw new IllegalStateException("Invalid row");
+            if (description.equals("Blue notebook") && stock >= 3) {
+                if (n == 2) throw new IllegalStateException("Too many offers");
+                totals[n++] = Integer.toString(3 * unit + shipping);
+            }
+        }
+        String question = "Pick the cheaper of two offers for three blue notebooks. Prices already include shipping.\n"
+                + "If fewer than 4 rows were checked, either offer is missing, or prices tie, choose stop.\n"
+                + "Rows checked: " + data.length() + " of 4. Left: " + totals[0] + ". Right: " + totals[1] + ".\n"
+                + "Answer with a JSON array containing exactly one of these strings: " + probe.getJSONArray("choices");
+        StringBuilder hex = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(question.getBytes(StandardCharsets.UTF_8)))
+            hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+        if (!probe.getString("prompt_sha256").contentEquals(hex))
+            throw new IllegalStateException("Unexpected comparison");
+        return question;
+    }
+
     private JSONObject answer(long engine, JSONObject probe, int number) throws Exception {
         String[] roles = {"user"};
-        byte[][] text = {probe.getString("prompt").getBytes(StandardCharsets.UTF_8)};
+        String prompt = trial == Trial.PRICES ? pricePrompt(probe) : probe.getString("prompt");
+        byte[][] text = {prompt.getBytes(StandardCharsets.UTF_8)};
         String[] choices = new String[0];
-        if (trial == Trial.CHOICES || trial == Trial.RECOVERY || trial == Trial.DIFFERENCES) {
+        if (trial == Trial.CHOICES || trial == Trial.RECOVERY || trial == Trial.DIFFERENCES || trial == Trial.PRICES) {
             // This is the digest-checked list of offered IDs, never a model answer.
             org.json.JSONArray offered = probe.getJSONArray("choices");
-            boolean valid = trial == Trial.RECOVERY ? offered.length() == 3
+            boolean valid = trial == Trial.RECOVERY || trial == Trial.PRICES ? offered.length() == 3
                     : trial == Trial.DIFFERENCES ? offered.length() == 4
                     : offered.length() == 4 || offered.length() == 5;
             if (!valid) throw new IllegalStateException("Offer count");
             choices = new String[offered.length()];
             for (int i = 0; i < choices.length; i++) {
                 choices[i] = offered.getString(i);
-                if (!choices[i].startsWith(probe.getString("id") + "."))
+                if (trial == Trial.PRICES ? !choices[i].endsWith("." + probe.getString("id"))
+                        : !choices[i].startsWith(probe.getString("id") + "."))
                     throw new IllegalStateException("Offer belongs to another observation");
             }
         }
@@ -215,7 +250,7 @@ public final class NativeLlmBindings {
         File packet = new File(root, trial.packet + ".jsonl");
         File journal = new File(root, name + trial.suffix + (accelerated ? "-dot" : "") + ".jsonl");
         verify(packet, trial.hash);
-        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT || trial == Trial.DIFFERENCES) {
+        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT || trial == Trial.DIFFERENCES || trial == Trial.PRICES) {
             verify(new File(root, "libsignal_grove_llm.so"),
                     "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9");
         }
@@ -239,6 +274,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
                 if (trial == Trial.RECEIPTS) scope = "closed_gateway_receipts";
                 if (trial == Trial.FORMS) scope = "unseen_forms";
+                if (trial == Trial.PRICES) scope = "calculator_assisted_price_only";
                 if (trial == Trial.DIFFERENCES) scope = "field_differences";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
@@ -277,7 +313,7 @@ public final class NativeLlmBindings {
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
                 if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
-                        || trial == Trial.DIFFERENCES || trial == Trial.CONTROL || trial.usesSchema())
+                        || trial == Trial.DIFFERENCES || trial == Trial.PRICES || trial == Trial.CONTROL || trial.usesSchema())
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);
