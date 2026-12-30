@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from verify_order import _same_order, matches_request, require
+from verify_order import _same_order, matches_request, require, verify_correction
 
 
 CHANGES = ("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
@@ -48,6 +48,27 @@ def check_replacement(db, identity, events, evidence):
             and _same_order(after["order"], expected)
             and _same_order({key: body[key] for key in expected}, expected),
             "changed order differs from the cancelled form")
+
+
+def check_approved_edit(items, events, evidence, saved):
+    """Only an explicit Android change can replace the requested Pickup B with A."""
+    expected = ["received", "gateway_started", "catalogue", "item_selected", "quantity_entered",
+                "pickup_selected", "review", "paused", "resuming", "review", "saving", "saved", "verified"]
+    require([e["kind"] for e in events] == expected and evidence["android_prompt_and_decision"] is True
+            and evidence["control_from_android"] is True and evidence["order_attempts_before_decision"] == 0,
+            "missing Android edit and approval sequence")
+    before, resume, after = events[6], events[8], events[9]
+    revisions = [row.get("revision") for row in (before, resume, after, saved)]
+    require(all(type(v) is int for v in revisions) and revisions == [1, 1, 2, 2]
+            and resume.get("pickup") == "A" and before["gateway_sequence"] < after["gateway_sequence"]
+            and evidence["correction_verified"] is True and _same_order(evidence["correction"], dict(
+                assisted=True, initial_pickup="B", corrected_pickup="A", stale_offer_rejected=True)),
+            "missing fresh revision or superseded pickup decision")
+    verify_correction(catalogue=items, before=before["order"], after=after["order"], pickup="A")
+    require(_same_order(events[-1]["order"], after["order"])
+            and _same_order({k: saved.get(k) for k in after["order"]}, after["order"])
+            and evidence["accepted_submissions"] == 1 and evidence["server_record_match"] is True
+            and evidence["observed_fresh_readback"] is True, "edited order differs from receipt")
 
 
 def scan(path):
@@ -100,7 +121,7 @@ def check(folder):
         orders = db.execute("SELECT run_id,body FROM orders").fetchall()
         outcome = events[-1]["kind"]
         if evidence["case"] in ("allow_once", "browser_confirmation_lost_after_commit",
-                                "phone_ack_lost_after_commit", "correct_pickup", "pause_resume",
+                                "phone_ack_lost_after_commit", "correct_pickup", "correct_pickup_allow", "pause_resume",
                                 "stop_during_save", "delayed_pickup", "stalled_controller", "unchanged_step"):
             expected = "verified"
         elif evidence["case"] in ("deny", "correct_pickup_deny", "preview_withheld", "early_pickup_allow",
@@ -128,9 +149,13 @@ def check(folder):
             db.row_factory = sqlite3.Row
             listed = [dict(row) for row in db.execute("SELECT * FROM items")]
             spent, = db.execute("SELECT state,body FROM review WHERE run_id=?", (run_id,))
-            require(spent["state"] == "spent" and json.loads(spent["body"]) == body
-                    and matches_request(listed, latest["order"]) and evidence["receipt_match"]
-                    and evidence["browser_readback_match"] and evidence["reply_matches_receipt"],
+            if evidence["case"] == "correct_pickup_allow":
+                check_approved_edit(listed, events, evidence, body)
+            else:
+                require(matches_request(listed, latest["order"]), "unexpected saved order")
+            require(spent["state"] == "spent" and _same_order(json.loads(spent["body"]), body)
+                    and evidence["receipt_match"] is True and evidence["browser_readback_match"] is True
+                    and evidence["reply_matches_receipt"] is True,
                     "missing verified receipt for the approved task")
     return identity, count, len(records), n
 

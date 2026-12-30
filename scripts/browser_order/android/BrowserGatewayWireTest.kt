@@ -524,10 +524,12 @@ class BrowserGatewayDecisionTest : BrowserGatewayCardFixture() {
         )
         val correction = when (scenario) {
             "correct_pickup" -> BrowserControl.ResumePickupB
-            "correct_pickup_deny" -> BrowserControl.ResumePickupA
+            "correct_pickup_deny", "correct_pickup_allow" -> BrowserControl.ResumePickupA
             else -> null
         }
         val phoneSteps = args.getString("labPhoneSteps") == "true"
+        val approvePickupA = scenario == "correct_pickup_allow"
+        require(!approvePickupA || (phoneSteps && choice == BrowserReviewChoice.AllowOnce))
         val handoff = (args.getString("labControllerLease") ?: "false").toBooleanStrict()
         require(!handoff || ((correction != null || scenario == "stop_during_save") &&
             !restart && args.getString("labUsbForeground") == null))
@@ -823,6 +825,12 @@ class BrowserGatewayDecisionTest : BrowserGatewayCardFixture() {
                             } else {
                                 assertEquals(BrowserLeaseStatus.Held, renewed.lease?.status)
                             }
+                            if (approvePickupA) {
+                                assertEquals(1, original.latest?.revision)
+                                assertEquals(2, renewed.latest?.revision)
+                                assertTrue(!checkNotNull(originalOffer).matches(owner, renewed))
+                                assertEquals("A", fresh.order.pickup)
+                            }
                             assertEquals(firstOrder.copy(pickup = correction?.pickup ?: priorPickup), fresh.order)
                             assertTrue(viewer.readBrowserReview(original) == null)
                             if (correction != null) {
@@ -999,8 +1007,9 @@ class BrowserGatewayDecisionTest : BrowserGatewayCardFixture() {
                                 "cancel_before_save" -> listOf(BrowserStep.Stopping, BrowserStep.Cancelled)
                                 "correct_pickup_deny" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
                                     BrowserStep.Denied)
-                                "pause_resume", "correct_pickup" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
-                                    BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
+                                "pause_resume", "correct_pickup", "correct_pickup_allow" ->
+                                    listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
+                                        BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 "stop_during_save" -> buildList {
                                     if (handoff) addAll(listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review))
                                     addAll(listOf(BrowserStep.Saving, BrowserStep.Reconciling,
@@ -1032,6 +1041,22 @@ class BrowserGatewayDecisionTest : BrowserGatewayCardFixture() {
                                 compose.runOnIdle { offer = originalOffer }
                                 assertNoReviewActions()
                                 compose.onNodeWithText("Order declined", substring = true).assertDoesNotExist()
+                                assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                            }
+                            if (approvePickupA) {
+                                // Replaying from zero must show the edited order, even if the initial offer arrives late.
+                                val replay = checkNotNull(viewer.readBrowserTimeline(null))
+                                assertEquals(original.runId, replay.runId)
+                                assertEquals(result.events, replay.events)
+                                assertEquals(2, replay.lastReview?.revision)
+                                assertEquals(checkNotNull(original.latest?.order).copy(pickup = "A"), replay.latest?.order)
+                                assertEquals(replay.events, viewer.readBrowserTimeline(replay)?.events)
+                                compose.runOnIdle {
+                                    displayed = ObservedBrowserTimeline(owner, replay, SystemClock.elapsedRealtime())
+                                    offer = originalOffer
+                                }
+                                assertNoReviewActions()
+                                compose.onNodeWithText("Pickup B", substring = true).assertDoesNotExist()
                                 assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
                             }
                             compose.assertReceiptResult(result, receipt.reply)

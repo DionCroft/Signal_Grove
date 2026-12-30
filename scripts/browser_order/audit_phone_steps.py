@@ -9,23 +9,26 @@ from android_usb import foreground_identity
 from audit_demo import decision
 from audit_disconnect import check_readback_window, instrumentation
 from audit_guarded_steps import FORM, SPEC, read, verify_programs
-from audit_previews import check
+from audit_previews import CHANGES, check
 from disconnect_trial import audit_gap
 from order_site import catalogue
 from planner_action import strict_object
 from verify_order import matches_request, require
 
 
-REFRESH = {"correct_pickup_deny": (3, "A"), "pause_resume": (3, "B"), "observed_quantity_change": (2, "B")}
+PICKUP_EDITS = ("correct_pickup_allow", "correct_pickup_deny")
+REFRESH = {**dict.fromkeys(PICKUP_EDITS, (3, "A")), "pause_resume": (3, "B"),
+           "observed_quantity_change": (2, "B"), "observed_pickup_change": (3, "A"),
+           "observed_revision_change": (3, "B")}
 REFUSALS = ("expired", "wrong_profile", "revoked")
 CLOSED = {"expired": "Order review expired. Nothing was saved.",
           "wrong_profile": "Order profile mismatch. Nothing was saved.",
           "revoked": "Order approval revoked. Nothing was saved.",
           "deny": "Synthetic browser order denied.", "correct_pickup_deny": "Synthetic browser order denied.",
           "cancel_before_save": "Order cancelled. Nothing was saved.",
-          "observed_quantity_change": "Order review replaced. Nothing was saved."}
+          **dict.fromkeys(CHANGES, "Order review replaced. Nothing was saved.")}
 APPROVED = ("allow_once", "phone_ack_lost_after_commit", "browser_confirmation_lost_after_commit",
-            "pause_resume", "stop_during_save")
+            "pause_resume", "stop_during_save", "correct_pickup_allow")
 PAGES = ("catalogue", "item_selected", "quantity_entered", "pickup_selected")
 
 
@@ -78,7 +81,8 @@ def check_outcome(evidence, events):
     tails = {
         "deny": ["denied"],
         "cancel_before_save": ["stopping", "cancelled"],
-        "observed_quantity_change": ["review_changed"],
+        **{case: ["review_changed"] for case in CHANGES},
+        "correct_pickup_allow": resumed + saved,
         "correct_pickup_deny": resumed + ["denied"],
         "pause_resume": resumed + saved,
         "stop_during_save": ["saving", "reconciling", "saved", "verified"],
@@ -90,25 +94,26 @@ def check_outcome(evidence, events):
     require([i for i, e in enumerate(events) if "reason" in e] == ([7] if refused else []),
             "misplaced or missing closure reason")
     require(evidence["android_prompt_and_decision"] is
-            (case not in ("cancel_before_save", "observed_quantity_change", "expired", "wrong_profile")),
+            (case not in ("cancel_before_save", *CHANGES, "expired", "wrong_profile")),
             "unexpected source of decision")
     if refused:
         state = "revoked" if case == "revoked" else "cancelled"
         require(events[-1]["reason"] == case and exact(evidence.get("refusal_replay"), dict(
             reconnected=True, hidden=True, late_choices_checked=2, site_state=state)),
             "missing or inconsistent closed review replay")
+    else:
+        require("refusal_replay" not in evidence, "unexpected refusal replay")
+    if refused or case in CHANGES:
         require(all(evidence[k] is False for k in ("receipt_match", "server_record_match",
                                                    "browser_readback_match", "reply_matches_receipt"))
                 and exact(evidence["accepted_submissions"], 0), "refused order claims a receipt")
-    else:
-        require("refusal_replay" not in evidence, "unexpected refusal replay")
     lost = case == "phone_ack_lost_after_commit"
     restart = evidence["android_process_restart_verified"]
     require(evidence["authenticated_review"] is True and evidence["browser_activity_recovered"] is True
             and evidence["client_disconnect_simulated"] is lost and evidence["android_disconnected_after_save"] is lost
             and evidence["browser_confirmation_lost"] is (case == "browser_confirmation_lost_after_commit")
             and evidence["stop_before_confirmation"] is (case == "stop_during_save")
-            and evidence["control_from_android"] is (case in tails and case not in ("deny", "observed_quantity_change"))
+            and evidence["control_from_android"] is (case in tails and case not in ("deny", *CHANGES))
             and type(restart) is bool and (lost or (not restart and "disconnect_all" not in evidence)),
             "missing or unexpected Android recovery or control")
     prior_time = prior_cursor = 0
@@ -119,12 +124,13 @@ def check_outcome(evidence, events):
             require(type(e["gateway_sequence"]) is int and e["gateway_sequence"] > prior_cursor,
                     "misordered gateway journal")
             prior_cursor = e["gateway_sequence"]
-    if case in ("pause_resume", "correct_pickup_deny"):
+    if case in ("pause_resume", *PICKUP_EDITS):
         resume = events[8]
         expected = events[6]["order"].copy()
-        if case == "correct_pickup_deny":
+        if case in PICKUP_EDITS:
             expected["pickup"] = "A"
-            require(resume.get("pickup") == "A" and exact(resume.get("revision"), 1), "missing pickup change")
+            require(events[6]["order"]["pickup"] == "B" and resume.get("pickup") == "A"
+                    and exact(resume.get("revision"), 1), "missing pickup change")
         else:
             require("pickup" not in resume and "revision" not in resume, "unexpected pickup change")
         require(exact(events[9]["order"], expected), "reopened review changed unexpectedly")
@@ -145,8 +151,12 @@ def check_approval(evidence, events, identity, inbox, state):
             and re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/" + run + "/save", order["destination"]),
             "site and latest Android review differ")
     case = evidence["case"]
-    if case in REFUSALS:
-        require(len(inbox) == 1 and state["expires"] is None, "withdrawn review has a missing offer or site grant")
+    if case in REFUSALS or case == "correct_pickup_allow":
+        require(len(inbox) == 1, "expected only the current review offer")
+        if case in REFUSALS:
+            require(state["expires"] is None, "withdrawn review still has a site grant")
+        else:
+            require(len(reviews) == 2 and latest["order"]["pickup"] == "A", "missing edited pickup approval")
         row = inbox[0]
         offer = json.loads(row["body"])
         expires = row["expires_ms"]
@@ -156,7 +166,7 @@ def check_approval(evidence, events, identity, inbox, state):
                 and exact(offer, dict(id=offer["id"], run_id=run, session_id=sid, profile="default",
                                       revision=latest["revision"], destination=order["destination"],
                                       order=latest["order"], operation="save_order", expires_ms=expires)),
-                "withdrawn review and original offer differ")
+                "current review and recorded offer differ")
     if case in ("expired", "wrong_profile"):
         # These cases retire the pending site review without recording an owner decision.
         require(state["state"] == "cancelled" and row["choice"] is None and row["received_ms"] is None

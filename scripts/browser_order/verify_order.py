@@ -101,11 +101,13 @@ def verify_replacement(db_path, run_id, original, revised):
 
 def verify(db_path, *, run_id, profile, session_id, destination, catalogue,
            case, expected_submits, expected_writes, browser, correction=None):
-    assisted = case in ("correct_pickup", "correct_pickup_deny")
+    corrections = {"correct_pickup": ("B", True), "correct_pickup_deny": ("A", False),
+                   "correct_pickup_allow": ("A", True)}
+    assisted = case in corrections
     if assisted:
-        approve = case == "correct_pickup"
+        pickup, approve = corrections[case]
         require(type(correction) is dict and set(correction) == {"before", "pickup"}
-                and correction["pickup"] == ("B" if approve else "A"), "wrong correction for case")
+                and correction["pickup"] == pickup, "wrong correction for case")
         require(type(expected_submits) is int and type(expected_writes) is int
                 and expected_submits == expected_writes == int(approve), "wrong correction counts")
         require(type(browser) is dict and browser.get("saw_catalogue") is True,
@@ -144,6 +146,7 @@ def verify(db_path, *, run_id, profile, session_id, destination, catalogue,
             require((fields["run_id"], fields["profile"], fields["session_id"], fields["destination"])
                     == (run_id, profile, session_id, destination)
                     and type(fields["revision"]) is int and fields["revision"] >= 2
+                    and (case != "correct_pickup_allow" or fields["revision"] == 2)
                     and _same_order({key: fields.get(key) for key in browser["review"]}, browser["review"]),
                     "corrected review does not match the site")
             evidence["correction_verified"] = True
@@ -154,6 +157,9 @@ def verify(db_path, *, run_id, profile, session_id, destination, catalogue,
             return evidence
 
         expected = _minimum(catalogue)
+        if assisted:
+            # Only the scenario's explicit pickup change can override the original request.
+            expected["pickup"] = pickup
         row, = rows
         saved = json.loads(row["body"])
         require(row["run_id"] == run_id and saved["run_id"] == run_id, "saved on wrong run")

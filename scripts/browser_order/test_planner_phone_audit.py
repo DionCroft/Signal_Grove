@@ -1,13 +1,18 @@
 """Synthetic tamper checks for the Android preparation and review journal."""
 import json
+import sqlite3
 import unittest
 
-from audit_phone_steps import PAGES, check_approval, check_outcome
+from audit_phone_steps import PAGES, REFRESH, check_approval, check_outcome
+from audit_previews import CHANGES, check_approved_edit, check_replacement
+from order_site import catalogue
 
 
 RUN = "a" * 32
 DEST = f"http://127.0.0.1:1234/lab/{RUN}/save"
 ORDER = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
+
+EDITED = dict(ORDER, pickup="A")
 
 
 class PhoneAudit(unittest.TestCase):
@@ -156,3 +161,101 @@ class PhoneAudit(unittest.TestCase):
             rows[9] = dict(rows[9], **changes)
             with self.subTest(change=changes), self.assertRaises(AssertionError):
                 check_outcome(record, rows)
+
+
+class PhoneCorrectionAudit(unittest.TestCase):
+    def setUp(self):
+        path = ["received", "gateway_started", *PAGES, "review", "paused", "resuming", "review",
+                "saving", "saved", "verified"]
+        self.events = [dict(kind=k, at_ms=i * 10, gateway_sequence=i * 4) for i, k in enumerate(path, 1)]
+        self.events[6].update(order=ORDER, revision=1)
+        self.events[8].update(pickup="A", revision=1)
+        self.events[9].update(order=EDITED, revision=2)
+        self.events[-1].update(order=EDITED)
+        self.evidence = dict(
+            case="correct_pickup_allow", observed_control_tail=path[7:], confirmed_review_revision=2,
+            confirmed_review_sequence=40, authenticated_review=True, browser_activity_recovered=True,
+            android_process_restart_verified=False, client_disconnect_simulated=False,
+            android_disconnected_after_save=False, browser_confirmation_lost=False, control_from_android=True,
+            stop_before_confirmation=False, android_prompt_and_decision=True, order_attempts_before_decision=0,
+            accepted_submissions=1, server_record_match=True, observed_fresh_readback=True, correction_verified=True,
+            correction=dict(assisted=True, initial_pickup="B", corrected_pickup="A", stale_offer_rejected=True))
+        scope = dict(run_id=RUN, session_id="lab", profile="default", destination=DEST, revision=2)
+        self.saved = dict(scope, action_id="c" * 32, **EDITED)
+        self.offer = dict(scope, operation="save_order", id="a" * 32, expires_ms=125, order=EDITED)
+        self.site = dict(run_id=RUN, state="spent", body=json.dumps(self.saved))
+        self.row = dict(run_id=RUN, revision=2, expires_ms=125, received_ms=105, choice="allow_once",
+                        body=json.dumps(self.offer))
+
+    def approve(self, *rows):
+        return check_approval(self.evidence, self.events, (RUN, "lab"), rows, self.site)
+
+    def edit(self, **changes):
+        check_approved_edit(catalogue("sample-01"), self.events, dict(self.evidence, **changes), self.saved)
+
+    def test_new_offer_is_the_only_authority(self):
+        self.assertEqual(self.approve(self.row), DEST)
+        prior = dict(self.row, revision=1, body=json.dumps(dict(self.offer, revision=1, order=ORDER)))
+        for rows in ((prior,), (prior, self.row), (), (dict(self.row, choice="deny"),),
+                     (dict(self.row, received_ms=99),), (dict(self.row, received_ms=111),),
+                     (dict(self.row, body=json.dumps(dict(self.offer, order=ORDER))),)):
+            with self.assertRaises(AssertionError):
+                self.approve(*rows)
+
+    def test_edit_requires_the_exact_corrected_order_and_replay(self):
+        check_outcome(self.evidence, self.events)
+        self.edit()
+        for index, changes in ((6, dict(order=EDITED)), (8, dict(pickup="B")), (8, dict(revision=True)),
+                               (9, dict(revision=1)), (9, dict(order=dict(EDITED, quantity=4))),
+                               (9, dict(order=dict(EDITED, total_pence=614))), (12, dict(order=ORDER))):
+            before = self.events[index]
+            self.events[index] = dict(before, **changes)
+            with self.subTest(index=index, changes=changes), self.assertRaises(AssertionError):
+                self.edit()
+            self.events[index] = before
+        self.saved["pickup"] = "B"
+        with self.assertRaises(AssertionError):
+            self.edit()
+
+    def test_missing_retirement_or_readback_blocks_an_edited_save(self):
+        for changes in (dict(correction_verified=False), dict(observed_fresh_readback=False),
+                        dict(order_attempts_before_decision=1), dict(accepted_submissions=2),
+                        dict(correction=dict(self.evidence["correction"], stale_offer_rejected=False))):
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                self.edit(**changes)
+
+    def test_page_replacements_are_not_approved_edits(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE review (run_id TEXT, body TEXT, state TEXT, expires REAL);
+            CREATE TABLE items (sku TEXT, description TEXT, stock INTEGER, unit_pence INTEGER, shipping_pence INTEGER);
+        """)
+        db.executemany("INSERT INTO items VALUES (:sku, :description, :stock, :unit_pence, :shipping_pence)",
+                       catalogue("sample-01"))
+        replacements = dict(observed_pickup_change=EDITED, observed_revision_change=ORDER,
+                            observed_quantity_change=dict(ORDER, quantity=2, total_pence=410))
+        for case in CHANGES:
+            revised = replacements[case]
+            self.assertEqual(REFRESH[case], (revised["quantity"], revised["pickup"]))
+            with self.assertRaises(AssertionError):
+                check_outcome(dict(self.evidence, case=case), self.events)
+            evidence = dict(self.evidence, case=case, observed_control_tail=["review_changed"],
+                            control_from_android=False, android_prompt_and_decision=False,
+                            android_prompt=True, android_activity_verified=True, accepted_submissions=0,
+                            receipt_match=False, server_record_match=False, browser_readback_match=False,
+                            reply_matches_receipt=False, selector=dict(source="android_review_calculator"),
+                            replacement=dict(verified=True, stale_offer_rejected=True, pending_allow_retired=False,
+                                             android_disconnected_after_change=True))
+            events = self.events[:7] + [dict(self.events[9], kind="review_changed", order=revised)]
+            db.execute("DELETE FROM review")
+            db.execute("INSERT INTO review VALUES (?, ?, 'cancelled', NULL)",
+                       (RUN, json.dumps(dict(self.saved, **revised))))
+            check_outcome(evidence, events)
+            check_replacement(db, (RUN, "lab"), events, evidence)
+            for other in set(CHANGES) - {case}:
+                with self.assertRaises(AssertionError):
+                    check_replacement(db, (RUN, "lab"), events, dict(evidence, case=other))
+            for changes in (dict(android_prompt_and_decision=True), dict(receipt_match=True)):
+                with self.assertRaises(AssertionError):
+                    check_outcome(dict(evidence, **changes), events)

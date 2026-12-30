@@ -11,6 +11,43 @@ from plugin.review_inbox import append, canonical, latest, now_ms, transaction
 from verify_order import matches_request
 
 
+def _approved_phone_edit(db, site, prior, offer, boundary, received):
+    """An explicit pickup change can supersede B only in the combined Android lab.
+
+    Recheck the original instruction, the consumed phone observations and the
+    two distinct reviews under the same write lock as the site handoff.
+    """
+    if (type(prior) is not dict or not matches_request(site.catalogue, prior.get("order"))
+            or any(prior.get(k) != offer[k] for k in ("run_id", "session_id", "profile", "destination"))
+            or prior.get("operation") != offer["operation"] or offer["operation"] != "save_order"
+            or not prior.get("id") or prior["id"] == offer["id"]
+            or type(prior.get("revision")) is not int or prior["revision"] != 1
+            or type(offer["revision"]) is not int or offer["revision"] != 2
+            or canonical(offer["order"]) != canonical(dict(prior["order"], pickup="A"))
+            or boundary["sequence"] != 10 or received < boundary["at_ms"]
+            or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phone_steps'").fetchone()):
+        return False
+    consumed = db.execute("""
+        SELECT p.sequence FROM phone_steps p JOIN event e USING (sequence)
+        WHERE p.run_id=? AND p.session_id=? AND p.consumed=1 AND p.observation=e.body
+        ORDER BY p.sequence
+    """, (site.run_id, site.session_id)).fetchall()
+    if consumed != [(3,), (4,), (5,), (6,)]:
+        return False
+    history = [json.loads(body) for body, in db.execute(
+        "SELECT body FROM event WHERE sequence BETWEEN 7 AND 9 ORDER BY sequence")]
+    if [event.get("kind") for event in history] != ["review", "paused", "resuming"]:
+        return False
+    original, _, change = history
+    return (type(original.get("revision")) is int and original["revision"] == 1
+            and canonical(original.get("order")) == canonical(prior["order"])
+            and type(change.get("revision")) is int and change["revision"] == 1
+            and change.get("pickup") == "A"
+            and type(original.get("gateway_sequence")) is int
+            and type(boundary.get("gateway_sequence")) is int
+            and original["gateway_sequence"] < boundary["gateway_sequence"])
+
+
 class BrowserActivity:
     def __init__(self, path, *, controller_lease=False, phone_steps=False):
         if phone_steps and controller_lease:
@@ -148,11 +185,13 @@ class BrowserActivity:
                    gateway_sequence=gateway_sequence)
             return True
 
-    def take_decision(self, offer, expected, site):
-        return self.take_recorded_decision(self.path, offer, expected, site)
+    def take_decision(self, offer, expected, site, *, prior_phone_review=None):
+        if prior_phone_review is not None and not self.phone_steps:
+            return "refused"
+        return self.take_recorded_decision(self.path, offer, expected, site, prior_phone_review=prior_phone_review)
 
     @classmethod
-    def take_recorded_decision(cls, path, offer, expected, site):
+    def take_recorded_decision(cls, path, offer, expected, site, *, prior_phone_review=None):
         """Serialize the controller's handoff against controls on the observed review.
 
         No browser command leaves until both the site grant and the journal commit.
@@ -191,7 +230,10 @@ class BrowserActivity:
                 return "refused"
             # A witnessed page can still be wrong. Never issue a site grant for a failed task.
             if choice == "allow_once":
-                if not matches_request(site.catalogue, offer["order"]):
+                if prior_phone_review is not None:
+                    if not _approved_phone_edit(db, site, prior_phone_review, offer, boundary, received):
+                        return "refused"
+                elif not matches_request(site.catalogue, offer["order"]):
                     return "refused"
                 state = handoff_state(db, offer["id"])
                 if state != "ready":

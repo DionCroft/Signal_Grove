@@ -9,8 +9,8 @@ from verify_order import require
 
 STAGES = ("catalogue", "item_selected", "quantity_entered", "pickup_selected")
 PHONE_CASES = ("allow_once", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit",
-               "deny", "cancel_before_save", "pause_resume", "correct_pickup_deny",
-               "observed_quantity_change", "stop_during_save", "expired", "wrong_profile", "revoked")
+               "deny", "cancel_before_save", "pause_resume", "correct_pickup_deny", "correct_pickup_allow",
+               "observed_pickup_change", "observed_revision_change", "observed_quantity_change", "stop_during_save", "expired", "wrong_profile", "revoked")
 
 
 class PhonePlanner:

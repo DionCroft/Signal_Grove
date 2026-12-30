@@ -185,6 +185,63 @@ class OrderTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(AssertionError):
                 verify(self.site.db_path, **dict(arguments, **change))
 
+    def test_new_pickup_needs_its_own_approval_and_matching_receipt(self):
+        before = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
+        after = dict(before, pickup="A")
+        original = self.review
+        self.review = self.site.stage("B2", 3, "A")
+        self.assertEqual(self.review.revision, 2)
+        self.assertNotEqual(self.review.action_id, original.action_id)
+        self.assertFalse(self.decide("allow_once", review=original))
+        self.assertEqual(self.totals(), (0, 0))
+        self.assertTrue(self.decide("allow_once"))
+        self.assertEqual(self.save(), "committed")
+        with self.site.db() as db:
+            reference, = db.execute("SELECT reference FROM orders").fetchone()
+        form = dict(action=self.review.action_id, revision="2")
+        browser = dict(saw_catalogue=True, review=after, save_count=1, submit_count=1,
+                       submitted_form=form, fresh_receipt=(reference, after), confirmation_lost=False)
+        correction = dict(before=before, pickup="A")
+        arguments = dict(run_id=self.site.run_id, profile=self.site.profile, session_id=self.site.session_id,
+                         destination=self.site.url + "/save", catalogue=self.site.catalogue,
+                         case="correct_pickup_allow", expected_submits=1, expected_writes=1,
+                         browser=browser, correction=correction)
+        evidence = verify(self.site.db_path, **arguments)
+        self.assertTrue(evidence["correction_verified"] and evidence["receipt_match"])
+        self.assertEqual(self.totals(), (1, 1))
+        for change in (dict(case="allow_once", correction=None), dict(case="correct_pickup"),
+                       dict(case="correct_pickup_deny"), dict(correction=None),
+                       dict(correction=dict(correction, pickup="B")), dict(expected_writes=True),
+                       dict(expected_submits=2), dict(browser=dict(browser, save_count=2)),
+                       dict(browser=dict(browser, submit_count=True)), dict(browser=dict(browser, review=before)),
+                       dict(browser=dict(browser, submitted_form=dict(form, revision="1"))),
+                       dict(browser=dict(browser, submitted_form=dict(form, action=original.action_id))),
+                       dict(browser=dict(browser, fresh_receipt=(reference, before))),
+                       dict(browser=dict(browser, fresh_receipt=(reference, dict(after, total_pence=615.0))))):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify(self.site.db_path, **dict(arguments, **change))
+        self.assertEqual(self.save(), "spent")
+        with self.assertRaisesRegex(AssertionError, "number of submit attempts"):
+            verify(self.site.db_path, **arguments)
+
+    def test_corrected_allow_rejects_an_unobserved_extra_revision(self):
+        before = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
+        after = dict(before, pickup="A")
+        self.site.stage("B2", 3, "B")
+        self.review = self.site.stage("B2", 3, "A")
+        self.assertTrue(self.decide("allow_once"))
+        self.assertEqual(self.save(), "committed")
+        with self.site.db() as db:
+            reference, = db.execute("SELECT reference FROM orders").fetchone()
+        form = dict(action=self.review.action_id, revision="3")
+        browser = dict(saw_catalogue=True, review=after, save_count=1, submit_count=1,
+                       submitted_form=form, fresh_receipt=(reference, after), confirmation_lost=False)
+        with self.assertRaisesRegex(AssertionError, "corrected review does not match"):
+            verify(self.site.db_path, run_id=self.site.run_id, profile=self.site.profile,
+                   session_id=self.site.session_id, destination=self.site.url + "/save",
+                   catalogue=self.site.catalogue, case="correct_pickup_allow", expected_submits=1,
+                   expected_writes=1, browser=browser, correction=dict(before=before, pickup="A"))
+
     def test_case_generator(self):
         for seed in ("sample-01", *(str(i) for i in range(100))):
             items = catalogue(seed)

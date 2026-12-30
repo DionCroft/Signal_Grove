@@ -47,8 +47,8 @@ RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit"
 CHANGED_CASES = ("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
 REVIEW_REFUSALS = (*CHANGED_CASES, "expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
                    "early_pickup_allow")
-CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny")
-ANDROID_HANDOFF_CASES = (*CORRECTION_CASES, "stop_during_save")
+ANDROID_HANDOFF_CASES = ("correct_pickup", "correct_pickup_deny", "stop_during_save")
+CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny", "correct_pickup_allow")
 CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save", *CORRECTION_CASES)
 DELAY_CASES = ("delayed_pickup", "stalled_controller", "unchanged_step")
 CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES + ("preview_withheld",)
@@ -492,7 +492,8 @@ def check_receipt_replay(initial, tail, replay, empty, fresh):
                 "receipt differs from the independently verified order")
 
 
-def recorded_decision(context, channel, activity, site, offer, expected, choice, *, from_android=False, case=None, viewer=None):
+def recorded_decision(context, channel, activity, site, offer, expected, choice, *,
+                      from_android=False, case=None, viewer=None, prior_phone_review=None):
     if case == "wrong_profile":
         try:
             channel.call(PLUGIN + "decide", session_id=site.session_id, profile="unserved-lab",
@@ -533,7 +534,7 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
     if case == "revoked":
         require(site.withdraw_pending(expected, "revoked"), "revocation did not close the review")
     while True:
-        result = activity.take_decision(offer, expected, site)
+        result = activity.take_decision(offer, expected, site, prior_phone_review=prior_phone_review)
         if result != "waiting":
             return result
         activity.pulse()
@@ -822,6 +823,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     require(not contradict_reply or (receipt_card and case in RECOVERY_CASES),
             "contradictory replies require a receipt trial")
     phone_steps = isinstance(scenario.guest, PhonePlanner)
+    require(case != "correct_pickup_allow" or phone_steps, "edited approval requires the Android form controller")
     if phone_steps:
         require(android_review and android and receipt_card and not controller_lease and case in PHONE_CASES
                 and scenario.guest.activity is activity, "invalid phone planner trial")
@@ -836,6 +838,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     require(scenario.shadow == (case == "catalogue_only"), "wrong Android trial role")
     allow = not scenario.shadow and not deny and case not in ("cancel_before_save", *REVIEW_REFUSALS)
     correction = None
+    prior_phone_review = None
     stop_in_flight = case == "stop_during_save"
     delay_proof = None
     if case == "delayed_pickup":
@@ -1037,6 +1040,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice="allow_once")
             require(result["status"] == "recorded", "expected pending decision before control")
             send_control(channel, site, "stop" if cancel else "pause")
+        elif phone_steps and case in CORRECTION_CASES:
+            # Keep the initial B offer out of the save path even if a decision races Pause.
+            wait_for_step(context, activity, ("paused", "resuming", "stopping"), 35)
         while True:
             step = activity.step()
             if changed:
@@ -1046,7 +1052,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 decision = step
             else:
                 decision = recorded_decision(context, channel, activity, site, offer, expected_review,
-                                             choice, from_android=android_review, case=case, viewer=viewer)
+                                             choice, from_android=android_review, case=case, viewer=viewer,
+                                             prior_phone_review=prior_phone_review)
             activity.discard_preview()
             retired = channel.call(PLUGIN + "review", session_id=sid, profile=site.profile,
                                    run_id=site.run_id, revision=offer["revision"], preview=True)
@@ -1088,6 +1095,13 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             challenger = viewer if controller_lease and android_review else channel
             stale = challenger.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=prior, choice="allow_once")
             require(stale["status"] == "changed", "superseded review was accepted")
+            if phone_steps and correction:
+                require(offer["revision"] == 2 and prior["revision"] == 1
+                        and prior["order"]["pickup"] == "B" and offer["order"] == dict(prior["order"], pickup="A")
+                        and not observe.saves and not observe.submits and rows(site) == (0, 0),
+                        "pickup edit changed other fields or submitted before the new decision")
+                if case == "correct_pickup_allow":
+                    prior_phone_review = prior
         if decision == "stopping":
             require(site.withdraw_pending(expected_review, "cancelled"), "stop did not close the pending order")
             scenario.final_reply = "Order cancelled. Nothing was saved."
@@ -1366,6 +1380,8 @@ def main():
                         help="Stop the checked test package after Save and recover in a new process")
     args = parser.parse_args()
     pair = args.usb_lab_apks or args.emulator_lab_apks
+    if not args.phone_steps and "correct_pickup_allow" in (args.case or []):
+        parser.error("Changing the requested pickup and saving requires --phone-steps")
     if args.phone_steps and (not args.receipt_card or not args.android_review or args.controller_lease
                              or len(args.case or []) != 1 or args.case[0] not in PHONE_CASES):
         parser.error("Phone steps require one supported Android review case and the receipt card")
