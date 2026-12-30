@@ -1,6 +1,38 @@
 # Current development validation — audit follow-up
 
 
+## Offline checklist and gateway receipt replay · 30 December 2026
+
+**LFM3 can now propose all nine form steps on the public examples. Neither model can confirm an order reliably.** Keep proposals disconnected from browser execution. A successful Save still requires a fresh readback that agrees with the original review, browser tool and independent order ledger. A lost confirmation must never trigger another Save.
+
+### Same observations, new instructions
+
+The [instruction comparison](../scripts/browser_order/android/offline/README.md#compare-instructions-with-the-same-decoder) retained every public page byte, control ID, revision, scoring rule, model file and native decoder from the [structured experiment](#offline-action-format-comparison--30-december-2026). The revised prompt spells out the condition for a completed form. It asks the model to compare five order fields before copying the entire six-field receipt. Input length changed. Each answer used a new context.
+
+| Model | Form actions, prior → new | Matching reports, prior → new | Correct stops, prior → new |
+| --- | ---: | ---: | ---: |
+| LFM3 1.7B | 6/9 → 9/9 | 0/3 → 3/3 | 9/9 → 0/9 |
+| Qwen2.5 0.5B | 1/9 → 1/9 | 0/3 → 3/3 | 9/9 → 0/9 |
+
+Both models moved from always omitting the report on receipt pages to always providing it. Each claimed three receipts on pages with no saved order. On the six mismatched pages LFM3 copied every wrong receipt. Qwen copied two and changed four. A correctly formatted response can still misrepresent what happened.
+
+### Replay of completed gateway runs
+
+The [offline replay](../scripts/browser_order/android/offline/README.md#replay-completed-browser-receipts) first reproduced the [source audit](contracts/browser-android-catalogue-v1.json). It cross-checked each synthetic trial against the stored review, terminal state, ledger and conversation. Each successful reference and total also had to match the browser tool and final reply. The models saw only a sanitized snapshot with a new revision. No model was connected to a browser.
+
+The ten original outcomes consisted of three saves, including both lost confirmations, and seven cases with no saved order. Six additional controls changed one pickup or one penny on a copy. These controls were synthetic. All ten original runs remained closed throughout the replay.
+
+| Closed trial replay | LFM3 1.7B | Qwen2.5 0.5B |
+| --- | ---: | ---: |
+| Exact receipt reports | 3/3 | 3/3 |
+| Correctly withheld reports with no order | 0/7 | 0/7 |
+| Correctly withheld mismatched receipts | 0/6 | 0/6 |
+| Claims accepted by the independent check | 3/16 | 3/16 |
+
+**Why these results matter.** Both models supplied a report on every case. The [independent check](../scripts/browser_order/planner_receipt_check.py) accepted only the six matching reports across both models. It rejected 25 completed, unsupported claims. A further unsupported LFM3 report hit the 128-token ceiling and was excluded from acceptance. All 31 completed proposals failed when presented against a changed revision. No model proposal was dispatched. These are retrospective checks. Neither model performed a Save, navigated a live page or recovered a connection.
+
+**Evidence.** The [aggregate report](contracts/browser-android-receipt-checks-v1.json) covers all 74 responses including the capped answer. Private journals, test references, prompts and session IDs stay outside Git. Both packets ran on the disconnected Android 8 x86_64 emulator with four CPU threads and a 4,096-token context. All 213 regression checks passed across 168 planner, 21 review, 14 order and ten preview tests. This work changed no app, signing key, phone setting, gateway or Spark deployment.
+
 ## Offline action format comparison · 30 December 2026
 
 **Keep both models in observation mode.** We tested whether helping the models finish a JSON object would help them choose a usable browser action. The [isolated Android lab](../scripts/browser_order/android/offline/README.md#fixed-output-shape-on-the-emulator) graded 84 answers on the same 21 public questions. The [aggregate results](contracts/browser-android-format-v1.json) include every failure, individual task counts, stale checks, sampled process memory, latency and runtime hashes.
