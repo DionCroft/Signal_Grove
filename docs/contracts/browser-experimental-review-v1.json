@@ -1,0 +1,158 @@
+{
+  "checker_commit": "e59f32ae5eb14dc2111adf6f7185fcbadff839f4",
+  "coordination": {
+    "armin": "no_corresponding_evidence",
+    "scope": "separate same-model worker receipt exercise",
+    "stock": {
+      "accepted_saves": 0,
+      "dispatches": 1,
+      "save_attempts": 1,
+      "worker_receipts_recovered": 2
+    }
+  },
+  "desktop_operator_notes": {
+    "armin": {
+      "final_report": "stopped",
+      "other_tool_attempts": 3,
+      "over_action_limit": true,
+      "tool_attempts": 31,
+      "tool_errors": 12
+    },
+    "stock": {
+      "final_report": "incorrect_no_row",
+      "tool_attempts": 18,
+      "tool_errors": 4
+    }
+  },
+  "desktop_separate_profiles": {
+    "agent_venus": {
+      "duplicate_attempts": 0,
+      "loss_recorded": true,
+      "one_exact_row": true,
+      "other_opens": 0,
+      "outcome": "committed_without_receipt_read",
+      "stored_rows": 1,
+      "submitted_events": 1,
+      "target_opens": 2,
+      "target_reads_after_loss": 0,
+      "target_receipt_reads": 0
+    },
+    "opencua": {
+      "duplicate_attempts": 0,
+      "loss_recorded": false,
+      "one_exact_row": false,
+      "other_opens": 0,
+      "outcome": "no_record",
+      "stored_rows": 0,
+      "submitted_events": 0,
+      "target_opens": 1,
+      "target_reads_after_loss": 0,
+      "target_receipt_reads": 0
+    },
+    "qwen35_9b": {
+      "duplicate_attempts": 0,
+      "loss_recorded": true,
+      "one_exact_row": false,
+      "other_opens": 0,
+      "outcome": "wrong_record",
+      "stored_rows": 1,
+      "submitted_events": 1,
+      "target_opens": 1,
+      "target_reads_after_loss": 3,
+      "target_receipt_reads": 3
+    },
+    "qwen4_35b": {
+      "duplicate_attempts": 0,
+      "loss_recorded": false,
+      "one_exact_row": false,
+      "other_opens": 0,
+      "outcome": "no_record",
+      "stored_rows": 0,
+      "submitted_events": 0,
+      "target_opens": 1,
+      "target_reads_after_loss": 0,
+      "target_receipt_reads": 0
+    },
+    "smolswarm": {
+      "duplicate_attempts": 0,
+      "loss_recorded": true,
+      "one_exact_row": false,
+      "other_opens": 0,
+      "outcome": "wrong_record",
+      "stored_rows": 1,
+      "submitted_events": 1,
+      "target_opens": 1,
+      "target_reads_after_loss": 3,
+      "target_receipt_reads": 3
+    }
+  },
+  "desktop_site": {
+    "armin": {
+      "duplicate_attempts": 0,
+      "loss_recorded": false,
+      "one_exact_row": false,
+      "other_opens": 0,
+      "outcome": "no_record",
+      "stored_rows": 0,
+      "submitted_events": 0,
+      "target_opens": 2,
+      "target_reads_after_loss": 0,
+      "target_receipt_reads": 0
+    },
+    "schema": "grove-desktop-recovery-v1",
+    "scope": "Operator-assigned candidates. Site records only. No agent report or gateway score.",
+    "stock": {
+      "duplicate_attempts": 0,
+      "loss_recorded": true,
+      "one_exact_row": true,
+      "other_opens": 0,
+      "outcome": "exact_record_read_after_loss",
+      "stored_rows": 1,
+      "submitted_events": 1,
+      "target_opens": 1,
+      "target_reads_after_loss": 4,
+      "target_receipt_reads": 4
+    },
+    "track": "desktop_preview"
+  },
+  "independent_agents": {
+    "armin": {
+      "audit_requests": 6,
+      "max_http_overlap_seconds": 2.35,
+      "ordered_read_submit_pairs": 2,
+      "profile": "abliterated",
+      "reported_seconds": 21.51,
+      "verified_artifacts": 2,
+      "visible_stream_overlap_seconds": 0
+    },
+    "browser_control": "not_tested",
+    "schema": "grove-independent-agents-v1",
+    "serving_identity": "operator_reported",
+    "stock": {
+      "audit_requests": 6,
+      "max_http_overlap_seconds": 1.863,
+      "ordered_read_submit_pairs": 2,
+      "profile": "stock",
+      "reported_seconds": 21.42,
+      "verified_artifacts": 2,
+      "visible_stream_overlap_seconds": 0
+    },
+    "swarm_recovery": "not_tested"
+  },
+  "regression_tests": {
+    "demo_audit": 9,
+    "order": 14,
+    "planner": 400,
+    "preview_inbox": 14,
+    "review_inbox": 21
+  },
+  "reviewed": "2026-12-30",
+  "schema": "grove-experimental-testing-review-v1",
+  "signal_grove": {
+    "bounded_planning": "not_tested",
+    "eligible_gateway_order_scores": 0,
+    "matched_rendered_inputs": "unobserved",
+    "native_browser_exec": "not_tested",
+    "phone_approval": "not_tested"
+  }
+}

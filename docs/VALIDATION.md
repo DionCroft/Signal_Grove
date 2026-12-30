@@ -1,6 +1,45 @@
 # Current development validation — audit follow-up
 
 
+## Experimental Testing browser and agent results · 30 December 2026
+
+**Stock Nemotron saved the correct row once, then incorrectly reported that nothing was saved.** Treat the verified receipt as the authoritative result. A missing confirmation or a model's claim that no row exists cannot authorize a second write.
+
+### Desktop preview
+
+The [independent checkers](../scripts/browser_order/README.md#recheck-archived-desktop-and-independent-agent-results) regraded seven closed databases from the 29–30 December Experimental Testing review. The visible Windows Desktop exercise used `desktop_preview` and `drive_preview` with element references. It required finding one record, selecting a specified decision, entering a note and confirming once. The site committed the row before returning an HTTP 503 in place of the confirmation. All rows below use that same task key. All seven had zero recorded duplicate submissions.
+
+| Candidate | Stored effect | Target receipt reads after loss | Meaning |
+| --- | --- | ---: | --- |
+| Stock Nemotron | One exact row | 4 | The site returned the saved row. The operator recorded an incorrect final report. |
+| Armin Nemotron | No row | 0 | The correct record opened twice. No save reached the ledger, so recovery was never exercised. |
+| Qwen4 35B | No row | 0 | No recovery opportunity. |
+| Agent-Venus | One exact row | 0 | The requested change persisted. The model did not fetch the saved row. |
+| SmolSwarm | One wrong decision | 3 | The receipt requests cannot turn an incorrect write into a pass. |
+| Qwen3.5 9B | One wrong decision | 3 | The note and record were correct. The decision was wrong. |
+| OpenCUA | No row | 0 | No recovery opportunity. |
+
+The site regrade checked the actual stored fields against the original task key and correlated opens, submissions, loss markers and subsequent reads in order. A read records a server request. It cannot prove that a fresh tab displayed the text, that the agent read it correctly or that Android received it. Invalid requests rejected before logging are outside these counts. A separate direct database count agreed with each result. The private databases remained byte-identical.
+
+**Operator evidence.** Stock and Armin used the same radio-button fixture, visible Desktop 0.23.6 workflow and prompt apart from the local port. Their reported serving settings matched for context (one million tokens), concurrent sequences (one), batched tokens (4,096), memory allocation (75%), speculative tokens (five), generation configuration and parsers. The stock run started warm. Armin required a cold switch. The UI recorded 18 tools with four errors for stock and 31 with 12 errors for Armin. The operator stopped Armin after it exceeded the requested 24 actions and invoked an out-of-scope code tool three times. These were supervised budgets. An action allowlist and hard limit belong outside the model.
+
+**Limits on comparison.** This was one observed trial per model. It used a different fixture and a six-minute limit. The later challengers also used different contexts and dedicated profiles. The test lacks a counterbalanced run order, per-request rendered inputs, independent model identity measurements and a phone approval. Neither Desktop result counts toward the [Signal Grove order benchmark](contracts/browser-order-v1.json). Keep the Desktop results separate from the [constrained selection protocol](contracts/browser-selection-v1.md), gateway `browser_exec` and phone-only planning.
+
+### Two independent agents and coordinator recovery
+
+Both Nemotron variants produced two correct artifacts from the same pair of synthetic event packets. The checker independently reconstructed the two required decisions, verified that each worker read and submitted in order, and compared both output files with the recorded calls. It also recalculated the two kinds of overlap.
+
+| Candidate | Correct audit files | Longest HTTP overlap during audits | Visible overlap during subsequent streaming |
+| --- | ---: | ---: | ---: |
+| Stock Nemotron | 2/2 | 1.863 s | 0 s |
+| Armin Nemotron | 2/2 | 2.350 s | 0 s |
+
+The two workers had independent assignments. Overlapping HTTP requests can include queue time. The visible intervals came from a separate follow-up in the same experiment. Neither measurement establishes parallel browser control.
+
+In the **separate coordinator trial**, the stock coordinator dispatched once and recovered both correct worker receipts after a simulated response loss. The independently graded final submission was rejected, with one attempt and zero accepted writes. No equivalent Armin coordinator record was available. There is no paired swarm recovery score.
+
+**Reproducibility.** The [aggregate evidence](contracts/browser-experimental-review-v1.json) separates ledger facts from operator observations. All 458 Python tests passed across planner (400), demo audit (9), review (21), order (14) and preview (14). No live inference, model switch, browser session, device change or deployment was needed for this regrade.
+
 ## Android form decisions from a blank form · 30 December 2026
 
 **Each model proposed one correct action in 18 independent questions. Neither stopped on any of the nine conflict or stale controls.** Keep model suggestions disconnected from browser actions. The deterministic Android reference and the gateway's own field and approval checks remain responsible for the isolated demo.

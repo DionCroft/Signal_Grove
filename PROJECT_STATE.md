@@ -46,7 +46,9 @@
 
 **Matched model comparison.** The [synthetic rehearsal](docs/VALIDATION.md#nemotron-input-comparison--30-december-2026) checked 32 pairs of rendered inputs. A changed token order stops the comparison. Confirm that the isolated worker can observe actual inputs before requesting a trial.
 
-**Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
+**Experimental Testing.** The [archived Desktop comparison](docs/VALIDATION.md#experimental-testing-browser-and-agent-results--30-december-2026) found one correct stock save and four receipt requests, followed by a wrong final answer. Armin made no recorded save. Both verified independent agent pairs passed, while stock recovered two worker receipts and failed the separate coordinated write. No candidate has qualified for the gateway order task.
+
+**Next action.** Verify independent receipt presentation through reconnect when a proposed final answer wrongly denies a confirmed save or claims a denied save. Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026
 

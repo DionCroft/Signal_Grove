@@ -26,6 +26,8 @@ Use the official [Android](https://play.google.com/store/apps/details?id=ai.nous
 
 ## Browser surfaces that must stay distinct
 
+The [Desktop fixture regrade](VALIDATION.md#experimental-testing-browser-and-agent-results--30-december-2026) confirmed a case where the server returned the exact saved row on four requests while the model reported no saved row. When a page exposes only static receipt text, its list of interactive elements cannot establish absence of data. Require independent field readback before reporting a result. For phone review, preserve the verified reference and total across reconnect even if a natural-language answer disagrees.
+
 | Path | Execution and use |
 | --- | --- |
 | [Hermes browser automation](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/apps/docs/content/en/user-guide/features/browser.md) | **First choice.** The gateway agent drives session Chromium using `browser_exec`. This executes Python and requires terminal capability. Confine the whole executor to a disposable environment. A tool filter alone cannot confine general code. Confirm a browser actually starts before testing a model. The installed tree includes browser tooling. No browser was launched in this review. |
