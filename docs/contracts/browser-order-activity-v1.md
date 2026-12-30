@@ -56,6 +56,18 @@ A page expires 25 seconds after the original observation. Replaying it cannot ex
 
 The first review must match the calculated order in full. A deliberate correction requires a new review and a new decision. An unexpected replacement ends the run. The existing decision protocol below is the only way to authorize Save.
 
+### Why a review closed
+
+Only a `phone_steps: 1` run may include a `reason` on its terminal `denied` event. This is a fixed value from the isolated controller after it has checked that nothing was saved. The card uses localized text for the value. It never displays arbitrary server text as the cause.
+
+| Reason | What Android shows | What the fixture verifies |
+| --- | --- | --- |
+| `expired` | Order review expired | The open dialog reaches its deadline. No decision was recorded. The server independently refuses an expired choice. |
+| `wrong_profile` | Order profile mismatch | A changed owner hides the previous card and its controls. The gateway rejects a mismatched profile before expiry. The original offer stays unchanged until the controller ends the trial. |
+| `revoked` | Order approval revoked | Android recorded Allow once. The controller withdrew the site review before dispatch, so the recorded choice cannot authorize Save. |
+
+A missing reason remains valid for explicit Deny. Older timelines have no reason field. Preserve their existing display and do not infer an owner decision from a bare `denied` event. Reject unknown values, misplaced reasons and any receipt accompanying a refusal. A delayed review or a second viewer cannot restore the closed offer. An independent ledger check must show zero browser submissions and zero orders. See the [isolated tests](../../scripts/browser_order/README.md#prepare-and-review-in-one-android-session).
+
 ## Review and decide
 
 When the latest observation is a review, call `plugin.signal-grove-browser-lab.review` for the selected session, default profile, run ID and review revision. Hermes authorizes the socket for that exact session through its plugin RPC gate. A live offer includes an opaque one-use ID, operation, loopback destination, normalized order and expiry. The app compares the response to the observed page revision, shows the exact fields and destination, and checks the device is foreground and unlocked again before sending the decision.

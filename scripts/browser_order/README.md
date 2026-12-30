@@ -163,6 +163,7 @@ $trials = @()
 foreach ($case in "allow_once", "deny", "browser_confirmation_lost_after_commit",
          "phone_ack_lost_after_commit", "cancel_before_save", "observed_quantity_change",
          "pause_resume", "correct_pickup_deny", "stop_during_save", "restart",
+         "expired", "wrong_profile", "revoked",
          "planner-example-217", "planner-example-02") {
     $dir = Join-Path $scratch $case
     $scenario = $case
@@ -182,6 +183,8 @@ foreach ($case in "allow_once", "deny", "browser_confirmation_lost_after_commit"
 & $hermesPython -B scripts/browser_order/audit_phone_steps.py @trials
 if ($LASTEXITCODE) { throw "The closed records disagree" }
 ```
+
+The three [closed-review cases](../../docs/contracts/browser-order-activity-v1.md#why-a-review-closed) use the same disposable conversation flow. In `expired`, Android waits for the open dialog to expire. In `wrong_profile`, the test switches the displayed owner while the old review is open. A separate synthetic host request checks the gateway refusal in each case. In `revoked`, Android chooses Allow once and the fixture withdraws the review before dispatch. A fresh viewer checks the closed state and submits both late choices against that closed review. The host checks that neither releases a save.
 
 The audit checks the four consumed proposals, the actual tool programs and their results, the current approval and review, submission count, saved order, verified receipt and final conversation. For the restart case it also checks that readback occurred while no viewer was connected. Keep raw run directories local. They contain synthetic sign-in material and machine-specific data. A failed test can already have saved an order. Inspect that run and use a new disposable store for any further trial.
 

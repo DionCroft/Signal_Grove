@@ -1,6 +1,22 @@
 # Current development validation — audit follow-up
 
 
+## Android approval outcomes · 30 December 2026
+
+**Android now distinguishes an expired review, a profile mismatch, a revoked approval and an explicit denial.** The [activity card contract](contracts/browser-order-activity-v1.md#why-a-review-closed) keeps the reason with the original run. Switching to a different owner hides the old card, including its preview and controls.
+
+The [tested source](https://github.com/DionCroft/Signal_Grove/commit/6864b052847f93624af29f22b1f64818d8670e9c) ran [seven isolated Android 8 cases](contracts/browser-android-closures-v1.json) against the disposable sample catalogue. Each case began with a separate authenticated prompt and four preparation taps. The same conversation carried the terminal message. A controlled local peer called Hermes' built-in browser tool on the host. No phone model or remote inference participated.
+
+| Case | What the operator saw | Independent checks |
+| --- | --- | --- |
+| Expiry | The open dialog closed at its deadline. The card showed “Order review expired”. | Android blocked a late decision locally. A separate host request received the server expiry response. The inbox had no decision. |
+| Profile mismatch | The prior card disappeared on a simulated owner switch. Back on the original owner, the card showed “Order profile mismatch”. | A synthetic host request with a different fixture profile was refused before expiry. The original review remained untouched until the controller closed the trial. This did not switch real accounts. |
+| Revocation | The card showed “Order approval revoked” after Allow once. | A timely Android approval was recorded. The site withdrew the review before the controller could issue the save grant. |
+
+The three cases produced zero Save clicks, submissions, orders or receipts. A new viewer checked each closed review with and without its preview, then tried both late choices. None issued a grant. The original Android view also replayed the timeline from the beginning and discarded a delayed copy of the original offer. Explicit Deny and unexpected quantity replacement remained separate zero-write outcomes. Ordinary approval and the process restart with no connected viewers each saved once. The [independent audit](../scripts/browser_order/audit_phone_steps.py) reconciled seven prompts, seven final replies, 28 proposals, 40 fixed browser calls and two orders.
+
+The [reproduction steps](../scripts/browser_order/README.md#prepare-and-review-in-one-android-session) include all three new cases. The earlier host-only variants passed separately. The updated verifier also reproduced the preceding 12 archived Android results. The debug build passed 1,719 JVM tests without skips and 489 Python checks passed. Debug lint reported no errors, 58 warnings and one hint. This evidence covers the Compose activity card and viewer connection in the lab. Physical account switching, a user navigating the full app and a production gateway were outside the trial.
+
 ## One Android order session · 30 December 2026
 
 **The same Android conversation now prepares the order, requests approval and recovers the verified receipt.** On the sample catalogue the Android calculator chose three B2 notebooks at £2.05 each with no shipping charge. The cheaper B3 had only two in stock. Three B1s plus shipping cost £6.50. The [two other catalogues](contracts/browser-android-review-steps-v1.json) put the winners in different rows.
