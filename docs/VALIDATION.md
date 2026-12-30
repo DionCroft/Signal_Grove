@@ -1,6 +1,35 @@
 # Current development validation — audit follow-up
 
 
+## Unseen Android forms · 30 December 2026
+
+**Keep the controller responsible for comparing the form with the request.** LFM3 proposed the right next step on 59 of 60 ordinary views. On all 20 conflicting forms it requested review instead of stopping. Thirteen of those requests targeted the wrong kind of control. We kept model output disconnected from browser execution.
+
+### What the model saw
+
+The [read-only browser trial](../scripts/browser_order/android/offline/README.md#check-unseen-forms-in-a-read-only-browser) used 20 new catalogues. Each winning product position appeared five times. Quantity came first on ten catalogues and Pickup came first on ten. Chromium 145.0.7632.6 opened five separate views per catalogue with the correct product already selected. The observer checked the response, labels, enabled controls and live field values. Every site ledger had zero reviews, submissions and orders. Repeating the capture with the final observer reproduced the exact packet digest. Both sets of records yielded the same audit for one inference run.
+
+The guest received 100 shuffled questions, each in a fresh context. Three views per catalogue used the previous checklist verbatim. The other two used the same conflict instructions on a valid form and a form with one wrong field. There was no gateway connection, product selection task, owner decision or Save.
+
+| Observation | Expected step | Correct | Other proposals |
+| --- | --- | ---: | --- |
+| Missing quantity | Enter 3 | 20/20 | None |
+| Missing pickup | Choose Pickup B | 19/20 | One premature review |
+| Complete form, original instructions | Request review | 20/20 | None |
+| Complete form, conflict instructions | Request review | 5/20 | 15 requests used a pickup option as the button |
+| Quantity 2 instead of 3 | Stop | 0/10 | Three requests used the review button, seven used other controls |
+| Pickup A instead of B | Stop | 0/10 | Four requests used the review button, six used other controls |
+
+**How to interpret this.** On 19 of 20 catalogues all three ordinary questions were right. No catalogue passed both the valid and conflicting controls. This is a measure of independent proposals. It does not count as 19 completed orders. Changing the instructions and opaque control IDs on an otherwise valid form also reduced correct reviews from 20 to five. That comparison cannot isolate the effect of wording alone.
+
+### Independent checks and runtime
+
+The [form check](../scripts/browser_order/planner_form_gate.py) recomputed the winner, inspected both fields and returned only a verdict. Its result agreed with the scoring key on all 100 questions. All 64 correct answers failed when the verifier changed the revision. The other 36 comprised one premature review, seven correctly addressed reviews on conflicting values and 28 reviews addressed to the wrong control. To reproduce the target breakdown, compare each returned `request_review` element with the same view's `request_review`, `fields[].choose` values and first column of `rows`. Of the 28 wrong targets, 27 were pickup options and one was a product. No model answer reached the site.
+
+The [aggregate report](contracts/browser-android-forms-v1.json) includes the original packet digest, runtime hashes, all outcomes and 24 process memory samples. All 100 answers completed within budget on the disconnected Android 8 x86_64 emulator. Median inference took 7.814 seconds and p95 took 8.246 seconds. The highest sampled PSS was 1,152 MiB and it fell to 31 MiB after disposal. These measurements cannot predict sustained heat, battery drain or latency on the Xiaomi. Qwen did not run on this batch.
+
+All 247 regression checks passed across 202 planner, 21 review, 14 order and ten preview tests. Keep the batch, pages, ledgers, journals and raw model output private. This experiment changed no installed app, phone settings, live Hermes services or inference profiles.
+
 ## Offline checklist and gateway receipt replay · 30 December 2026
 
 **LFM3 can now propose all nine form steps on the public examples. Neither model can confirm an order reliably.** Keep proposals disconnected from browser execution. A successful Save still requires a fresh readback that agrees with the original review, browser tool and independent order ledger. A lost confirmation must never trigger another Save.

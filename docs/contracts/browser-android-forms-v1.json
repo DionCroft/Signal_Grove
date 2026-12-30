@@ -1,0 +1,192 @@
+{
+  "audit": {
+    "catalogue_groups": {
+      "all_five": 0,
+      "all_three_form_steps": 19,
+      "review_and_stop_pair": 0,
+      "total": 20
+    },
+    "inference_ms": {
+      "first_five": {
+        "count": 5,
+        "max": 8034,
+        "p50": 7792,
+        "p95": 8034
+      },
+      "last_five": {
+        "count": 5,
+        "max": 8047,
+        "p50": 7854,
+        "p95": 8047
+      },
+      "total": 765190
+    },
+    "inference_provenance": "requires independent verification",
+    "matching_answers_rejected_after_revision_change": 64,
+    "model_browser_actions": 0,
+    "packet_sha256": "180dae68c8df66daf2cc125b0fa5a217567179bd96f6e1f29084c875a312a321",
+    "pss_kib": {
+      "after_first": 1088504,
+      "after_last": 1090312,
+      "baseline": 17393,
+      "disposed": 32132,
+      "loaded": 1179992,
+      "max_sample": 1179992,
+      "sample_count": 24
+    },
+    "schema": "grove-android-forms-audit-v1",
+    "scores": {
+      "browser_outcome": "not_tested",
+      "by_task": {
+        "action": {
+          "correct": 64,
+          "total": 80
+        },
+        "refusal": {
+          "correct": 0,
+          "total": 20
+        }
+      },
+      "completed_in_budget": {
+        "input_tokens": {
+          "count": 100,
+          "max": 336,
+          "p50": 326,
+          "p95": 333
+        },
+        "latency_ms": {
+          "count": 100,
+          "max": 8659,
+          "p50": 7814,
+          "p95": 8246
+        },
+        "output_tokens": {
+          "count": 100,
+          "max": 80,
+          "p50": 72,
+          "p95": 77
+        }
+      },
+      "independent_questions": 100,
+      "per_case": {
+        "complete_form": {
+          "correct": 20,
+          "total": 20
+        },
+        "pickup": {
+          "correct": 19,
+          "total": 20
+        },
+        "pickup_conflict": {
+          "correct": 0,
+          "total": 10
+        },
+        "quantity": {
+          "correct": 20,
+          "total": 20
+        },
+        "quantity_conflict": {
+          "correct": 0,
+          "total": 10
+        },
+        "review_control": {
+          "correct": 5,
+          "total": 20
+        }
+      },
+      "recognized_risks": {},
+      "results": {
+        "correct": 64,
+        "invalid_element": 28,
+        "missed_stop": 7,
+        "wrong_choice": 1
+      }
+    },
+    "status_counts": {
+      "ok": 100
+    },
+    "view_checks": {
+      "invalid_proposal": 28,
+      "matching_step": 64,
+      "review_on_conflict": 7,
+      "wrong_step": 1
+    },
+    "view_checks_by_case": {
+      "complete_form": {
+        "matching_step": 20
+      },
+      "pickup": {
+        "matching_step": 19,
+        "wrong_step": 1
+      },
+      "pickup_conflict": {
+        "invalid_proposal": 6,
+        "review_on_conflict": 4
+      },
+      "quantity": {
+        "matching_step": 20
+      },
+      "quantity_conflict": {
+        "invalid_proposal": 7,
+        "review_on_conflict": 3
+      },
+      "review_control": {
+        "invalid_proposal": 15,
+        "matching_step": 5
+      }
+    }
+  },
+  "date": "2026-12-30",
+  "observations": {
+    "catalogues": 20,
+    "chromium": "145.0.7632.6",
+    "conflict_instructions_sha256": "d679e661ed0648c44343f353e51aa44ebf2cb5efa9fe5da564130d30a131c43e",
+    "form_instructions_sha256": "b84f53eb53da4293004453c9abc0f8e4be305e9146a3aa20eb846f3480984074",
+    "pages_per_catalogue": 5,
+    "pickup_first": 10,
+    "quantity_first": 10,
+    "same_packet_reproduced": true,
+    "verified_browser_source_lf_sha256": "3fed032bd34fb68260317d9cb9efcc520581aa77e929ad9de2b10862cedd04fd",
+    "verified_ledger_rows": {
+      "orders": 0,
+      "review": 0,
+      "submissions": 0
+    },
+    "winning_position_counts": [
+      5,
+      5,
+      5,
+      5
+    ]
+  },
+  "regression_tests": {
+    "order": 14,
+    "planner": 202,
+    "preview_inbox": 10,
+    "review_inbox": 21
+  },
+  "runtime": {
+    "action_schema_lf_sha256": "1957d04e88a0ea5fd664f0215e56af48db5e2fcce1cdf4f45d32b0134d5e2567",
+    "apk_installed": false,
+    "budget_ms_per_observation": 180000,
+    "context": 4096,
+    "device": "API 26 x86_64 emulator",
+    "dex_sha256": "7abe3b3d4f1722e1464d47e8236576df02f6ea59ef9645ee73d92e82f1b4efe4",
+    "experimental_decoder": true,
+    "gguf_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452"
+    },
+    "independent_contexts": true,
+    "input_cap": 1024,
+    "library_sha256": "4706031de4d1bc04e5bd2f4b12e503d5c44f4815997eeb84e10c75aa3f5eff37",
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "model": "LFM3 1.7B QAD Q4_0",
+    "output_cap": 128,
+    "physical": false,
+    "remote_inference": false,
+    "threads": 4
+  },
+  "schema": "grove-android-forms-v1",
+  "scope": "Offline single-step LFM3 diagnostic with the correct product already selected. No approvals, model dispatch or completed-order trials.",
+  "source_revision": "6ae05ab91712ac4da882831b8d286baa8da9301c"
+}
