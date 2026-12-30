@@ -6,7 +6,9 @@
 
 **Gateway wire proof.** The [isolated gateway](docs/VALIDATION.md#isolated-hermes-gateway-wire--30-december-2026) accepted native password PKCE and a ticketed socket. A disconnect mid-reply recovered the original receipt and session. The runtime advertised standard replay and omitted the optional exact-reconnect extension.
 
-**Next action.** Run Signal Grove's native client against the same disposable gateway. Persist a replay checkpoint using Room, close the client during streaming, and verify that the original conversation and receipt are recovered after reviewed reopen.
+**Android connection proof.** [API 26 instrumentation](docs/VALIDATION.md#android-gateway-recovery--30-december-2026) verified the native callback, exact session and durable replay checkpoint across a reviewed reopen. One user message, one reply and the original receipt were recovered. The API 37 emulator's install path remains open.
+
+**Next action.** Connect the isolated gateway test turn to the disposable order browser. Carry a versioned observation with the run ID, page revision and ordered gateway events from tool execution into the app's activity presentation. Exercise the browser and phone acknowledgement failures independently.
 
 ## Private messaging · 16 December 2026
 

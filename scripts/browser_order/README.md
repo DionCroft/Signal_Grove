@@ -14,6 +14,14 @@ Run the host-side probe with Python from the same locked Hermes environment used
 
 The probe prints a compact evidence report and saves it in the scratch directory. Its synthetic dialogue tests the connection independently of the Chromium order scenarios below.
 
+## Verify the Android client
+
+Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the opt-in test from the [Android fixture directory](android/BrowserGatewayWireTest.kt) into app/src/androidTest/java/org/hermesmobile/app/ in that snapshot. Build and install the debug APK and test companion. On Windows the fixture expects the disposable emulator on console port 5590 with a separate ADB server on port 5038.
+
+    & $hermesPython -B scripts/browser_order/gateway_wire.py --hermes-source $hermesSource --scratch $wireScratch --android-adb $adb
+
+The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. The browser order UI and the fault after a save still need their own Android tests.
+
 ## Run it
 
 From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and an E: scratch path.

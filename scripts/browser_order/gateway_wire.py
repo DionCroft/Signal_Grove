@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-from secrets import token_urlsafe
+from secrets import token_hex, token_urlsafe
 import signal
 import socket
 import subprocess
@@ -343,10 +343,93 @@ def prove(origin, authorization, peer):
     }
 
 
+def prove_android(origin, authorization, password, peer, adb, serial, scratch):
+    require(serial == "emulator-5590", "use the dedicated disposable emulator")
+    base = [str(adb.resolve()), "-P", "5038", "-s", serial]
+    def device(*args, **kwargs):
+        return subprocess.run([*base, *args], capture_output=True, text=True,
+                              timeout=12, **kwargs)
+    require(device("get-state", check=True).stdout.strip() == "device", "emulator unavailable")
+    require(device("shell", "getprop", "ro.kernel.qemu", check=True).stdout.strip() == "1",
+            "USB device is not an emulator")
+    with signed_socket(origin, authorization) as ws:
+        sid = Channel(ws).call("session.create", request_id="browser-android-lab", source="cli")["session_id"]
+    port = urlsplit(origin).port
+    require(port is not None, "lab port missing")
+    mapping = f"tcp:{port}"
+    device("reverse", mapping, mapping, check=True)
+    nonce = token_hex(12)
+    package = "org.hermesmobile.app.debug"
+    rel = f"files/gateway-lab-{nonce}"
+    method = "org.hermesmobile.app.BrowserGatewayWireTest"
+    command = [*base, "shell", "am", "instrument", "-w", "-e", "class", method,
+               "-e", "labBase", origin + "/", "-e", "labSession", sid,
+               "-e", "labNonce", nonce, "-e", "labPassword", password,
+               package + ".test/androidx.test.runner.AndroidJUnitRunner"]
+    report_path = scratch / "android-instrumentation.log"
+    try:
+        with report_path.open("wb") as log, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as job:
+            try:
+                deadline = monotonic() + 110
+                while monotonic() < deadline and job.poll() is None:
+                    phase = device("shell", "run-as", package, "cat", rel).stdout.strip()
+                    if phase.startswith("socket_closed "):
+                        admission = phase.removeprefix("socket_closed ")
+                        require(8 <= len(admission) <= 256 and all(c.isalnum() or c in "_-" for c in admission),
+                                "unexpected admission identifier")
+                        require(peer.accepted == 1, "Android did not open exactly one model stream")
+                        break
+                    sleep(.1)
+                else:
+                    raise AssertionError("Android did not reach the reconnect point. Inspect the test log.")
+                peer.finish.set()
+                # Hold review until the run settles so the fixture never races the
+                # app's normal protection against opening a changed review.
+                with signed_socket(origin, authorization) as observer:
+                    channel = Channel(observer)
+                    until = monotonic() + 24
+                    while monotonic() < until:
+                        receipt = channel.call("prompt.receipt", session_id=sid, admission_id=admission,
+                                               include_result=True)
+                        if receipt.get("status") == "terminal":
+                            require(receipt.get("result", {}).get("final_response") == FINAL, "wrong saved reply")
+                            break
+                        sleep(.1)
+                    else:
+                        raise AssertionError("gateway did not settle the original prompt")
+                device("shell", "run-as", package, "touch", rel + "-settled", check=True)
+                require(job.wait(timeout=80) == 0, "Android instrumentation command failed")
+                require(device("shell", "run-as", package, "cat", rel).stdout.strip() == "verified",
+                        "Android did not verify the receipt. Inspect the test log.")
+                detail = report_path.read_text(encoding="utf-8", errors="replace")
+                require("OK (1 test)" in detail and "FAILURES" not in detail, "instrumentation did not pass")
+            finally:
+                if job.poll() is None:
+                    job.terminate()
+                    job.wait(timeout=6)
+    finally:
+        peer.finish.set()
+        device("reverse", "--remove", mapping, check=True)
+    require(peer.accepted == 1 and peer.unexpected == 0, "Android caused another admission")
+    with signed_socket(origin, authorization) as ws:
+        messages = Channel(ws).call("session.resume", session_id=sid)["messages"]
+        for role, expected in (("user", PROMPT), ("assistant", FINAL)):
+            require(sum(row.get("role") == role and row.get("content") == expected for row in messages) == 1,
+                    f"Android run persisted an unexpected number of {role} rows")
+    return {
+        "upstream_revision": PIN, "android_client": True,
+        "android_api": int(device("shell", "getprop", "ro.build.version.sdk", check=True).stdout.strip()),
+        "provider_admissions": peer.accepted, "stored_prompt_count": 1, "stored_reply_count": 1,
+        "native_password_pkce": True, "checkpoint_reopened": True, "receipt_matches": True,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hermes-source", required=True, type=Path)
     parser.add_argument("--scratch", required=True, type=Path)
+    parser.add_argument("--android-adb", type=Path)
+    parser.add_argument("--android-serial", default="emulator-5590")
     args = parser.parse_args()
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
     if os.name == "nt" and any(item.drive.upper() != "E:" for item in (source, scratch)):
@@ -359,7 +442,9 @@ def main():
     with provider() as peer:
         with gateway(source, scratch, peer) as (origin, public_origin, password):
             authorization = sign_in(origin, public_origin, password)
-            report = prove(origin, authorization, peer)
+            report = (prove_android(origin, authorization, password, peer, args.android_adb,
+                                    args.android_serial, scratch) if args.android_adb
+                      else prove(origin, authorization, peer))
     print(json.dumps(report, indent=2))
     (scratch / "evidence.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
 

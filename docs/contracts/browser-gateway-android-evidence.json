@@ -1,0 +1,26 @@
+{
+  "upstream_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "android_client": true,
+  "android_api": 26,
+  "provider_admissions": 1,
+  "stored_prompt_count": 1,
+  "stored_reply_count": 1,
+  "native_password_pkce": true,
+  "checkpoint_reopened": true,
+  "receipt_matches": true,
+  "android_source_commit": "7272f9063320e76b6cb1f22fb118e6122d398bf7",
+  "android_test_only_source": "scripts/browser_order/android/BrowserGatewayWireTest.kt",
+  "instrumentation_cases_passed": 1,
+  "unit_tests": {
+    "tests": 1668,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "debug_lint_errors": 0,
+  "debug_apk_digests": {
+    "app-debug.apk": "a002e2a2ee890177a668f4a845e3199109964e1f14a47990ed23cc701b037a42",
+    "app-debug-androidTest.apk": "5f84c348068c3e3e98303931fbcd111cd882b43b5098b51174625927af7d3deb"
+  },
+  "scope": "Synthetic text turn. Reviewed Android reopen after a socket disconnect."
+}

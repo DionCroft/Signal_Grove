@@ -1,6 +1,14 @@
 # Current development validation — audit follow-up
 
 
+## Android gateway recovery · 30 December 2026
+
+One [opt-in instrumented Android test](../scripts/browser_order/android/BrowserGatewayWireTest.kt) passed on API 26. The app used its actual native callback receiver, management client, ticketed session transport and Room. It followed the reserved lab hostname's redirect with the original authorization parameters and opened the bound default-profile conversation. After one prompt and a partial event, the app saved its checkpoint and closed the connection and database. A fresh review and database instance recovered the terminal event from the saved cursor and verified the same terminal receipt. The isolated gateway recorded one provider admission and one stored user and assistant message. [Evidence and build identity](contracts/browser-gateway-android-evidence.json)
+
+A preliminary test tried to reopen while the turn was settling. Signal Grove refused the changed review. The final fixture waits for the original receipt to settle before taking a fresh review. Exact automatic reconnect remains capability-dependent. The tested reattachment used a fresh review. The API 37 emulator failed installation in its storage-statistics service and remains unverified for this fixture.
+
+The Android snapshot passed 1,668 unit tests, debug lint, the debug application build and the instrumentation build. The final companion was rebuilt with the corrected fixture. The test used a synthetic text turn and an opt-in runner. Browser observations, in-app control and dropped acknowledgement after a browser save remain future checks.
+
 ## Isolated Hermes gateway wire · 30 December 2026
 
 The [host probe](../scripts/browser_order/gateway_wire.py) started the real upstream gateway in a fresh Windows home using a synthetic loopback provider. Native password sign-in completed the PKCE browser exchange. The listener rejected reuse of the authorization code and refused anonymous identity. The negotiated runtime advertised durable admissions and event replay over the canonical socket.
