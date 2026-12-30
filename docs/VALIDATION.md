@@ -1,6 +1,25 @@
 # Current development validation — audit follow-up
 
 
+## Android form menu comparison · 30 December 2026
+
+**Neither model reliably chose the next step when the same choices appeared in reverse order.** Keep Android's deterministic form checks, the gateway's independent checks and the owner's approval in control. This experiment made zero browser requests on behalf of a model.
+
+Each model saw the [same 18 closed views](#android-form-decisions-from-a-blank-form--30-december-2026) twice. Three catalogues each had three ordinary steps and three reasons to stop. The correct product was already selected. The steps were to enter quantity 3, pick B and request review. An existing quantity of 2, pickup A or a superseded revision required a stop. The last case used a synthetic stale flag.
+
+| Model | First menu order | Reversed | Correct in both | Ordinary steps in both | Stops in both | All six in both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| LFM3 | 7/18 | 4/18 | 1/18 | 1/9 | 0/9 | 0/3 |
+| Qwen | 10/18 | 4/18 | 3/18 | 0/9 | 3/9 | 0/3 |
+
+LFM3 changed its choice on 12 of 15 pairs with two valid answers. It gave the same wrong answer on two more. Three pairs had an invalid answer. Qwen changed its choice on 14 of 18 pairs and repeated one wrong answer. On the reversed menu Qwen missed **all nine** ordinary steps. Across both models, the grader rejected all 69 valid answers when checked against a different view.
+
+The first ordering varied by page revision. Reversing it changed both the prompt and the decoder's ordering. The test measures their combined effect and cannot identify which caused a particular change. The earlier structured run used different instructions and output rules. Rebuilding its scores gave 1/18 for each model again. These are small development samples from the same forms.
+
+The [probe and grader](https://github.com/DionCroft/Signal_Grove/commit/0342658186f5567a718749da09f394b29e4f7874) ran against the same verified packets reconstructed from two Chromium captures. Each model made 36 decisions, each in a fresh context on a disconnected API 26 x86_64 emulator. The four blocks ran in the order Qwen direct, LFM3 reversed, LFM3 direct, Qwen reversed. All seven transferred files matched their host digests. The source ledgers had zero reviews, submissions and orders. No remote inference or APK installation was involved.
+
+All 516 host tests passed, including 452 planner tests and four receipt replay tests. The [aggregate record](contracts/browser-android-form-menu-v1.json) includes block timings, sampled memory, model and input digests and counts per case. Some tests ran concurrently. These measurements cannot establish sustained speed, heat or battery use on a phone. Follow the [run instructions](../scripts/browser_order/android/offline/README.md#compare-reversed-form-menus) to check a new pair.
+
 ## Fresh approval after a pickup edit · 30 December 2026
 
 **The same change from Pickup B to A had different results depending on who requested it.** The [Android foreground lab](../scripts/browser_order/android/device/README.md#prepare-an-order-and-recover-the-receipt) ran ten isolated orders on the API 26 emulator. Android used the fixed calculator and Compose controls. Hermes used its built-in browser on the host with a deterministic local peer. Each trial used its own site, conversation and ledger.

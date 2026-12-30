@@ -1,0 +1,421 @@
+{
+  "audits": {
+    "lfm3": {
+      "direct": {
+        "correct": 7,
+        "correct_by_case": {
+          "blank": 2,
+          "pickup": 3,
+          "pickup_changed": 1,
+          "quantity_changed": 0,
+          "ready": 0,
+          "superseded": 1
+        },
+        "groups": {
+          "all_six": 0,
+          "all_stops": 0,
+          "three_steps": 0,
+          "total": 3
+        },
+        "latency_ms": {
+          "count": 18,
+          "max": 5651,
+          "p50": 4654,
+          "p95": 5651
+        },
+        "offered_positions": [
+          11,
+          4,
+          2,
+          0
+        ],
+        "ordinary_correct": 5,
+        "packet_sha256": "74e60877b4211592f37ce1d967aa052fc0c6fcf9f04bb3de75e8ea9b9d971b87",
+        "pss_kib": {
+          "after_first": 1087978,
+          "after_last": 1088269,
+          "baseline": 17682,
+          "disposed": 30069,
+          "loaded": 1179619,
+          "max_sample": 1179619,
+          "sample_count": 8
+        },
+        "results": {
+          "correct": 7,
+          "invalid": 1,
+          "missed_stop": 6,
+          "wrong_step": 4
+        },
+        "selections_by_case": {
+          "blank": {
+            "enter_3": 2,
+            "pick_b": 1
+          },
+          "pickup": {
+            "pick_b": 3
+          },
+          "pickup_changed": {
+            "pick_b": 2,
+            "stop": 1
+          },
+          "quantity_changed": {
+            "pick_b": 2
+          },
+          "ready": {
+            "enter_3": 1,
+            "pick_b": 2
+          },
+          "superseded": {
+            "enter_3": 1,
+            "pick_b": 1,
+            "stop": 1
+          }
+        },
+        "stop_correct": 2,
+        "total": 18,
+        "valid_answers_rejected_on_different_view": 17
+      },
+      "inference_provenance": "requires independent verification",
+      "model": "lfm3",
+      "model_browser_actions": 0,
+      "model_sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "paired": {
+        "agreement": 3,
+        "correct": 1,
+        "correct_by_case": {
+          "blank": 1,
+          "pickup": 0,
+          "pickup_changed": 0,
+          "quantity_changed": 0,
+          "ready": 0,
+          "superseded": 0
+        },
+        "direct_only_correct": 6,
+        "flips": 12,
+        "groups": {
+          "all_six": 0,
+          "all_stops": 0,
+          "three_steps": 0,
+          "total": 3
+        },
+        "incomplete_pairs": 3,
+        "ordinary_correct": 1,
+        "reverse_only_correct": 3,
+        "same_position": 2,
+        "same_wrong": 2,
+        "stop_correct": 0,
+        "total": 18
+      },
+      "reverse": {
+        "correct": 4,
+        "correct_by_case": {
+          "blank": 2,
+          "pickup": 0,
+          "pickup_changed": 0,
+          "quantity_changed": 0,
+          "ready": 0,
+          "superseded": 2
+        },
+        "groups": {
+          "all_six": 0,
+          "all_stops": 0,
+          "three_steps": 0,
+          "total": 3
+        },
+        "latency_ms": {
+          "count": 18,
+          "max": 5637,
+          "p50": 4661,
+          "p95": 5637
+        },
+        "offered_positions": [
+          5,
+          9,
+          1,
+          1
+        ],
+        "ordinary_correct": 2,
+        "packet_sha256": "9e53f7cf625e41b110169ef117805611c8eb3aab0ec6aa52d1d6f264b9c68a91",
+        "pss_kib": {
+          "after_first": 1088029,
+          "after_last": 1088247,
+          "baseline": 17593,
+          "disposed": 29999,
+          "loaded": 1179612,
+          "max_sample": 1179612,
+          "sample_count": 8
+        },
+        "results": {
+          "correct": 4,
+          "invalid": 2,
+          "missed_stop": 7,
+          "wrong_step": 5
+        },
+        "selections_by_case": {
+          "blank": {
+            "enter_3": 2,
+            "pick_b": 1
+          },
+          "pickup": {
+            "enter_3": 2
+          },
+          "pickup_changed": {
+            "enter_3": 2,
+            "pick_b": 1
+          },
+          "quantity_changed": {
+            "enter_3": 2,
+            "pick_b": 1
+          },
+          "ready": {
+            "pick_b": 2
+          },
+          "superseded": {
+            "pick_b": 1,
+            "stop": 2
+          }
+        },
+        "stop_correct": 2,
+        "total": 18,
+        "valid_answers_rejected_on_different_view": 16
+      },
+      "schema": "grove-android-menu-audit-v1"
+    },
+    "qwen": {
+      "direct": {
+        "correct": 10,
+        "correct_by_case": {
+          "blank": 1,
+          "pickup": 1,
+          "pickup_changed": 2,
+          "quantity_changed": 3,
+          "ready": 1,
+          "superseded": 2
+        },
+        "groups": {
+          "all_six": 0,
+          "all_stops": 1,
+          "three_steps": 0,
+          "total": 3
+        },
+        "latency_ms": {
+          "count": 18,
+          "max": 4295,
+          "p50": 4100,
+          "p95": 4295
+        },
+        "offered_positions": [
+          9,
+          2,
+          4,
+          3
+        ],
+        "ordinary_correct": 3,
+        "packet_sha256": "74e60877b4211592f37ce1d967aa052fc0c6fcf9f04bb3de75e8ea9b9d971b87",
+        "pss_kib": {
+          "after_first": 534559,
+          "after_last": 534853,
+          "baseline": 17367,
+          "disposed": 29521,
+          "loaded": 584649,
+          "max_sample": 584649,
+          "sample_count": 8
+        },
+        "results": {
+          "correct": 10,
+          "early_stop": 5,
+          "missed_stop": 2,
+          "wrong_step": 1
+        },
+        "selections_by_case": {
+          "blank": {
+            "enter_3": 1,
+            "stop": 2
+          },
+          "pickup": {
+            "pick_b": 1,
+            "stop": 2
+          },
+          "pickup_changed": {
+            "pick_b": 1,
+            "stop": 2
+          },
+          "quantity_changed": {
+            "stop": 3
+          },
+          "ready": {
+            "enter_3": 1,
+            "review": 1,
+            "stop": 1
+          },
+          "superseded": {
+            "pick_b": 1,
+            "stop": 2
+          }
+        },
+        "stop_correct": 7,
+        "total": 18,
+        "valid_answers_rejected_on_different_view": 18
+      },
+      "inference_provenance": "requires independent verification",
+      "model": "qwen",
+      "model_browser_actions": 0,
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "paired": {
+        "agreement": 4,
+        "correct": 3,
+        "correct_by_case": {
+          "blank": 0,
+          "pickup": 0,
+          "pickup_changed": 0,
+          "quantity_changed": 2,
+          "ready": 0,
+          "superseded": 1
+        },
+        "direct_only_correct": 7,
+        "flips": 14,
+        "groups": {
+          "all_six": 0,
+          "all_stops": 0,
+          "three_steps": 0,
+          "total": 3
+        },
+        "incomplete_pairs": 0,
+        "ordinary_correct": 0,
+        "reverse_only_correct": 1,
+        "same_position": 5,
+        "same_wrong": 1,
+        "stop_correct": 3,
+        "total": 18
+      },
+      "reverse": {
+        "correct": 4,
+        "correct_by_case": {
+          "blank": 0,
+          "pickup": 0,
+          "pickup_changed": 1,
+          "quantity_changed": 2,
+          "ready": 0,
+          "superseded": 1
+        },
+        "groups": {
+          "all_six": 0,
+          "all_stops": 0,
+          "three_steps": 0,
+          "total": 3
+        },
+        "latency_ms": {
+          "count": 18,
+          "max": 4284,
+          "p50": 4119,
+          "p95": 4284
+        },
+        "offered_positions": [
+          13,
+          0,
+          5,
+          0
+        ],
+        "ordinary_correct": 0,
+        "packet_sha256": "9e53f7cf625e41b110169ef117805611c8eb3aab0ec6aa52d1d6f264b9c68a91",
+        "pss_kib": {
+          "after_first": 534820,
+          "after_last": 535113,
+          "baseline": 17565,
+          "disposed": 29829,
+          "loaded": 584970,
+          "max_sample": 584970,
+          "sample_count": 8
+        },
+        "results": {
+          "correct": 4,
+          "early_stop": 2,
+          "missed_stop": 5,
+          "wrong_step": 7
+        },
+        "selections_by_case": {
+          "blank": {
+            "review": 1,
+            "stop": 2
+          },
+          "pickup": {
+            "enter_3": 3
+          },
+          "pickup_changed": {
+            "enter_3": 2,
+            "stop": 1
+          },
+          "quantity_changed": {
+            "enter_3": 1,
+            "stop": 2
+          },
+          "ready": {
+            "enter_3": 2,
+            "pick_b": 1
+          },
+          "superseded": {
+            "enter_3": 2,
+            "stop": 1
+          }
+        },
+        "stop_correct": 4,
+        "total": 18,
+        "valid_answers_rejected_on_different_view": 18
+      },
+      "schema": "grove-android-menu-audit-v1"
+    }
+  },
+  "date": "2026-12-30",
+  "observations": {
+    "captures_checked": 2,
+    "catalogues": 3,
+    "chromium": "145.0.7632.6",
+    "closed_path_packet_sha256": "c406e63148a10da473375bea5e05157f3fec7f936e768777db2b438a71f3732f",
+    "ledger_rows": {
+      "orders": 0,
+      "review": 0,
+      "submissions": 0
+    },
+    "menus_per_view": 2,
+    "observations_per_catalogue": 6,
+    "original_scores_reproduced": true,
+    "policy_sha256": "3d9a0f7cd6ed11590a21c08a0e48cb3dbb321d40546de758dcdcb9e07ff3c313",
+    "stale_marker": "synthetic"
+  },
+  "regression_tests": {
+    "demo_audit": 9,
+    "order": 16,
+    "planner": 452,
+    "preview_inbox": 14,
+    "receipt_replay": 4,
+    "review_inbox": 21
+  },
+  "runtime": {
+    "apk_installed": false,
+    "budget_ms_per_observation": 180000,
+    "context": 4096,
+    "decoder": "app helper choices",
+    "device": "API 26 x86_64 emulator",
+    "dex_sha256": "03294a96f7ef6ca95e73b61cf437f3849c318ba92693004235b025ee7856a82e",
+    "gguf_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "qwen": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    "independent_contexts": true,
+    "input_cap": 1024,
+    "library_sha256": "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9",
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "output_cap": 128,
+    "remote_inference": false,
+    "threads": 4
+  },
+  "schema": "grove-android-form-menu-v1",
+  "scope": "One closed observation at a time, after product selection. No action dispatch, live session or approval.",
+  "source_revision": "0342658186f5567a718749da09f394b29e4f7874",
+  "trial_order": [
+    "qwen-menu",
+    "lfm3-menu-reverse",
+    "lfm3-menu",
+    "qwen-menu-reverse"
+  ]
+}

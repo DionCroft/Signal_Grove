@@ -299,6 +299,45 @@ foreach ($model in "lfm3","qwen") {
 
 `correct_prefix_counts` gives the number of catalogues with exactly zero, one, two or three consecutive correct ordinary steps from the beginning. `all_stops` requires all three refusal cases on the same catalogue. The 30-second count considers inference time alone and cannot prove arrival before a live offer expires. These are independent proposals on closed pages. The experiment grants no tool authority, observes no actual Save and cannot qualify a model for browser use.
 
+### Compare reversed form menus
+
+This variant uses the same [closed forms](#replay-the-three-form-steps-from-a-blank-form). For each revision, the [exporter](../../planner_form_menu.py) offers four actions in a deterministic order, then reverses them in the second packet. Only the order in the prompt and decoder changes. The grader requires one offered string inside a JSON array. The string includes the current revision. A proposal cannot cause a browser action.
+
+1. Run the preceding capture and close Chromium. Export both packets twice into new directories. Validate the second export against the first. An independent second capture with the same batch can replace the second input.
+
+```powershell
+foreach ($folder in "menus","repeat-menus") {
+    python -B "$lab/planner_form_menu.py" "$work/closed" "$work/$folder"
+    if ($LASTEXITCODE) { throw "Invalid closed observations" }
+}
+foreach ($packet in "menu.jsonl","menu-reverse.jsonl") {
+    $hash = (Get-FileHash "$work/menus/$packet").Hash
+    if ($hash -ne (Get-FileHash "$work/repeat-menus/$packet").Hash) { throw "Different packets" }
+    Write-Output "$packet $hash"
+}
+```
+
+2. Pin the verified packet hashes for `MENU` and `MENU_REVERSE` in the private copy of the [probe](../NativeLlmBindings.java) when using a new batch. Build a fresh DEX. Use the regular helper library `libsignal_grove_llm.so` and the two pinned model files. Put the DEX on the dedicated emulator as `menu.dex` alongside both packets. Keep all grading files on the host. Check the hashes, ordinary shell identity and the same network isolation as the preceding trial before and after **each** invocation.
+3. Run each line separately in the guest lab directory. Save the original stdout as a private host file with the journal's base name and a `.status` extension, for example `qwen-menu-reverse.status`. Capture stderr separately and require successful exit. Preserve existing and interrupted journals.
+
+```sh
+CLASSPATH=$PWD/menu.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --menu
+CLASSPATH=$PWD/menu.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --menu-reverse
+CLASSPATH=$PWD/menu.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --menu
+CLASSPATH=$PWD/menu.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --menu-reverse
+```
+
+4. Retrieve the four JSONL journals to the private work directory and verify each digest against the guest. Check both orders together with the [host grader](../../audit_android_menu.py).
+
+```powershell
+foreach ($model in "lfm3","qwen") {
+    python -B "$lab/audit_android_menu.py" "$work/closed" "$work/$model-menu.jsonl" "$work/$model-menu.status" "$work/$model-menu-reverse.jsonl" "$work/$model-menu-reverse.status"
+    if ($LASTEXITCODE) { throw "Invalid paired menu evidence" }
+}
+```
+
+`paired.correct` counts views with the right choice in both orders. `flips` counts two valid but different choices. `incomplete_pairs` includes pairs with an invalid or missing choice in a completed journal. The grader rejects incomplete journals. Report the results for ordinary steps and stops separately. Verify model identity, isolation and invocation independently of the journals. Publish only [aggregate results](../../../../docs/contracts/browser-android-form-menu-v1.json).
+
 ### Explain conflicting fields without giving a model control
 
 The [comparison trial](../../planner_differences.py) asks which fields differ. It never offers a browser operation. Compare the model's choice with a [small deterministic function](../FormComparison.java) that takes two complete, trusted values. The function describes the actual and requested values directly. Never feed a prediction into that function. These English descriptions are standalone lab fixtures outside the app's resource layer.
