@@ -36,11 +36,22 @@ internal data class ObservedBrowserTimeline(
 ) {
     fun sameBoundary(other: ObservedBrowserTimeline?) = other != null && owner == other.owner &&
         timeline.runId == other.timeline.runId && timeline.events == other.timeline.events &&
-        timeline.lease == other.timeline.lease
+        timeline.lease == other.timeline.lease && timeline.phoneSteps == other.timeline.phoneSteps &&
+        timeline.phoneOwner == other.timeline.phoneOwner && timeline.verifiedReceipt == other.timeline.verifiedReceipt
 
     // A frozen poll must not leave an old claim actionable. Only the server knows the lease deadline.
     fun current(elapsed: Long) = connected && (timeline.lease == null || elapsed - readAt in 0L until 4_000L)
     fun writable(elapsed: Long) = current(elapsed) && timeline.canControl
+    fun canPropose(elapsed: Long): Boolean {
+        val event = timeline.latest ?: return false
+        val plan = event.plan ?: return false
+        val sinceRead = elapsed - readAt
+        return writable(elapsed) && sinceRead in 0L until 4_000L && timeline.phoneSteps && timeline.verifiedReceipt &&
+            timeline.lease == null && timeline.phoneOwner == owner && plan.runId == timeline.runId &&
+            plan.step == event.step && event.step in BrowserPhonePlanProtocol.Steps &&
+            timeline.serverMs - event.atMs in 0L until (25_000L - sinceRead) &&
+            timeline.progress(connected, sinceRead) != BrowserProgress.WorkerStalled
+    }
     fun permits(command: BrowserControl, elapsed: Long) = current(elapsed) && timeline.permits(command)
     fun claimable(elapsed: Long) = current(elapsed) && timeline.lease?.status == BrowserLeaseStatus.Available &&
         (timeline.latest?.step == BrowserStep.Paused || timeline.latest?.step == BrowserStep.Review)
@@ -57,6 +68,14 @@ private enum class BrowserWords(
     Received("Request received", "已收到请求", "Yǐ shōudào qǐngqiú"),
     Started("Hermes picked up the request", "Hermes 已接手请求", "Hermes yǐ jiēshǒu qǐngqiú"),
     Catalogue("Opened the supply catalogue", "已打开用品目录", "Yǐ dǎkāi yòngpǐn mùlù"),
+    ItemSelected("Item {sku} selected", "已选择商品 {sku}", "Yǐ xuǎnzé shāngpǐn {sku}"),
+    QuantityEntered("Quantity 3 entered", "已输入数量 3", "Yǐ shūrù shùliàng 3"),
+    PickupSelected("Pickup B selected", "已选择取货点 B", "Yǐ xuǎnzé qǔhuò diǎn B"),
+    SelectItem("Select {sku} · £{total} for 3", "选择 {sku} · 3 件共 £{total}", "Xuǎnzé {sku} · 3 jiàn gòng £{total}"),
+    EnterQuantity("Enter quantity 3", "输入数量 3", "Shūrù shùliàng 3"),
+    SelectPickup("Choose Pickup B", "选择取货点 B", "Xuǎnzé qǔhuò diǎn B"),
+    RequestReview("Request order review", "请求审核订单", "Qǐngqiú shěnhé dìngdān"),
+    StepUnavailable("This step needs a fresh browser update.", "此步骤需要最新浏览器状态。", "Cǐ bùzhòu xūyào zuìxīn liúlǎnqì zhuàngtài."),
     Review("Order ready for review", "订单待审核", "Dìngdān dài shěnhé"),
     ReviewChanged("Order changed. Nothing was saved.", "订单已变更，未保存。", "Dìngdān yǐ biàngēng, wèi bǎocún."),
     Compare("Compare details", "对比详情", "Duìbǐ xiángqíng"),
@@ -127,6 +146,9 @@ private fun BrowserStep.words() = when (this) {
     BrowserStep.Received -> BrowserWords.Received
     BrowserStep.GatewayStarted -> BrowserWords.Started
     BrowserStep.Catalogue -> BrowserWords.Catalogue
+    BrowserStep.ItemSelected -> BrowserWords.ItemSelected
+    BrowserStep.QuantityEntered -> BrowserWords.QuantityEntered
+    BrowserStep.PickupSelected -> BrowserWords.PickupSelected
     BrowserStep.Review -> BrowserWords.Review
     BrowserStep.ReviewChanged -> BrowserWords.ReviewChanged
     BrowserStep.Paused -> BrowserWords.Paused
@@ -149,7 +171,8 @@ internal fun BrowserActivityCard(
     decide: ((BrowserReview, BrowserReviewChoice) -> Unit)? = null,
     control: ((BrowserControl) -> Unit)? = null,
     controlFeedback: BrowserDecisionFeedback? = null,
-    acquire: (() -> Unit)? = null
+    acquire: (() -> Unit)? = null,
+    propose: (() -> Unit)? = null
 ) {
     val timeline = observation.timeline
     val last = timeline.latest ?: return
@@ -190,7 +213,8 @@ internal fun BrowserActivityCard(
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("browser-activity")) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(label(BrowserWords.Title), style = MaterialTheme.typography.labelMedium)
-            Text(label(last.step.words()), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Text(label(last.step.words()).replace("{sku}", last.plan?.order?.sku.orEmpty()),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium)
             last.order?.let { Text(browserOrderLabel(it), style = MaterialTheme.typography.bodySmall) }
             if (timeline.verifiedReceipt) {
@@ -225,6 +249,25 @@ internal fun BrowserActivityCard(
                         TextButton(acquire, Modifier.testTag("browser-lease-acquire")) {
                             Text(label(BrowserWords.Acquire))
                         }
+                }
+            }
+            if (last.plan != null && online && observation.connected && controlFeedback == null) {
+                if (propose != null && observation.canPropose(sampled)) {
+                    val action = when (last.step) {
+                        BrowserStep.Catalogue -> BrowserWords.SelectItem
+                        BrowserStep.ItemSelected -> BrowserWords.EnterQuantity
+                        BrowserStep.QuantityEntered -> BrowserWords.SelectPickup
+                        BrowserStep.PickupSelected -> BrowserWords.RequestReview
+                        else -> error("Unexpected phone step")
+                    }
+                    TextButton({
+                        if (observation.canPropose(SystemClock.elapsedRealtime())) propose()
+                    }, Modifier.testTag("browser-plan-next")) {
+                        Text(label(action).replace("{sku}", last.plan.order.sku)
+                            .replace("{total}", last.plan.order.price()))
+                    }
+                } else {
+                    Text(label(BrowserWords.StepUnavailable), style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (offer != null) {

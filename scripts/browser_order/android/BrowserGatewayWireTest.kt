@@ -46,6 +46,7 @@ import org.hermesmobile.app.data.BrowserReview
 import org.hermesmobile.app.data.BrowserReviewChoice
 import org.hermesmobile.app.data.BrowserTimeline
 import org.hermesmobile.app.data.CanonicalReplayCheckpoint
+import org.hermesmobile.app.data.CanonicalReviewChanged
 import org.hermesmobile.app.data.CanonicalSessionScope
 import org.hermesmobile.app.data.CanonicalSessionsRepository
 import org.hermesmobile.app.data.HermesDatabase
@@ -298,6 +299,13 @@ class BrowserGatewayActivityTest {
 }
 
 
+private val phoneStages = listOf(BrowserStep.Catalogue, BrowserStep.ItemSelected,
+    BrowserStep.QuantityEntered, BrowserStep.PickupSelected)
+
+private fun reviewPath(phoneSteps: Boolean) =
+    listOf(BrowserStep.Received, BrowserStep.GatewayStarted) +
+        (if (phoneSteps) phoneStages else listOf(BrowserStep.Catalogue)) + BrowserStep.Review
+
 // The card has no access to the reply. Check the two surfaces separately against the lab transcript.
 private fun ComposeTestRule.assertReceiptResult(timeline: BrowserTimeline, reply: String) {
     val args = InstrumentationRegistry.getArguments()
@@ -427,8 +435,7 @@ class BrowserGatewayDecisionTest {
     }
 
     private fun assertChangedDetails(timeline: BrowserTimeline, scenario: String) {
-        assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted, BrowserStep.Catalogue,
-            BrowserStep.Review, BrowserStep.ReviewChanged), timeline.events.map { it.step })
+        assertEquals(reviewPath(timeline.phoneSteps) + BrowserStep.ReviewChanged, timeline.events.map { it.step })
         val prior = checkNotNull(timeline.lastReview)
         val current = checkNotNull(timeline.latest)
         assertTrue(checkNotNull(current.revision) > checkNotNull(prior.revision))
@@ -501,10 +508,13 @@ class BrowserGatewayDecisionTest {
             "correct_pickup_deny" -> BrowserControl.ResumePickupA
             else -> null
         }
+        val phoneSteps = args.getString("labPhoneSteps") == "true"
         val handoff = (args.getString("labControllerLease") ?: "false").toBooleanStrict()
         require(!handoff || ((correction != null || scenario == "stop_during_save") &&
             !restart && args.getString("labUsbForeground") == null))
-        require(observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
+        require(!phoneSteps || (!handoff && !usb && args.getString("labReceiptCard") == "true"))
+        require((phoneSteps && scenario in setOf("allow_once", "browser_confirmation_lost_after_commit")) ||
+            observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
         require((scenario in setOf("deny", "correct_pickup_deny", "preview_withheld")) == (choice == BrowserReviewChoice.Deny))
         val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
@@ -518,6 +528,7 @@ class BrowserGatewayDecisionTest {
         val confirmed = Channel<Pair<BrowserReview, BrowserReviewChoice>>(1)
         val controls = Channel<BrowserControl>(1)
         val claims = Channel<Unit>(1)
+        val proposed = Channel<ObservedBrowserTimeline>(1)
         val claimed = File(context.filesDir, marker.name + "-claimed")
         var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
         var offer by mutableStateOf<BrowserReview?>(null)
@@ -529,7 +540,8 @@ class BrowserGatewayDecisionTest {
                         check(confirmed.trySend(review to answer).isSuccess)
                     },
                     control = { command -> check(controls.trySend(command).isSuccess) },
-                    acquire = { check(claims.trySend(Unit).isSuccess) })
+                    acquire = { check(claims.trySend(Unit).isSuccess) },
+                    propose = { check(proposed.trySend(it).isSuccess) })
             }
         }
         val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
@@ -550,6 +562,14 @@ class BrowserGatewayDecisionTest {
                         assertEquals(session, owner.sessionId)
                         assertEquals("default", owner.target.profile)
                         assertTrue(viewer.browserTimelineAvailable)
+                        // Consume the canonical feed while polling the separate browser timeline, as the
+                        // app does. A multi-step order can fill the bounded delivery queue before Save.
+                        // Loss tests instead consume through an exact pre-disconnect checkpoint below.
+                        val disconnect = observeChange || scenario == "phone_ack_lost_after_commit"
+                        val completion = if (disconnect) null else async {
+                            viewer.observations().first { batch -> batch.events.any { it.type == "message.complete" } }
+                                .events.single { it.type == "message.complete" }
+                        }
                         val admission = checkNotNull(viewer.sendPrompt(prompt) {})
                         marker.writeText("browser_prompt_admitted " + admission.id)
                         val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
@@ -642,7 +662,57 @@ class BrowserGatewayDecisionTest {
                             current
                         } else null
 
+                        if (phoneSteps) {
+                            for ((position, step) in phoneStages.withIndex()) {
+                                val page = awaitStep(step)
+                                assertTrue(page.phoneSteps && page.verifiedReceipt)
+                                assertEquals(position + 3, page.sequence)
+                                val witness = checkNotNull(displayed)
+                                val plan = checkNotNull(page.latest?.plan)
+                                val order = plan.order
+                                val price = "£" + order.totalPence / 100 + "." +
+                                    (order.totalPence % 100).toString().padStart(2, '0')
+                                val (observed, next) = when (step) {
+                                    BrowserStep.Catalogue -> "Opened the supply catalogue" to "Select ${order.sku} · $price for 3"
+                                    BrowserStep.ItemSelected -> "Item ${order.sku} selected" to "Enter quantity 3"
+                                    BrowserStep.QuantityEntered -> "Quantity 3 entered" to "Choose Pickup B"
+                                    BrowserStep.PickupSelected -> "Pickup B selected" to "Request order review"
+                                    else -> error("Unexpected phone action")
+                                }
+                                compose.onNodeWithText(observed, substring = true).assertIsDisplayed()
+                                compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                                compose.onNodeWithTag("browser-review-allow").assertDoesNotExist()
+                                assertTrue(offer == null && confirmed.tryReceive().isFailure)
+                                if (position == 0) {
+                                    compose.runOnIdle { displayed = witness.copy(connected = false) }
+                                    compose.onNodeWithTag("browser-plan-next").assertDoesNotExist()
+                                    compose.runOnIdle { displayed = witness }
+                                    try {
+                                        viewer.proposeBrowserStep(page) { false }
+                                        error("Planning while locked")
+                                    } catch (_: CanonicalReviewChanged) {
+                                        // This local refusal must not consume the offer.
+                                    }
+                                }
+                                compose.onNodeWithText(next, substring = true).assertIsDisplayed()
+                                compose.onNodeWithTag("browser-plan-next").assertIsDisplayed().performClick()
+                                assertEquals(page, proposed.receive().timeline)
+                                assertTrue(viewer.proposeBrowserStep(page) {
+                                    unlocked() && witness.canPropose(SystemClock.elapsedRealtime())
+                                })
+                                // Only a proposal retry, never a browser call or an approval retry.
+                                assertTrue(!viewer.proposeBrowserStep(page, unlocked))
+                            }
+                        }
                         var initial = awaitStep(BrowserStep.Review)
+                        assertEquals(phoneSteps, initial.phoneSteps)
+                        assertEquals(reviewPath(phoneSteps), initial.events.map { it.step })
+                        compose.onNodeWithTag("browser-plan-next").assertDoesNotExist()
+                        assertTrue(proposed.tryReceive().isFailure)
+                        if (phoneSteps) {
+                            assertEquals(initial.events[2].plan?.order, initial.latest?.order)
+                            assertEquals(initial.events, viewer.readBrowserTimeline(null)?.events)
+                        }
                         if (handoff) {
                             // Never act on the first "available" poll while the other socket is claiming.
                             while (initial.lease?.status == BrowserLeaseStatus.Available) {
@@ -809,7 +879,7 @@ class BrowserGatewayDecisionTest {
                             withTimeout(20_000) { while (!committed.isFile) delay(75) }
                             tapControl(BrowserControl.Stop)
                         }
-                        if (observeChange || scenario == "phone_ack_lost_after_commit") {
+                        if (disconnect) {
                             val snapshot = if (observeChange) {
                                 val changed = awaitStep(BrowserStep.ReviewChanged)
                                 assertEquals(original.runId, changed.runId)
@@ -888,7 +958,8 @@ class BrowserGatewayDecisionTest {
                                     addAll(listOf(BrowserStep.Saving, BrowserStep.Reconciling,
                                         BrowserStep.Saved, BrowserStep.Verified))
                                 }
-                                in warnings -> listOf(BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
+                                "allow_once", "browser_confirmation_lost_after_commit", in warnings ->
+                                    listOf(BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 else -> error("Unknown scenario")
                             }
                             assertEquals(expected, result.events.drop(original.sequence).map { it.step })
@@ -903,6 +974,7 @@ class BrowserGatewayDecisionTest {
                             }
                             assertEquals(admission.id, receipt.id)
                             assertTrue(receipt.reply.isNotBlank())
+                            assertEquals(JsonPrimitive(receipt.reply), checkNotNull(completion).await().payload["text"])
                             compose.assertReceiptResult(result, receipt.reply)
                             admission.id to null
                         }
@@ -1034,9 +1106,11 @@ class BrowserGatewayRestartTest {
                         assertTrue(viewer.pendingPrompt() == null)
 
                         val timeline = checkNotNull(viewer.readBrowserTimeline(null))
-                        assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted, BrowserStep.Catalogue,
-                            BrowserStep.Review, BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified),
-                            timeline.events.map { it.step })
+                        val phoneSteps = args.getString("labPhoneSteps") == "true"
+                        assertEquals(phoneSteps, timeline.phoneSteps)
+                        assertEquals(reviewPath(phoneSteps) +
+                            listOf(BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified), timeline.events.map { it.step })
+                        compose.onNodeWithTag("browser-plan-next").assertDoesNotExist()
                         val saved = timeline.events.single { it.step == BrowserStep.Saved }
                         assertTrue(checkNotNull(saved.gatewaySequence) <= checkpoint.cursor.sequence)
                         assertTrue(checkNotNull(timeline.latest?.gatewaySequence) > checkpoint.cursor.sequence)

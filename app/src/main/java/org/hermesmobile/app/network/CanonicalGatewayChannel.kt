@@ -346,7 +346,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
     ): JsonObject = requests.withLock {
         check((method == ProjectActionProtocol.Decide) == (decision != null))
         check((method == BrowserReviewProtocol.Decide || method == BrowserTimelineProtocol.Control ||
-            method == BrowserLeaseProtocol.Method) == (browserChoice != null))
+            method == BrowserLeaseProtocol.Method || method == BrowserPhonePlanProtocol.Method) == (browserChoice != null))
         val sharedMethod = method in SharedChatProtocol.methods || method in CanonicalReplyVoiceProtocol.methods ||
             method == SharedReplyPhases.Method ||
             method in MessengerFileProtocol.methods || method == ProjectActionProtocol.Current ||
@@ -356,7 +356,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
             CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read, BrowserTimelineProtocol.Method,
             BrowserReviewProtocol.Read, BrowserReviewProtocol.Decide, BrowserTimelineProtocol.Control, BrowserLeaseProtocol.Method,
-            ) || method in CanonicalCompletionMedia.RangeMethods ||
+            BrowserPhonePlanProtocol.Method) || method in CanonicalCompletionMedia.RangeMethods ||
             method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || sharedMethod)
         val request: Pending
         synchronized(this) {
@@ -373,7 +373,8 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             request = Pending((++nextId).toString(), method, CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
                 method in setOf(AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read, BrowserTimelineProtocol.Method,
-                    BrowserReviewProtocol.Read, BrowserReviewProtocol.Decide, BrowserTimelineProtocol.Control, BrowserLeaseProtocol.Method),
+                    BrowserReviewProtocol.Read, BrowserReviewProtocol.Decide, BrowserTimelineProtocol.Control, BrowserLeaseProtocol.Method,
+                    BrowserPhonePlanProtocol.Method),
                 sharedMethod || sharedReplay, method == "session.transcript",
                 method in CanonicalCompletionMedia.RangeMethods || method == CanonicalReplyVoiceProtocol.Read)
             pending = request
@@ -1051,6 +1052,19 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val sampledAt = SystemClock.elapsedRealtime()
         val result = sharedCall(expected, BrowserReviewProtocol.Read, BrowserReviewProtocol.query(expected.owner, timeline))
         return BrowserReviewProtocol.read(result, expected.owner, timeline, sampledAt)
+    }
+
+    internal suspend fun proposeBrowserStep(
+        expected: CanonicalSessionSnapshot, timeline: BrowserTimeline, permitted: () -> Boolean
+    ): Boolean {
+        val current = binding
+        val result = call(BrowserPhonePlanProtocol.Method, JsonObject(emptyMap()), browserChoice = {
+            if (resuming || snapshot !== expected || feed == null || !browserTimelineAvailable ||
+                expected.owner.sessionId != expected.requestedSessionId || !permitted()) throw CanonicalReviewChanged()
+            BrowserPhonePlanProtocol.request(expected.owner, timeline)
+        })
+        if (binding !== current) throw CanonicalScopeChanged()
+        return result.keys == setOf("status") && result["status"] == JsonPrimitive("recorded")
     }
 
     internal suspend fun controlBrowser(

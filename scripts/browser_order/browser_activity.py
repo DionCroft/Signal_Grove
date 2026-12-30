@@ -12,7 +12,10 @@ from verify_order import matches_request
 
 
 class BrowserActivity:
-    def __init__(self, path, *, controller_lease=False):
+    def __init__(self, path, *, controller_lease=False, phone_steps=False):
+        if phone_steps and controller_lease:
+            raise ValueError("Planning and lease transfer are separate experiments")
+        self.phone_steps = phone_steps
         self.path = path
         self._last_beat = 0.0
         self._preview = None
@@ -26,6 +29,9 @@ class BrowserActivity:
             """)
             if controller_lease:
                 create_controller(connection)
+            if phone_steps:
+                from plugin.phone_steps import create
+                create(connection)
 
     @contextmanager
     def _write(self):
@@ -66,12 +72,19 @@ class BrowserActivity:
                  "destination": expected.destination, "order": order, "expires_ms": now_ms() + lifetime_ms}
         with transaction(self.path, write=True) as db:
             boundary = latest(db)
-            if boundary["kind"] not in ("catalogue", "resuming"):
+            first = "pickup_selected" if self.phone_steps else "catalogue"
+            if boundary["kind"] not in (first, "resuming"):
                 return None  # Stop won the race against the browser's fresh observation.
             if (not self.matches(expected, offer) or expected.profile != "default"
                     or not db.execute("SELECT 1 FROM run WHERE run_id = ? AND session_id = ?",
                                       (expected.run_id, expected.session_id)).fetchone()):
                 raise ValueError("Review does not match the observed order or active session")
+            if self.phone_steps and boundary["kind"] == first:
+                if (boundary["sequence"] != 6 or boundary["gateway_sequence"] >= gateway_sequence
+                        or any(boundary["page"][key] != order[key] for key in ("sku", "quantity", "pickup"))
+                        or db.execute("SELECT sequence FROM phone_steps WHERE consumed=1 ORDER BY sequence").fetchall()
+                        != [(3,), (4,), (5,), (6,)]):
+                    raise ValueError("Phone proposals do not support this review")
             if boundary["kind"] == "resuming":
                 previous = json.loads(db.execute("SELECT body FROM event WHERE sequence = ?",
                                                  (boundary["sequence"] - 2,)).fetchone()[0])

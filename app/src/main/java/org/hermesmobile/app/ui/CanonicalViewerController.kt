@@ -451,6 +451,19 @@ internal class CanonicalViewerController(
         }
     }
 
+    // Only the local socket preflight can establish that the request was never sent.
+    private class PhoneStepNotSent : Exception()
+
+    fun proposeBrowserStep(observed: ObservedBrowserTimeline, foregroundUnlocked: () -> Boolean) {
+        if (!observed.canPropose(browserElapsed())) return
+        requestBrowserControl(observed, foregroundUnlocked, { it.canPropose(browserElapsed()) }) { link, permitted ->
+            link.proposeBrowserStep(observed.timeline) {
+                if (!permitted()) throw PhoneStepNotSent()
+                true
+            }
+        }
+    }
+
     fun controlBrowser(observed: ObservedBrowserTimeline, command: BrowserControl, foregroundUnlocked: () -> Boolean) {
         if (!observed.permits(command, browserElapsed())) return
         requestBrowserControl(observed, foregroundUnlocked, { it.permits(command, browserElapsed()) }) { link, permitted ->
@@ -481,6 +494,9 @@ internal class CanonicalViewerController(
             val result = try {
                 if (request(link, ::permitted)) BrowserDecisionFeedback.Recorded
                 else BrowserDecisionFeedback.Refused
+            } catch (_: PhoneStepNotSent) {
+                // A fresh tap is possible after unlock while the original verified page is still current.
+                null
             } catch (error: CancellationException) {
                 throw error
             } catch (_: CanonicalReviewChanged) {

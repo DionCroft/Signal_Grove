@@ -22,6 +22,9 @@ def register(ctx):
     leased = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_LEASE") == "1"
 
     receipt_card = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_RECEIPT") == "1"
+    phone_steps = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_PHONE_STEPS") == "1"
+    if phone_steps and (leased or not receipt_card):
+        raise ValueError("Invalid phone planning configuration")
 
     def timeline(params, *, session_id):
         if (set(params) != {"session_id", "profile", "run_id", "after"}
@@ -51,6 +54,7 @@ def register(ctx):
             "heartbeat_ms": heartbeat_ms, "latest_sequence": latest, "events": events,
             **({"controller_lease": 1} if leased else {}),
             **({"verified_receipt": 1} if receipt_card else {}),
+            **({"phone_steps": 1} if phone_steps else {}),
         }}
 
     def review(params, *, session_id):
@@ -92,6 +96,13 @@ def register(ctx):
     def change_step(params, *, session_id, **kwargs):
         return control(database, session_id, params)
 
+    if phone_steps:
+        from .phone_steps import submit as propose_step
+
+        def propose(params, *, session_id):
+            return propose_step(database, session_id, params)
+
+        ctx.register_rpc("propose", propose)
     ctx.register_rpc("timeline", timeline)
     ctx.register_rpc("review", review)
     if leased:

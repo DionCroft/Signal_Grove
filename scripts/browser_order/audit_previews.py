@@ -12,8 +12,10 @@ CHANGES = ("observed_pickup_change", "observed_quantity_change", "observed_revis
 
 
 def check_replacement(db, identity, events, evidence):
-    require([e["kind"] for e in events] ==
-            ["received", "gateway_started", "catalogue", "review", "review_changed"],
+    path = ["received", "gateway_started", "catalogue"]
+    if evidence.get("selector", {}).get("source") == "android_review_calculator":
+        path.extend(("item_selected", "quantity_entered", "pickup_selected"))
+    require([e["kind"] for e in events] == [*path, "review", "review_changed"],
             "unexpected replacement history")
     before, after = events[-2:]
     for field in ("revision", "gateway_sequence"):

@@ -66,6 +66,9 @@ internal class CanonicalSessionConnection(
     override suspend fun acquireBrowserControl(
         timeline: BrowserTimeline, permitted: () -> Boolean
     ) = withVerifiedScope { channel.acquireBrowserControl(it, timeline, permitted) }
+    override suspend fun proposeBrowserStep(
+        timeline: BrowserTimeline, permitted: () -> Boolean
+    ) = withVerifiedScope { channel.proposeBrowserStep(it, timeline, permitted) }
     override suspend fun controlBrowser(
         timeline: BrowserTimeline, command: BrowserControl, permitted: () -> Boolean
     ) = withVerifiedScope { channel.controlBrowser(it, timeline, command, permitted) }

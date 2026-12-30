@@ -26,6 +26,7 @@ from browser_controller import catalogue_view, fresh_navigation, receipt_reply, 
 from planner_selection import question, reference_choice, resolve
 from selector_scripts import observe_script, review_script
 from plugin.review_inbox import now_ms
+from phone_planner import PHONE_CASES, STAGES, PhonePlanner
 from review_preview import capture_review
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
@@ -316,7 +317,7 @@ def saved_transcript(channel, scenario, sid, admission):
 @contextmanager
 def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None,
                    case=None, restart=False, usb_apks=None, controller_lease=False,
-                   receipt_card=False, contradict_reply=False):
+                   receipt_card=False, contradict_reply=False, phone_steps=False):
     if usb_apks is not None:
         require(choice and not restart, "USB lab requires Android review without a process restart")
         base, app = usb_target(adb, *usb_apks)
@@ -344,6 +345,10 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
         require(usb_apks is None and choice and case in ANDROID_HANDOFF_CASES and not restart,
                 "Android controller handoff requires an emulator correction or Stop case")
         arguments += ["-e", "labControllerLease", "true"]
+    if phone_steps:
+        require(usb_apks is None and receipt_card and choice and case in PHONE_CASES and not controller_lease,
+                "phone steps require the dedicated review calculator")
+        arguments += ["-e", "labPhoneSteps", "true"]
     if receipt_card:
         arguments += ["-e", "labReceiptCard", "true"]
     if contradict_reply:
@@ -443,8 +448,12 @@ def read_timeline(channel, sid, run_id=None, after=0):
 
 def check_receipt_replay(initial, tail, replay, empty, fresh):
     """The independent browser observation is the only source of the card's reference."""
-    events = initial["events"][:4] + tail["events"]
+    phone_steps = "phone_steps" in initial
+    events = initial["events"][:7 if phone_steps else 4] + tail["events"]
     for window in (initial, tail, replay, empty):
+        require(("phone_steps" in window) == phone_steps and (not phone_steps or
+                (type(window["phone_steps"]) is int and window["phone_steps"] == 1)),
+                "phone planner capability changed during replay")
         version = window.get("verified_receipt")
         require(type(version) is int and version == 1 and window["run_id"] == initial["run_id"],
                 "receipt capability or run changed during replay")
@@ -740,10 +749,10 @@ def shadow_counts(site, observe, responses):
             and not observe.submits and len(responses) == 1, "observation affected the site")
 
 
-def android_proposal(context, observe, method, observation):
+def android_proposal(context, observe, method, *observations):
     # Keep Playwright routing and the host heartbeat moving during guest checks.
     with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(method, observation)
+        pending = executor.submit(method, *observations)
         while not pending.done():
             observe()
             context.pages[0].wait_for_timeout(50)
@@ -770,10 +779,14 @@ def guarded_steps(context, scenario, site, observe, responses, prior, items, ind
     for previous in FORM_STEPS[:-1]:
         pump(context, scenario.form_arrived[previous], scenario, previous, progress)
         prefix.append(previous)
-        tool_steps(replay()["events"], prefix)
+        completed = tool_steps(replay()["events"], prefix)[-1]
         expected = gate.expected()
         offer = gate.issue(witness(expected))
-        raw = android_proposal(context, progress, scenario.guest.form, offer)
+        if isinstance(scenario.guest, PhonePlanner):
+            raw = android_proposal(context, progress, scenario.guest.form_page, offer, expected["sku"],
+                                   STAGES[len(prefix) - 1], completed["seq"])
+        else:
+            raw = android_proposal(context, progress, scenario.guest.form, offer)
         step = gate.accept(offer, raw, witness(expected))
         require(not scenario.closed.is_set() and not scenario.rejections, "form handoff closed")
         scenario.scripts[step] = form_script(step, index)
@@ -785,6 +798,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
               receipt_card=False, contradict_reply=False):
     require(not contradict_reply or (receipt_card and case in RECOVERY_CASES),
             "contradictory replies require a receipt trial")
+    phone_steps = isinstance(scenario.guest, PhonePlanner)
+    if phone_steps:
+        require(android_review and android and receipt_card and not controller_lease and case in PHONE_CASES
+                and scenario.guest.activity is activity, "invalid phone planner trial")
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     gap = ViewerGap(scratch, controller_lease, android_review) if disconnect_all else None
@@ -867,7 +884,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             if not gateway_seen:
                 activity.record("gateway_started")
                 gateway_seen = True
-            if not catalogue_seen and (site.url, 200) in observe.responses:
+            # A phone step is published only after the completed tool and the page agree.
+            if not phone_steps and not catalogue_seen and (site.url, 200) in observe.responses:
                 started = next(event for event in get_replay(channel, sid, epoch, baseline)["events"]
                                if event["type"] == "tool.start"
                                and event["payload"].get("tool_id") == ("call_lab_catalogue" if scenario.selector else "call_lab_review"))
@@ -880,7 +898,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             pump(context, scenario.catalogue_arrived, scenario, "catalogue", observe_progress)
             observe_progress()
             replay = get_replay(channel, sid, epoch, baseline)
-            tool_steps(replay["events"], tool_prefix)
+            completed = tool_steps(replay["events"], tool_prefix)[-1]
             response, = catalogue_responses
             items, fields = witnessed_page(context, response, scenario, prior_pages)
             require(items == catalogue, "unexpected site catalogue")
@@ -902,7 +920,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                             original_admission_recovered=True, canonical_browser_events=len(steps),
                             deterministic_provider_requests=scenario.requests, review_count=0,
                             submit_attempts=0, committed_records=0, shadow=metrics)
-            if scenario.guest:
+            if phone_steps:
+                raw = android_proposal(context, observe_progress, scenario.guest.catalogue, probe, completed["seq"])
+            elif scenario.guest:
                 raw, selector_stats = android_proposal(context, observe_progress, scenario.guest.reference, probe)
             else:
                 raw = reference_choice(probe.prompt)
@@ -931,9 +951,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         offer = publish_review(activity, channel, site, page, observation, expected_review,
                                withheld=case == "preview_withheld", lifetime_ms=1_250 if case == "expired" else 35_000)
         first_timeline = read_timeline(channel, sid)
+        prefix = ["received", "gateway_started", *(STAGES if phone_steps else ("catalogue",)), "review"]
+        review_cursor = len(prefix)
         require(first_timeline["run_id"] == site.run_id and first_timeline["heartbeat_ms"] is not None
-                and [row["kind"] for row in first_timeline["events"][:4]] ==
-                ["received", "gateway_started", "catalogue", "review"],
+                and [row["kind"] for row in first_timeline["events"][:review_cursor]] == prefix,
                 "authenticated timeline did not contain the witnessed review")
 
         # Review is an observed boundary. The controller is the only caller that can grant Save.
@@ -996,7 +1017,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(retired["preview"] is None, "the gateway retained a superseded crop")
             if decision not in ("paused", "resuming"):
                 break
-            require(len(review_steps) == 1, "only one revision change is supported in this trial")
+            require(len(review_steps) == len(tool_prefix) + 1, "only one revision change is supported in this trial")
             require(activity.decision(offer) is None and not observe.submits and rows(site) == (0, 0),
                     "pause retained an earlier decision or submitted the form")
             if not android_review:
@@ -1124,10 +1145,13 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             last_confirmed, fresh = baseline, None
             require(not observe.saves, "browser pressed Save after denial")
         # Do not release the mock provider's final answer before the verifier settles the browser result.
+        observed_browser = observe.report(fresh)
         result = verify(site.db_path, run_id=site.run_id, profile=site.profile, session_id=sid,
                         destination=site.url + "/save", catalogue=catalogue, case=case,
                         expected_submits=int(allow), expected_writes=int(allow),
-                        browser=observe.report(fresh), correction=correction)
+                        browser=observed_browser, correction=correction)
+        if phone_steps:
+            result["browser_confirmation_lost"] = observed_browser["confirmation_lost"]
         confirmed_reply = None
         if allow:
             confirmed_reply = receipt_reply(scenario.receipt_output, fresh, total_label, result)
@@ -1154,7 +1178,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     android_observe("browser_socket_closed")
             else:
                 activity.record("cancelled" if cancel else "denied")
-        tail = read_timeline(channel, sid, site.run_id, 4)
+        tail = read_timeline(channel, sid, site.run_id, review_cursor)
         expected_tail = ["saving", "saved", "verified"] if allow else ["denied"]
         if changed:
             expected_tail = ["review_changed"]
@@ -1165,7 +1189,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if controller_lease or case == "pause_resume" or case in CORRECTION_CASES:
             expected_tail = ["paused", "resuming", "review", *expected_tail]
         require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
-                and [row["sequence"] for row in tail["events"]] == list(range(5, tail["latest_sequence"] + 1)),
+                and [row["sequence"] for row in tail["events"]] == list(range(review_cursor + 1, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
         if controller_lease and android_review:
             result["controller_lease"] = lease_trial.confirm_android_replay(
@@ -1236,7 +1260,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if scenario.selector:
             result["selector"] = dict(source="deterministic_reference", verified_catalogue=True,
                                       selected_row=index, verified_selection=True, proposals=1)
-            if scenario.guest:
+            if phone_steps:
+                result["selector"].update(scenario.guest.evidence(first_timeline))
+            elif scenario.guest:
                 result["selector"].update(source="android_reference", **selector_stats)
                 if scenario.stepped:
                     metrics = result["selector"]
@@ -1287,6 +1313,8 @@ def main():
                         help="Lab calculator, stepwise calculator, or catalogue-only model observation")
     parser.add_argument("--selector-adb", type=Path)
     parser.add_argument("--selector-dex", type=Path)
+    parser.add_argument("--phone-steps", action="store_true",
+                        help="Use the authenticated Android review session for four calculator proposals")
     parser.add_argument("--receipt-card", action="store_true",
                         help="Publish the verified reference in the opt-in activity timeline")
     parser.add_argument("--contradict-reply", action="store_true",
@@ -1298,6 +1326,9 @@ def main():
     parser.add_argument("--android-process-restart", action="store_true",
                         help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
+    if args.phone_steps and (not args.receipt_card or not args.android_review or args.controller_lease
+                             or len(args.case or []) != 1 or args.case[0] not in PHONE_CASES):
+        parser.error("Phone steps require one supported Android review case and the receipt card")
     if args.receipt_card and (args.android_selector or args.reference_selector or args.usb_lab_apks
                               or (args.android_adb and not args.android_review)):
         parser.error("Use the receipt card with the host or the dedicated Android review emulator")
@@ -1347,7 +1378,7 @@ def main():
     if not args.android_review and any(case in DELAY_CASES for case in args.case or []):
         parser.error("Delay cases require the Android activity card and --android-review")
     if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
-                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", "preview_withheld",
+                                not args.phone_steps and args.case[0] not in ("phone_ack_lost_after_commit", "deny", "preview_withheld",
                                                      *CONTROL_CASES, *DELAY_CASES, *CHANGED_CASES)):
         parser.error("Choose one Android control, delay, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
@@ -1361,19 +1392,22 @@ def main():
         for index, case in enumerate(cases):
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
-            scenario = Scenario(prompt, selector=args.reference_selector, guest=guest)
-            activity = BrowserActivity(folder / "browser-activity.sqlite", controller_lease=args.controller_lease)
+            activity = BrowserActivity(folder / "browser-activity.sqlite", controller_lease=args.controller_lease,
+                                       phone_steps=args.phone_steps)
+            scenario = Scenario(prompt, selector=args.reference_selector,
+                                guest=PhonePlanner(activity) if args.phone_steps else guest)
             with external_browser(playwright, args.chromium.resolve(), folder) as (browser, endpoint):
                 context, = browser.contexts
                 with inference_peer(scenario) as peer:
                     with gateway(source, folder, peer, browser_endpoint=endpoint,
                                  browser_activity=activity.path, controller_lease=args.controller_lease,
-                                 receipt_card=args.receipt_card
+                                 receipt_card=args.receipt_card, phone_steps=args.phone_steps
                                  ) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
                                            usb_apks=args.usb_lab_apks, controller_lease=args.controller_lease,
-                                           receipt_card=args.receipt_card, contradict_reply=args.contradict_reply)
+                                           receipt_card=args.receipt_card, contradict_reply=args.contradict_reply,
+                                           phone_steps=args.phone_steps)
                                    if args.android_adb else None)
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,

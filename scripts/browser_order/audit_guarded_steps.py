@@ -22,7 +22,7 @@ FAULTS = {"wrong_quantity": 2, "stale_action": 3, "stale_revision": 3, "page_cha
 SPEC = json.loads(SPEC_PATH.read_bytes())
 
 
-def verify_programs(records, run_id, index, names):
+def verify_programs(records, run_id, index, names, *, refresh=None, destination=None):
     """Read as data only. Compare every operation, including Save, to the fixed program."""
     require(len(records) == len(names) and names[0] == "catalogue", "unexpected number of calls")
     programs = {}
@@ -38,8 +38,13 @@ def verify_programs(records, run_id, index, names):
         if name == "catalogue":
             match = re.match(r"new_tab\('(http://127\.0\.0\.1:[0-9]+/lab/[a-f0-9]{32})'\)\n", code)
             require(match and match[1].endswith("/lab/" + run_id), "different disposable destination")
+            if destination is not None:
+                require(destination == match[1] + "/save", "program and reviewed destination differ")
             programs = dict(browser_scripts(match[1]), catalogue=observe_script(match[1]))
             programs.update({step: script(step, index) for step in FORM})
+            if refresh is not None:
+                require(refresh in ((3, "A"), (3, "B"), (2, "B")), "unknown replacement")
+                programs["refresh_5"] = browser_scripts(match[1], quantity=refresh[0], pickup=refresh[1])["review"]
         require(code == programs[name], "recorded browser program differs")
 
 

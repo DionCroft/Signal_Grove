@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 
 internal enum class BrowserStep(val wire: String) {
     Received("received"), GatewayStarted("gateway_started"), Catalogue("catalogue"),
+    ItemSelected("item_selected"), QuantityEntered("quantity_entered"), PickupSelected("pickup_selected"),
     Review("review"), ReviewChanged("review_changed"), Paused("paused"), Resuming("resuming"), Saving("saving"),
     Stopping("stopping"), Reconciling("reconciling"), Cancelled("cancelled"),
     Saved("saved"), Verified("verified"), Denied("denied");
@@ -33,7 +34,8 @@ internal data class BrowserObservation(
     val revision: Int?, val gatewaySequence: Long?,
     // Only a requested change. The updated order must come from a later browser observation.
     val pickup: String? = null,
-    val reference: String? = null
+    val reference: String? = null,
+    val plan: BrowserPhonePlan? = null
 ) {
     override fun toString() = "BrowserObservation($step)"
 }
@@ -43,7 +45,9 @@ internal enum class BrowserProgress { Active, WaitingForGateway, WorkerStalled, 
 internal data class BrowserTimeline(
     val runId: String, val serverMs: Long, val heartbeatMs: Long?, val events: List<BrowserObservation>,
     val lease: BrowserLease? = null,
-    val verifiedReceipt: Boolean = false
+    val verifiedReceipt: Boolean = false,
+    val phoneSteps: Boolean = false,
+    internal val phoneOwner: CanonicalFeedOwner? = null
 ) {
     val sequence get() = events.lastOrNull()?.sequence ?: 0
     val latest get() = events.lastOrNull()
@@ -119,15 +123,21 @@ internal object BrowserTimelineProtocol {
             return null
         }
         val run = raw as? JsonObject ?: error("Invalid browser timeline")
-        require(run.keys - "controller_lease" - "verified_receipt" ==
+        require(run.keys - "controller_lease" - "verified_receipt" - "phone_steps" ==
             setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
         val leased = "controller_lease" in run
         val verifiedReceipt = "verified_receipt" in run
+        val phoneSteps = "phone_steps" in run
+        if (phoneSteps) {
+            require(run["phone_steps"] == JsonPrimitive(1) && verifiedReceipt && !leased)
+            BrowserPhonePlanProtocol.requireLabOwner(owner)
+        }
         if (leased) require(run["controller_lease"] == JsonPrimitive(1))
         if (verifiedReceipt) require(run["verified_receipt"] == JsonPrimitive(1))
         if (previous != null) {
             require(leased == (previous.lease != null))
             require(verifiedReceipt == previous.verifiedReceipt)
+            require(phoneSteps == previous.phoneSteps && (!phoneSteps || owner == previous.phoneOwner))
         }
         require(run["profile"] == JsonPrimitive(owner.target.profile))
         val id = CanonicalFeedEvent.text(run, "run_id", 32).also { require(RunId.matches(it)) }
@@ -141,9 +151,9 @@ internal object BrowserTimelineProtocol {
         val events = checked?.events.orEmpty().toMutableList()
         for (item in delta) {
             val row = item as? JsonObject ?: error("Invalid browser observation")
-            val event = observation(row, now, verifiedReceipt)
+            val event = observation(row, now, verifiedReceipt, phoneSteps, id, events)
             require(event.sequence == events.size + 1)
-            require(canFollow(events.lastOrNull(), event))
+            require(canFollow(events.lastOrNull(), event, phoneSteps))
             // Control events have no gateway cursor. Compare across them, including after reconnect.
             event.gatewaySequence?.let { sequence ->
                 require(sequence > (events.lastOrNull { it.gatewaySequence != null }?.gatewaySequence ?: 0L))
@@ -155,6 +165,7 @@ internal object BrowserTimelineProtocol {
             if (event.step == BrowserStep.Review || event.step == BrowserStep.ReviewChanged) {
                 val prior = events.lastOrNull { it.step == BrowserStep.Review }
                 require(checkNotNull(event.revision) > (prior?.revision ?: 0))
+                if (phoneSteps && prior == null) require(event.order == requireNotNull(events.last().plan).order)
                 // A normal resume must preserve the whole order. Only an explicit correction may change pickup.
                 if (event.step == BrowserStep.Review && events.last().step == BrowserStep.Resuming) {
                     val original = checkNotNull(prior?.order)
@@ -169,21 +180,27 @@ internal object BrowserTimelineProtocol {
         // Resolve only after validating the owner, run and entire delta. A failed status read is never legacy.
         val lease = if (leased) resolve(id) else null
         if (previous?.lease != null) require(checkNotNull(lease).generation >= previous.lease.generation)
-        return BrowserTimeline(id, now, beat, events.toList(), lease, verifiedReceipt)
+        return BrowserTimeline(id, now, beat, events.toList(), lease, verifiedReceipt, phoneSteps,
+            if (phoneSteps) owner else null)
     }
 
-    private fun observation(row: JsonObject, now: Long, verifiedReceipt: Boolean): BrowserObservation {
+    private fun observation(
+        row: JsonObject, now: Long, verifiedReceipt: Boolean, phoneSteps: Boolean,
+        runId: String, prior: List<BrowserObservation>
+    ): BrowserObservation {
         val step = BrowserStep.entries.single { row["kind"] == JsonPrimitive(it.wire) }
         val review = step == BrowserStep.Review || step == BrowserStep.ReviewChanged
         val order = review || step == BrowserStep.Verified
         val receipt = verifiedReceipt && step == BrowserStep.Verified
         val corrected = step == BrowserStep.Resuming && "pickup" in row
         val revision = review || corrected
-        val canonical = order || step == BrowserStep.Catalogue || step == BrowserStep.Saved
+        val planned = phoneSteps && step in BrowserPhonePlanProtocol.Steps
+        val canonical = order || planned || step == BrowserStep.Catalogue || step == BrowserStep.Saved
         val expected = buildSet {
             addAll(listOf("sequence", "at_ms", "kind"))
             if (order) add("order")
             if (receipt) add("reference")
+            if (planned) add("page")
             if (revision) add("revision")
             if (corrected) add("pickup")
             if (canonical) add("gateway_sequence")
@@ -195,16 +212,20 @@ internal object BrowserTimelineProtocol {
             if (revision) number(row, "revision", Int.MAX_VALUE.toLong()).toInt().also { require(it > 0) } else null,
             if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null,
             if (corrected) pickup(row) else null,
-            if (receipt) CanonicalFeedEvent.text(row, "reference", 18).also { require(Reference.matches(it)) } else null
+            if (receipt) CanonicalFeedEvent.text(row, "reference", 18).also { require(Reference.matches(it)) } else null,
+            if (planned) BrowserPhonePlanProtocol.read(runId, step, row["page"], prior) else null
         )
     }
 
-    private fun canFollow(last: BrowserObservation?, next: BrowserObservation): Boolean =
+    private fun canFollow(last: BrowserObservation?, next: BrowserObservation, phoneSteps: Boolean): Boolean =
         (last == null || next.atMs >= last.atMs) && when (last?.step) {
             null -> next.step == BrowserStep.Received
             BrowserStep.Received -> next.step == BrowserStep.GatewayStarted
             BrowserStep.GatewayStarted -> next.step == BrowserStep.Catalogue
-            BrowserStep.Catalogue -> next.step == BrowserStep.Review
+            BrowserStep.Catalogue -> next.step == (if (phoneSteps) BrowserStep.ItemSelected else BrowserStep.Review)
+            BrowserStep.ItemSelected -> phoneSteps && next.step == BrowserStep.QuantityEntered
+            BrowserStep.QuantityEntered -> phoneSteps && next.step == BrowserStep.PickupSelected
+            BrowserStep.PickupSelected -> phoneSteps && next.step == BrowserStep.Review
             BrowserStep.Review -> next.step in setOf(BrowserStep.ReviewChanged, BrowserStep.Paused,
                 BrowserStep.Stopping, BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Denied)
             BrowserStep.Paused -> next.step == BrowserStep.Resuming || next.step == BrowserStep.Stopping

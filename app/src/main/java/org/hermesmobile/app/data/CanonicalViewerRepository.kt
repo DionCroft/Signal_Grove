@@ -29,6 +29,9 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun acquireBrowserControl(
         timeline: BrowserTimeline, permitted: () -> Boolean
     ): Boolean = throw CanonicalNotSupported()
+    suspend fun proposeBrowserStep(
+        timeline: BrowserTimeline, permitted: () -> Boolean
+    ): Boolean = throw CanonicalNotSupported()
     suspend fun controlBrowser(
         timeline: BrowserTimeline, command: BrowserControl, permitted: () -> Boolean
     ): Boolean = throw CanonicalNotSupported()

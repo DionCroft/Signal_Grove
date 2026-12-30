@@ -66,6 +66,10 @@ class CanonicalViewerControllerTest {
         var claim: suspend (BrowserTimeline, () -> Boolean) -> Boolean = { _, _ -> error("Unexpected claim") }
         override suspend fun acquireBrowserControl(timeline: BrowserTimeline, permitted: () -> Boolean) =
             claim(timeline, permitted)
+        var phoneProposal: suspend (BrowserTimeline, () -> Boolean) -> Boolean =
+            { _, _ -> error("Unexpected phone proposal") }
+        override suspend fun proposeBrowserStep(timeline: BrowserTimeline, permitted: () -> Boolean) =
+            phoneProposal(timeline, permitted)
         var browserCommand: suspend (BrowserTimeline, BrowserControl, () -> Boolean) -> Boolean =
             { _, _, _ -> error("Unexpected browser control") }
         override suspend fun controlBrowser(
@@ -259,6 +263,113 @@ class CanonicalViewerControllerTest {
             BrowserTimeline("c".repeat(32), 1010, 1005, listOf(event)), 200)
         viewer.state.value = viewer.state.value.copy(browserTimeline = observation)
         return observation
+    }
+
+    private fun Harness.phoneCatalogue(revision: String = "r123456789abc"): ObservedBrowserTimeline {
+        val owner = repo.link.attachment.snapshot.owner
+        val run = "c".repeat(32)
+        val plan = BrowserPhonePlan(run, BrowserStep.Catalogue, revision, BrowserOrder("B2", 3, "B", 615), "e123456")
+        val events = listOf(
+            BrowserObservation(1, 900, BrowserStep.Received, null, null, null),
+            BrowserObservation(2, 950, BrowserStep.GatewayStarted, null, null, null),
+            BrowserObservation(3, 1000, BrowserStep.Catalogue, null, null, 6, plan = plan)
+        )
+        return ObservedBrowserTimeline(owner, BrowserTimeline(run, 1010, 1005, events,
+            verifiedReceipt = true, phoneSteps = true, phoneOwner = owner), tests.testScheduler.currentTime)
+    }
+
+    @Test fun phoneStepRequiresBothAFreshPollAndAFreshPage() = runTest {
+        exercise {
+            val seen = phoneCatalogue()
+            val run = seen.timeline
+            assertTrue(seen.canPropose(seen.readAt + 3_999))
+            assertFalse(seen.canPropose(seen.readAt + 4_000))
+            assertFalse(seen.canPropose(seen.readAt - 1))
+            assertFalse(seen.copy(connected = false).canPropose(seen.readAt))
+            assertFalse(seen.copy(owner = seen.owner.copy(sessionId = "another")).canPropose(seen.readAt))
+            assertFalse(seen.copy(timeline = run.copy(phoneSteps = false)).canPropose(seen.readAt))
+            assertFalse(seen.copy(timeline = run.copy(heartbeatMs = null)).canPropose(seen.readAt))
+            assertFalse(seen.copy(timeline = run.copy(events = run.events.dropLast(1))).canPropose(seen.readAt))
+            val oldPage = seen.copy(timeline = run.copy(serverMs = 25_999, heartbeatMs = 25_999))
+            assertTrue(oldPage.canPropose(seen.readAt))
+            assertFalse(oldPage.canPropose(seen.readAt + 1))
+        }
+    }
+
+    @Test fun phoneProposalRechecksUnlockAndPageAtDispatchAndNeverRepeatsAnUncertainRequest() = runTest {
+        exercise {
+            opened()
+            val seen = phoneCatalogue()
+            viewer.state.value = viewer.state.value.copy(browserTimeline = seen)
+            var unlocked = false
+            var checks = 0
+            repo.link.phoneProposal = { timeline, permitted ->
+                checks++
+                assertEquals(seen.timeline, timeline)
+                if (!permitted()) throw CanonicalReviewChanged()
+                throw IOException("Lost proposal confirmation")
+            }
+            viewer.proposeBrowserStep(seen) { unlocked }
+            viewer.proposeBrowserStep(phoneCatalogue("r111111111111")) { true }
+            assertNull(viewer.state.value.browserControlFeedback)
+            unlocked = true
+            viewer.proposeBrowserStep(seen) { unlocked }
+            assertEquals(BrowserDecisionFeedback.Sending, viewer.state.value.browserControlFeedback)
+            unlocked = false
+            tests.runCurrent()
+            assertNull(viewer.state.value.browserControlFeedback)
+            assertEquals(1, checks)
+            unlocked = true
+            repeat(2) { viewer.proposeBrowserStep(seen) { unlocked } }
+            tests.runCurrent()
+            viewer.proposeBrowserStep(seen) { true }
+            tests.runCurrent()
+            assertEquals(2, checks)
+            assertEquals(BrowserDecisionFeedback.Unknown, viewer.state.value.browserControlFeedback)
+            assertEquals(BrowserStep.Catalogue, viewer.state.value.browserTimeline?.timeline?.latest?.step)
+            assertNull(viewer.state.value.browserReview)
+        }
+    }
+
+    @Test fun phoneProposalCannotFollowAReplacementRevisionAcrossTheSocketQueue() = runTest {
+        exercise {
+            opened()
+            val seen = phoneCatalogue()
+            viewer.state.value = viewer.state.value.copy(browserTimeline = seen)
+            var checks = 0
+            repo.link.phoneProposal = { _, permitted ->
+                checks++
+                permitted()
+                error("Stale proposal escaped the local guard")
+            }
+            viewer.proposeBrowserStep(seen) { true }
+            val changed = phoneCatalogue("r222222222222")
+            viewer.state.value = viewer.state.value.copy(browserTimeline = changed, browserControlFeedback = null)
+            tests.runCurrent()
+            assertEquals(1, checks)
+            assertNull(viewer.state.value.browserControlFeedback)
+            assertEquals(changed, viewer.state.value.browserTimeline)
+        }
+    }
+
+    @Test fun phoneStepServerRefusalKeepsTheSamePageClosed() = runTest {
+        exercise {
+            opened()
+            val seen = phoneCatalogue()
+            viewer.state.value = viewer.state.value.copy(browserTimeline = seen)
+            var sent = 0
+            repo.link.phoneProposal = { _, permitted ->
+                assertTrue(permitted())
+                sent++
+                false
+            }
+            repeat(2) {
+                viewer.proposeBrowserStep(seen) { true }
+                tests.runCurrent()
+            }
+            assertEquals(BrowserDecisionFeedback.Refused, viewer.state.value.browserControlFeedback)
+            assertEquals(1, sent)
+        }
     }
 
     @Test fun browserClaimNeedsAnExplicitTapAndAHeldPollBeforeRunningACommand() = runTest {
