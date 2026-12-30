@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 from .preview import read_preview
-from .review_inbox import canonical, control, latest, now_ms, submit, transaction
+from .review_inbox import control, current_review, latest, now_ms, submit, transaction
 
 
 def register(ctx):
@@ -62,17 +62,18 @@ def register(ctx):
             """, (session_id, params["run_id"], params["revision"])).fetchone()
             now = now_ms()
             offer = json.loads(row[0]) if row and row[2] is None and row[1] > now else None
+            event = latest(connection)
+            if not (offer and current_review(event, offer)
+                    and offer.get("session_id") == session_id
+                    and offer.get("profile") == params["profile"]
+                    and offer.get("run_id") == params["run_id"]
+                    and offer["revision"] == params["revision"]
+                    and offer.get("expires_ms") == row[1]):
+                offer = None
             response = {"version": 1, "server_ms": now, "review": offer}
             if params.get("preview"):
                 response["preview"] = None
-                event = latest(connection)
-                if (offer and event and event.get("kind") == "review"
-                        and offer.get("session_id") == session_id
-                        and offer.get("profile") == params["profile"]
-                        and offer.get("run_id") == params["run_id"]
-                        and offer.get("revision") == params["revision"] == event.get("revision")
-                        and offer.get("expires_ms") == row[1]
-                        and canonical(offer.get("order")) == canonical(event.get("order"))):
+                if offer:
                     response["preview"] = read_preview(offer, event["sequence"])
                     response["server_ms"] = now_ms()
                     if response["server_ms"] >= row[1]:

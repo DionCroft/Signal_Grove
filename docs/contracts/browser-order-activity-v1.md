@@ -23,7 +23,7 @@ A run contains the opaque `run_id`, `profile`, `server_ms`, `heartbeat_ms`, `lat
 | `reconciling` | Stop arrived after handoff. Check the original receipt without another Save. |
 | `saved` | The observer recorded one Save activation and the separate ledger recorded one submission and commit. The event carries the completed tool sequence. |
 | `verified` | The independent ledger verifier and a fresh browser receipt agreed. The event carries the tool sequence and verified typed order. |
-| `denied` | The fixture recorded the decline and the verifier found zero submits and writes. |
+| `denied` | The fixture closed the run with zero submissions and orders. This label covers explicit Deny and controller refusals such as expiry or revocation. It cannot by itself establish who made a choice. |
 
 The typed order holds SKU, quantity, pickup, GBP and total in pence. The plugin returns no raw browser logs, page scripts, unreviewed HTML, credentials, or save grants. Event IDs come from the journal cursor. The gateway tool sequence links an event to its source without replacing the journal cursor.
 
@@ -34,6 +34,10 @@ The fixture controller updates the heartbeat separately from browser progress. R
 When the latest observation is a review, call `plugin.signal-grove-browser-lab.review` for the selected session, default profile, run ID and review revision. Hermes authorizes the socket for that exact session through its plugin RPC gate. A live offer includes an opaque one-use ID, operation, loopback destination, normalized order and expiry. The app compares the response to the observed page revision, shows the exact fields and destination, and checks the device is foreground and unlocked again before sending the decision.
 
 Call `plugin.signal-grove-browser-lab.decide` with the same session and profile, the exact reviewed object and either allow_once or deny. The journal can record only the first choice. An identical call sees the original decision and a conflicting choice is refused. A late call cannot create a new decision. The plugin has access to its own inbox. The controller separately checks the deadline and applies the decision to the original site's review under the site's one-save transaction. Changing the site's revision or fields prevents the original decision releasing the new form.
+
+The review RPC checks the current journal event and inbox in one read transaction. Plain requests and requests with an optional preview both return a null review after closure, or when the revision or order fields no longer match. An invalid profile request on its own leaves the active owner's offer available. When the fixture controller ends a refused run it retires the pending site review. The original decision, if any, remains available for retry acknowledgement.
+
+A reconnecting client with an old form gets `changed` for either choice when no decision was recorded. If a choice was already recorded, repeating it returns `recorded` and the opposite choice returns `decided`. These replies describe the journal. Only the controller can authorize Save and it cannot release a closed review.
 
 The isolated test uses a dedicated owner session. Production approvals and controller leases require their own verification.
 

@@ -98,6 +98,14 @@ def control(path, session_id, params):
         return recorded
 
 
+def current_review(event, offer):
+    """The inbox can retain a past decision for retries after the action window closes."""
+    return (event is not None and event.get("kind") == "review"
+            and type(event.get("revision")) is int and type(offer.get("revision")) is int
+            and event["revision"] == offer["revision"] and type(offer.get("order")) is dict
+            and canonical(event.get("order")) == canonical(offer["order"]))
+
+
 def submit(path, session_id, params, *, clock=now_ms):
     if (set(params) != {"session_id", "profile", "review", "choice"}
             or not session_id or params["profile"] != "default"
@@ -117,7 +125,7 @@ def submit(path, session_id, params, *, clock=now_ms):
             return {"version": 1, "status": "changed"}
         if row[2] is not None:
             return {"version": 1, "status": "recorded" if row[2] == choice else "decided"}
-        if latest(db)["kind"] != "review":
+        if not current_review(latest(db), params["review"]):
             return {"version": 1, "status": "changed"}
         received = clock()
         if received >= row[1]:

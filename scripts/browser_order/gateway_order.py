@@ -420,6 +420,9 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
                          review=offer, choice="allow_once")
         except AssertionError as error:
             require(str(error).endswith("profile_mismatch"), "unexpected wrong-profile failure")
+            owner = channel.call(PLUGIN + "review", session_id=site.session_id, profile=site.profile,
+                                 run_id=site.run_id, revision=expected.revision)
+            require(owner["review"] == offer, "wrong profile affected the owner's active review")
             return "refused"
         raise AssertionError("wrong profile reached the decision inbox")
     if case == "expired":
@@ -450,6 +453,35 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
             return result
         activity.pulse()
         context.pages[0].wait_for_timeout(100)
+
+
+def verify_refusal_replay(channel, activity, site, offer, expected, case):
+    """A new viewer can inspect the refusal, but cannot revive the closed review."""
+    sid = site.session_id
+    params = dict(session_id=sid, profile=site.profile, run_id=site.run_id, revision=offer["revision"])
+    for options in ({}, {"preview": True}):
+        status = channel.call(PLUGIN + "review", **params, **options)
+        require(status["review"] is None and status.get("preview") is None, "closed form became actionable")
+        if case == "wrong_profile":
+            require(status["server_ms"] < offer["expires_ms"], "checked only after natural expiry")
+
+    # A recorded answer can be acknowledged again without issuing a second grant.
+    recorded = None if case in ("wrong_profile", "expired") else "deny" if case == "deny" else "allow_once"
+    for choice in ("allow_once", "deny"):
+        reply = channel.call(PLUGIN + "decide", session_id=sid, profile=site.profile, review=offer, choice=choice)
+        target = "changed" if recorded is None else "recorded" if choice == recorded else "decided"
+        require(reply["status"] == target, "late decision changed a closed review")
+    require(BrowserActivity.take_recorded_decision(activity.path, offer, expected, site) == "denied",
+            "controller left the terminal state")
+    sequence = activity.boundary()["sequence"]
+    timeline = read_timeline(channel, sid, site.run_id, sequence - 1)
+    require(sequence == 5 and timeline["latest_sequence"] == sequence
+            and [e["kind"] for e in timeline["events"]] == ["denied"], "refusal was replayed as new work")
+    with site.db() as db:
+        (state,), = db.execute("SELECT state FROM review WHERE run_id=?", (site.run_id,))
+    expected_state = {"deny": "denied", "revoked": "revoked"}.get(case, "cancelled")
+    require(state == expected_state and rows(site) == (0, 0), "refused site review remained open")
+    return dict(reconnected=True, hidden=True, late_choices_checked=2, site_state=state)
 
 
 def send_control(channel, site, command, *, revision=None):
@@ -882,6 +914,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             scenario.final_reply = "Order cancelled. Nothing was saved."
         if case in REVIEW_REFUSALS:
             require(decision in ("expired", "refused"), "a refused review released the save")
+            if not changed and case != "revoked":
+                # The controller ends this synthetic run. A rejected RPC on its own has no authority to do so.
+                pending = revised if case in ("changed_review", "stale_revision") else expected_review
+                require(site.withdraw_pending(pending, "cancelled"), "refused site review was not retired")
         elif cancel:
             require(decision == "stopping", "stop did not intercept Save")
         else:
@@ -1019,6 +1055,12 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if client_loss:
             gateway_delta = [row for row in full["events"] if last_confirmed < row["seq"] <= end["last_sequence"]]
             require(end["events"] == gateway_delta, "reconnected viewer saw different browser events")
+        if not android and case in ("wrong_profile", "expired", "revoked", "deny", "changed_review",
+                                    "stale_revision", "early_pickup_allow"):
+            original.close()
+            channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
+            result["refusal_replay"] = verify_refusal_replay(channel, activity, site, offer, expected_review, case)
+            require(not observe.saves and not observe.submits, "late choice submitted a refused order")
         saved_transcript(channel, scenario, sid, admission)
         require(scenario.requests == len(review_steps) + (3 if allow else 1) and scenario.rejections == 0,
                 "unexpected inference continuation or duplicate prompt")

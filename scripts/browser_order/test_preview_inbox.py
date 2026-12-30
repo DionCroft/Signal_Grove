@@ -125,6 +125,45 @@ class PreviewTests(unittest.TestCase):
         self.activity.record("saving")
         self.no_image(self.review()["preview"])
 
+    def test_closed_review_is_not_offered_even_before_expiry(self):
+        self.buffer.publish(self.offer, 4, self.image)
+        self.activity.record("denied")
+        with patch("plugin.now_ms", return_value=self.offer["expires_ms"] - 1):
+            for extra in ({}, {"preview": False}, {"preview": True}):
+                with self.subTest(extra=extra):
+                    result = self.handlers["review"]({**self.args, **extra}, session_id=self.session)
+                    self.assertTrue(result["review"] is None, "closed review was returned")
+                    self.no_image(result.get("preview"))
+        for choice in ("allow_once", "deny"):
+            params = dict(session_id=self.session, profile="default", review=self.offer, choice=choice)
+            self.assertEqual(self.handlers["decide"](params, session_id=self.session)["status"], "changed")
+        self.assertIsNone(self.activity.decision(self.offer))
+
+    def test_new_observation_hides_unconsumed_older_offer(self):
+        self.activity.record("review", revision=2, order=self.order, gateway_sequence=3)
+        self.assertIsNone(self.review()["review"])
+        self.assertIsNone(self.handlers["review"](self.args, session_id=self.session)["review"])
+
+        params = dict(session_id=self.session, profile="default", review=self.offer, choice="allow_once")
+        self.assertEqual(self.handlers["decide"](params, session_id=self.session)["status"], "changed")
+        self.assertIsNone(self.activity.decision(self.offer))
+
+    def test_changed_fields_cannot_reopen_the_same_revision(self):
+        self.activity.record("review", revision=1, order=dict(self.order, pickup="A"), gateway_sequence=3)
+        self.assertIsNone(self.review()["review"])
+        params = dict(session_id=self.session, profile="default", review=self.offer, choice="allow_once")
+        self.assertEqual(self.handlers["decide"](params, session_id=self.session)["status"], "changed")
+        self.assertIsNone(self.activity.decision(self.offer))
+
+    def test_wrong_profile_alone_does_not_close_the_owner_review(self):
+        params = dict(session_id=self.session, profile="other", review=self.offer, choice="allow_once")
+        decide = self.handlers["decide"]
+        self.assertEqual(decide(params, session_id=self.session)["status"], "invalid")
+        self.assertTrue(self.review()["review"] == self.offer)
+        params["profile"] = "default"
+        self.assertEqual(decide(params, session_id=self.session)["status"], "recorded")
+        self.assertIsNone(self.review()["review"])
+
     def test_no_preview_at_expiry_or_when_expiring_during_copy(self):
         self.buffer.publish(self.offer, 4, self.image)
         expiry = self.offer["expires_ms"]

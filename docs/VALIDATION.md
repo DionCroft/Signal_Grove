@@ -1,6 +1,25 @@
 # Current development validation — audit follow-up
 
 
+## Closed browser reviews · 30 December 2026
+
+**A finished run could still display an approval form.** The decision handler already rejected a new choice. The review reader checked the expiry and the inbox, but only checked the latest event before returning an image. The old reader reproduced the issue with the preview omitted, disabled and enabled. It also returned an old offer after the review revision changed.
+
+The isolated plugin now checks the latest observed review, revision and order fields in the same transaction for both types of read and before recording a first choice. A wrong-profile attempt leaves the valid owner's active review intact. When the fixture controller ends the refused task, it closes the pending site review. Earlier recorded answers retain their retry semantics. The [activity contract](contracts/browser-order-activity-v1.md#review-and-decide) describes how to interpret them.
+
+The [host replay](../scripts/browser_order/README.md#check-late-decisions-after-reconnect) used the pinned Hermes gateway, Chromium and a fixed inference peer. Seven refusals each used a new authenticated connection after completion. Each checked both review representations, repeated Allow once and Deny, and reopened the controller's decision record. The wrong-profile trial confirmed that the form was already hidden before expiry. All seven stayed closed with no Save clicks, submissions or orders.
+
+| Run group | Outcome |
+| --- | --- |
+| Wrong profile, expired, changed form, stale revision, premature approval of an incorrect pickup | Five cancelled site reviews |
+| Explicit Deny and revoked approval | One denied and one revoked site review |
+| Allow once, lost client acknowledgement, lost browser confirmation, Pause and Resume | One matching order and receipt each |
+| Stop before Save and a changed quantity | No submissions or orders |
+
+The complete check covered 13 sessions and 23 paired browser calls. Every conversation had one admitted prompt and one final reply. The ledger contained four submissions and four orders. The preview scan found no PNG signatures in 130 records. All 311 Python tests passed, including four new review tests. The original 18-run USB demo archive still passes its historical audit. The first sandboxed Chromium launch stopped before the gateway or site started. The completed runs used fresh isolated directories.
+
+These checks ran on the host. The earlier Xiaomi trials used the previous fixture. No production service, APK or model changed. The shared terminal label still combines controller refusals and explicit Deny. Distinct owner-facing reasons and physical cold restart remain open.
+
 ## Browser demo receipt audit · 30 December 2026
 
 The [read-only verifier](../scripts/browser_order/audit_demo.py) reconciled the [18 completed trials](contracts/browser-order-usb-evidence.json) with the saved Hermes conversations, activity records and disposable site ledger. Each session had one completed admission, one copy of the requested prompt and one final answer. The verifier matched all 38 browser calls to their stored results. No new order or inference was needed for this check.
@@ -25,7 +44,7 @@ The fixture disconnected the phone after commit. The recovered conversation cont
 | Host, 3 runs | 0 | Expiry, wrong profile and revocation |
 | Android 8 emulator, 1 run | 0 | One explicit refusal |
 
-All seven saves followed an unexpired one-use approval. The three host controls share the same terminal event label as an explicit refusal. The expired and wrong-profile trials recorded no decision and left their disposable site reviews pending. The revoked trial recorded Allow once and a revoked site review. The runner checked the profile error during execution. Stored records alone cannot identify who attempted the rejected request. A later valid decision against a pending review remains untested.
+All seven saves followed an unexpired one-use approval. The three host controls share the same terminal event label as an explicit refusal. The expired and wrong-profile trials recorded no decision and left their disposable site reviews pending. The revoked trial recorded Allow once and a revoked site review. The runner checked the profile error during execution. Stored records alone cannot identify who attempted the rejected request. This historical run did not exercise a later valid decision. The [subsequent host replay](#closed-browser-reviews--30-december-2026) checks both late choices on freshly closed runs.
 
 The [replay procedure](../scripts/browser_order/README.md#reconcile-the-archived-xiaomi-demo) passed against the full pack and rejected an incomplete pack. Nine new regression tests and 298 existing Python tests passed. All 18 cases used the same sample catalogue and a fixed inference peer. The physical result covers a socket reconnect. The five cold restarts belong to the separate emulator experiment. No live gateway, new model run or release build was involved in this audit.
 

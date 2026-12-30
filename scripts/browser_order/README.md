@@ -95,6 +95,22 @@ The [browser activity contract](../../docs/contracts/browser-order-activity-v1.m
 
 Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host refusal cases expired, changed_review, wrong_profile, stale_revision and revoked use the same independent verifier.
 
+### Check late decisions after reconnect
+
+Use two unused scratch paths with the pinned setup above. The first invocation reopens the session over a new authenticated socket after each refusal. It checks that both forms of the review RPC return no offer, sends both late choices, and verifies that the controller stays closed with no clicks, submissions or orders. The wrong-profile case checks the rightful owner's access before the controller closes the run and checks closure before the original deadline.
+
+```powershell
+$refusals = "wrong_profile", "expired", "revoked", "deny", "changed_review", "stale_revision", "early_pickup_allow"
+$controls = "allow_once", "phone_ack_lost_after_commit", "browser_confirmation_lost_after_commit", "cancel_before_save", "observed_quantity_change", "pause_resume"
+$refusalArgs = foreach ($case in $refusals) { "--case"; $case }
+$controlArgs = foreach ($case in $controls) { "--case"; $case }
+& $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $refusalScratch @refusalArgs
+& $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $controlScratch --seed close-check-seed-3 @controlArgs
+& $hermesPython -B scripts/browser_order/audit_previews.py $refusalScratch $controlScratch
+```
+
+The host-only refusal results include `refusal_replay`. Repeating a recorded choice can acknowledge it without reopening the review. The second invocation checks ordinary approval, the two separate confirmation losses, cancellation, a replaced order and a fresh review after Pause.
+
 ## Test Pause, Resume and Stop
 
 Each of these cases also works with the authenticated host client when you omit both Android options. Use a fresh directory for each command.
