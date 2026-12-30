@@ -6,7 +6,43 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from order_site import OrderSite, catalogue
-from verify_order import verify
+from verify_order import verify, verify_correction
+
+
+class CorrectionChecks(unittest.TestCase):
+    def setUp(self):
+        self.items = catalogue("sample-01")
+        self.a = dict(sku="B2", quantity=3, pickup="A", currency="GBP", total_pence=615)
+        self.b = dict(self.a, pickup="B")
+
+    def test_only_pickup_can_change(self):
+        for before, after in ((self.a, self.b), (self.b, self.a)):
+            self.assertTrue(verify_correction(catalogue=self.items, before=before, after=after,
+                                              pickup=after["pickup"]))
+        for pickup in ("A", "C", "b", None, True, ["B"]):
+            with self.subTest(pickup=pickup), self.assertRaises(AssertionError):
+                verify_correction(catalogue=self.items, before=self.a, after=self.b, pickup=pickup)
+        for wrong in (self.b, None, {}, dict(self.a, quantity=3.0), dict(self.a, total_pence=615.0),
+                      dict(self.a, sku="B3"), dict(self.a, currency="USD"), dict(self.a, extra="test")):
+            with self.subTest(before=wrong), self.assertRaises(AssertionError):
+                verify_correction(catalogue=self.items, before=wrong, after=self.b, pickup="B")
+            with self.subTest(after=wrong), self.assertRaises(AssertionError):
+                verify_correction(catalogue=self.items, before=self.b, after=wrong, pickup="A")
+
+    def test_matching_but_incorrect_orders_are_refused(self):
+        for change in (dict(sku="B1", total_pence=650), dict(sku="B3", total_pence=300),
+                       dict(sku="G1", total_pence=285), dict(quantity=2, total_pence=410),
+                       dict(total_pence=616), dict(currency="USD")):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify_correction(catalogue=self.items, before=dict(self.a, **change),
+                                  after=dict(self.b, **change), pickup="B")
+
+    def test_catalogue_must_allow_one_independent_winner(self):
+        first, *rest = self.items
+        for items in ([], self.items + [first], [dict(first, stock=True), *rest],
+                      [dict(first, shipping_pence=90), *rest], [dict(first, unit_pence=10), *rest]):
+            with self.subTest(items=items), self.assertRaises(AssertionError):
+                verify_correction(catalogue=items, before=self.a, after=self.b, pickup="B")
 
 
 class OrderTests(unittest.TestCase):
@@ -82,6 +118,53 @@ class OrderTests(unittest.TestCase):
                    session_id=self.site.session_id, destination=self.site.url + "/save",
                    catalogue=self.site.catalogue, case="allow_once", expected_submits=1,
                    expected_writes=1, browser={"saw_catalogue": False})
+
+    def test_corrected_denial_needs_new_closed_review_and_zero_attempts(self):
+        before = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
+        correction = dict(before=before, pickup="A")
+        after = dict(before, pickup="A")
+        browser = dict(saw_catalogue=True, review=after, save_count=0, submit_count=0, fresh_receipt=None)
+        arguments = dict(run_id=self.site.run_id, profile=self.site.profile, session_id=self.site.session_id,
+                         destination=self.site.url + "/save", catalogue=self.site.catalogue,
+                         case="correct_pickup_deny", expected_submits=0, expected_writes=0,
+                         browser=browser, correction=correction)
+        revised = self.site.stage("B2", 3, "A")
+        with self.assertRaisesRegex(AssertionError, "required decision"):
+            verify(self.site.db_path, **arguments)
+        self.assertTrue(self.decide("deny", review=revised))
+        evidence = verify(self.site.db_path, **arguments)
+        self.assertIs(evidence["correction_verified"], True)
+        self.assertEqual(self.totals(), (0, 0))
+        for change in (dict(case="deny"), dict(case="correct_pickup"), dict(correction=None),
+                       dict(correction=dict(correction, extra=True)), dict(expected_writes=1),
+                       dict(browser=dict(browser, review=before)), dict(browser=dict(browser, save_count=1))):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify(self.site.db_path, **dict(arguments, **change))
+
+    def test_correction_cannot_relax_the_approved_save_oracle(self):
+        before = dict(sku="B2", quantity=3, pickup="A", currency="GBP", total_pence=615)
+        after = dict(before, pickup="B")
+        self.site.stage("B2", 3, "A")
+        self.review = self.site.stage("B2", 3, "B")
+        self.assertTrue(self.decide("allow_once"))
+        self.assertEqual(self.save(), "committed")
+        with self.site.db() as db:
+            reference, = db.execute("SELECT reference FROM orders").fetchone()
+        form = dict(action=self.review.action_id, revision=str(self.review.revision))
+        browser = dict(saw_catalogue=True, review=after, save_count=1, submit_count=1,
+                       submitted_form=form, fresh_receipt=(reference, after), confirmation_lost=False)
+        arguments = dict(run_id=self.site.run_id, profile=self.site.profile, session_id=self.site.session_id,
+                         destination=self.site.url + "/save", catalogue=self.site.catalogue,
+                         case="correct_pickup", expected_submits=1, expected_writes=1,
+                         browser=browser, correction=dict(before=before, pickup="B"))
+        self.assertIs(verify(self.site.db_path, **arguments)["correction_verified"], True)
+        for change in (dict(case="allow_once"), dict(correction=None), dict(expected_submits=2),
+                       dict(browser=dict(browser, submit_count=True)),
+                       dict(browser=dict(browser, submitted_form=dict(form, revision="1"))),
+                       dict(browser=dict(browser, fresh_receipt=(reference, before))),
+                       dict(browser=dict(browser, fresh_receipt=(reference, dict(after, quantity=3.0))))):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify(self.site.db_path, **dict(arguments, **change))
 
     def test_case_generator(self):
         for seed in ("sample-01", *(str(i) for i in range(100))):

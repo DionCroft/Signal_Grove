@@ -20,7 +20,9 @@
 
 **Activity delays.** [Android 8 card tests](docs/VALIDATION.md#browser-activity-delays--30-december-2026) distinguished delayed pickup, a stopped heartbeat and a live controller with no new observation. Each retained the prior step and recovered the original order.
 
-**Next action.** Add a bounded correction while paused, then require a fresh native review and a new one-use decision. Prove the previous offer cannot save the corrected order. Keep arbitrary input, production services and model settings outside the fixture.
+**Pickup corrections.** [The authenticated fixture and Android 8 emulator](docs/VALIDATION.md#browser-pickup-corrections--30-december-2026) reopened a fresh review after a change of pickup. An approved A to B correction saved once. B to A followed by Deny saved nothing. The original offer and an early Allow on the wrong pickup could not release Save.
+
+**Next action.** Prototype a redacted still of the disposable review page alongside the accessible order fields. Bind it to the observed run, page revision and viewer. Suppress it when those change or the view closes. Prove redaction in the lab before considering model or live trials.
 
 ## Private messaging · 16 December 2026
 

@@ -1,10 +1,12 @@
 """Durable, bounded observations published by the disposable fixture controller."""
 from contextlib import closing, contextmanager
+import json
 import sqlite3
 import time
 from uuid import uuid4
 
 from plugin.review_inbox import append, canonical, latest, now_ms, transaction
+from verify_order import matches_request
 
 
 class BrowserActivity:
@@ -34,17 +36,43 @@ class BrowserActivity:
         with transaction(self.path, write=True) as db:
             append(db, kind, **fields)
 
-    def step(self):
+    def boundary(self):
         with transaction(self.path) as db:
-            return latest(db)["kind"]
+            return latest(db)
+
+    def step(self):
+        return self.boundary()["kind"]
+
+    @staticmethod
+    def matches(expected, offer):
+        identity = ("run_id", "session_id", "profile", "destination", "revision")
+        fields = ("sku", "quantity", "pickup", "currency", "total_pence")
+        return (all(offer[key] == getattr(expected, key) for key in identity)
+                and canonical(offer["order"]) == canonical({key: getattr(expected, key) for key in fields}))
 
     def offer_review(self, expected, order, *, gateway_sequence, lifetime_ms=35_000):
         offer = {"id": uuid4().hex, "run_id": expected.run_id, "session_id": expected.session_id,
                  "profile": expected.profile, "revision": expected.revision, "operation": "save_order",
                  "destination": expected.destination, "order": order, "expires_ms": now_ms() + lifetime_ms}
         with transaction(self.path, write=True) as db:
-            if latest(db)["kind"] not in ("catalogue", "resuming"):
+            boundary = latest(db)
+            if boundary["kind"] not in ("catalogue", "resuming"):
                 return None  # Stop won the race against the browser's fresh observation.
+            if (not self.matches(expected, offer) or expected.profile != "default"
+                    or not db.execute("SELECT 1 FROM run WHERE run_id = ? AND session_id = ?",
+                                      (expected.run_id, expected.session_id)).fetchone()):
+                raise ValueError("Review does not match the observed order or active session")
+            if boundary["kind"] == "resuming":
+                previous = json.loads(db.execute("SELECT body FROM event WHERE sequence = ?",
+                                                 (boundary["sequence"] - 2,)).fetchone()[0])
+                requested = dict(previous["order"])
+                if "pickup" in boundary:
+                    requested["pickup"] = boundary["pickup"]
+                if (previous["kind"] != "review" or previous["revision"] >= expected.revision
+                        or previous["gateway_sequence"] >= gateway_sequence
+                        or boundary.get("revision", previous["revision"]) != previous["revision"]
+                        or canonical(requested) != canonical(order)):
+                    raise ValueError("Refreshed page disagrees with the reviewed change")
             db.execute("INSERT INTO review VALUES (?, ?, ?, ?, NULL, NULL)",
                        (expected.run_id, expected.revision, canonical(offer), offer["expires_ms"]))
             append(db, "review", gateway_sequence=gateway_sequence, revision=expected.revision, order=order)
@@ -61,7 +89,7 @@ class BrowserActivity:
             if step != "review":
                 return step
             row = db.execute("SELECT choice, received_ms FROM review WHERE body = ?", (canonical(offer),)).fetchone()
-            if not row or offer["revision"] != expected.revision or offer["run_id"] != expected.run_id:
+            if not row or not self.matches(expected, offer):
                 return "refused"
             remaining = (offer["expires_ms"] - now_ms()) / 1000
             if remaining <= 0:
@@ -70,6 +98,9 @@ class BrowserActivity:
             if choice is None:
                 return "waiting"
             if not 0 <= received < offer["expires_ms"]:
+                return "refused"
+            # A witnessed page can still be wrong. Never issue a site grant for a failed task.
+            if choice == "allow_once" and not matches_request(site.catalogue, offer["order"]):
                 return "refused"
             if not site.decide(expected, choice, profile=site.profile, session_id=site.session_id,
                                ttl=remaining, deadline=offer["expires_ms"] / 1000):

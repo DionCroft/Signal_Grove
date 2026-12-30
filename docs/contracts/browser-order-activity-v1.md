@@ -38,12 +38,13 @@ The isolated test uses a dedicated owner session. Production approvals and contr
 
 ## Control a confirmed step
 
-Use the authenticated [plugin RPC channel](https://hermesagent.com/docs/developer-guide/plugins) on the same chat. The lab method `plugin.signal-grove-browser-lab.control` accepts exactly `session_id`, `profile`, `run_id`, `sequence` and `command`. Use the last observed journal sequence. Android rechecks the attachment, foreground, screen unlock and selected conversation inside the serialized socket request. Only the debug loopback lab enables the card.
+Use the authenticated [plugin RPC channel](https://hermesagent.com/docs/developer-guide/plugins) on the same chat. The lab method `plugin.signal-grove-browser-lab.control` requires `session_id`, `profile`, `run_id`, `sequence` and `command`. Only a pickup correction also requires `revision`. Extra fields are refused. Use the last observed journal sequence. Android rechecks the attachment, foreground, screen unlock and selected conversation inside the serialized socket request. Only the debug loopback lab enables the card.
 
 | Command | Current step | Next step |
 | --- | --- | --- |
 | pause | review | paused |
 | resume | paused | resuming |
+| `resume_pickup_a` or `resume_pickup_b` | paused after reviewing the other pickup | resuming with requested pickup and prior revision |
 | stop | review, paused or resuming | stopping |
 | stop | saving | reconciling |
 
@@ -52,6 +53,14 @@ A recorded response acknowledges the command. Read the subsequent events to esta
 The controller and control inbox take the same journal write lock. A pause or stop at review removes the current offer before the controller can spend it. A recorded denial cannot become a pause. Resume asks Hermes to open the catalogue again through a new browser tool call. The observer checks the new document, destination, action, increased revision and visible order. A new offer requires a new decision. The controller grants the exact site review and commits the saving step before releasing the Save tool. Stop after that boundary requires reconciliation. A stale cursor cannot stop a later review.
 
 The order ledger and activity journal have distinct databases. If the controller fails between commits or cannot verify a result, the recorded state alone cannot prove a save or cancellation. Preserve the uncertain result and inspect the ledger before any further action. The fixture limits waits, reserves journal space for completion and uses a deterministic peer. Production control leases, free-form corrections, process-death recovery and arbitrary browser interaction are outside this test.
+
+## Correct a pickup
+
+The paused card retains the last observed order. Selecting A or B changes a local draft. The choice has no effect on the browser until Resume. Selecting the original pickup requests ordinary Resume. A change of owner, run or journal boundary clears the draft. The controller accepts only the opposite preset and the exact positive integer revision of the preceding review. A retry has to match the command, revision and cursor. An ordinary Resume cannot acknowledge a correction.
+
+The corrected `resuming` event adds `pickup` and `revision` to the usual sequence, time and kind. These describe the request against the old revision. Android shows it as pending. The next confirmed review must advance the gateway sequence and revision, keep the SKU, quantity, currency and total, and show the requested pickup. The controller uses a new native tool call and fixed lab inputs, checks the browser document and action, and issues a different offer. It refuses an Allow that disagrees with the lab task before it grants the site permission to save. A Deny can close an incorrect review. Stop during refresh prevents a new offer.
+
+The [assisted cases](../../scripts/browser_order/README.md#correct-a-pickup-while-paused) allow one revision change per trial. Only Pickup B satisfies the original benchmark. These cases provide no evidence of unaided model accuracy. The plugin and Android fixture must be from the same snapshot for the additional commands.
 
 ## Delayed activity
 

@@ -124,6 +124,92 @@ class BrowserTimelineTest {
         assertEquals(620, end.latest?.order?.totalPence)
     }
 
+    private fun pausedReview() =
+        checkNotNull(BrowserTimelineProtocol.read(timeline(5, record(5, "paused")), owner, reviewed()))
+
+    private val changeToA = record(6, "resuming", ""","pickup":"A","revision":1""")
+    private val corrected = order.replace("\"pickup\":\"B\"", "\"pickup\":\"A\"")
+    private val refreshedA = record(7, "review", ""","gateway_sequence":10,"revision":2,"order":$corrected""")
+
+    @Test
+    fun correctionBindsTheLastWitnessedRevisionAndOnlyTheOtherPickup() {
+        val paused = pausedReview()
+        val expected = Json.parseToJsonElement(
+            """{"session_id":"lab-session","profile":"default","run_id":"$runId","sequence":5,"command":"resume_pickup_a","revision":1}"""
+        )
+        assertEquals(expected, BrowserTimelineProtocol.control(owner, paused, BrowserControl.ResumePickupA))
+        for (ordinary in listOf(BrowserControl.Resume, BrowserControl.Stop)) {
+            val request = BrowserTimelineProtocol.control(owner, paused, ordinary)
+            assertEquals(setOf("session_id", "profile", "run_id", "sequence", "command"), request.keys)
+            assertEquals(JsonPrimitive(ordinary.wire), request["command"])
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.control(owner, reviewed(), BrowserControl.ResumePickupA)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.control(owner, paused, BrowserControl.ResumePickupB)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.control(owner, paused.copy(events = listOf(paused.events.last())), BrowserControl.ResumePickupA)
+        }
+    }
+
+    @Test
+    fun resumingDoesNotClaimChangedFieldsUntilTheRefreshedReviewArrives() {
+        val resuming = checkNotNull(BrowserTimelineProtocol.read(timeline(6, changeToA), owner, pausedReview()))
+        assertEquals("A", resuming.latest?.pickup)
+        assertEquals(1, resuming.latest?.revision)
+        assertNull(resuming.latest?.order)
+        assertEquals("B", resuming.lastReview?.order?.pickup)
+        assertFalse(resuming.permits(BrowserControl.ResumePickupA))
+        val pausedAgain = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(8, refreshedA, record(8, "paused")), owner, resuming
+        ))
+        assertEquals("A", pausedAgain.lastReview?.order?.pickup)
+        assertFalse(pausedAgain.permits(BrowserControl.ResumePickupA))
+        val back = BrowserTimelineProtocol.control(owner, pausedAgain, BrowserControl.ResumePickupB)
+        assertEquals(JsonPrimitive("resume_pickup_b"), back["command"])
+        assertEquals(JsonPrimitive(2), back["revision"])
+        assertEquals(JsonPrimitive(8), back["sequence"])
+        val validB = record(9, "resuming", ""","pickup":"B","revision":2""")
+        val refreshedB = record(10, "review", ""","gateway_sequence":12,"revision":3,"order":$order""")
+        val result = checkNotNull(BrowserTimelineProtocol.read(timeline(10, validB, refreshedB), owner, pausedAgain))
+        assertEquals("B", result.latest?.order?.pickup)
+    }
+
+    @Test
+    fun rejectsMalformedSamePickupOrUnboundResumption() {
+        val paused = pausedReview()
+        for (extra in listOf(
+            ",\"pickup\":\"A\"", ""","revision":1""", ""","pickup":"B","revision":1""",
+            ""","pickup":"C","revision":1""", ""","pickup":"A","revision":2""",
+            ""","pickup":"A","revision":1,"quantity":5"""
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(6, record(6, "resuming", extra)), owner, paused)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(6, changeToA.replace("resuming", "stopping")), owner, paused)
+        }
+    }
+
+    @Test
+    fun rejectsAnyUnrequestedChangeOnTheCorrectedReviewBeforeAndAfterReconnect() {
+        val paused = pausedReview()
+        val resumed = checkNotNull(BrowserTimelineProtocol.read(timeline(6, changeToA), owner, paused))
+        for (changed in listOf(order, corrected.replace("615", "614"), corrected.replace("B2", "B3"),
+            corrected.replace(":3,", ":4,"))) {
+            val invalid = refreshedA.replace(corrected, changed)
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(7, changeToA, invalid), owner, paused)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(7, invalid), owner, resumed)
+            }
+        }
+    }
+
     @Test
     fun rejectsWrongSessionDuplicateAndUnreviewedFields() {
         assertThrows(IllegalArgumentException::class.java) {

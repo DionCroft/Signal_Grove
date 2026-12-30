@@ -43,38 +43,58 @@ _TRANSITIONS = {
 }
 
 
+_PICKUPS = {"resume_pickup_a": "A", "resume_pickup_b": "B"}
+
+
 def control(path, session_id, params):
     """Acknowledge one command at one observed cursor. Never authorize Save here."""
-    if (set(params) != {"session_id", "profile", "run_id", "sequence", "command"}
+    if type(params) is not dict or type(params.get("command")) is not str:
+        return {"version": 1, "status": "invalid"}
+    pickup = _PICKUPS.get(params["command"])
+    keys = {"session_id", "profile", "run_id", "sequence", "command"}
+    if pickup:
+        keys.add("revision")
+    if (set(params) != keys
+            or pickup and (type(params["revision"]) is not int or params["revision"] < 1)
             or not session_id or params["session_id"] != session_id or params["profile"] != "default"
             or not isinstance(params["run_id"], str) or type(params["sequence"]) is not int
-            or not 1 <= params["sequence"] < 32 or params["command"] not in ("pause", "resume", "stop")):
+            or not 1 <= params["sequence"] < 32 or params["command"] not in ("pause", "resume", "stop", *_PICKUPS)):
         return {"version": 1, "status": "invalid"}
     changed = {"version": 1, "status": "changed"}
     recorded = {"version": 1, "status": "recorded"}
-    cursor, command = params["sequence"], params["command"]
+    cursor, command = params["sequence"], "resume" if pickup else params["command"]
     with transaction(path, write=True) as db:
         if not db.execute("SELECT 1 FROM run WHERE run_id = ? AND session_id = ?",
                           (params["run_id"], session_id)).fetchone():
             return changed
-        steps = [json.loads(body)["kind"] for body, in db.execute(
+        steps = [json.loads(body) for body, in db.execute(
             "SELECT body FROM event WHERE sequence BETWEEN ? AND ? ORDER BY sequence", (cursor, cursor + 1))]
         if not steps:
             return changed
-        target = _TRANSITIONS.get((steps[0], command))
+        target = _TRANSITIONS.get((steps[0]["kind"], command))
         if target is None:
             return changed
+        fields = {}
+        if pickup:
+            row = db.execute("SELECT body FROM event WHERE sequence = ?", (cursor - 1,)).fetchone()
+            prior = json.loads(row[0]) if row else {}
+            if (prior.get("kind") != "review" or prior["revision"] != params["revision"]
+                    or prior["order"]["pickup"] != ("A" if pickup == "B" else "B")):
+                return changed
+            fields = {"pickup": pickup, "revision": params["revision"]}
         if len(steps) == 2:
-            return recorded if steps[1] == target else changed
+            # A plain Resume and a correction must never acknowledge each other's retry.
+            previous = {k: v for k, v in steps[1].items() if k not in ("sequence", "at_ms")}
+            return recorded if previous == {"kind": target, **fields} else changed
         # Reserve enough journal space for a fresh review, Stop, Save and readback.
         if command == "pause" and cursor + 7 > 32:
             return changed
-        if steps[0] == "review":
+        if steps[0]["kind"] == "review":
             row = db.execute("SELECT choice FROM review WHERE run_id = ?", (params["run_id"],)).fetchone()
             if not row or row[0] == "deny":
                 return changed
             db.execute("DELETE FROM review WHERE run_id = ?", (params["run_id"],))
-        append(db, target)
+        append(db, target, **fields)
         return recorded
 
 

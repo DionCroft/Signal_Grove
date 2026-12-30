@@ -1,6 +1,6 @@
 # Disposable browser order fixture
 
-The fixture gives a browser one synthetic catalogue, one review and at most one saved order per run. See the [case specification](../../docs/contracts/browser-order-v1.json) for the task and scoring fields. Shipping applies once per order. Stock must cover all three units. Seeded catalogues vary the price, order, stock, identifiers and form layout.
+The fixture gives a browser one synthetic catalogue, revision-bound reviews and at most one saved order per run. See the [case specification](../../docs/contracts/browser-order-v1.json) for the task and scoring fields. Shipping applies once per order. Stock must cover all three units. Seeded catalogues vary the price, order, stock, identifiers and form layout.
 
 - The site binds to an ephemeral loopback port. It can stage a review but has no HTTP approval endpoint. The test controller authorizes the current review with the exact run, session, profile, action, destination, revision and fields. Any revised review replaces the old grant. Expiry, refusal and withdrawal also block the save.
 - Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
@@ -47,6 +47,16 @@ Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the o
     & $hermesPython -B scripts/browser_order/gateway_wire.py --hermes-source $hermesSource --scratch $wireScratch --android-adb $adb
 
 The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. Use the order runner for the separate Android UI and post-commit checks.
+
+## Correct a pickup while paused
+
+Use the same isolated gateway command as for Pause. Pass one of these cases per Android invocation, each with a fresh scratch path.
+
+- `--case correct_pickup` starts with the wrong pickup, A. Android pauses the run, selects B locally and requests the change with Resume. Only a newly observed order can receive Allow once. The verifier expects one save at B.
+- `--case correct_pickup_deny` starts with B, changes to A and declines the new review. The site must record the denial with zero Save clicks, submissions and orders.
+- `--case early_pickup_allow` runs on the host without Android options. The test client intentionally approves the wrong first page. The controller must refuse the grant before any Save.
+
+The host versions of the first two cases inject a pending Allow immediately before Pause and deliver each control twice. Both clients test the superseded offer after the new review arrives. Only the pickup can change, once per trial. These are assisted trials. The benchmark's successful order still requires Pickup B. See the [control contract](../../docs/contracts/browser-order-activity-v1.md#correct-a-pickup).
 
 ## Exercise the activity warnings
 

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from browser_activity import BrowserActivity
+from hermes_driver import browser_scripts
 from order_site import OrderSite
 from plugin.review_inbox import control, submit
 
@@ -71,6 +72,112 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(self.control("pause"), "recorded")  # Original cursor, no new pause.
         self.assertEqual(self.activity.step(), "review")
         self.no_save()
+
+    def test_pickup_requires_exact_paused_revision_and_opposite_choice(self):
+        self.assertEqual(self.control("resume_pickup_a", revision=1), "changed")
+        self.assertEqual(self.control("pause"), "recorded")
+        for command in ("resume_pickup_c", [], 1, "resume"):
+            self.assertEqual(self.control(command, 5, revision=1), "invalid")
+        for revision in (None, True, 1.0, "1", 0, -1, 2, {}):
+            self.assertNotEqual(self.control("resume_pickup_a", 5, revision=revision), "recorded")
+        for extra in ({}, {"revision": 1, "sku": "B1"}, {"revision": 1, "profile": "other"},
+                      {"revision": 1, "session_id": "other"}, {"revision": 1, "run_id": "other"}):
+            self.assertNotEqual(self.control("resume_pickup_a", 5, **extra), "recorded")
+        self.assertEqual(self.control("resume_pickup_b", 5, revision=1), "changed")
+        self.assertEqual(self.activity.step(), "paused")
+        self.assertEqual(self.control("resume", 5), "recorded")
+        self.assertEqual(self.control("resume_pickup_a", 5, revision=1), "changed")
+        self.no_save()
+
+    def test_only_exact_correction_replays_and_prior_allow_is_discarded(self):
+        self.assertEqual(self.submit(self.request), "recorded")
+        self.assertEqual(self.control("pause"), "recorded")
+        for _ in range(2):
+            self.assertEqual(self.control("resume_pickup_a", 5, revision=1), "recorded")
+        self.assertEqual(self.control("resume", 5), "changed")
+        self.assertEqual(self.control("resume_pickup_b", 5, revision=1), "changed")
+        self.assertEqual(self.control("resume_pickup_a", 5, revision=2), "changed")
+        event = self.activity.boundary()
+        self.assertEqual((event["sequence"], event["pickup"], event["revision"]), (6, "A", 1))
+        revised = self.site.stage("B2", 3, "A")
+        order = dict(self.offer["order"], pickup="A")
+        renewed = self.activity.offer_review(revised, order, gateway_sequence=3)
+        self.assertNotEqual(renewed["id"], self.offer["id"])
+        self.assertEqual(self.submit(self.request), "changed")
+        self.assertEqual(self.activity.take_decision(renewed, revised, self.site), "waiting")
+        self.assertEqual(self.submit(dict(self.request, review=renewed, choice="deny")), "recorded")
+        self.assertEqual(self.activity.take_decision(renewed, revised, self.site), "deny")
+        self.no_save()
+
+    def test_changed_pickup_requires_fresh_page_and_stable_order(self):
+        self.assertEqual(self.control("pause"), "recorded")
+        self.assertEqual(self.control("resume_pickup_a", 5, revision=1), "recorded")
+        original = self.offer["order"]
+        revised = self.site.stage("B2", 3, "A")
+        corrected = dict(original, pickup="A")
+        for page, order, sequence in ((self.expected, original, 3), (revised, original, 3),
+                                      (revised, corrected, 2), (revised, dict(corrected, quantity=3.0), 3)):
+            with self.assertRaises(ValueError):
+                self.activity.offer_review(page, order, gateway_sequence=sequence)
+        for sku, qty, pickup in (("B2", 3, "B"), ("B2", 2, "A"), ("B1", 3, "A")):
+            unexpected = self.site.stage(sku, qty, pickup)
+            order = {k: getattr(unexpected, k) for k in original}
+            with self.assertRaises(ValueError):
+                self.activity.offer_review(unexpected, order, gateway_sequence=4)
+        self.assertEqual(self.activity.step(), "resuming")
+        self.assertEqual(self.submit(self.request), "changed")
+        self.no_save()
+
+    def test_allow_on_incorrect_first_page_or_inverse_correction_never_arms_save(self):
+        for sku, pickup in (("B2", "A"), ("B1", "B")):
+            with self.subTest(sku=sku, pickup=pickup):
+                revised = self.site.stage(sku, 3, pickup)
+                order = {key: getattr(revised, key) for key in self.offer["order"]}
+                journal = BrowserActivity(self.activity.path.with_name("incorrect-" + sku + ".sqlite"))
+                journal.start(self.site.run_id, self.site.session_id)
+                journal.record("gateway_started")
+                journal.record("catalogue", gateway_sequence=1)
+                offer = journal.offer_review(revised, order, gateway_sequence=2)
+                decision = submit(journal.path, self.site.session_id, dict(self.request, review=offer))
+                self.assertEqual(decision["status"], "recorded")
+                self.assertEqual(journal.take_decision(offer, revised, self.site), "refused")
+                self.assertEqual(journal.step(), "review")
+                with self.site.db() as db:
+                    self.assertEqual(db.execute("SELECT state FROM review").fetchone()[0], "pending")
+                self.no_save()
+
+    def test_allow_on_corrected_a_never_arms_save(self):
+        self.assertEqual(self.control("pause"), "recorded")
+        self.assertEqual(self.control("resume_pickup_a", 5, revision=1), "recorded")
+        revised = self.site.stage("B2", 3, "A")
+        order = dict(self.offer["order"], pickup="A")
+        renewed = self.activity.offer_review(revised, order, gateway_sequence=3)
+        self.assertEqual(self.submit(dict(self.request, review=renewed)), "recorded")
+        self.assertEqual(self.activity.take_decision(renewed, revised, self.site), "refused")
+        with self.site.db() as db:
+            self.assertEqual(db.execute("SELECT state FROM review").fetchone()[0], "pending")
+        self.no_save()
+
+    def test_stop_during_correction_wins(self):
+        self.assertEqual(self.control("pause"), "recorded")
+        self.assertEqual(self.control("resume_pickup_a", 5, revision=1), "recorded")
+        self.assertEqual(self.control("stop", 6), "recorded")
+        revised = self.site.stage("B2", 3, "A")
+        order = dict(self.offer["order"], pickup="A")
+        self.assertIsNone(self.activity.offer_review(revised, order, gateway_sequence=3))
+        self.assertEqual(self.submit(self.request), "changed")
+        self.assertEqual(self.take(), "stopping")
+        self.no_save()
+
+    def test_browser_plan_accepts_only_the_two_fixed_pickups(self):
+        for pickup in ("C", "A'", "", "a", None, ["B"], True):
+            with self.assertRaises(ValueError):
+                browser_scripts(self.site.url, pickup=pickup)
+        original = browser_scripts(self.site.url)
+        revised = browser_scripts(self.site.url, pickup="A")
+        self.assertIn("pickup.value = 'A'", revised["review"])
+        self.assertEqual(dict(revised, review=revised["review"].replace("pickup.value = 'A'", "pickup.value = 'B'")),
+                         original)
 
     def test_stop_during_refresh_prevents_the_new_review(self):
         self.assertEqual(self.control("pause"), "recorded")

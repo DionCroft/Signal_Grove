@@ -1,6 +1,24 @@
 # Current development validation — audit follow-up
 
 
+## Browser pickup corrections · 30 December 2026
+
+All [15 host and six Android 8 emulator trials](contracts/browser-order-correction-evidence.json) passed on the isolated Hermes gateway with the registered browser tool, a deterministic inference peer and disposable Chromium. A separate read-only check matched the activity journal to each site's ledger. Each trial stored one prompt, one terminal reply and a receipt for the original admission. The host and Android used different seeded catalogues.
+
+| Test | Observed result |
+| --- | --- |
+| Pause on A, change to B, Resume and Allow once | The first offer failed after revision 2 appeared. One Save click, submission and order. The ledger, fresh browser readback and reply matched. |
+| Pause on B, change to A, Resume and Deny | The revised review closed as denied. Zero Save clicks, submissions and orders. |
+| Host approves A before correcting it | The decision reached the inbox. The controller refused the site grant. The review stayed pending in the disposable site with zero submissions and orders. |
+
+Android instrumentation used the real card, review dialog and chat transport. It checked the original order remained visible, tapping a pickup alone left the journal unchanged, and a late response carrying the old offer could not reopen approval. The host cases injected Allow before Pause and duplicated controls. The [fixture](../scripts/browser_order/README.md#correct-a-pickup-while-paused) accepts a single preset correction per trial. Only Pickup B satisfies the original task. Both correction cases count as assisted.
+
+The same build passed unchanged Resume, Stop during Save, reconnect after commit and Deny on Android. A separate Android process restart after commit recovered the same admission and verified order with one submission and one reply. Host checks included a lost browser response after commit, a separate client disconnect, cancellation before Save, expiry, revocation, wrong profile and changed or stale review. There was one attempt and one committed order for each loss case. The refusal and cancellation cases had zero attempts.
+
+The standalone reference executor passed all 30 cases across three seeds. The registered Hermes browser tool separately passed Allow once, a lost browser confirmation and Deny on the sample catalogue. These runs bypassed the gateway to check the fixture and tool independently.
+
+All 13 site and verifier tests, 19 inbox tests and 1,684 JVM tests passed. Gradle assembled the debug app and opt-in test companion. Lint reported no errors, 58 warnings and one hint. The [reproduction instructions](../scripts/browser_order/README.md) describe the test snapshot. These checks cover the isolated fixture and emulator only. Real-device operation, model-selected actions and deployment remain untested here.
+
 ## Browser activity delays · 30 December 2026
 
 The [Android 8 card tests](contracts/browser-order-delay-evidence.json) used the normal 15-second warning threshold in the debug build. All three passed with real elapsed time and a live authenticated gateway connection. These are the server ages when the controller received confirmation that Android had displayed the warning. They include polling and assertion time.

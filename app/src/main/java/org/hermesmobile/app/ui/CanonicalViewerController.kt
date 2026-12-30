@@ -442,7 +442,7 @@ internal class CanonicalViewerController(
                 view.browserTimeline?.connected == true && observed.sameBoundary(view.browserTimeline) &&
                 observed.owner == link.attachment.snapshot.owner && foregroundUnlocked()
         }
-        if (!observed.connected || !command.available(timeline.latest?.step) || !permitted()) return
+        if (!observed.connected || !timeline.permits(command) || !permitted()) return
         val before = state.value
         if (before.browserControlFeedback != null || !observed.sameBoundary(before.browserTimeline) ||
             !state.compareAndSet(before, before.copy(browserControlFeedback = BrowserDecisionFeedback.Sending))) return

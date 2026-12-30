@@ -22,7 +22,7 @@ point = js('(function () { const r = document.querySelector(' + repr(selector) +
 click_at_xy(*point)
 fill_input('#quantity', '3')
 js('''(() => { const pickup = document.querySelector('#pickup');
-    pickup.value = 'B'; pickup.dispatchEvent(new Event('change', {bubbles:true})); return true; })()''')
+    pickup.value = __PICKUP__; pickup.dispatchEvent(new Event('change', {bubbles:true})); return true; })()''')
 click_at_xy(*js('''(() => { const r = document.querySelector('button').getBoundingClientRect();
     return [r.x + r.width/2, r.y + r.height/2]; })()'''))
 if not wait_for_element("[data-order]", timeout=8):
@@ -37,7 +37,10 @@ print("save clicked")
 """
 
 
-def browser_scripts(url):
+def browser_scripts(url, *, pickup="B"):
+    if type(pickup) is not str or pickup not in ("A", "B"):
+        raise ValueError("Unknown lab pickup")
+    literal = "'A'" if pickup == "A" else "'B'"
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/[0-9a-f]{32}", url):
         raise RuntimeError("Expected the disposable order fixture URL")
 
@@ -45,7 +48,7 @@ def browser_scripts(url):
     open_script += 'if not wait_for_element("[data-item]", timeout=8):\n    raise RuntimeError("Catalogue did not load")\n'
     receipt_url = url + "/receipt"
     return {
-        "review": open_script + REVIEW,
+        "review": open_script + REVIEW.replace("__PICKUP__", literal),
         "save": SAVE,
         "readback": f"new_tab({receipt_url!r})\n"
                     'if not wait_for_element("[data-reference]", timeout=8):\n'

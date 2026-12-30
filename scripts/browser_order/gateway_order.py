@@ -24,12 +24,14 @@ from gateway_wire import (
 from hermes_driver import browser_scripts
 from order_site import OrderSite, SPEC_PATH
 from run_browser import Observations, displayed_order, external_browser, locate_page
-from verify_order import require, verify
+from verify_order import require, verify, verify_correction
 
 
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
-REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision", "revoked")
-CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save")
+REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
+                   "early_pickup_allow")
+CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny")
+CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save", *CORRECTION_CASES)
 DELAY_CASES = ("delayed_pickup", "stalled_controller", "unchanged_step")
 CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES
 PLUGIN = "plugin.signal-grove-browser-lab."
@@ -390,10 +392,12 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
         context.pages[0].wait_for_timeout(100)
 
 
-def send_control(channel, site, command):
+def send_control(channel, site, command, *, revision=None):
     timeline = read_timeline(channel, site.session_id, site.run_id)
     params = dict(session_id=site.session_id, profile=site.profile, run_id=site.run_id,
                   sequence=timeline["latest_sequence"], command=command)
+    if revision is not None:
+        params["revision"] = revision
     for _ in range(2):
         require(channel.call(PLUGIN + "control", **params) == {"version": 1, "status": "recorded"},
                 "control or identical replay failed")
@@ -408,11 +412,13 @@ def wait_for_step(context, activity, expected, limit=20):
     return activity.step()
 
 
-def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous):
+def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous,
+                  catalogue, correction):
     """A resume uses a second native tool result. It never reuses the prior grant."""
     before = set(context.pages)
     name = f"refresh_{len(review_steps)}"
-    scenario.scripts[name] = scenario.scripts["review"]
+    pickup = correction["pickup"] if correction else previous.pickup
+    scenario.scripts[name] = browser_scripts(site.url, pickup=pickup)["review"]
     scenario.review_step = name
     scenario.review_arrived.clear()
     scenario.decided.set()
@@ -425,6 +431,8 @@ def refresh_order(context, site, scenario, activity, channel, epoch, baseline, r
     observation, expected = review_observation(site, page, tool)
     require(expected.revision > previous.revision and expected.action_id != previous.action_id,
             "resume reused the prior site revision")
+    if correction:
+        verify_correction(catalogue=catalogue, after=observation["order"], **correction)
     offer = activity.offer_review(expected, observation["order"], gateway_sequence=tool["seq"])
     return observation, expected, offer
 
@@ -471,7 +479,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     cancel = case == "cancel_before_save"
-    allow = case not in ("deny", "cancel_before_save", *REVIEW_REFUSALS)
+    allow = case not in ("deny", "correct_pickup_deny", "cancel_before_save", *REVIEW_REFUSALS)
+    correction = None
     stop_in_flight = case == "stop_during_save"
     delay_proof = None
     if case == "delayed_pickup":
@@ -491,8 +500,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             stack.callback(held.release.set)
         catalogue = deepcopy(site.catalogue)
         observe = Observations(context, site)
-        scenario.scripts = browser_scripts(site.url)
-        choice = "deny" if case == "deny" else "allow_once"
+        # Seed one deliberately wrong first page. Only the accepted control can change it.
+        wrong_pickup = case in ("correct_pickup", "early_pickup_allow")
+        scenario.scripts = browser_scripts(site.url, pickup="A" if wrong_pickup else "B")
+        choice = "deny" if case in ("deny", "correct_pickup_deny") else "allow_once"
         android_observe = None
         android_settled = None
         if android_review:
@@ -560,9 +571,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             revised = site.stage(expected_review.sku, expected_review.quantity, pickup)
             require(revised.revision > expected_review.revision and revised.action_id != expected_review.action_id,
                     "fixture did not change the exact reviewed order")
-        if not android_review and (cancel or case == "pause_resume"):
+        if not android_review and (cancel or case == "pause_resume" or case in CORRECTION_CASES):
             # Force the race where Allow was already received but Save has not been dispatched.
-            result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice=choice)
+            result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice="allow_once")
             require(result["status"] == "recorded", "expected pending decision before control")
             send_control(channel, site, "stop" if cancel else "pause")
         while True:
@@ -574,16 +585,31 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                                              choice, from_android=android_review, case=case)
             if decision not in ("paused", "resuming"):
                 break
+            require(len(review_steps) == 1, "only one revision change is supported in this trial")
             require(activity.decision(offer) is None and not observe.submits and rows(site) == (0, 0),
                     "pause retained an earlier decision or submitted the form")
             if not android_review:
-                send_control(channel, site, "resume")
-            if wait_for_step(context, activity, ("resuming", "stopping"), 35) == "stopping":
+                if case in CORRECTION_CASES:
+                    command = "resume_pickup_b" if case == "correct_pickup" else "resume_pickup_a"
+                    send_control(channel, site, command, revision=expected_review.revision)
+                else:
+                    send_control(channel, site, "resume")
+            wait_for_step(context, activity, ("resuming", "stopping"), 35)
+            boundary = activity.boundary()
+            if boundary["kind"] == "stopping":
                 decision = "stopping"
                 break
+            require(boundary["kind"] == "resuming", "resume was not journalled")
             prior = offer
+            if "pickup" in boundary:
+                require(boundary["revision"] == expected_review.revision, "stale correction")
+                require(boundary["pickup"] == ("B" if case == "correct_pickup" else "A"),
+                        "unexpected pickup direction")
+                correction = {"before": observe.review, "pickup": boundary["pickup"]}
+            require((correction is not None) == (case in CORRECTION_CASES), "unexpected pickup control")
             observation, expected_review, offer = refresh_order(
-                context, site, scenario, activity, channel, epoch, baseline, review_steps, expected_review)
+                context, site, scenario, activity, channel, epoch, baseline, review_steps, expected_review,
+                catalogue, correction)
             if offer is None:
                 require(activity.step() == "stopping", "fresh review was unexpectedly refused")
                 decision = "stopping"
@@ -668,7 +694,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         result = verify(site.db_path, run_id=site.run_id, profile=site.profile, session_id=sid,
                         destination=site.url + "/save", catalogue=catalogue, case=case,
                         expected_submits=int(allow), expected_writes=int(allow),
-                        browser=observe.report(fresh))
+                        browser=observe.report(fresh), correction=correction)
         if allow:
             verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
                                   review_steps + ["save", "readback"])[-1]
@@ -681,13 +707,19 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         expected_tail = ["saving", "saved", "verified"] if allow else ["denied"]
         if cancel:
             expected_tail = ["stopping", "cancelled"]
-        elif case == "pause_resume":
+        elif case == "pause_resume" or case in CORRECTION_CASES:
             expected_tail = ["paused", "resuming", "review", *expected_tail]
         elif stop_in_flight:
             expected_tail.insert(1, "reconciling")
         require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
                 and [row["sequence"] for row in tail["events"]] == list(range(5, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
+        if correction:
+            resume = tail["events"][1]
+            require(resume["pickup"] == correction["pickup"] and resume["revision"] == prior["revision"],
+                    "correction changed in authenticated replay")
+            result["correction"] = dict(assisted=True, initial_pickup=correction["before"]["pickup"],
+                                        corrected_pickup=correction["pickup"], stale_offer_rejected=True)
         scenario.verified.set()
         end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
         if android_restart:

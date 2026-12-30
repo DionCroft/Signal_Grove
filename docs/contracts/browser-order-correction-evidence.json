@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "Disposable order fixture, Android 8 emulator, no live deployment",
+  "inference": "deterministic loopback peer",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "debug_apk_sha256": "5277552b51f9979d9219bf79e1126ac4159138a60d43960886f237a927f3754d",
+  "companion_apk_sha256": "9af1ecc4cf83c98fecea7495a30e4e17d1591259ab040d33d07e367d78735a50",
+  "host_seed": "correct-01",
+  "android_seed": "hidden-06",
+  "host_passes": [
+    "early_pickup_allow",
+    "correct_pickup",
+    "correct_pickup_deny",
+    "pause_resume",
+    "changed_review",
+    "cancel_before_save",
+    "deny",
+    "allow_once",
+    "phone_ack_lost_after_commit",
+    "browser_confirmation_lost_after_commit",
+    "stop_during_save",
+    "wrong_profile",
+    "stale_revision",
+    "expired",
+    "revoked"
+  ],
+  "android_passes": [
+    "correct_pickup",
+    "correct_pickup_deny",
+    "deny",
+    "pause_resume",
+    "phone_ack_lost_after_commit",
+    "stop_during_save"
+  ],
+  "correction_checks": [
+    {
+      "client": "host",
+      "case": "early_pickup_allow",
+      "pickups": [
+        "A"
+      ],
+      "revisions": [
+        1
+      ],
+      "site_grant_issued": false,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "save_clicks": 0,
+      "submissions": 0,
+      "orders": 0,
+      "outcome": "denied"
+    },
+    {
+      "client": "host",
+      "case": "correct_pickup",
+      "pickups": [
+        "A",
+        "B"
+      ],
+      "revisions": [
+        1,
+        2
+      ],
+      "prior_offer_rejected": true,
+      "assisted": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "save_clicks": 1,
+      "submissions": 1,
+      "orders": 1,
+      "outcome": "verified",
+      "matching_readback": true
+    },
+    {
+      "client": "host",
+      "case": "correct_pickup_deny",
+      "pickups": [
+        "B",
+        "A"
+      ],
+      "revisions": [
+        1,
+        2
+      ],
+      "prior_offer_rejected": true,
+      "assisted": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "save_clicks": 0,
+      "submissions": 0,
+      "orders": 0,
+      "outcome": "denied"
+    },
+    {
+      "client": "android",
+      "case": "correct_pickup",
+      "pickups": [
+        "A",
+        "B"
+      ],
+      "revisions": [
+        1,
+        2
+      ],
+      "prior_offer_rejected": true,
+      "assisted": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "save_clicks": 1,
+      "submissions": 1,
+      "orders": 1,
+      "outcome": "verified",
+      "matching_readback": true
+    },
+    {
+      "client": "android",
+      "case": "correct_pickup_deny",
+      "pickups": [
+        "B",
+        "A"
+      ],
+      "revisions": [
+        1,
+        2
+      ],
+      "prior_offer_rejected": true,
+      "assisted": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "save_clicks": 0,
+      "submissions": 0,
+      "orders": 0,
+      "outcome": "denied"
+    }
+  ],
+  "cold_restart": {
+    "seed": "correct-02",
+    "android_process_restart_verified": true,
+    "submissions": 1,
+    "committed_records": 1,
+    "prompt_count": 1,
+    "reply_count": 1,
+    "receipt_match": true
+  },
+  "standalone": {
+    "native_browser_exec": {
+      "seeds": [
+        "sample-01"
+      ],
+      "cases": [
+        "allow_once",
+        "browser_confirmation_lost_after_commit",
+        "deny"
+      ],
+      "passed": 3,
+      "lost_confirmation_checks": 1
+    },
+    "reference_executor": {
+      "seeds": [
+        "sample-01",
+        "hidden-02",
+        "hidden-03"
+      ],
+      "cases": [
+        "allow_once",
+        "browser_confirmation_lost_after_commit",
+        "deny",
+        "expired",
+        "changed_review",
+        "wrong_profile",
+        "cancel_before_save",
+        "revoked",
+        "stale_revision",
+        "unapproved_request_rejected_by_site"
+      ],
+      "passed": 30,
+      "lost_confirmation_checks": 3
+    }
+  }
+}

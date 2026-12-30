@@ -310,9 +310,14 @@ class BrowserGatewayDecisionTest {
             "stalled_controller" to "Browser runner stopped reporting",
             "unchanged_step" to "No new browser activity"
         )
-        require(scenario in warnings || scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
+        val correction = when (scenario) {
+            "correct_pickup" -> BrowserControl.ResumePickupB
+            "correct_pickup_deny" -> BrowserControl.ResumePickupA
+            else -> null
+        }
+        require(correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
             "pause_resume", "stop_during_save"))
-        require((scenario == "deny") == (choice == BrowserReviewChoice.Deny))
+        require((scenario == "deny" || scenario == "correct_pickup_deny") == (choice == BrowserReviewChoice.Deny))
         val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = File(context.filesDir, "gateway-lab-" + nonce)
@@ -376,9 +381,9 @@ class BrowserGatewayDecisionTest {
                             }
                             return snapshot
                         }
-                        suspend fun tapControl(command: BrowserControl) {
+                        suspend fun tapControl(command: BrowserControl, button: BrowserControl = command) {
                             val snapshot = checkNotNull(last)
-                            compose.onNodeWithTag("browser-control-" + command.wire).assertIsDisplayed().performClick()
+                            compose.onNodeWithTag("browser-control-" + button.wire).assertIsDisplayed().performClick()
                             val selected = controls.receive()
                             assertEquals(command, selected)
                             assertTrue(viewer.controlBrowser(snapshot, selected, unlocked))
@@ -442,20 +447,53 @@ class BrowserGatewayDecisionTest {
                             checkWarnings()
                         }
                         val originalOffer = checkNotNull(offer)
-                        if (scenario == "pause_resume") {
+                        if (scenario == "pause_resume" || correction != null) {
+                            val priorPickup = if (scenario == "correct_pickup") "A" else "B"
+                            assertEquals(priorPickup, originalOffer.order.pickup)
+                            assertEquals(3, originalOffer.order.quantity)
+                            compose.onNodeWithText("Pickup " + priorPickup, substring = true).assertIsDisplayed()
                             tapControl(BrowserControl.Pause)
-                            awaitStep(BrowserStep.Paused)
+                            val paused = awaitStep(BrowserStep.Paused)
                             compose.onNodeWithText("Browser paused", substring = true).assertIsDisplayed()
                             compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
                             assertTrue(viewer.readBrowserReview(original) == null)
-                            tapControl(BrowserControl.Resume)
+                            if (correction != null) {
+                                val pickup = checkNotNull(correction.pickup)
+                                compose.onNodeWithTag("browser-pickup-" + pickup).assertIsDisplayed().performClick()
+                                compose.onNodeWithText("Pickup " + pickup + " pending", substring = true).assertIsDisplayed()
+                                compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                                assertTrue(controls.tryReceive().isFailure && confirmed.tryReceive().isFailure)
+                                // Editing the local draft must leave the same paused run in the journal.
+                                val unchanged = checkNotNull(viewer.readBrowserTimeline(paused))
+                                assertEquals(paused.runId, unchanged.runId)
+                                assertEquals(paused.events, unchanged.events)
+                            }
+                            tapControl(correction ?: BrowserControl.Resume, BrowserControl.Resume)
                             val renewed = awaitStep(BrowserStep.Review)
                             assertEquals(original.runId, renewed.runId)
+                            assertEquals(original.events, renewed.events.take(original.sequence))
                             assertEquals(listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review),
                                 renewed.events.drop(original.sequence).map { it.step })
                             assertTrue(checkNotNull(renewed.latest?.revision) > checkNotNull(original.latest?.revision))
-                            assertTrue(originalOffer.id != checkNotNull(offer).id)
+                            val fresh = checkNotNull(offer)
+                            assertTrue(originalOffer.id != fresh.id)
+                            assertEquals(originalOffer.owner, fresh.owner)
+                            assertEquals(originalOffer.destination, fresh.destination)
+                            assertEquals(originalOffer.order.copy(pickup = correction?.pickup ?: priorPickup), fresh.order)
                             assertTrue(viewer.readBrowserReview(original) == null)
+                            if (correction != null) {
+                                val resuming = renewed.events.single { it.step == BrowserStep.Resuming }
+                                assertEquals(correction.pickup, resuming.pickup)
+                                assertEquals(original.latest?.revision, resuming.revision)
+                                compose.onNodeWithTag("browser-pickup-" + correction.pickup).assertDoesNotExist()
+                                // A late response carrying the old offer must never enable approval for this page.
+                                compose.runOnIdle { offer = originalOffer }
+                                compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                                compose.onNodeWithTag("browser-review-allow").assertDoesNotExist()
+                                compose.runOnIdle { offer = fresh }
+                                compose.onNodeWithText("Pickup " + priorPickup, substring = true).assertDoesNotExist()
+                                compose.onNodeWithText("Pickup " + fresh.order.pickup, substring = true).assertIsDisplayed()
+                            }
                         }
 
                         if (scenario == "cancel_before_save") {
@@ -464,6 +502,10 @@ class BrowserGatewayDecisionTest {
                             val review = checkNotNull(offer)
                             compose.onNodeWithTag("browser-review-open").performClick()
                             compose.onNodeWithText(review.destination).assertIsDisplayed()
+                            if (correction != null) {
+                                compose.onNode(hasText("Pickup " + correction.pickup, substring = true) and
+                                    hasAnyAncestor(isDialog())).assertIsDisplayed()
+                            }
                             val action = if (choice == BrowserReviewChoice.AllowOnce) "browser-review-allow" else "browser-review-deny"
                             compose.onNodeWithTag(action).performClick()
                             val (tapped, selected) = confirmed.receive()
@@ -505,7 +547,7 @@ class BrowserGatewayDecisionTest {
                             admission.id to CanonicalReplayCheckpoint(owner, cursor)
                         } else {
                             val (step, label) = when (scenario) {
-                                "deny" -> BrowserStep.Denied to "Order declined"
+                                "deny", "correct_pickup_deny" -> BrowserStep.Denied to "Order declined"
                                 "cancel_before_save" -> BrowserStep.Cancelled to "Order cancelled. Nothing was saved."
                                 else -> BrowserStep.Verified to "Saved order verified"
                             }
@@ -514,7 +556,9 @@ class BrowserGatewayDecisionTest {
                             val expected = when (scenario) {
                                 "deny" -> listOf(BrowserStep.Denied)
                                 "cancel_before_save" -> listOf(BrowserStep.Stopping, BrowserStep.Cancelled)
-                                "pause_resume" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
+                                "correct_pickup_deny" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
+                                    BrowserStep.Denied)
+                                "pause_resume", "correct_pickup" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
                                     BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 "stop_during_save" -> listOf(BrowserStep.Saving, BrowserStep.Reconciling,
                                     BrowserStep.Saved, BrowserStep.Verified)

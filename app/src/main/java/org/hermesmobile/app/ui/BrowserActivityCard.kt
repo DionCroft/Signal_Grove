@@ -26,7 +26,7 @@ internal data class ObservedBrowserTimeline(
     val connected: Boolean = true
 ) {
     fun sameBoundary(other: ObservedBrowserTimeline?) = other != null && owner == other.owner &&
-        timeline.runId == other.timeline.runId && timeline.latest == other.timeline.latest
+        timeline.runId == other.timeline.runId && timeline.events == other.timeline.events
 
     override fun toString() = "ObservedBrowserTimeline(redacted)"
 }
@@ -49,6 +49,10 @@ private enum class BrowserWords(
     Cancelled("Order cancelled. Nothing was saved.", "订单已取消，未保存。", "Dìngdān yǐ qǔxiāo, wèi bǎocún."),
     Pause("Pause", "暂停", "Zàntíng"),
     Resume("Resume", "继续", "Jìxù"),
+    LastOrder("Last reviewed order", "上次审核的订单", "Shàng cì shěnhé de dìngdān"),
+    ChoosePickup("Pickup on resume", "继续时的取货点", "Jìxù shí de qǔhuò diǎn"),
+    PendingPickup("Pickup {pickup} pending", "取货点 {pickup} 待确认", "Qǔhuò diǎn {pickup} dài quèrèn"),
+    RefreshReview("Resume to request a new review.", "继续以请求重新审核。", "Jìxù yǐ qǐngqiú chóngxīn shěnhé."),
     Stop("Stop", "停止", "Tíngzhǐ"),
     CheckReceipt("Stopping now may still leave a saved order. Check the receipt.", "现在停止仍可能保存订单。请核对凭据。", "Xiànzài tíngzhǐ réng kěnéng bǎocún dìngdān. Qǐng héduì píngjù."),
     ControlSending("Sending request…", "正在发送请求…", "Zhèngzài fāsòng qǐngqiú…"),
@@ -130,6 +134,11 @@ internal fun BrowserActivityCard(
             Text(label(last.step.words()), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium)
             last.order?.let { Text(browserOrderLabel(it), style = MaterialTheme.typography.bodySmall) }
+            if (last.step == BrowserStep.Paused) timeline.lastReview?.order?.let { witnessed ->
+                Text(label(BrowserWords.LastOrder), style = MaterialTheme.typography.labelSmall)
+                Text(browserOrderLabel(witnessed), style = MaterialTheme.typography.bodySmall)
+            }
+            last.pickup?.let { PendingPickup(it) }
             if (offer != null) {
                 TextButton({ showReview = true }, Modifier.testTag("browser-review-open")) {
                     Text(label(BrowserWords.Inspect))
@@ -154,21 +163,8 @@ internal fun BrowserActivityCard(
             if (last.step == BrowserStep.Saving) {
                 Text(label(BrowserWords.CheckReceipt), style = MaterialTheme.typography.bodySmall)
             }
-            if (control != null && online && observation.connected && controlFeedback == null &&
-                BrowserControl.Stop.available(last.step)) {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (command in BrowserControl.entries) {
-                        if (!command.available(last.step)) continue
-                        val words = when (command) {
-                            BrowserControl.Pause -> BrowserWords.Pause
-                            BrowserControl.Resume -> BrowserWords.Resume
-                            BrowserControl.Stop -> BrowserWords.Stop
-                        }
-                        TextButton({ control(command) }, Modifier.testTag("browser-control-" + command.wire)) {
-                            Text(label(words))
-                        }
-                    }
-                }
+            if (control != null && online && observation.connected && timeline.permits(BrowserControl.Stop)) {
+                BrowserControls(observation, controlFeedback, control)
             }
             warning?.let { Text(label(it), style = MaterialTheme.typography.bodySmall) }
             if (!last.step.finished) {
@@ -181,6 +177,66 @@ internal fun BrowserActivityCard(
         BrowserReviewDialog(offer, close = { showReview = false }) { review, choice ->
             showReview = false
             if (review.fresh(SystemClock.elapsedRealtime())) decide(review, choice)
+        }
+    }
+}
+
+@Composable
+private fun PendingPickup(pickup: String) {
+    Text(label(BrowserWords.PendingPickup).replace("{pickup}", pickup),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun BrowserControls(
+    observation: ObservedBrowserTimeline, feedback: BrowserDecisionFeedback?, control: (BrowserControl) -> Unit
+) {
+    val timeline = observation.timeline
+    // This local draft survives heartbeats only. Picking a chip cannot send an RPC.
+    var resume by remember(observation.owner, timeline.runId, timeline.events) {
+        mutableStateOf(BrowserControl.Resume)
+    }
+    val current = timeline.lastReview?.order?.pickup
+    if (current != null && timeline.permits(BrowserControl.Resume)) {
+        if (feedback == null) {
+            Text(label(BrowserWords.ChoosePickup), style = MaterialTheme.typography.labelMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in listOf(BrowserControl.ResumePickupA, BrowserControl.ResumePickupB)) {
+                    val pickup = checkNotNull(choice.pickup)
+                    if (pickup != current && !timeline.permits(choice)) continue
+                    FilterChip(
+                        selected = (resume.pickup ?: current) == pickup,
+                        onClick = { resume = if (pickup == current) BrowserControl.Resume else choice },
+                        label = { Text(pickup) },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("browser-pickup-" + pickup)
+                    )
+                }
+            }
+        }
+        if (feedback != BrowserDecisionFeedback.Refused && feedback != BrowserDecisionFeedback.Unknown) {
+            resume.pickup?.let {
+                PendingPickup(it)
+                if (feedback == null) Text(label(BrowserWords.RefreshReview), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (feedback != null) return
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        if (timeline.permits(BrowserControl.Pause)) {
+            TextButton({ control(BrowserControl.Pause) }, Modifier.testTag("browser-control-pause")) {
+                Text(label(BrowserWords.Pause))
+            }
+        }
+        if (timeline.permits(resume)) {
+            TextButton({ control(resume) }, Modifier.testTag("browser-control-resume")) {
+                Text(label(BrowserWords.Resume))
+            }
+        }
+        TextButton({
+            resume = BrowserControl.Resume
+            control(BrowserControl.Stop)
+        }, Modifier.testTag("browser-control-stop")) {
+            Text(label(BrowserWords.Stop))
         }
     }
 }

@@ -10,12 +10,15 @@ internal enum class BrowserStep(val wire: String) {
     val finished get() = this == Verified || this == Denied || this == Cancelled
 }
 
-internal enum class BrowserControl(val wire: String) {
-    Pause("pause"), Resume("resume"), Stop("stop");
+internal enum class BrowserControl(val wire: String, val pickup: String? = null) {
+    Pause("pause"), Resume("resume"), Stop("stop"),
+    ResumePickupA("resume_pickup_a", "A"), ResumePickupB("resume_pickup_b", "B");
 
-    fun available(step: BrowserStep?) = when (this) {
+    fun available(step: BrowserStep?, review: BrowserObservation? = null) = when (this) {
         Pause -> step == BrowserStep.Review
         Resume -> step == BrowserStep.Paused
+        ResumePickupA, ResumePickupB -> step == BrowserStep.Paused && review?.step == BrowserStep.Review &&
+            (review.revision ?: 0) > 0 && review.order?.pickup == (if (pickup == "A") "B" else "A")
         Stop -> step == BrowserStep.Review || step == BrowserStep.Paused ||
             step == BrowserStep.Resuming || step == BrowserStep.Saving
     }
@@ -27,7 +30,9 @@ internal data class BrowserOrder(val sku: String, val quantity: Int, val pickup:
 
 internal data class BrowserObservation(
     val sequence: Int, val atMs: Long, val step: BrowserStep, val order: BrowserOrder?,
-    val revision: Int?, val gatewaySequence: Long?
+    val revision: Int?, val gatewaySequence: Long?,
+    // Only a requested change. The updated order must come from a later browser observation.
+    val pickup: String? = null
 ) {
     override fun toString() = "BrowserObservation($step)"
 }
@@ -39,6 +44,8 @@ internal data class BrowserTimeline(
 ) {
     val sequence get() = events.lastOrNull()?.sequence ?: 0
     val latest get() = events.lastOrNull()
+    val lastReview get() = events.lastOrNull { it.step == BrowserStep.Review }
+    fun permits(command: BrowserControl) = command.available(latest?.step, lastReview)
 
     fun progress(connected: Boolean, sinceReadMs: Long): BrowserProgress {
         val event = latest ?: return BrowserProgress.Active
@@ -72,7 +79,8 @@ internal object BrowserTimelineProtocol {
 
     fun control(owner: CanonicalFeedOwner, timeline: BrowserTimeline, command: BrowserControl) = buildJsonObject {
         require(RunId.matches(timeline.runId) && timeline.sequence in 1..MaxEvents)
-        require(command.available(timeline.latest?.step))
+        require(timeline.permits(command))
+        if (command.pickup != null) put("revision", checkNotNull(timeline.lastReview?.revision))
         put("session_id", owner.sessionId)
         put("profile", owner.target.profile)
         put("run_id", timeline.runId)
@@ -116,9 +124,16 @@ internal object BrowserTimelineProtocol {
             event.gatewaySequence?.let { sequence ->
                 require(sequence > (events.lastOrNull { it.gatewaySequence != null }?.gatewaySequence ?: 0L))
             }
+            if (event.pickup != null) {
+                val prior = events.last { it.step == BrowserStep.Review }
+                require(event.revision == prior.revision && event.pickup != prior.order?.pickup)
+            }
             if (event.step == BrowserStep.Review) {
                 val prior = events.lastOrNull { it.step == BrowserStep.Review }
                 require(checkNotNull(event.revision) > (prior?.revision ?: 0))
+                events.last().pickup?.let { requested ->
+                    require(event.order == checkNotNull(prior?.order).copy(pickup = requested))
+                }
             }
             if (event.step == BrowserStep.Verified) {
                 require(event.order == events.last { it.step == BrowserStep.Review }.order)
@@ -131,12 +146,14 @@ internal object BrowserTimelineProtocol {
     private fun observation(row: JsonObject, now: Long): BrowserObservation {
         val step = BrowserStep.entries.single { row["kind"] == JsonPrimitive(it.wire) }
         val order = step == BrowserStep.Review || step == BrowserStep.Verified
-        val revision = step == BrowserStep.Review
+        val corrected = step == BrowserStep.Resuming && "pickup" in row
+        val revision = step == BrowserStep.Review || corrected
         val canonical = step in setOf(BrowserStep.Catalogue, BrowserStep.Review, BrowserStep.Saved, BrowserStep.Verified)
         val expected = buildSet {
             addAll(listOf("sequence", "at_ms", "kind"))
             if (order) add("order")
             if (revision) add("revision")
+            if (corrected) add("pickup")
             if (canonical) add("gateway_sequence")
         }
         require(row.keys == expected)
@@ -144,7 +161,8 @@ internal object BrowserTimelineProtocol {
             number(row, "sequence", MaxEvents.toLong()).toInt(), number(row, "at_ms", now), step,
             if (order) fields(row["order"] as? JsonObject ?: error("Invalid browser review")) else null,
             if (revision) number(row, "revision", Int.MAX_VALUE.toLong()).toInt().also { require(it > 0) } else null,
-            if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null
+            if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null,
+            if (corrected) pickup(row) else null
         )
     }
 
@@ -169,10 +187,13 @@ internal object BrowserTimelineProtocol {
         require(row.keys == setOf("sku", "quantity", "pickup", "currency", "total_pence"))
         require(row["currency"] == JsonPrimitive("GBP"))
         val sku = CanonicalFeedEvent.text(row, "sku", 24).also { require(Sku.matches(it)) }
-        val pickup = CanonicalFeedEvent.text(row, "pickup", 1).also { require(it in setOf("A", "B")) }
+        val pickup = pickup(row)
         val quantity = number(row, "quantity", 99).toInt().also { require(it > 0) }
         return BrowserOrder(sku, quantity, pickup, number(row, "total_pence", 1_000_000).toInt())
     }
+
+    private fun pickup(row: JsonObject) =
+        CanonicalFeedEvent.text(row, "pickup", 1).also { require(it == "A" || it == "B") }
 
     private fun number(row: JsonObject, name: String, max: Long): Long =
         CanonicalFeedEvent.number(row, name).also { require(it <= max) }

@@ -277,6 +277,33 @@ class CanonicalViewerControllerTest {
         }
     }
 
+    @Test fun correctedPickupRechecksThePreviousReviewAtTheSocketBoundary() = runTest {
+        exercise {
+            opened()
+            val review = BrowserObservation(4, 1000, BrowserStep.Review, BrowserOrder("B2", 3, "B", 615), 1, 8)
+            val paused = BrowserObservation(5, 1010, BrowserStep.Paused, null, null, null)
+            val observed = ObservedBrowserTimeline(repo.link.attachment.snapshot.owner,
+                BrowserTimeline("c".repeat(32), 1030, 1020, listOf(review, paused)), 200)
+            viewer.state.value = viewer.state.value.copy(browserTimeline = observed)
+            var attempts = 0
+            repo.link.browserCommand = { _, command, permitted ->
+                attempts++
+                assertEquals(BrowserControl.ResumePickupA, command)
+                assertFalse(permitted())
+                throw CanonicalReviewChanged()
+            }
+            viewer.controlBrowser(observed, BrowserControl.ResumePickupB) { true }
+            assertNull(viewer.state.value.browserControlFeedback)
+            viewer.controlBrowser(observed, BrowserControl.ResumePickupA) { true }
+            assertEquals(BrowserDecisionFeedback.Sending, viewer.state.value.browserControlFeedback)
+            val revised = observed.copy(timeline = observed.timeline.copy(events = listOf(review.copy(revision = 2), paused)))
+            viewer.state.value = viewer.state.value.copy(browserTimeline = revised, browserControlFeedback = null)
+            tests.runCurrent()
+            assertEquals(1, attempts)
+            assertNull(viewer.state.value.browserControlFeedback)
+        }
+    }
+
     @Test fun browserStopNeverClaimsCancellationOrRepeatsWhenItsReplyIsLost() = runTest {
         exercise {
             opened()
