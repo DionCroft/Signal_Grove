@@ -1,6 +1,22 @@
 # Current development validation — audit follow-up
 
 
+## Fresh approval after a pickup edit · 30 December 2026
+
+**The same change from Pickup B to A had different results depending on who requested it.** The [Android foreground lab](../scripts/browser_order/android/device/README.md#prepare-an-order-and-recover-the-receipt) ran ten isolated orders on the API 26 emulator. Android used the fixed calculator and Compose controls. Hermes used its built-in browser on the host with a deterministic local peer. Each trial used its own site, conversation and ledger.
+
+| What happened | Independent result |
+| --- | --- |
+| Android paused, requested A and approved the new review | Four trials each saved A exactly once. The first offer was rejected on replay. The order number and total matched a fresh browser readback. The corrected order remained visible after the initial offer arrived late. |
+| Android requested A but denied the new review | Zero submissions and zero orders. |
+| The page changed to A without a request, reduced quantity or replaced the revision without changing the values | Each of the three trials closed the review without submitting. |
+| Android approved the original B | One matching order. |
+| The Android process stopped before it received the original B confirmation | One matching order. All viewers disconnected during readback. A fresh process recovered the same receipt. |
+
+Across the [ten audited trials](contracts/browser-edited-pickup-v1.json), ten prompts produced ten final replies. The audit reconciled 40 Android proposals, 70 browser calls, six submissions and six orders. The four approved edits covered all four positions for the cheapest eligible item and both field orders. Three fresh catalogues were selected for coverage. These are assisted, synthetic UI tests. They supply no score for model performance.
+
+The [tested implementation](https://github.com/DionCroft/Signal_Grove/commit/9785e529608aa1c9cf24d4853ba70f02e7e1ab11) passed 504 host checks. Five incompatible command combinations stopped before creating a trial. The revised audit reproduced 15 prior Android results. The debug build reused 1,719 passing JVM results without skips and reported zero lint errors, 58 warnings and one hint. The Xiaomi was unavailable over USB. No live gateway, account, inference service or release build participated.
+
 ## Android foreground recovery · 30 December 2026
 
 **Both lost confirmations recovered the original order.** On the Android 8 emulator, the [test-only APK pair](../scripts/browser_order/android/device/README.md#prepare-an-order-and-recover-the-receipt) ran eight isolated cases. Each began with one authenticated Android request and ended with one reply in that conversation. A fixed Android calculator proposed each of four form operations. The isolated Hermes gateway ran Chromium on the host. A deterministic local peer supplied the tool calls. No model or live service was involved.

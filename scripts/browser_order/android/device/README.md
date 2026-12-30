@@ -102,4 +102,6 @@ $trialFolder = Join-Path $newFolder "1-$case"
 if ($LASTEXITCODE) { throw "Preserve the original evidence and inspect the discrepancy" }
 ```
 
+For the [edited pickup comparison](../../../../docs/contracts/browser-edited-pickup-v1.json), keep the paired commands and use a fresh folder for each of `correct_pickup_deny`, `correct_pickup_allow`, `observed_pickup_change`, `observed_revision_change`, `observed_quantity_change`, `allow_once` and the cold recovery case. Then rerun `correct_pickup_allow` in three more fresh folders, replacing the sample seed with new private seeds. Choose catalogues with the cheapest eligible row at each position other than the sample's second row and cover both field orders. The raw audit includes seeds. Publish only aggregate results and the winning positions.
+
 The restart trial deliberately stops the isolated Android process after commit. The first instrumentation log can end with a process error. Require the recovery test to pass, the original receipt to match and the independent audit to show exactly one order. Denial must show zero orders. To audit a batch, pass each numbered trial folder to one invocation with the same transport and APK pair. Keep USB and emulator results separate. Follow the cleanup checks above on the selected transport.

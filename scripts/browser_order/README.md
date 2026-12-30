@@ -162,7 +162,8 @@ $common = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--receip
 $trials = @()
 foreach ($case in "allow_once", "deny", "browser_confirmation_lost_after_commit",
          "phone_ack_lost_after_commit", "cancel_before_save", "observed_quantity_change",
-         "pause_resume", "correct_pickup_deny", "stop_during_save", "restart",
+         "observed_pickup_change", "observed_revision_change", "pause_resume",
+         "correct_pickup_deny", "correct_pickup_allow", "stop_during_save", "restart",
          "expired", "wrong_profile", "revoked",
          "planner-example-217", "planner-example-02") {
     $dir = Join-Path $scratch $case
@@ -185,6 +186,8 @@ if ($LASTEXITCODE) { throw "The closed records disagree" }
 ```
 
 The three [closed-review cases](../../docs/contracts/browser-order-activity-v1.md#why-a-review-closed) use the same disposable conversation flow. In `expired`, Android waits for the open dialog to expire. In `wrong_profile`, the test switches the displayed owner while the old review is open. A separate synthetic host request checks the gateway refusal in each case. In `revoked`, Android chooses Allow once and the fixture withdraws the review before dispatch. A fresh viewer checks the closed state and submits both late choices against that closed review. The host checks that neither releases a save.
+
+To compare the two paths to Pickup A, run `correct_pickup_allow` and `observed_pickup_change` with the same seed in separate stores. Both show A on a second page. Only the first has an explicit Android edit followed by a separate approval. It must save A once. The second must close the old review and leave the ledger empty. Repeat with `correct_pickup_deny` to test declining the edit. Keep all edited cases out of the unassisted benchmark.
 
 The audit checks the four consumed proposals, the actual tool programs and their results, the current approval and review, submission count, saved order, verified receipt and final conversation. For the restart case it also checks that readback occurred while no viewer was connected. Keep raw run directories local. They contain synthetic sign-in material and machine-specific data. A failed test can already have saved an order. Inspect that run and use a new disposable store for any further trial.
 
