@@ -2,6 +2,8 @@
 
 This headless lab runs the app's native generation functions on a disposable Android x86_64 guest or a [separately authorized ARM64 phone](#physical-arm64-lab). It creates a DEX and one test library outside the app. It doesn't install an APK, use the app's storage, contact Hermes or open a browser. The [Java probe](../NativeLlmBindings.java) pins the public packets and two GGUF digests. Every prompt uses a new native context with the active model's chat template. Only final answer bytes go to the private scoring journal.
 
+For paced resource measurements with a matched idle screen, use the separate [foreground lab](../sustain/README.md). It builds a disposable debug package and retains only timing, counts and device measurements. Keep the headless probe for grading model responses.
+
 ## Build the probe
 
 Run from the repository root. Set `$sdk` to the Android SDK, `$jdk` to a JDK with Java 8 target support, `$archive` to the local llama.cpp source archive already used by [the app](../../../../app/src/main/cpp/CMakeLists.txt), and `$work` to a new private scratch directory on the work drive. The standalone build verifies the archive before extracting it. This example uses PowerShell 7.

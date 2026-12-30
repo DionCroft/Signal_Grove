@@ -1,6 +1,24 @@
 # Current development validation — audit follow-up
 
 
+## Foreground resource rehearsal · 30 December 2026
+
+**The disconnected Android 8 emulator completed all three 90-second runs.** The [separate test app](../scripts/browser_order/android/sustain/README.md) paced three local requests or three idle intervals 30 seconds apart. The [tested code](https://github.com/DionCroft/Signal_Grove/commit/346bad7a1d67bb0d79cf27b53aeec108211e2c16) uses the app's JNI with a portable CPU build. Each model saw the same first three public constrained catalogue questions. It logged timing and counts, discarding generated text. Nothing reached a browser, gateway or production app.
+
+| Final emulator build | Completed intervals | Median first text | Median call | Peak sampled PSS | After close |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle screen | 3/3 | — | — | 14.3 MiB | 14.2 MiB |
+| Qwen2.5 0.5B | 3/3 | 7.533 s | 8.283 s | 654.3 MiB | 57.1 MiB |
+| LFM3 1.7B | 3/3 | 6.980 s | 7.706 s | 1,265.3 MiB | 187.2 MiB |
+
+The [aggregate record](contracts/browser-android-sustain-v1.json) covers the final build only. First text begins at prompt counting and ends on the first nonblank answer bytes. PSS was sampled before load, after load, every three seconds and at shutdown. The guest reported AC power and no thermal status. These short runs cannot establish battery drain, Xiaomi performance, sustained heat or selection accuracy.
+
+**Interruptions.** Sending Qwen to the background and tapping Stop during LFM3 each ended the run with zero completed intervals. In another trial the process was force-stopped after Qwen loaded. Reopening the launcher created no run, the unfinished journal stayed byte-identical and the checker refused to score it. The host initially wrote Windows line endings. Fresh binary exports matched all 11 guest file digests, including five earlier development runs. No raw journal, model file, key or APK is published.
+
+**Regression evidence.** All 349 Python checks passed across 291 planner, nine demo, 21 review, 14 order and 14 preview tests. The review suite required its standalone entry point with an explicit scratch path. The Android runtime passed 36 separate health assertions. The final installed package matched the locally verified lab APK. The disposable guest and its private ADB server were stopped.
+
+**Still open.** Three supervised, unplugged 30-minute trials per model plus three matched idle trials, physical screen-off and return-to-chat checks, and independent evidence of radio and environmental conditions. The physical series checker was exercised only on synthetic measurements. Model-driven browser actions remain disabled.
+
 ## Paired selection capture · 30 December 2026
 
 **The response recorder and the serving observer agreed on 64 synthetic calls.** No stock or Armin inference ran. The [capture protocol](contracts/browser-selection-v1.md#collect-a-block-at-the-serving-boundary) keeps the grading key separate and checks the original response bytes against the serving observations.

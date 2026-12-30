@@ -1,0 +1,107 @@
+{
+  "context": 4096,
+  "dex_sha256": "4a5980fe627ae1bacf047ddf53ea0d512145f622d5e30db0222526df25d60206",
+  "inference_can_act": false,
+  "interrupted_journal": "incomplete",
+  "interval_ms": 30000,
+  "library_sha256": "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9",
+  "max_input": 1024,
+  "max_output": 128,
+  "measured_battery_drain": null,
+  "network": "offline",
+  "packet_sha256": "2b08299e6d06ceaee2f23c2654f775ce4e4ddf445253b9910e44ae79fff7b687",
+  "physical_phone": false,
+  "runs": [
+    {
+      "baseline_kib": 13577,
+      "condition": "qwen",
+      "disposed_kib": 58441,
+      "min_free_kib": 4267208,
+      "mode": "rehearsal",
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "outcome": "finished",
+      "ready_kib": 588373,
+      "sampled_peak_kib": 669957,
+      "samples": 35,
+      "slots": 3,
+      "timing": {
+        "median_first_ms": 7533,
+        "median_latency_ms": 8283,
+        "outcomes": {
+          "ok": 3
+        },
+        "sampled_per_decode_s": 29.864
+      },
+      "trial_ms": 91113
+    },
+    {
+      "baseline_kib": 13747,
+      "condition": "lfm3",
+      "disposed_kib": 191710,
+      "min_free_kib": 4201440,
+      "mode": "rehearsal",
+      "model_sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "outcome": "finished",
+      "ready_kib": 1187443,
+      "sampled_peak_kib": 1295665,
+      "samples": 35,
+      "slots": 3,
+      "timing": {
+        "median_first_ms": 6980,
+        "median_latency_ms": 7706,
+        "outcomes": {
+          "ok": 3
+        },
+        "sampled_per_decode_s": 22.51
+      },
+      "trial_ms": 92168
+    },
+    {
+      "baseline_kib": 13115,
+      "condition": "idle",
+      "disposed_kib": 14590,
+      "min_free_kib": 4455060,
+      "mode": "rehearsal",
+      "model_sha256": null,
+      "outcome": "finished",
+      "ready_kib": 13829,
+      "sampled_peak_kib": 14610,
+      "samples": 34,
+      "slots": 3,
+      "timing": {
+        "median_first_ms": null,
+        "median_latency_ms": null,
+        "outcomes": {
+          "idle": 3
+        },
+        "sampled_per_decode_s": null
+      },
+      "trial_ms": 90049
+    },
+    {
+      "condition": "lfm3",
+      "disposed_kib": 260885,
+      "mode": "rehearsal",
+      "model_sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "outcome": "cancelled",
+      "sampled_peak_kib": 1278141,
+      "samples": 5,
+      "slots": 0,
+      "trial_ms": 5608
+    },
+    {
+      "condition": "qwen",
+      "disposed_kib": 173338,
+      "mode": "rehearsal",
+      "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "outcome": "background",
+      "sampled_peak_kib": 647563,
+      "samples": 5,
+      "slots": 0,
+      "trial_ms": 4342
+    }
+  ],
+  "scope": "isolated_android_26_emulator_rehearsal",
+  "steady_ms": 90000,
+  "threads": 4
+}
