@@ -5,7 +5,12 @@ from planner_action import parse_action
 from verify_order import matches_request, require
 
 
-def _step(page):
+def _step(page, *, path=False):
+    fresh = True
+    if path:
+        require(type(page) is dict and type(page.get("current_revision")) is bool, "missing freshness")
+        page = page.copy()
+        fresh = page.pop("current_revision")
     require(type(page) is dict and set(page) == {
         "title", "columns", "rows", "current", "fields", "request_review", "revision"
     } and page["title"] == "Lab supplies", "unexpected form")
@@ -53,8 +58,10 @@ def _step(page):
 
     q, p = state["quantity"], state["pickup"]
     require((q is None or type(q) is int and 1 <= q <= 99) and p in (None, "A", "B")
-            and (q is not None or p is not None), "unexpected values")
-    if q is None and p == "B":
+            and (path or q is not None or p is not None), "unexpected values")
+    if not fresh:
+        step = dict(op="stop")
+    elif q is None and ((path and p is None) or (not path and p == "B")):
         step = dict(op="fill", element=fill, value=3)
     elif q == 3 and p is None:
         step = dict(op="choose", element=choose)
@@ -65,10 +72,10 @@ def _step(page):
     return controls, dict(step, revision=page["revision"])
 
 
-def check(page, raw):
+def check(page, raw, *, path=False):
     """Recompute from the trusted observation alone. Return only a diagnostic label."""
     try:
-        controls, needed = _step(page)
+        controls, needed = _step(page, path=path)
     except AssertionError:
         return "invalid_view"
     try:

@@ -62,6 +62,15 @@ def _validate_comparisons(items, states):
     return row
 
 
+def _validate_path(items, states):
+    require(type(states) is list and len(states) == 6, "expected six path views")
+    row, _ = _checked_pairs(items, states)
+    require([(s["quantity"], s["pickup"]) for s in states] ==
+            [(None, None), (3, None), (3, "B"), (2, "B"), (3, "A"), (3, "B")],
+            "unexpected order or values in form path")
+    return row
+
+
 # Live values are properties, not necessarily reflected in the DOM attributes.
 _READ = """() => {
     const form = document.querySelector('main > form');
@@ -110,6 +119,11 @@ def _route(route, page, url, requests):
 
 
 def _view(context, url, row, state, expected):
+    rendered, (observed,) = _observe_tab(context, url, row, [state], expected)
+    return rendered, observed
+
+
+def _observe_tab(context, url, row, states, expected):
     before = set(context.pages)
     page = context.new_page()
     requests = []
@@ -125,14 +139,17 @@ def _view(context, url, row, state, expected):
         rendered = catalogue_view(response, url)
         require(rendered == expected, "catalogue or field order changed")
         markup = page.evaluate("document.body.innerHTML")
-        _read(page, url, markup, dict(sku=None, quantity=None, pickup=None))
+        previous = _read(page, url, markup, dict(sku=None, quantity=None, pickup=None))
         page.locator("input[name=sku]").nth(row).check()
-        if state["quantity"] is not None:
-            page.locator("#quantity").fill(str(state["quantity"]))
-        if state["pickup"] is not None:
-            page.locator("#pickup").select_option(value=state["pickup"])
-        observed = _read(page, url, markup, state)
-        require(context.pages == [page], "unexpected tab")
+        observed = []
+        for state in states:
+            if state["quantity"] != previous["quantity"]:
+                page.locator("#quantity").fill(str(state["quantity"]))
+            if state["pickup"] != previous["pickup"]:
+                page.locator("#pickup").select_option(value=state["pickup"])
+            previous = _read(page, url, markup, state)
+            require(context.pages == [page], "unexpected tab")
+            observed.append(previous)
     finally:
         page.close()
         context.unroute("**/*", handle)
@@ -156,7 +173,12 @@ def capture_comparisons(browser, seed, folder, states):
     return _capture(browser, seed, folder, states, _validate_comparisons)
 
 
-def _capture(browser, seed, folder, states, validate):
+def capture_path(browser, seed, folder, states):
+    """Observe the three guarded steps on one tab and three independent comparison views."""
+    return _capture(browser, seed, folder, states, _validate_path, first_tab=3)
+
+
+def _capture(browser, seed, folder, states, validate, *, first_tab=1):
     expected = read_catalogue(render_catalogue(seed))
     require(expected[0] == catalogue(seed), "unexpected seed catalogue")
     row = validate(expected[0], states)
@@ -167,12 +189,15 @@ def _capture(browser, seed, folder, states, validate):
             context = browser.new_context(service_workers="block")
             try:
                 context.set_default_timeout(5000)
-                for state in states:
-                    (items, fields), current = _view(context, site.url, row, state, expected)
+                if first_tab > 1:
+                    _, path = _observe_tab(context, site.url, row, states[:first_tab], expected)
+                    observed.extend(path)
+                for state in states[len(observed):]:
+                    _, current = _view(context, site.url, row, state, expected)
                     observed.append(current)
             finally:
                 context.close()
     finally:
         _verify_ledger(site.db_path)
-    require(site.gets == len(states) and not site.refused, "unexpected site requests")
-    return dict(items=items, fields=fields, states=observed)
+    require(site.gets == 1 + len(states) - first_tab and not site.refused, "unexpected site requests")
+    return dict(items=expected[0], fields=expected[1], states=observed)

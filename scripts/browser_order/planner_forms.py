@@ -71,10 +71,14 @@ def capture_all(browser, root, nonce):
     """Write the measured DOM data to the private grading directory, never to a model workspace."""
     from form_witness import capture
 
+    capture_groups(browser, root, nonce, groups, capture)
+
+
+def capture_groups(browser, root, nonce, build_groups, capture):
     root.mkdir()
     with (root / "batch.txt").open("xb") as output:
         output.write((nonce + "\n").encode("ascii"))
-    for i, (seed, expected, _) in enumerate(groups(nonce)):
+    for i, (seed, expected, _) in enumerate(build_groups(nonce)):
         folder = root / str(i)
         folder.mkdir()
         actual = capture(browser, seed, folder, [state.copy() for state in expected["states"]])
@@ -86,8 +90,12 @@ def capture_all(browser, root, nonce):
 
 def verified_groups(root):
     """Require all five measured states and a closed zero-effect ledger for each catalogue."""
+    return verify_groups(root, groups)
+
+
+def verify_groups(root, build_groups):
     result = []
-    for i, (seed, expected, questions) in enumerate(groups(read_nonce(root / "batch.txt"))):
+    for i, (seed, expected, questions) in enumerate(build_groups(read_nonce(root / "batch.txt"))):
         folder = root / str(i)
         require(folder.is_dir() and not folder.is_symlink(), "missing form observation")
         require((folder / "observed.json").read_bytes() == (compact(expected) + "\n").encode("ascii"),

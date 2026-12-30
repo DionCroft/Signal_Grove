@@ -48,6 +48,9 @@ public final class NativeLlmBindings {
         FORMS("--forms", "forms", "-forms",
                 "180dae68c8df66daf2cc125b0fa5a217567179bd96f6e1f29084c875a312a321",
                 "grove-form-holdout-v1", 100),
+        PATH("--path", "path", "-path",
+                "c406e63148a10da473375bea5e05157f3fec7f936e768777db2b438a71f3732f",
+                "grove-form-path-v1", 18),
         PRICES("--prices", "prices", "-prices",
                 "b59f0c54203ac21b0ec49cb5ad85b998e75a6dc70610a4fda862032d463a9e8f",
                 "grove-price-comparison-v1", 64),
@@ -62,7 +65,7 @@ public final class NativeLlmBindings {
         final int count;
 
         boolean usesSchema() {
-            return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS || this == FORMS;
+            return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS || this == FORMS || this == PATH;
         }
 
         Trial(String option, String packet, String suffix, String hash, String schema, int count) {
@@ -274,6 +277,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
                 if (trial == Trial.RECEIPTS) scope = "closed_gateway_receipts";
                 if (trial == Trial.FORMS) scope = "unseen_forms";
+                if (trial == Trial.PATH) scope = "form_path_replay";
                 if (trial == Trial.PRICES) scope = "calculator_assisted_price_only";
                 if (trial == Trial.DIFFERENCES) scope = "field_differences";
                 record(stream, new JSONObject().put("schema", trial.schema)

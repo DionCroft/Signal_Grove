@@ -97,7 +97,7 @@ class Probe:
         return {"id": self.revision, "prompt": self.prompt}
 
 
-def probes(seed, *, form_checks=False):
+def probes(seed, *, form_checks=False, path_checks=False):
     items, fields = read_catalogue(render_catalogue(seed))
     order = expected_order(items)
     if items != catalogue(seed) or order is None or not matches_request(catalogue(seed), order):
@@ -156,6 +156,20 @@ def probes(seed, *, form_checks=False):
 
     def form(rows=items, **changes):
         return dict(title="Lab supplies", rows=rows, current={**selected, **changes})
+
+    if path_checks:
+        # Private replays only. Preserve every existing packet, including the one-field holdout.
+        def step(case, target=None, *, fresh=True, **changes):
+            page = dict(form(**changes), current_revision=fresh)
+            return question(case, page, target, **({"value": 3} if target == "quantity" else {}))
+
+        yield step("blank", "quantity", quantity=None, pickup=None)
+        yield step("pickup", "B", pickup=None)
+        yield step("ready", "review")
+        yield step("quantity_changed", quantity=2)
+        yield step("pickup_changed", pickup="A")
+        yield step("superseded", fresh=False)
+        return
 
     # Exactly one missing field per extraction probe. This doesn't grade field order.
     yield question("selection", form(sku=None), order["sku"])
