@@ -19,7 +19,7 @@ class PhoneAudit(unittest.TestCase):
                              confirmed_review_sequence=56, authenticated_review=True, browser_activity_recovered=True,
                              android_process_restart_verified=False, client_disconnect_simulated=False,
                              android_disconnected_after_save=False, browser_confirmation_lost=False,
-                             stop_before_confirmation=False, control_from_android=False)
+                             stop_before_confirmation=False, control_from_android=False, android_prompt_and_decision=True)
         scope = dict(run_id=RUN, session_id="lab", profile="default", revision=1, destination=DEST)
         self.site = dict(run_id=RUN, state="spent", body=json.dumps(dict(scope, **ORDER)))
         self.offer = dict(scope, operation="save_order", expires_ms=100, order=ORDER.copy())
@@ -72,6 +72,77 @@ class PhoneAudit(unittest.TestCase):
         for key in ("client_disconnect_simulated", "android_disconnected_after_save"):
             with self.subTest(key=key), self.assertRaises(AssertionError):
                 check_outcome(dict(record, **{key: False}), self.events)
+
+    def refusal(self, case):
+        revoked = case == "revoked"
+        self.events[7:] = [dict(kind="denied", reason=case, at_ms=100 if case == "expired" else 90)]
+        self.site.update(state="revoked" if revoked else "cancelled", expires=None)
+        self.offer.update(id="c" * 32)
+        replay = dict(reconnected=True, hidden=True, late_choices_checked=2, site_state=self.site["state"])
+        self.evidence.update(case=case, observed_control_tail=["denied"], refusal_replay=replay,
+                             receipt_match=False, server_record_match=False, browser_readback_match=False,
+                             reply_matches_receipt=False, accepted_submissions=0, android_prompt_and_decision=revoked)
+        check_outcome(self.evidence, self.events)
+        self.assertEqual(self.decide(**({} if revoked else dict(choice=None, received_ms=None))), DEST)
+
+    def test_replay_cannot_relabel_or_reopen_a_closed_order(self):
+        for case in ("wrong_profile", "expired", "revoked"):
+            self.refusal(case)
+            for changes in (dict(reconnected=False), dict(hidden=False), dict(late_choices_checked=1),
+                            dict(late_choices_checked=2.0), dict(site_state="pending")):
+                replay = dict(self.evidence["refusal_replay"], **changes)
+                with self.subTest(case=case, changes=changes), self.assertRaises(AssertionError):
+                    check_outcome(dict(self.evidence, refusal_replay=replay), self.events)
+            for changes in (dict(refusal_replay=None), dict(android_prompt_and_decision=case != "revoked"),
+                            dict(receipt_match=True), dict(reply_matches_receipt=True), dict(accepted_submissions=1)):
+                with self.subTest(case=case, changes=changes), self.assertRaises(AssertionError):
+                    check_outcome(dict(self.evidence, **changes), self.events)
+            for reason in (None, "denied", "expired" if case != "expired" else "wrong_profile"):
+                with self.subTest(case=case, reason=reason), self.assertRaises(AssertionError):
+                    check_outcome(self.evidence, self.events[:-1] + [dict(self.events[-1], reason=reason)])
+            del self.events[-1]["reason"]
+            with self.assertRaises(AssertionError):
+                check_outcome(self.evidence, self.events)
+
+    def test_expiry_and_mismatch_have_no_recorded_decision_and_opposite_deadlines(self):
+        for case in ("expired", "wrong_profile"):
+            self.refusal(case)
+            no_choice = dict(choice=None, received_ms=None)
+            for changes in (dict(choice="deny"), dict(choice="allow_once"), dict(received_ms=75),
+                            dict(body=json.dumps(dict(self.offer, profile="guest")))):
+                with self.subTest(case=case, changes=changes), self.assertRaises(AssertionError):
+                    self.decide(**{**no_choice, **changes})
+            self.events[-1]["at_ms"] = 99 if case == "expired" else 100
+            with self.assertRaises(AssertionError):
+                self.decide(**no_choice)
+
+    def test_withdrawal_must_end_site_authority(self):
+        for case in ("expired", "wrong_profile", "revoked"):
+            self.refusal(case)
+            choice = {} if case == "revoked" else dict(choice=None, received_ms=None)
+            closed = self.site.copy()
+            for change in (dict(state="pending"), dict(state="spent"), dict(expires=100),
+                           dict(state="cancelled" if case == "revoked" else "revoked")):
+                self.site = dict(closed, **change)
+                with self.subTest(case=case, change=change), self.assertRaises(AssertionError):
+                    self.decide(**choice)
+
+    def test_revocation_requires_a_valid_allow_once(self):
+        self.refusal("revoked")
+        for changes in (dict(choice="deny"), dict(choice=None, received_ms=None), dict(received_ms=101),
+                        dict(received_ms=69), dict(received_ms=91)):
+            with self.subTest(change=changes), self.assertRaises(AssertionError):
+                self.decide(**changes)
+
+    def test_explicit_deny_and_other_events_cannot_carry_a_closure_reason(self):
+        self.events[7:] = [dict(kind="denied", at_ms=90)]
+        self.evidence.update(case="deny", observed_control_tail=["denied"])
+        check_outcome(self.evidence, self.events)
+        for pos in (6, 7):
+            events = self.events.copy()
+            events[pos] = dict(events[pos], reason="expired")
+            with self.assertRaises(AssertionError):
+                check_outcome(self.evidence, events)
 
     def test_resume_change_requires_a_new_review_and_correct_pickup(self):
         self.events[7:] = [dict(kind="paused", at_ms=75), dict(kind="resuming", at_ms=80, pickup="A", revision=1),

@@ -55,6 +55,11 @@ CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES + ("previ
 PLUGIN = "plugin.signal-grove-browser-lab."
 TIMELINE = PLUGIN + "timeline"
 DENIED = "Synthetic browser order denied."
+PHONE_REFUSALS = {
+    "expired": "Order review expired. Nothing was saved.",
+    "wrong_profile": "Order profile mismatch. Nothing was saved.",
+    "revoked": "Order approval revoked. Nothing was saved.",
+}
 
 
 class Scenario:
@@ -539,8 +544,10 @@ def verify_refusal_replay(channel, activity, site, offer, expected, case):
             "controller left the terminal state")
     sequence = activity.boundary()["sequence"]
     timeline = read_timeline(channel, sid, site.run_id, sequence - 1)
-    require(sequence == 5 and timeline["latest_sequence"] == sequence
+    require(sequence == (8 if activity.phone_steps else 5) and timeline["latest_sequence"] == sequence
             and [e["kind"] for e in timeline["events"]] == ["denied"], "refusal was replayed as new work")
+    if activity.phone_steps:
+        require(timeline["events"][0]["reason"] == case, "replayed a different closure")
     with site.db() as db:
         (state,), = db.execute("SELECT state FROM review WHERE run_id=?", (site.run_id,))
     expected_state = {"deny": "denied", "revoked": "revoked"}.get(case, "cancelled")
@@ -802,10 +809,12 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     if phone_steps:
         require(android_review and android and receipt_card and not controller_lease and case in PHONE_CASES
                 and scenario.guest.activity is activity, "invalid phone planner trial")
+    phone_refusal = phone_steps and case in PHONE_REFUSALS
+    changed = case in CHANGED_CASES
+    observe_only = changed or (phone_refusal and case != "revoked")
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     gap = ViewerGap(scratch, controller_lease, android_review) if disconnect_all else None
-    changed = case in CHANGED_CASES
     cancel = case == "cancel_before_save"
     deny = case in ("deny", "correct_pickup_deny", "preview_withheld")
     require(scenario.shadow == (case == "catalogue_only"), "wrong Android trial role")
@@ -856,7 +865,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             original.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
             android_observe, android_settled, stop_client = stack.enter_context(
-                android(sid, context, activity, choice="observe" if changed else choice,
+                android(sid, context, activity, choice="observe" if observe_only else choice,
                         prompt=scenario.prompt, case=case,
                         restart=android_restart))
             admission = android_observe("browser_prompt_admitted ", prefix=True, pulse=False)
@@ -948,8 +957,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(page == response.frame.page, "review moved to another tab")
             require(observe.review["sku"] == current[index]["sku"]
                     and matches_request(current, observe.review), "review differs from selection")
+        # Let the emulator display the dialog before its real deadline passes.
+        lifetime = (7_000 if phone_steps else 1_250) if case == "expired" else 35_000
         offer = publish_review(activity, channel, site, page, observation, expected_review,
-                               withheld=case == "preview_withheld", lifetime_ms=1_250 if case == "expired" else 35_000)
+                               withheld=case == "preview_withheld", lifetime_ms=lifetime)
         first_timeline = read_timeline(channel, sid)
         prefix = ["received", "gateway_started", *(STAGES if phone_steps else ("catalogue",)), "review"]
         review_cursor = len(prefix)
@@ -960,6 +971,15 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         # Review is an observed boundary. The controller is the only caller that can grant Save.
         pre_decision = rows(site)
         require(pre_decision == (0, 0) and not observe.submits, "browser submitted before review")
+        if phone_refusal:
+            # Synchronize the fault with the real review UI. Only revocation follows a phone Allow.
+            # A synthetic host checks the server independently on expiry and profile mismatch.
+            android_observe("browser_refusal_ready")
+            pending = activity.decision(offer)
+            require((pending is None if observe_only else pending and pending[0] == "allow_once")
+                    and activity.step() == "review" and rows(site) == (0, 0) and not observe.submits,
+                    "unexpected decision or submission at phone review boundary")
+            scenario.final_reply = PHONE_REFUSALS[case]
         if changed:
             require(matches_request(catalogue, observe.review), "original form differed from the request")
             observation, revised = observe_replacement(
@@ -1177,7 +1197,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 if android_review:
                     android_observe("browser_socket_closed")
             else:
-                activity.record("cancelled" if cancel else "denied")
+                activity.record("cancelled" if cancel else "denied", **({"reason": case} if phone_refusal else {}))
         tail = read_timeline(channel, sid, site.run_id, review_cursor)
         expected_tail = ["saving", "saved", "verified"] if allow else ["denied"]
         if changed:
@@ -1231,9 +1251,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if client_loss:
             gateway_delta = [row for row in full["events"] if last_confirmed < row["seq"] <= end["last_sequence"]]
             require(end["events"] == gateway_delta, "reconnected viewer saw different browser events")
-        if not android and case in ("wrong_profile", "expired", "revoked", "deny", "changed_review",
-                                    "stale_revision", "early_pickup_allow"):
-            original.close()
+        if phone_refusal or (not android and case in ("wrong_profile", "expired", "revoked", "deny",
+                                                       "changed_review", "stale_revision", "early_pickup_allow")):
+            channel.ws.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
             result["refusal_replay"] = verify_refusal_replay(channel, activity, site, offer, expected_review, case)
             require(not observe.saves and not observe.submits, "late choice submitted a refused order")
@@ -1281,7 +1301,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     deterministic_provider_requests=scenario.requests,
                     browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
                     android_activity_verified=android_observe is not None, authenticated_review=True,
-                    android_prompt_and_decision=android_review and not (cancel or changed), android_prompt=android_review,
+                    android_prompt_and_decision=android_review and not (cancel or observe_only), android_prompt=android_review,
                     control_from_android=android_review and case in CONTROL_CASES,
                     review_count=count, stop_before_confirmation=stop_in_flight and held.committed.is_set(),
                     observed_control_tail=[item["kind"] for item in tail["events"]], observed_save_count=len(observe.saves),

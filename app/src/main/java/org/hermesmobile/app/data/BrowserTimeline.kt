@@ -29,13 +29,18 @@ internal data class BrowserOrder(val sku: String, val quantity: Int, val pickup:
     override fun toString() = "BrowserOrder(redacted)"
 }
 
+internal enum class BrowserClosureReason(val wire: String) {
+    Expired("expired"), WrongProfile("wrong_profile"), Revoked("revoked")
+}
+
 internal data class BrowserObservation(
     val sequence: Int, val atMs: Long, val step: BrowserStep, val order: BrowserOrder?,
     val revision: Int?, val gatewaySequence: Long?,
     // Only a requested change. The updated order must come from a later browser observation.
     val pickup: String? = null,
     val reference: String? = null,
-    val plan: BrowserPhonePlan? = null
+    val plan: BrowserPhonePlan? = null,
+    val reason: BrowserClosureReason? = null
 ) {
     override fun toString() = "BrowserObservation($step)"
 }
@@ -53,6 +58,7 @@ internal data class BrowserTimeline(
     val latest get() = events.lastOrNull()
     val lastReview get() = events.lastOrNull { it.step == BrowserStep.Review }
     val canControl get() = lease == null || lease.status == BrowserLeaseStatus.Held
+    fun matchesOwner(owner: CanonicalFeedOwner) = !phoneSteps || phoneOwner == owner
     fun permits(command: BrowserControl) = when {
         lease?.status == BrowserLeaseStatus.StopOnly -> command == BrowserControl.Stop &&
             (latest?.step == BrowserStep.Review || latest?.step == BrowserStep.Saving)
@@ -92,7 +98,7 @@ internal object BrowserTimelineProtocol {
 
     fun control(owner: CanonicalFeedOwner, timeline: BrowserTimeline, command: BrowserControl) = buildJsonObject {
         require(RunId.matches(timeline.runId) && timeline.sequence in 1..MaxEvents)
-        require(timeline.permits(command))
+        require(timeline.matchesOwner(owner) && timeline.permits(command))
         if (command.pickup != null) put("revision", checkNotNull(timeline.lastReview?.revision))
         put("session_id", owner.sessionId)
         put("profile", owner.target.profile)
@@ -195,12 +201,16 @@ internal object BrowserTimelineProtocol {
         val corrected = step == BrowserStep.Resuming && "pickup" in row
         val revision = review || corrected
         val planned = phoneSteps && step in BrowserPhonePlanProtocol.Steps
+        val reason = if (phoneSteps && step == BrowserStep.Denied && "reason" in row) {
+            requireNotNull(BrowserClosureReason.entries.singleOrNull { row["reason"] == JsonPrimitive(it.wire) })
+        } else null
         val canonical = order || planned || step == BrowserStep.Catalogue || step == BrowserStep.Saved
         val expected = buildSet {
             addAll(listOf("sequence", "at_ms", "kind"))
             if (order) add("order")
             if (receipt) add("reference")
             if (planned) add("page")
+            if (reason != null) add("reason")
             if (revision) add("revision")
             if (corrected) add("pickup")
             if (canonical) add("gateway_sequence")
@@ -213,7 +223,8 @@ internal object BrowserTimelineProtocol {
             if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null,
             if (corrected) pickup(row) else null,
             if (receipt) CanonicalFeedEvent.text(row, "reference", 18).also { require(Reference.matches(it)) } else null,
-            if (planned) BrowserPhonePlanProtocol.read(runId, step, row["page"], prior) else null
+            if (planned) BrowserPhonePlanProtocol.read(runId, step, row["page"], prior) else null,
+            reason
         )
     }
 

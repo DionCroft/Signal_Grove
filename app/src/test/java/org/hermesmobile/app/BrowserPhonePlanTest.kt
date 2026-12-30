@@ -2,6 +2,7 @@ package org.hermesmobile.app
 
 import kotlinx.serialization.json.*
 import org.hermesmobile.app.data.*
+import org.hermesmobile.app.ui.ObservedBrowserTimeline
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -163,6 +164,78 @@ class BrowserPhonePlanTest {
         assertFalse(original.phoneSteps)
         assertNull(original.latest?.plan)
         assertThrows(IllegalArgumentException::class.java) { BrowserPhonePlanProtocol.request(owner, original) }
+    }
+
+    @Test
+    fun distinctReviewClosuresSurviveReplayWithoutReceiptOrControls() {
+        val original = read(history.take(7))
+        for ((wire, reason) in listOf(
+            "expired" to BrowserClosureReason.Expired,
+            "wrong_profile" to BrowserClosureReason.WrongProfile,
+            "revoked" to BrowserClosureReason.Revoked
+        )) {
+            val end = event(8, "denied", ""","reason":"$wire"""")
+            val closed = read(listOf(end), original)
+            assertEquals(read(history.take(7) + end), closed)
+            assertEquals(closed, read(emptyList(), closed))
+            assertEquals(BrowserProgress.Finished, closed.progress(false, 60_000))
+            assertEquals(BrowserStep.Denied, closed.latest?.step)
+            assertEquals(reason, closed.latest?.reason)
+            assertNull(closed.latest?.reference)
+            assertNull(closed.latest?.plan)
+            assertNull(closed.latest?.order)
+            assertFalse(BrowserControl.entries.any { closed.permits(it) })
+            assertThrows(IllegalArgumentException::class.java) {
+                read(listOf(event(9, "saving")), closed)
+            }
+        }
+        assertNull(read(listOf(event(8, "denied")), original).latest?.reason)
+    }
+
+    @Test
+    fun rejectsUnrecognizedMisplacedAndAmbiguousClosureReasons() {
+        val original = read(history.take(7))
+        for (bad in listOf(
+            """null""", "true", "1", "{}", """["expired"]""", "\"\"", "\"other\"", "\"Expired\"",
+            """"revoked","reference":"$receipt"""", """"expired","order":$order""",
+            """"wrong_profile","profile":"other""""
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                read(listOf(event(8, "denied", ""","reason":$bad""")), original)
+            }
+        }
+        val reason = ""","reason":"expired""""
+        assertThrows(IllegalArgumentException::class.java) {
+            read(listOf(event(8, "saving", reason)), original)
+        }
+        val legacy = history.take(2) + listOf(event(3, "catalogue", ""","gateway_sequence":6"""),
+            event(4, "review", ""","gateway_sequence":8,"revision":1,"order":$order"""))
+        for (mode in listOf("", ""","verified_receipt":1""")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                read(legacy + event(5, "denied", reason), mode = mode)
+            }
+            assertNull(read(legacy + event(5, "denied"), mode = mode).latest?.reason)
+        }
+    }
+
+    @Test
+    fun profileSwitchDisablesPreparationAndReviewControlsOnThePreviousTimeline() {
+        val switched = owner.copy(target = owner.target.copy(profile = "other"))
+        val preparing = ObservedBrowserTimeline(owner, read(history.take(3)), 100)
+        assertTrue(preparing.canPropose(101))
+        assertFalse(preparing.copy(owner = switched).canPropose(101))
+        val reviewed = read(history.take(7))
+        val original = ObservedBrowserTimeline(owner, reviewed, 100)
+        val stale = original.copy(owner = switched)
+        assertTrue(original.writable(101))
+        assertFalse(stale.writable(101))
+        for (command in listOf(BrowserControl.Pause, BrowserControl.Stop)) {
+            assertTrue(original.permits(command, 101))
+            assertFalse(stale.permits(command, 101))
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.control(switched, reviewed, command)
+            }
+        }
     }
 
     @Test

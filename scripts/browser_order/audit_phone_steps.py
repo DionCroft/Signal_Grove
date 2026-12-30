@@ -16,7 +16,11 @@ from verify_order import matches_request, require
 
 
 REFRESH = {"correct_pickup_deny": (3, "A"), "pause_resume": (3, "B"), "observed_quantity_change": (2, "B")}
-CLOSED = {"deny": "Synthetic browser order denied.", "correct_pickup_deny": "Synthetic browser order denied.",
+REFUSALS = ("expired", "wrong_profile", "revoked")
+CLOSED = {"expired": "Order review expired. Nothing was saved.",
+          "wrong_profile": "Order profile mismatch. Nothing was saved.",
+          "revoked": "Order approval revoked. Nothing was saved.",
+          "deny": "Synthetic browser order denied.", "correct_pickup_deny": "Synthetic browser order denied.",
           "cancel_before_save": "Order cancelled. Nothing was saved.",
           "observed_quantity_change": "Order review replaced. Nothing was saved."}
 APPROVED = ("allow_once", "phone_ack_lost_after_commit", "browser_confirmation_lost_after_commit",
@@ -78,8 +82,25 @@ def check_outcome(evidence, events):
         "pause_resume": resumed + saved,
         "stop_during_save": ["saving", "reconciling", "saved", "verified"],
     }
-    require([e["kind"] for e in events[7:]] == evidence["observed_control_tail"] == tails.get(case, saved),
+    refused = case in REFUSALS
+    expected_tail = ["denied"] if refused else tails.get(case, saved)
+    require([e["kind"] for e in events[7:]] == evidence["observed_control_tail"] == expected_tail,
             "unexpected activity after first review")
+    require([i for i, e in enumerate(events) if "reason" in e] == ([7] if refused else []),
+            "misplaced or missing closure reason")
+    require(evidence["android_prompt_and_decision"] is
+            (case not in ("cancel_before_save", "observed_quantity_change", "expired", "wrong_profile")),
+            "unexpected source of decision")
+    if refused:
+        state = "revoked" if case == "revoked" else "cancelled"
+        require(events[-1]["reason"] == case and exact(evidence.get("refusal_replay"), dict(
+            reconnected=True, hidden=True, late_choices_checked=2, site_state=state)),
+            "missing or inconsistent closed review replay")
+        require(all(evidence[k] is False for k in ("receipt_match", "server_record_match",
+                                                   "browser_readback_match", "reply_matches_receipt"))
+                and exact(evidence["accepted_submissions"], 0), "refused order claims a receipt")
+    else:
+        require("refusal_replay" not in evidence, "unexpected refusal replay")
     lost = case == "phone_ack_lost_after_commit"
     restart = evidence["android_process_restart_verified"]
     require(evidence["authenticated_review"] is True and evidence["browser_activity_recovered"] is True
@@ -122,7 +143,26 @@ def check_approval(evidence, events, identity, inbox, state):
             and order["profile"] == "default" and re.fullmatch("[0-9a-f]{32}", run)
             and re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/" + run + "/save", order["destination"]),
             "site and latest Android review differ")
-    decision(evidence["case"], events[-1]["kind"], state["state"], inbox, events, order)
+    case = evidence["case"]
+    if case in REFUSALS:
+        require(len(inbox) == 1 and state["expires"] is None, "withdrawn review has a missing offer or site grant")
+        row = inbox[0]
+        offer = json.loads(row["body"])
+        expires = row["expires_ms"]
+        require(type(expires) is int and latest["at_ms"] < expires
+                and re.fullmatch("[0-9a-f]{32}", offer["id"]) and row["run_id"] == run
+                and exact(row["revision"], latest["revision"])
+                and exact(offer, dict(id=offer["id"], run_id=run, session_id=sid, profile="default",
+                                      revision=latest["revision"], destination=order["destination"],
+                                      order=latest["order"], operation="save_order", expires_ms=expires)),
+                "withdrawn review and original offer differ")
+    if case in ("expired", "wrong_profile"):
+        # These cases retire the pending site review without recording an owner decision.
+        require(state["state"] == "cancelled" and row["choice"] is None and row["received_ms"] is None
+                and (events[-1]["at_ms"] >= expires) == (case == "expired"),
+                "wrong withdrawal state, decision or expiration")
+    else:
+        decision(case, events[-1]["kind"], state["state"], inbox, events, order)
     return order["destination"]
 
 
@@ -154,7 +194,6 @@ def audit_trial(folder):
     case, seed = evidence["case"], evidence["seed"]
     require(case in (*CLOSED, *APPROVED) and saves == int(case in APPROVED), "unknown case or effect")
     require(evidence["android_prompt"] is True and evidence["android_activity_verified"] is True
-            and evidence["android_prompt_and_decision"] is (case not in ("cancel_before_save", "observed_quantity_change"))
             and evidence["order_attempts_before_decision"] == 0 and evidence["receipt_card"] == dict(
                 reference_present=bool(saves), replay_matched=True, synthetic_conflict=False),
             "expected a completed Android calculator trial with an ordinary final reply")

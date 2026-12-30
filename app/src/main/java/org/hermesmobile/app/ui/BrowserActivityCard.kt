@@ -40,14 +40,15 @@ internal data class ObservedBrowserTimeline(
         timeline.phoneOwner == other.timeline.phoneOwner && timeline.verifiedReceipt == other.timeline.verifiedReceipt
 
     // A frozen poll must not leave an old claim actionable. Only the server knows the lease deadline.
-    fun current(elapsed: Long) = connected && (timeline.lease == null || elapsed - readAt in 0L until 4_000L)
+    fun current(elapsed: Long) = connected && timeline.matchesOwner(owner) &&
+        (timeline.lease == null || elapsed - readAt in 0L until 4_000L)
     fun writable(elapsed: Long) = current(elapsed) && timeline.canControl
     fun canPropose(elapsed: Long): Boolean {
         val event = timeline.latest ?: return false
         val plan = event.plan ?: return false
         val sinceRead = elapsed - readAt
         return writable(elapsed) && sinceRead in 0L until 4_000L && timeline.phoneSteps && timeline.verifiedReceipt &&
-            timeline.lease == null && timeline.phoneOwner == owner && plan.runId == timeline.runId &&
+            timeline.lease == null && plan.runId == timeline.runId &&
             plan.step == event.step && event.step in BrowserPhonePlanProtocol.Steps &&
             timeline.serverMs - event.atMs in 0L until (25_000L - sinceRead) &&
             timeline.progress(connected, sinceRead) != BrowserProgress.WorkerStalled
@@ -125,6 +126,9 @@ private enum class BrowserWords(
     DeniedNote("No order was saved, even if a reply says otherwise.",
         "订单未保存，即使回复称已保存。", "Dìngdān wèi bǎocún, jíshǐ huífù chēng yǐ bǎocún."),
     Denied("Order declined", "订单已拒绝", "Dìngdān yǐ jùjué"),
+    Expired("Order review expired", "订单审核已过期", "Dìngdān shěnhé yǐ guòqī"),
+    WrongProfile("Order profile mismatch", "订单配置文件不匹配", "Dìngdān pèizhì wénjiàn bù pǐpèi"),
+    Revoked("Order approval revoked", "订单批准已撤销", "Dìngdān pīzhǔn yǐ chèxiāo"),
     Waiting("Still waiting for Hermes to pick up the request", "仍在等待 Hermes 接手请求", "Réng zài děngdài Hermes jiēshǒu qǐngqiú"),
     Stalled("Browser runner stopped reporting", "浏览器执行器已停止报告", "Liúlǎnqì zhíxíngqì yǐ tíngzhǐ bàogào"),
     Unchanged("No new browser activity", "没有新的浏览器活动", "Méiyǒu xīn de liúlǎnqì huódòng"),
@@ -142,7 +146,7 @@ private enum class BrowserWords(
         "Shāngpǐn {sku} · Shùliàng {quantity} · Qǔhuò diǎn {pickup} · £{total}")
 }
 
-private fun BrowserStep.words() = when (this) {
+private fun BrowserStep.words(reason: BrowserClosureReason? = null) = when (this) {
     BrowserStep.Received -> BrowserWords.Received
     BrowserStep.GatewayStarted -> BrowserWords.Started
     BrowserStep.Catalogue -> BrowserWords.Catalogue
@@ -159,7 +163,12 @@ private fun BrowserStep.words() = when (this) {
     BrowserStep.Cancelled -> BrowserWords.Cancelled
     BrowserStep.Saved -> BrowserWords.Saved
     BrowserStep.Verified -> BrowserWords.Verified
-    BrowserStep.Denied -> BrowserWords.Denied
+    BrowserStep.Denied -> when (reason) {
+        BrowserClosureReason.Expired -> BrowserWords.Expired
+        BrowserClosureReason.WrongProfile -> BrowserWords.WrongProfile
+        BrowserClosureReason.Revoked -> BrowserWords.Revoked
+        null -> BrowserWords.Denied
+    }
 }
 
 @Composable
@@ -175,6 +184,7 @@ internal fun BrowserActivityCard(
     propose: (() -> Unit)? = null
 ) {
     val timeline = observation.timeline
+    if (!timeline.matchesOwner(observation.owner)) return
     val last = timeline.latest ?: return
     // A changed order ends this run. Remove the old dialog, preview and all decision handlers.
     if (last.step == BrowserStep.ReviewChanged) {
@@ -213,7 +223,7 @@ internal fun BrowserActivityCard(
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("browser-activity")) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(label(BrowserWords.Title), style = MaterialTheme.typography.labelMedium)
-            Text(label(last.step.words()).replace("{sku}", last.plan?.order?.sku.orEmpty()),
+            Text(label(last.step.words(last.reason)).replace("{sku}", last.plan?.order?.sku.orEmpty()),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium)
             last.order?.let { Text(browserOrderLabel(it), style = MaterialTheme.typography.bodySmall) }

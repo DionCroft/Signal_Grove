@@ -492,7 +492,14 @@ class BrowserGatewayDecisionTest {
         val password = checkNotNull(args.getString("labPassword"))
         val scenario = checkNotNull(args.getString("labCase"))
         val observeChange = scenario in setOf("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
-        val choice = if (observeChange) {
+        val closure = when (scenario) {
+            "expired" -> "Order review expired"
+            "wrong_profile" -> "Order profile mismatch"
+            "revoked" -> "Order approval revoked"
+            else -> null
+        }
+        val observeClosure = closure != null && scenario != "revoked"
+        val choice = if (observeChange || observeClosure) {
             require(args.getString("labChoice") == "observe")
             null
         } else BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
@@ -513,7 +520,7 @@ class BrowserGatewayDecisionTest {
         require(!handoff || ((correction != null || scenario == "stop_during_save") &&
             !restart && args.getString("labUsbForeground") == null))
         require(!phoneSteps || (!handoff && !usb && args.getString("labReceiptCard") == "true"))
-        require((phoneSteps && scenario in setOf("allow_once", "browser_confirmation_lost_after_commit")) ||
+        require((phoneSteps && (closure != null || scenario in setOf("allow_once", "browser_confirmation_lost_after_commit"))) ||
             observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
         require((scenario in setOf("deny", "correct_pickup_deny", "preview_withheld")) == (choice == BrowserReviewChoice.Deny))
@@ -835,6 +842,33 @@ class BrowserGatewayDecisionTest {
                             assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
                             // Keep the dialog open while the browser witnesses a newer review.
                             marker.writeText("browser_change_ready")
+                        } else if (observeClosure) {
+                            val review = checkNotNull(originalOffer)
+                            openReview(review)
+                            compose.onNodeWithTag("browser-review-allow").assertExists()
+                            if (scenario == "expired") {
+                                // Advance neither clock manually. Keep the real dialog open across the deadline.
+                                compose.waitUntil(timeoutMillis = 15_000) {
+                                    !review.fresh(SystemClock.elapsedRealtime()) &&
+                                        compose.onAllNodes(hasTestTag("browser-review-allow")).fetchSemanticsNodes().isEmpty()
+                                }
+                                assertReviewClosed()
+                                compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                                try {
+                                    viewer.decideBrowserReview(review, BrowserReviewChoice.AllowOnce, unlocked)
+                                    error("Expired review passed Android preflight")
+                                } catch (_: CanonicalReviewChanged) {
+                                    // The separate gateway fixture checks its own deadline.
+                                }
+                            } else {
+                                val current = checkNotNull(displayed)
+                                val other = owner.copy(target = owner.target.copy(profile = "other-lab-profile"))
+                                compose.runOnIdle { displayed = current.copy(owner = other) }
+                                compose.onNodeWithTag("browser-activity").assertDoesNotExist()
+                                assertNoReviewActions()
+                            }
+                            assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                            marker.writeText("browser_refusal_ready")
                         } else if (scenario == "cancel_before_save") {
                             tapControl(BrowserControl.Stop)
                         } else {
@@ -861,6 +895,7 @@ class BrowserGatewayDecisionTest {
                             assertTrue(tapped.same(review))
                             assertEquals(choice, selected)
                             assertTrue(viewer.decideBrowserReview(tapped, selected, unlocked))
+                            if (scenario == "revoked") marker.writeText("browser_refusal_ready")
                         }
 
                         if (scenario == "stop_during_save") {
@@ -934,6 +969,7 @@ class BrowserGatewayDecisionTest {
                             admission.id to CanonicalReplayCheckpoint(owner, cursor)
                         } else {
                             val (step, label) = when (scenario) {
+                                "expired", "wrong_profile", "revoked" -> BrowserStep.Denied to checkNotNull(closure)
                                 "deny", "correct_pickup_deny", "preview_withheld" -> BrowserStep.Denied to "Order declined"
                                 "cancel_before_save" -> BrowserStep.Cancelled to "Order cancelled. Nothing was saved."
                                 else -> BrowserStep.Verified to "Saved order verified"
@@ -947,7 +983,7 @@ class BrowserGatewayDecisionTest {
                             }
                             assertEquals(original.runId, result.runId)
                             val expected = when (scenario) {
-                                "deny", "preview_withheld" -> listOf(BrowserStep.Denied)
+                                "deny", "preview_withheld", "expired", "wrong_profile", "revoked" -> listOf(BrowserStep.Denied)
                                 "cancel_before_save" -> listOf(BrowserStep.Stopping, BrowserStep.Cancelled)
                                 "correct_pickup_deny" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
                                     BrowserStep.Denied)
@@ -975,6 +1011,17 @@ class BrowserGatewayDecisionTest {
                             assertEquals(admission.id, receipt.id)
                             assertTrue(receipt.reply.isNotBlank())
                             assertEquals(JsonPrimitive(receipt.reply), checkNotNull(completion).await().payload["text"])
+                            if (closure != null) {
+                                assertEquals(scenario, result.latest?.reason?.wire)
+                                assertEquals("$closure. Nothing was saved.", receipt.reply)
+                                assertEquals(result.events, viewer.readBrowserTimeline(null)?.events)
+                                assertTrue(viewer.readBrowserReview(original) == null)
+                                // A delayed UI update carrying the old offer cannot re-open a closed review.
+                                compose.runOnIdle { offer = originalOffer }
+                                assertNoReviewActions()
+                                compose.onNodeWithText("Order declined", substring = true).assertDoesNotExist()
+                                assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                            }
                             compose.assertReceiptResult(result, receipt.reply)
                             admission.id to null
                         }
