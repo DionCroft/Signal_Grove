@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.REORDER_TASKS" tools:node="remove" />
+    <!-- Only the generated AndroidJUnitRunner is used. Avoid the legacy test providers and launcher entries. -->
+    <application android:label="Signal Grove Browser Lab tests" android:testOnly="true" android:allowBackup="false">
+        <activity tools:node="removeAll" />
+    </application>
+</manifest>

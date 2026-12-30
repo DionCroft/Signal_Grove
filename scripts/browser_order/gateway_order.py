@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from android_selector import AndroidSelector, MODELS, packet
+from android_usb import usb_target
 from browser_activity import BrowserActivity
 from browser_controller import catalogue_view, fresh_navigation, receipt_reply, tab_result
 from planner_selection import question, reference_choice, resolve
@@ -294,22 +295,31 @@ def saved_transcript(channel, scenario, sid, admission):
 
 
 @contextmanager
-def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None, case=None, restart=False):
-    base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
+def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None,
+                   case=None, restart=False, usb_apks=None):
+    if usb_apks is not None:
+        require(choice and not restart, "USB lab requires Android review without a process restart")
+        base, app = usb_target(adb, *usb_apks)
+    else:
+        base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
+        app = "org.hermesmobile.app.debug"
 
     def device(*args, check=True):
         return subprocess.run([*base, *args], text=True, capture_output=True, timeout=8, check=check).stdout.strip()
 
-    require(device("shell", "getprop", "ro.kernel.qemu") == "1", "use the dedicated emulator")
-    mapping = f"tcp:{urlsplit(origin).port}"
-    device("reverse", mapping, mapping)
+    if usb_apks is None:
+        require(device("shell", "getprop", "ro.kernel.qemu") == "1", "use the dedicated emulator")
+    port = urlsplit(origin).port
+    require(port and 1024 < port < 65536 and origin == f"http://127.0.0.1:{port}", "expected lab loopback")
+    mapping = f"tcp:{port}"
     nonce = token_hex(12)
-    app = "org.hermesmobile.app.debug"
     marker = "files/gateway-lab-" + nonce
     report = scratch / "android-browser-activity.log"
     test = "BrowserGatewayDecisionTest" if choice else "BrowserGatewayActivityTest"
     arguments = ["-e", "labBase", origin + "/", "-e", "labSession", sid,
                  "-e", "labNonce", nonce, "-e", "labPassword", password]
+    if usb_apks is not None:
+        arguments += ["-e", "labUsbForeground", "true"]
     recovery_arguments = arguments.copy()
     if restart:
         require(case == "phone_ack_lost_after_commit" and choice == "allow_once",
@@ -326,6 +336,8 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
         log = stack.enter_context(output.open("wb"))
         return stack.enter_context(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT))
 
+    # Never steal a pre-existing reverse port. Only release this trial's matching pair.
+    device("reverse", "--no-rebind", mapping, mapping)
     try:
         with ExitStack() as stack:
             work = launch(stack, test, arguments, report)
@@ -372,6 +384,10 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                     device("shell", "run-as", app, "touch", marker + "-" + suffix)
 
             try:
+                if usb_apks is not None:
+                    observe("browser_foreground_ready", pulse=False)
+                    started = device("shell", "am", "start", "-W", "-n", app + "/androidx.activity.ComponentActivity")
+                    require("Status: ok" in started, "USB lab could not reach the foreground")
                 yield observe, signal, stop_client
                 require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
                 detail = report.read_text(encoding="utf8", errors="replace")
@@ -380,8 +396,15 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                 if work.poll() is None:
                     work.terminate()
                     work.wait(timeout=6)
+                if usb_apks is not None:
+                    # This is the test-only package. Avoid leaving its empty foreground task open.
+                    device("shell", "am", "force-stop", app)
     finally:
+        routes = [line.split()[-2:] for line in device("reverse", "--list").splitlines()]
+        require([mapping, mapping] in routes, "lab reverse port changed or disappeared")
         device("reverse", "--remove", mapping)
+        require(not any(line.split()[-2:] == [mapping, mapping]
+                        for line in device("reverse", "--list").splitlines()), "lab reverse port remained")
 
 
 def read_timeline(channel, sid, run_id=None, after=0):
@@ -1050,9 +1073,14 @@ def main():
     parser.add_argument("--selector-dex", type=Path)
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
+    parser.add_argument("--usb-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"),
+                        help="Explicitly select the separate physical USB lab and verify both installed APKs")
     parser.add_argument("--android-process-restart", action="store_true",
                         help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
+    if args.usb_lab_apks is not None and (not args.android_review or not args.android_adb
+                                          or args.android_process_restart):
+        parser.error("USB requires --android-adb and --android-review. Restart is emulator-only.")
     guest = None
     cases = args.case or RECOVERY_CASES
     if args.android_selector:
@@ -1100,7 +1128,8 @@ def main():
                     with gateway(source, folder, peer, browser_endpoint=endpoint,
                                  browser_activity=activity.path) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
-                        android = partial(android_viewer, args.android_adb.resolve(), origin, password, folder) if args.android_adb else None
+                        android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
+                                           usb_apks=args.usb_lab_apks) if args.android_adb else None)
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
                                                  activity, android, args.android_review, args.android_process_restart)
@@ -1108,6 +1137,8 @@ def main():
                             scenario.release()
                             raise
                         evidence["browser_build"] = browser.version
+            if args.usb_lab_apks is not None:
+                evidence["physical_usb_lab"] = True
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)
 

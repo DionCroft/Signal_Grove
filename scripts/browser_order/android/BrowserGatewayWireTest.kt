@@ -2,6 +2,13 @@ package org.hermesmobile.app
 
 import android.os.SystemClock
 import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -291,7 +298,47 @@ class BrowserGatewayActivityTest {
 
 @RunWith(AndroidJUnit4::class)
 class BrowserGatewayDecisionTest {
-    @get:Rule val compose = createComposeRule()
+    private val usb = InstrumentationRegistry.getArguments().getString("labUsbForeground") == "true"
+    @get:Rule val compose: ComposeTestRule = if (usb) createEmptyComposeRule() else createComposeRule()
+    private var foreground: ComponentActivity? = null
+
+    // Android's USB shell starts the lab's single empty window. Run the same assertions and the same UI
+    // in that foreground activity, without ActivityScenario launching a second package on teardown.
+    private fun showCard(marker: File, content: @Composable () -> Unit) {
+        if (!usb) {
+            (compose as ComposeContentTestRule).setContent(content)
+            return
+        }
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val target = runner.targetContext.packageName
+        check(BuildConfig.DEBUG && target == "org.hermesmobile.app.browserlab")
+        marker.writeText("browser_foreground_ready")
+        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            runner.runOnMainSync {
+                val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .singleOrNull() as? ComponentActivity
+                if (activity != null && activity.packageName == target) {
+                    foreground = activity
+                    activity.setContent(content = content)
+                }
+            }
+            if (foreground != null) {
+                compose.waitForIdle()
+                return
+            }
+            SystemClock.sleep(100)
+        }
+        error("The isolated foreground activity did not resume")
+    }
+
+    @org.junit.After
+    fun closeUsbActivity() {
+        if (usb) InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            foreground?.finish()
+            foreground = null
+        }
+    }
 
     private fun decodedPixels(review: BrowserReview): IntArray {
         val bitmap = checkNotNull(decodeBrowserReviewPreview(checkNotNull(review.preview)))
@@ -431,7 +478,7 @@ class BrowserGatewayDecisionTest {
         val controls = Channel<BrowserControl>(1)
         var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
         var offer by mutableStateOf<BrowserReview?>(null)
-        compose.setContent {
+        showCard(marker) {
             displayed?.let {
                 BrowserActivityCard(it, online = true, review = offer,
                     decide = { review, answer ->
