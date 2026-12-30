@@ -139,7 +139,8 @@ def confirm_android_replay(former, offer, events, case):
             and former.decide(offer) == "changed", "former controller reopened the result")
     return dict(transfer=CASES[case], android_explicit_claim=True, busy_viewer_read_only=True,
                 prior_allow_retired=True, former_writer_refused=True, same_timeline=True,
-                fresh_review_required=True, sealed=events[-1]["kind"] == "verified")
+                fresh_review_required=True, sealed=events[-1]["kind"] == "verified",
+                viewer_stop_refused=case == "stop_during_save")
 
 
 def refuse_viewer_stop(viewer, expected):

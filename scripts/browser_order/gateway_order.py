@@ -46,6 +46,7 @@ CHANGED_CASES = ("observed_pickup_change", "observed_quantity_change", "observed
 REVIEW_REFUSALS = (*CHANGED_CASES, "expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
                    "early_pickup_allow")
 CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny")
+ANDROID_HANDOFF_CASES = (*CORRECTION_CASES, "stop_during_save")
 CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save", *CORRECTION_CASES)
 DELAY_CASES = ("delayed_pickup", "stalled_controller", "unchanged_step")
 CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES + ("preview_withheld",)
@@ -338,8 +339,8 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
     if usb_apks is not None:
         arguments += ["-e", "labUsbForeground", "true"]
     if controller_lease:
-        require(usb_apks is None and choice and case in CORRECTION_CASES and not restart,
-                "Android controller handoff requires an emulator correction case")
+        require(usb_apks is None and choice and case in ANDROID_HANDOFF_CASES and not restart,
+                "Android controller handoff requires an emulator correction or Stop case")
         arguments += ["-e", "labControllerLease", "true"]
     recovery_arguments = arguments.copy()
     if restart:
@@ -1004,6 +1005,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 pump(context, held.committed, scenario, "held browser confirmation", activity.pulse)
                 require(rows(site) == (1, 1) and not held.release.is_set(), "Save was not in flight")
                 if android_review:
+                    if controller_lease:
+                        require("stop_only" not in viewer.lease(), "former controller offered Stop")
+                        lease_trial.refuse_viewer_stop(viewer, "saving")
                     android_settled("committed")
                 else:
                     if controller_lease:
@@ -1219,8 +1223,8 @@ def main():
                 or any(c not in lease_trial.CASES for c in cases)):
             parser.error("Controller lease requires a dedicated two-socket handoff case")
         if (args.android_adb or args.android_review) and not (
-                args.android_adb and args.android_review and len(cases) == 1 and cases[0] in CORRECTION_CASES):
-            parser.error("Android handoff requires one emulator correction case and --android-review")
+                args.android_adb and args.android_review and len(cases) == 1 and cases[0] in ANDROID_HANDOFF_CASES):
+            parser.error("Android handoff requires one emulator correction or Stop case and --android-review")
     if args.android_selector:
         if (args.reference_selector or args.android_adb or args.android_review or args.android_process_restart
                 or not args.selector_adb or not args.selector_dex):

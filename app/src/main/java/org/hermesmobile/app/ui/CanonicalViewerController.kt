@@ -452,8 +452,8 @@ internal class CanonicalViewerController(
     }
 
     fun controlBrowser(observed: ObservedBrowserTimeline, command: BrowserControl, foregroundUnlocked: () -> Boolean) {
-        if (!observed.writable(browserElapsed()) || !observed.timeline.permits(command)) return
-        requestBrowserControl(observed, foregroundUnlocked, { it.writable(browserElapsed()) }) { link, permitted ->
+        if (!observed.permits(command, browserElapsed())) return
+        requestBrowserControl(observed, foregroundUnlocked, { it.permits(command, browserElapsed()) }) { link, permitted ->
             link.controlBrowser(observed.timeline, command, permitted)
         }
     }

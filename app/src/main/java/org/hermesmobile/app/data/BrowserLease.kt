@@ -2,7 +2,7 @@ package org.hermesmobile.app.data
 
 import kotlinx.serialization.json.*
 
-internal enum class BrowserLeaseStatus { Available, Busy, Held, Closed }
+internal enum class BrowserLeaseStatus { Available, Busy, Held, Closed, StopOnly }
 
 /** An observation on one socket. Never persisted, sent as an identity or transferred to another socket. */
 internal data class BrowserLease(
@@ -49,6 +49,13 @@ internal object BrowserLeaseProtocol {
     }
 
     fun read(result: JsonObject, connection: Any): BrowserLease {
+        // A sealed decision stays closed. Only the issuing socket can still request Stop.
+        if ("stop_only" in result) {
+            require(result["status"] == JsonPrimitive("closed") && result["stop_only"] == JsonPrimitive(true))
+            val epoch = generation(JsonObject(result - "stop_only"))
+            require(epoch > 0)
+            return BrowserLease(BrowserLeaseStatus.StopOnly, epoch, connection)
+        }
         val epoch = generation(result)
         val status = when (result["status"]) {
             JsonPrimitive("available") -> BrowserLeaseStatus.Available

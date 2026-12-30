@@ -41,6 +41,7 @@ internal data class ObservedBrowserTimeline(
     // A frozen poll must not leave an old claim actionable. Only the server knows the lease deadline.
     fun current(elapsed: Long) = connected && (timeline.lease == null || elapsed - readAt in 0L until 4_000L)
     fun writable(elapsed: Long) = current(elapsed) && timeline.canControl
+    fun permits(command: BrowserControl, elapsed: Long) = current(elapsed) && timeline.permits(command)
     fun claimable(elapsed: Long) = current(elapsed) && timeline.lease?.status == BrowserLeaseStatus.Available &&
         (timeline.latest?.step == BrowserStep.Paused || timeline.latest?.step == BrowserStep.Review)
 
@@ -90,6 +91,7 @@ private enum class BrowserWords(
     Busy("Another device has control", "其他设备正在控制", "Qítā shèbèi zhèngzài kòngzhì"),
     Acquire("Take control for 12 seconds", "接管 12 秒", "Jiēguǎn 12 miǎo"),
     Held("This device has control", "本机正在控制", "Běnjī zhèngzài kòngzhì"),
+    StopOnly("Approved. You can still request a stop.", "已批准。仍可请求停止。", "Yǐ pīzhǔn. Réng kě qǐngqiú tíngzhǐ."),
     Checking("Checking browser control…", "正在核实浏览器控制权…", "Zhèngzài héshí liúlǎnqì kòngzhìquán…"),
     ControlSending("Sending request…", "正在发送请求…", "Zhèngzài fāsòng qǐngqiú…"),
     ControlPending("Request received. Waiting for browser confirmation.", "已收到请求。正在等待浏览器确认。", "Yǐ shōudào qǐngqiú. Zhèngzài děngdài liúlǎnqì quèrèn."),
@@ -198,6 +200,9 @@ internal fun BrowserActivityCard(
                     timeline.lease.status == BrowserLeaseStatus.Busy ->
                         Text(label(BrowserWords.Busy), notice.testTag("browser-lease-busy"),
                             style = MaterialTheme.typography.bodySmall)
+                    timeline.lease.status == BrowserLeaseStatus.StopOnly && timeline.permits(BrowserControl.Stop) ->
+                        Text(label(BrowserWords.StopOnly), notice.testTag("browser-lease-stop-only"),
+                            style = MaterialTheme.typography.bodySmall)
                     writable ->
                         Text(label(BrowserWords.Held), notice.testTag("browser-lease-held"),
                             style = MaterialTheme.typography.bodySmall)
@@ -231,7 +236,7 @@ internal fun BrowserActivityCard(
             if (last.step == BrowserStep.Saving) {
                 Text(label(BrowserWords.CheckReceipt), style = MaterialTheme.typography.bodySmall)
             }
-            if (control != null && writable && timeline.permits(BrowserControl.Stop)) {
+            if (control != null && online && observation.permits(BrowserControl.Stop, sampled)) {
                 BrowserControls(observation, controlFeedback, control)
             }
             warning?.let { Text(label(it), style = MaterialTheme.typography.bodySmall) }

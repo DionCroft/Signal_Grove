@@ -465,7 +465,8 @@ class BrowserGatewayDecisionTest {
             else -> null
         }
         val handoff = (args.getString("labControllerLease") ?: "false").toBooleanStrict()
-        require(!handoff || (correction != null && !restart && args.getString("labUsbForeground") == null))
+        require(!handoff || ((correction != null || scenario == "stop_during_save") &&
+            !restart && args.getString("labUsbForeground") == null))
         require(observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
         require((scenario in setOf("deny", "correct_pickup_deny", "preview_withheld")) == (choice == BrowserReviewChoice.Deny))
@@ -637,7 +638,7 @@ class BrowserGatewayDecisionTest {
                             assertReviewClosed()
                             assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
                         }
-                        if (scenario == "pause_resume" || correction != null) {
+                        if (handoff || scenario == "pause_resume" || correction != null) {
                             val priorPickup = if (scenario == "correct_pickup") "A" else "B"
                             val firstOrder = checkNotNull(original.latest?.order)
                             assertEquals(priorPickup, firstOrder.pickup)
@@ -756,7 +757,16 @@ class BrowserGatewayDecisionTest {
                         }
 
                         if (scenario == "stop_during_save") {
-                            awaitStep(BrowserStep.Saving)
+                            val saving = awaitStep(BrowserStep.Saving)
+                            if (handoff) {
+                                assertEquals(BrowserLeaseStatus.StopOnly, saving.lease?.status)
+                                compose.onNodeWithTag("browser-lease-stop-only").assertIsDisplayed()
+                                compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                                compose.onNodeWithTag("browser-lease-acquire").assertDoesNotExist()
+                                for (command in BrowserControl.entries.filter { it != BrowserControl.Stop }) {
+                                    assertTrue(!saving.permits(command))
+                                }
+                            }
                             compose.onNodeWithText("Saving the order", substring = true).assertIsDisplayed()
                             // Synchronize only the fault injection. The receipt still has to come from Hermes.
                             withTimeout(20_000) { while (!committed.isFile) delay(75) }
@@ -836,8 +846,11 @@ class BrowserGatewayDecisionTest {
                                     BrowserStep.Denied)
                                 "pause_resume", "correct_pickup" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
                                     BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
-                                "stop_during_save" -> listOf(BrowserStep.Saving, BrowserStep.Reconciling,
-                                    BrowserStep.Saved, BrowserStep.Verified)
+                                "stop_during_save" -> buildList {
+                                    if (handoff) addAll(listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review))
+                                    addAll(listOf(BrowserStep.Saving, BrowserStep.Reconciling,
+                                        BrowserStep.Saved, BrowserStep.Verified))
+                                }
                                 in warnings -> listOf(BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 else -> error("Unknown scenario")
                             }

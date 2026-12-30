@@ -47,7 +47,11 @@ internal data class BrowserTimeline(
     val latest get() = events.lastOrNull()
     val lastReview get() = events.lastOrNull { it.step == BrowserStep.Review }
     val canControl get() = lease == null || lease.status == BrowserLeaseStatus.Held
-    fun permits(command: BrowserControl) = canControl && command.available(latest?.step, lastReview)
+    fun permits(command: BrowserControl) = when {
+        lease?.status == BrowserLeaseStatus.StopOnly -> command == BrowserControl.Stop &&
+            (latest?.step == BrowserStep.Review || latest?.step == BrowserStep.Saving)
+        else -> canControl && command.available(latest?.step, lastReview)
+    }
 
     fun progress(connected: Boolean, sinceReadMs: Long): BrowserProgress {
         val event = latest ?: return BrowserProgress.Active

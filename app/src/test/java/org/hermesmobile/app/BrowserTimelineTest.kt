@@ -128,6 +128,49 @@ class BrowserTimelineTest {
     }
 
     @Test
+    fun sealedOwnerCanOnlyStopAtReviewOrSaving() {
+        val result = JsonObject(response("closed", 3) + ("stop_only" to JsonPrimitive(true)))
+        val lease = BrowserLeaseProtocol.read(result, Any())
+        assertEquals(BrowserLeaseStatus.StopOnly, lease.status)
+        assertEquals(3L, lease.generation)
+        val sealed = reviewed().copy(lease = lease)
+        assertFalse(sealed.canControl)
+        assertThrows(IllegalArgumentException::class.java) { BrowserLeaseProtocol.acquire(owner, sealed) }
+        assertThrows(IllegalArgumentException::class.java) { BrowserReviewProtocol.query(owner, sealed) }
+        for (step in BrowserStep.entries) {
+            val event = checkNotNull(sealed.latest).copy(step = step)
+            val view = sealed.copy(events = sealed.events.dropLast(1) + event)
+            for (command in BrowserControl.entries) {
+                val allowed = (step == BrowserStep.Review || step == BrowserStep.Saving) && command == BrowserControl.Stop
+                assertEquals(allowed, view.permits(command))
+                if (allowed) {
+                    val stop = BrowserTimelineProtocol.control(owner, view, command)
+                    assertEquals(JsonPrimitive(3), stop["generation"])
+                    assertEquals(JsonPrimitive("stop"), stop["command"])
+                } else {
+                    assertThrows(IllegalArgumentException::class.java) { BrowserTimelineProtocol.control(owner, view, command) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun onlyExactClosedFlagOnAValidGenerationCanOfferStop() {
+        fun flagged(status: String = "closed", epoch: Long = 3, flag: JsonElement = JsonPrimitive(true)) =
+            JsonObject(response(status, epoch) + ("stop_only" to flag))
+        for (bad in listOf(flagged("held"), flagged("available"), flagged("busy"), flagged("sealed"),
+            flagged(epoch = 0), flagged(epoch = -1), flagged(flag = JsonPrimitive(false)),
+            flagged(flag = JsonPrimitive("true")), flagged(flag = JsonPrimitive(1)), flagged(flag = JsonNull),
+            JsonObject(flagged() + ("extra" to JsonNull)), JsonObject(flagged() - "version"))) {
+            assertThrows(IllegalArgumentException::class.java) { BrowserLeaseProtocol.read(bad, Any()) }
+        }
+        val held = BrowserLease(BrowserLeaseStatus.Held, 3)
+        assertThrows(IllegalArgumentException::class.java) { BrowserLeaseProtocol.sealed(flagged(), held) }
+        val available = BrowserLease(BrowserLeaseStatus.Available, 2)
+        assertThrows(IllegalArgumentException::class.java) { BrowserLeaseProtocol.acquired(flagged(), available) }
+    }
+
+    @Test
     fun malformedLeaseRepliesNeverGrantControl() {
         val held = response("held", 1)
         for (bad in listOf(response("held", 0), response("held", -1), response("unexpected", 1),

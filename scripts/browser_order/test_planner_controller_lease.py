@@ -264,6 +264,19 @@ class ControllerLeaseTests(unittest.TestCase):
                                       review_id=self.offer["id"])["status"], "sealed")
         return generation
 
+    def test_only_sealing_socket_can_see_stop_until_reconciliation(self):
+        generation = self.seal()
+        closed = dict(version=1, generation=generation, status="closed")
+        for step in ("review", "saving"):
+            self.assertEqual(self.activity.step(), step)
+            self.assertEqual(self.request(self.a), dict(closed, stop_only=True))
+            self.assertEqual(self.request(self.b), closed)
+            if step == "review":
+                self.assertEqual(self.activity.take_decision(self.offer, self.page, self.site), "allow_once")
+        self.assertEqual(self.command(self.a, generation, command="stop", sequence=5), "recorded")
+        self.assertEqual(self.request(self.a), closed)
+        self.assertEqual(self.request(self.b), closed)
+
     def test_stop_before_dispatch_spends_no_grant(self):
         generation = self.seal()
         self.assertNotEqual(self.command(self.a, generation), "recorded")
@@ -294,6 +307,7 @@ class ControllerLeaseTests(unittest.TestCase):
             self.assertNotEqual(self.command(self.a, generation, command="stop"), "recorded")
             self.a.closed = False
             clock.return_value += DURATION_NS
+            self.assertNotIn("stop_only", self.request(self.a))
             self.assertNotEqual(self.command(self.a, generation, command="stop"), "recorded")
             self.assertEqual(self.activity.step(), "review")
             self.assertEqual(self.site_state(), "pending")

@@ -85,6 +85,16 @@ class ControllerLease:
             generation += 1
         return ("available" if step["kind"] in ("review", "paused") else "closed"), generation
 
+    def _sealed_stop(self, db, caller, generation, *, replay=False):
+        if caller is not self._holder or not _connected(caller):
+            return False
+        row = db.execute("SELECT generation, deadline_ns, instance FROM controller "
+                         "WHERE slot=1 AND sealed_review IS NOT NULL").fetchone()
+        if not row or row[0] != generation or row[2] != self._instance or monotonic_ns() >= row[1]:
+            return False
+        step = latest(db)
+        return step["kind"] in ("review", "saving") or replay and step["kind"] in ("stopping", "reconciling")
+
     def request(self, params, *, session_id, caller=None):
         if (not _connected(caller) or type(params) is not dict or not session_id
                 or params.get("session_id") != session_id or params.get("profile") != "default"
@@ -104,6 +114,8 @@ class ControllerLease:
                               (session_id, params["run_id"])).fetchone():
                 return _reply("changed")
             state, generation = self._state(db, caller)
+            if op == "status" and state == "closed" and self._sealed_stop(db, caller, generation):
+                return dict(_reply(state, generation), stop_only=True)
             if op == "status" or state == "closed":
                 return _reply(state, generation)
             step = latest(db)
@@ -143,13 +155,9 @@ class ControllerLease:
         def guard(db):
             if not _connected(caller):
                 return False
-            if operation is control and body.get("command") == "stop" and caller is self._holder:
-                row = db.execute("SELECT generation, deadline_ns, instance FROM controller "
-                                 "WHERE slot=1 AND sealed_review IS NOT NULL").fetchone()
-                if row:
-                    step = latest(db)
-                    return (row[0] == generation and monotonic_ns() < row[1] and row[2] == self._instance
-                            and step["kind"] in ("review", "saving", "stopping", "reconciling"))
+            if operation is control and body.get("command") == "stop" and self._sealed_stop(
+                    db, caller, generation, replay=True):
+                return True
             return self._state(db, caller) == ("held", generation)
 
         return operation(self.path, session_id, body, guard=guard)

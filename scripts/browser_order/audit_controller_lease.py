@@ -59,7 +59,7 @@ def check_history(events, controller, decision, items, case):
 
 def audit(root, *, android=False):
     seen = set()
-    wanted = {"correct_pickup", "correct_pickup_deny"} if android else set(CASES)
+    wanted = {"correct_pickup", "correct_pickup_deny", "stop_during_save"} if android else set(CASES)
     runs = {}
     scanned = 0
     builds = set()
@@ -83,6 +83,7 @@ def audit(root, *, android=False):
         flags = evidence["controller_lease"]
         if android:
             require(flags["android_explicit_claim"] is True and flags["busy_viewer_read_only"] is True
+                    and flags["viewer_stop_refused"] is (case == "stop_during_save")
                     and not evidence.get("physical_usb_lab"), "missing emulator ownership check")
         else:
             require(flags["concurrent_claim_refused"] is True and flags["viewer_writes_refused"] is True
@@ -127,6 +128,6 @@ def audit(root, *, android=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--android", action="store_true", help="Check the two emulator handoffs")
+    parser.add_argument("--android", action="store_true", help="Check the three emulator handoffs")
     args = parser.parse_args()
     print(json.dumps(audit(args.root.resolve(), android=args.android), indent=2, sort_keys=True))
