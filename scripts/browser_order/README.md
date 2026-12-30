@@ -26,6 +26,8 @@ The command runs Allow once, Deny, browser confirmation loss and a simulated cli
 
 The [browser activity contract](../../docs/contracts/browser-order-activity-v1.md) documents the authenticated timeline and its Android observer. Use the opt-in companion and add the Android ADB option to the client disconnect case to display the original browser run in the debug app.
 
+Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host-side refusal cases expired, changed_review and wrong_profile use the same independent verifier.
+
 ## Verify the Android client
 
 Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the opt-in test from the [Android fixture directory](android/BrowserGatewayWireTest.kt) into app/src/androidTest/java/org/hermesmobile/app/ in that snapshot. Build and install the debug APK and test companion. On Windows the fixture expects the disposable emulator on console port 5590 with a separate ADB server on port 5038.

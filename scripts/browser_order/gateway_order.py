@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from browser_activity import BrowserActivity
+from plugin.review_inbox import now_ms
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
 )
@@ -26,9 +27,11 @@ from run_browser import Observations, displayed_order, external_browser, locate_
 from verify_order import require, verify
 
 
-CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit",
-         "phone_ack_lost_after_commit")
-TIMELINE = "plugin.signal-grove-browser-lab.timeline"
+RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
+REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile")
+CASES = RECOVERY_CASES + REVIEW_REFUSALS
+PLUGIN = "plugin.signal-grove-browser-lab."
+TIMELINE = PLUGIN + "timeline"
 DENIED = "Synthetic browser order denied."
 
 
@@ -233,7 +236,7 @@ def saved_transcript(channel, scenario, sid, admission):
 
 
 @contextmanager
-def android_viewer(adb, origin, password, scratch, sid, context, activity):
+def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None):
     base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
 
     def device(*args, check=True):
@@ -246,25 +249,33 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity):
     app = "org.hermesmobile.app.debug"
     marker = "files/gateway-lab-" + nonce
     report = scratch / "android-browser-activity.log"
+    test = "BrowserGatewayDecisionTest" if choice else "BrowserGatewayActivityTest"
+    arguments = ["-e", "labBase", origin + "/", "-e", "labSession", sid,
+                 "-e", "labNonce", nonce, "-e", "labPassword", password]
+    if choice:
+        # The synthetic prompt travels via a shell-independent marker in the test bundle.
+        from base64 import b64encode
+        arguments += ["-e", "labChoice", choice, "-e", "labPrompt64", b64encode(prompt.encode()).decode()]
     command = [*base, "shell", "am", "instrument", "-w", "-e", "class",
-               "org.hermesmobile.app.BrowserGatewayActivityTest",
-               "-e", "labBase", origin + "/", "-e", "labSession", sid,
-               "-e", "labNonce", nonce, "-e", "labPassword", password,
-               app + ".test/androidx.test.runner.AndroidJUnitRunner"]
+               "org.hermesmobile.app." + test, *arguments, app + ".test/androidx.test.runner.AndroidJUnitRunner"]
     try:
         with report.open("wb") as log, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as work:
-            def observe(expected):
+            def observe(expected, *, prefix=False):
                 deadline = monotonic() + 35
                 while monotonic() < deadline:
-                    if device("shell", "run-as", app, "cat", marker, check=False) == expected:
-                        return
+                    actual = device("shell", "run-as", app, "cat", marker, check=False)
+                    if actual == expected or prefix and actual.startswith(expected):
+                        return actual.removeprefix(expected)
                     require(work.poll() is None, "Android browser activity test exited early. Inspect its log.")
                     activity.pulse()
                     context.pages[0].wait_for_timeout(100)
                 raise TimeoutError("Android browser activity marker timed out.")
 
+            def settled():
+                device("shell", "run-as", app, "touch", marker + "-settled")
+
             try:
-                yield observe
+                yield observe, settled
                 require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
                 detail = report.read_text(encoding="utf8", errors="replace")
                 require("OK (1 test)" in detail and "FAILURES" not in detail, "Android did not verify the activity card")
@@ -282,10 +293,55 @@ def read_timeline(channel, sid, run_id=None, after=0):
     return report["run"]
 
 
-def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None):
+def recorded_decision(context, channel, activity, site, offer, expected, choice, *, from_android=False, case=None):
+    if case == "wrong_profile":
+        try:
+            channel.call(PLUGIN + "decide", session_id=site.session_id, profile="unserved-lab",
+                         review=offer, choice="allow_once")
+        except AssertionError as error:
+            require(str(error).endswith("profile_mismatch"), "unexpected wrong-profile failure")
+            return None
+        raise AssertionError("wrong profile reached the decision inbox")
+    if case == "expired":
+        while now_ms() < offer["expires_ms"]:
+            activity.pulse()
+            context.pages[0].wait_for_timeout(50)
+        result = channel.call(PLUGIN + "decide", session_id=site.session_id, profile=site.profile,
+                              review=offer, choice="allow_once")
+        require(result["status"] == "expired", "expired review was recorded")
+        return None
+    if not from_android:
+        visible = channel.call(PLUGIN + "review", session_id=site.session_id, profile=site.profile,
+                               run_id=site.run_id, revision=expected.revision)
+        require(visible["review"] == offer, "gateway returned a different review")
+        decision = dict(session_id=site.session_id, profile=site.profile, review=visible["review"], choice=choice)
+        result = channel.call(PLUGIN + "decide", **decision)
+        require(result == {"version": 1, "status": "recorded"}, "authenticated decision was not recorded")
+        require(channel.call(PLUGIN + "decide", **decision) == result, "same decision changed on retry")
+        opposite = "deny" if choice == "allow_once" else "allow_once"
+        require(channel.call(PLUGIN + "decide", **{**decision, "choice": opposite})["status"] == "decided",
+                "an opposite decision replaced the first one")
+
+    while now_ms() < offer["expires_ms"]:
+        stored = activity.decision(offer)
+        if stored:
+            chosen, received = stored
+            remaining = (offer["expires_ms"] - now_ms()) / 1000
+            if not 0 <= received < offer["expires_ms"] or remaining <= 0:
+                return None
+            if site.decide(expected, chosen, profile=site.profile, session_id=site.session_id,
+                           ttl=remaining, deadline=offer['expires_ms'] / 1000):
+                return chosen
+            return None
+        activity.pulse()
+        context.pages[0].wait_for_timeout(100)
+    return None
+
+
+def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None, android_review=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
-    allow = case != "deny"
+    allow = case not in ("deny", *REVIEW_REFUSALS)
     with ExitStack() as stack:
         original = stack.enter_context(signed_socket(origin, authorization))
         channel = Channel(original)
@@ -298,9 +354,22 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         catalogue = deepcopy(site.catalogue)
         observe = Observations(context, site)
         scenario.scripts = browser_scripts(site.url)
-        queued = channel.call("prompt.submit", session_id=sid, input_id="browser-order-once", text=scenario.prompt)
-        admission = queued["admission_id"]
-        require(queued["status"] in ("queued", "started"), "order prompt was not admitted")
+        choice = "allow_once" if allow else "deny"
+        android_observe = None
+        android_settled = None
+        if android_review:
+            # The UI owns the only submitting socket. The host just reads events and receipts.
+            original.close()
+            channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
+            android_observe, android_settled = stack.enter_context(
+                android(sid, context, activity, choice=choice, prompt=scenario.prompt))
+            admission = android_observe("browser_prompt_admitted ", prefix=True)
+            require(8 <= len(admission) <= 256 and re.fullmatch(r"[A-Za-z0-9_-]+", admission),
+                    "Android did not report a valid native admission")
+        else:
+            queued = channel.call("prompt.submit", session_id=sid, input_id="browser-order-once", text=scenario.prompt)
+            admission = queued["admission_id"]
+            require(queued["status"] in ("queued", "started"), "order prompt was not admitted")
         activity.start(site.run_id, sid)
         gateway_seen = False
         catalogue_seen = False
@@ -327,6 +396,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         page = locate_page(context, site.url + "/review")
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
+        offer = activity.offer_review(expected_review, observation["order"],
+                                      lifetime_ms=1_250 if case == "expired" else 35_000)
         activity.record("review", gateway_sequence=review_tool["seq"],
                         revision=observation["page_revision"], order=observation["order"])
         first_timeline = read_timeline(channel, sid)
@@ -338,11 +409,19 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         # Review is an observed boundary. The controller is the only caller that can grant Save.
         pre_decision = rows(site)
         require(pre_decision == (0, 0) and not observe.submits, "browser submitted before review")
-        require(site.decide(expected_review, "allow_once" if allow else "deny",
-                            profile=PROFILE, session_id=sid), "exact review grant failed")
-        scenario.allowed = allow
+        if case == "changed_review":
+            revised = site.stage(expected_review.sku, expected_review.quantity, "A")
+            require(revised.revision > expected_review.revision and revised.pickup != expected_review.pickup,
+                    "fixture did not change the exact reviewed order")
+            choice = "allow_once"
+        decision = recorded_decision(context, channel, activity, site, offer, expected_review, choice,
+                                     from_android=android_review, case=case)
+        if case in REVIEW_REFUSALS:
+            require(decision is None, "a refused review released the save")
+        else:
+            require(decision == choice, "exact review grant failed")
+        scenario.allowed = decision == "allow_once"
         scenario.decided.set()
-        android_observe = None
         if allow:
             pump(context, scenario.save_arrived, scenario, "save", activity.pulse)
             require(rows(site) == (1, 1) and len(observe.saves) == 1,
@@ -355,11 +434,14 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 require(not any(event["type"] == "message.complete" for event in drop["events"]),
                         "the final reply had already arrived")
                 last_confirmed = drop["last_sequence"]
-                original.close()
-                channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
-                if android:
-                    android_observe = stack.enter_context(android(sid, context, activity))
-                    android_observe("browser_saved_observed")
+                if android_review:
+                    android_observe("browser_socket_closed")
+                else:
+                    original.close()
+                    channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
+                    if android:
+                        android_observe, _ = stack.enter_context(android(sid, context, activity))
+                        android_observe("browser_saved_observed")
             else:
                 last_confirmed = baseline
             # Count an independent browser readback only when the Hermes step opened a new tab.
@@ -394,9 +476,11 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 list(range(first_timeline["latest_sequence"] + 1, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
         scenario.verified.set()
+        end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
+        if android_review:
+            android_settled()
         if android_observe:
             android_observe("browser_verified")
-        end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
         full = get_replay(channel, sid, epoch, baseline)
         steps = tool_steps(full["events"], ("review", "save", "readback") if allow else ("review",))
         if client_loss:
@@ -414,7 +498,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     prompt_count=1, reply_count=1, reply_matches_receipt=allow,
                     deterministic_provider_requests=scenario.requests,
                     browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
-                    android_activity_verified=android_observe is not None)
+                    android_activity_verified=android_observe is not None, authenticated_review=True,
+                    android_prompt_and_decision=android_review,
+                    android_disconnected_after_save=android_review and client_loss)
 
 
 def rows(site):
@@ -431,15 +517,18 @@ def main():
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
     parser.add_argument("--android-adb", type=Path)
+    parser.add_argument("--android-review", action="store_true")
     args = parser.parse_args()
-    if args.android_adb and args.case != ["phone_ack_lost_after_commit"]:
+    if args.android_review and (not args.android_adb or args.case not in (["phone_ack_lost_after_commit"], ["deny"])):
+        parser.error("Run Android review with --android-adb and one of phone_ack_lost_after_commit or deny")
+    if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
     require_pinned_source(source, scratch)
     scratch.mkdir(parents=True, exist_ok=False)
     prompt = json.loads(SPEC_PATH.read_bytes())["prompt"]
     with sync_playwright() as playwright:
-        for index, case in enumerate(args.case or CASES):
+        for index, case in enumerate(args.case or RECOVERY_CASES):
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
             scenario = Scenario(prompt)
@@ -451,7 +540,8 @@ def main():
                                  browser_activity=activity.path) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = partial(android_viewer, args.android_adb.resolve(), origin, password, folder) if args.android_adb else None
-                        evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case, activity, android)
+                        evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
+                                             activity, android, args.android_review)
                         evidence["browser_build"] = browser.version
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)

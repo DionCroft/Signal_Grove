@@ -1,6 +1,7 @@
 package org.hermesmobile.app
 
 import android.os.SystemClock
+import android.util.Base64
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,6 +33,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.hermesmobile.app.data.BrowserStep
+import org.hermesmobile.app.data.BrowserReview
+import org.hermesmobile.app.data.BrowserReviewChoice
+import org.hermesmobile.app.data.BrowserTimeline
 import org.hermesmobile.app.data.CanonicalReplayCheckpoint
 import org.hermesmobile.app.data.CanonicalSessionScope
 import org.hermesmobile.app.data.CanonicalSessionsRepository
@@ -276,6 +281,135 @@ class BrowserGatewayActivityTest {
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
+        }
+    }
+}
+
+
+@RunWith(AndroidJUnit4::class)
+class BrowserGatewayDecisionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun reviewDecisionUsesOnlyTheOriginalBrowserRun() {
+        val args = InstrumentationRegistry.getArguments()
+        val base = checkNotNull(args.getString("labBase")).toHttpUrl()
+        require(base.scheme == "http" && base.host == "127.0.0.1" && base.encodedPath == "/" &&
+            base.query == null && base.fragment == null && base.username.isEmpty() && base.password.isEmpty())
+        val nonce = checkNotNull(args.getString("labNonce")).also { require(it.matches(Regex("[a-f0-9]{24}"))) }
+        val session = checkNotNull(args.getString("labSession"))
+        val password = checkNotNull(args.getString("labPassword"))
+        val choice = BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
+        val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val marker = File(context.filesDir, "gateway-lab-" + nonce)
+        val settled = File(context.filesDir, marker.name + "-settled")
+        val databaseName = "gateway-lab-" + nonce + ".db"
+        val preferences = context.getSharedPreferences("credentials", 0)
+        val before = preferences.all
+        val confirmed = Channel<Pair<BrowserReview, BrowserReviewChoice>>(1)
+        var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
+        var offer by mutableStateOf<BrowserReview?>(null)
+        compose.setContent {
+            displayed?.let { BrowserActivityCard(it, online = true, review = offer, decide = { review, answer ->
+                offer = null
+                check(confirmed.trySend(review to answer).isSuccess)
+            }) }
+        }
+        val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
+        try {
+            runBlocking {
+                withTimeout(90_000) {
+                    val api = ManagementClient(base.toString(), debugHttp = true, debugBuild = true)
+                    val tokens = signIn(api, password)
+                    assertEquals(tokens.userId, api.identity(tokens).userId)
+                    val home = checkNotNull(api.profiles(tokens).single { it.name == "default" }.pluginHome).identity()
+                    val target = ManagementTarget("c".repeat(64), api.base.toString(), "default",
+                        tokens.provider + " · " + tokens.userId)
+                    val repository = CanonicalSessionsRepository(db.dao(), CompletableDeferred(Unit))
+                    val inventory = repository.prepare(target, home, api, tokens, CanonicalSessionScope.Live)
+                    var last: BrowserTimeline? = null
+                    val (admissionId, checkpoint) = repository.adopt(inventory.review(session), api, tokens).use { viewer ->
+                        val owner = viewer.attachment.snapshot.owner
+                        assertEquals(session, owner.sessionId)
+                        val admission = checkNotNull(viewer.sendPrompt(prompt) {})
+                        marker.writeText("browser_prompt_admitted " + admission.id)
+                        while (last?.latest?.step != BrowserStep.Review) {
+                            delay(150)
+                            last = viewer.readBrowserTimeline(last)
+                        }
+                        val reviewTimeline = checkNotNull(last)
+                        val review = checkNotNull(viewer.readBrowserReview(reviewTimeline))
+                        assertEquals(reviewTimeline.latest?.order, review.order)
+                        compose.runOnIdle {
+                            displayed = ObservedBrowserTimeline(owner, reviewTimeline, SystemClock.elapsedRealtime())
+                            offer = review
+                        }
+                        compose.onNodeWithTag("browser-review-open").performClick()
+                        compose.onNodeWithText(review.destination).assertIsDisplayed()
+                        val action = if (choice == BrowserReviewChoice.AllowOnce) "browser-review-allow" else "browser-review-deny"
+                        compose.onNodeWithTag(action).performClick()
+                        val (tapped, selected) = confirmed.receive()
+                        assertTrue(tapped.same(review))
+                        assertEquals(choice, selected)
+                        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+                        val unlocked = { keyguard != null && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked }
+                        assertTrue(viewer.decideBrowserReview(tapped, selected, unlocked))
+                        val nextStep = if (choice == BrowserReviewChoice.AllowOnce) BrowserStep.Saved else BrowserStep.Denied
+                        while (last?.latest?.step != nextStep) {
+                            delay(120)
+                            last = checkNotNull(viewer.readBrowserTimeline(last))
+                        }
+                        val snapshot = checkNotNull(last)
+                        compose.runOnIdle {
+                            displayed = ObservedBrowserTimeline(owner, snapshot, SystemClock.elapsedRealtime())
+                        }
+                        if (nextStep == BrowserStep.Denied) {
+                            compose.onNodeWithText("Order declined", substring = true).assertIsDisplayed()
+                            admission.id to null
+                        } else {
+                            compose.onNodeWithText("Order saved. Checking the receipt.", substring = true).assertIsDisplayed()
+                            val saveSequence = checkNotNull(snapshot.latest?.gatewaySequence)
+                            val delivery = viewer.observations().first { it.status.cursor.sequence >= saveSequence }
+                            assertTrue(delivery.events.none { it.type == "message.complete" })
+                            val cursor = delivery.status.cursor
+                            repository.recordApplied(viewer.receipt.key, owner, cursor)
+                            admission.id to CanonicalReplayCheckpoint(owner, cursor)
+                        }
+                    }
+                    if (checkpoint != null) {
+                        marker.writeText("browser_socket_closed")
+                        while (!settled.isFile) delay(100)
+                        val beforeReconnect = checkNotNull(last)
+                        val reopened = repository.prepare(target, home, api, tokens, CanonicalSessionScope.Live)
+                        assertEquals(checkpoint, repository.lastApplied(target, home, session))
+                        repository.adopt(reopened.review(session), api, tokens, checkpoint).use { viewer ->
+                            val owner = viewer.attachment.snapshot.owner
+                            assertEquals(checkpoint.owner, owner)
+                            val afterReconnect = checkNotNull(viewer.readBrowserTimeline(beforeReconnect))
+                            assertEquals(beforeReconnect.runId, afterReconnect.runId)
+                            assertEquals(beforeReconnect.events, afterReconnect.events.dropLast(1))
+                            assertEquals(BrowserStep.Verified, afterReconnect.latest?.step)
+                            val pending = checkNotNull(viewer.pendingPrompt())
+                            assertEquals(admissionId, pending.admissionId)
+                            val receipt = viewer.checkPrompt(pending)
+                            assertEquals(SharedPromptStatus.Terminal, receipt.status)
+                            assertTrue(checkNotNull(receipt.reply).startsWith("Saved ORDER-"))
+                            compose.runOnIdle {
+                                displayed = ObservedBrowserTimeline(owner, afterReconnect, SystemClock.elapsedRealtime())
+                            }
+                            compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
+                        }
+                    }
+                    assertEquals(before, preferences.all)
+                    marker.writeText("browser_verified")
+                }
+            }
+        } finally {
+            confirmed.close()
+            db.close()
+            context.deleteDatabase(databaseName)
+            settled.delete()
         }
     }
 }

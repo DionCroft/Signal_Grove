@@ -7,12 +7,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import org.hermesmobile.app.data.*
+import org.hermesmobile.app.background.mayPresentPrivateNotification
 
 /** The history ID is only a lookup key. Only the verified gateway can grant a writable attachment. */
 @Composable
@@ -201,7 +204,17 @@ internal fun ColumnScope.MessengerSharedThread(
         if (!read.older && browser != null && browser.owner == viewer.workspaceSnapshot?.owner &&
             browser.owner.target == selected.target && browser.owner.homeId == selected.home &&
             browser.owner.sessionId == selected.sessionId) {
-            BrowserActivityCard(browser, online = started && network.online && following)
+            val context = LocalContext.current
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            BrowserActivityCard(browser, online = started && network.online && following,
+                review = viewer.browserReview?.takeUnless { it.id == viewer.browserDecisionId },
+                feedback = viewer.browserDecision,
+                decide = { review, choice ->
+                    controller.decideBrowserReview(review, choice) {
+                        context.mayPresentPrivateNotification(lifecycle) &&
+                            management.sharedChatSelection(chat.scope, chat.remoteId) == selected
+                    }
+                })
         }
         if (following && !read.older && live.activity?.completedReply == true) MessengerReplyVoice(controller)
         if (!following) viewer.workspaceNotice?.let { ThreadNotice(label(it)) }

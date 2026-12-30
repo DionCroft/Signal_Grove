@@ -12,7 +12,9 @@
 
 **Browser activity.** The [loopback plugin and debug app](docs/contracts/browser-order-activity-v1.md) share a replayable timeline with verified browser facts, a separate heartbeat and typed order fields. The isolated gateway passed the four original order scenarios with the timeline enabled.
 
-**Next action.** Connect a reviewed Android Allow once or Deny decision to the exact fixture revision. Add pause and stop at confirmed boundaries, then start the order on Android and drop the app connection after the save commit.
+**Browser review.** The [Android review contract](docs/contracts/browser-order-activity-v1.md#review-and-decide) binds Allow once or Deny to an observed order revision, fields, destination and expiry. The Android-originated tests cover one approved save across reconnect and a separate denial with zero writes.
+
+**Next action.** Add pause, resume and stop at confirmed browser boundaries. Verify cancellation before Save, an in-flight stop with receipt reconciliation, and a resumed review with fresh authority before releasing the next action.
 
 ## Private messaging · 16 December 2026
 

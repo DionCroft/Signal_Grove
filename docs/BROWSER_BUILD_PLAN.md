@@ -8,7 +8,7 @@
 ## First milestone · Save one disposable lab order
 
 
-**30 December checkpoint.** The [disposable gateway](VALIDATION.md#authenticated-browser-orders--30-december-2026) saved once and recovered after separate browser and client losses. The [browser activity contract](contracts/browser-order-activity-v1.md) supplies confirmed progress and typed review fields to the debug chat. Next connect the app's reviewed decision to the independent site gate, then check pause, stop and Android-originated recovery.
+**30 December checkpoint.** The [disposable gateway](VALIDATION.md#authenticated-browser-orders--30-december-2026) saved once and recovered after separate browser and client losses. The [browser activity contract](contracts/browser-order-activity-v1.md) supplies confirmed progress and typed review fields to the debug chat. Android can review the exact order, approve once or deny and recover the original receipt after an app socket disconnect. Pause, resume, stop and the representative model trials remain open.
 
 > Open the lab supply page. Choose the in-stock blue notebook with the lowest total cost for three, including shipping. Set quantity to 3, choose Pickup B and show me the review. Wait for my approval before saving. Then reopen the saved order and report its reference and total.
 

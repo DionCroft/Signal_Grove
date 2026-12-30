@@ -61,6 +61,11 @@ internal class CanonicalSessionConnection(
     override val browserTimelineAvailable get() = sharedChatAvailable && channel.browserTimelineAvailable
     override suspend fun readBrowserTimeline(previous: BrowserTimeline?) =
         withVerifiedScope { channel.readBrowserTimeline(it, previous) }
+    override suspend fun readBrowserReview(timeline: BrowserTimeline) =
+        withVerifiedScope { channel.readBrowserReview(it, timeline) }
+    override suspend fun decideBrowserReview(
+        review: BrowserReview, choice: BrowserReviewChoice, permitted: () -> Boolean
+    ) = withVerifiedScope { channel.decideBrowserReview(it, review, choice, permitted) }
     override val projectActionsAvailable get() = sharedChatAvailable && channel.projectActionsAvailable
     override suspend fun currentProjectAction(binding: ProjectActionBinding) =
         withVerifiedScope { channel.currentProjectAction(it, binding) }

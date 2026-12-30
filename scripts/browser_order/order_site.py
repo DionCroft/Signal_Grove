@@ -133,7 +133,7 @@ class OrderSite:
             row = db.execute("SELECT body FROM review WHERE run_id = ?", (self.run_id,)).fetchone()
             return Review(**json.loads(row[0])) if row else None
 
-    def decide(self, review, choice, *, profile, session_id, ttl=60):
+    def decide(self, review, choice, *, profile, session_id, ttl=60, deadline=None):
         """The controller supplies an authenticated identity and the reviewed values."""
         states = {"allow_once": "approved", "deny": "denied",
                   "cancel": "cancelled", "revoke": "revoked"}
@@ -143,9 +143,13 @@ class OrderSite:
             return False
         allowed_source = "pending" if choice in ("allow_once", "deny") else "approved"
         with self.db(write=True) as db:
+            now = self.now()
+            expiry = now + ttl if deadline is None else min(now + ttl, deadline)
+            if expiry <= now:
+                return False
             update = db.execute("""UPDATE review SET state = ?, expires = ?
                                    WHERE run_id = ? AND body = ? AND state = ?""",
-                                (states[choice], self.now() + ttl, self.run_id,
+                                (states[choice], expiry, self.run_id,
                                  json.dumps(asdict(review), sort_keys=True), allowed_source))
             return update.rowcount == 1
 

@@ -25,6 +25,10 @@ internal interface CanonicalViewerLink:Closeable {
         throw CanonicalNotSupported()
     val browserTimelineAvailable: Boolean get() = false
     suspend fun readBrowserTimeline(previous: BrowserTimeline?): BrowserTimeline? = throw CanonicalNotSupported()
+    suspend fun readBrowserReview(timeline: BrowserTimeline): BrowserReview? = throw CanonicalNotSupported()
+    suspend fun decideBrowserReview(
+        review: BrowserReview, choice: BrowserReviewChoice, permitted: () -> Boolean
+    ): Boolean = throw CanonicalNotSupported()
     val projectActionsAvailable: Boolean get() = false
     suspend fun currentProjectAction(binding: ProjectActionBinding): ProjectActionReview? = throw CanonicalNotSupported()
     suspend fun decideProjectAction(

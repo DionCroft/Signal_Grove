@@ -1,10 +1,12 @@
-"""The isolated controller writes; the gateway plugin can only read that run's timeline."""
+"""Authenticated front end for the disposable order timeline and decision inbox."""
 from contextlib import closing
 import json
 import os
 from pathlib import Path
 import sqlite3
 import time
+
+from .review_inbox import now_ms, submit, transaction
 
 
 def register(ctx):
@@ -44,4 +46,24 @@ def register(ctx):
             "heartbeat_ms": heartbeat_ms, "latest_sequence": latest, "events": events,
         }}
 
+    def review(params, *, session_id):
+        if (set(params) != {"session_id", "profile", "run_id", "revision"}
+                or not session_id or params["profile"] != "default"
+                or type(params["revision"]) is not int or params["revision"] < 1):
+            raise ValueError("Invalid lab review request")
+        with transaction(database) as connection:
+            row = connection.execute("""
+                SELECT review.body, review.expires_ms, review.choice
+                  FROM review JOIN run USING (run_id)
+                 WHERE run.session_id = ? AND run.run_id = ? AND review.revision = ?
+            """, (session_id, params["run_id"], params["revision"])).fetchone()
+        now = now_ms()
+        offer = json.loads(row[0]) if row and row[2] is None and row[1] > now else None
+        return {"version": 1, "server_ms": now, "review": offer}
+
+    def decide(params, *, session_id):
+        return submit(database, session_id, params)
+
     ctx.register_rpc("timeline", timeline)
+    ctx.register_rpc("review", review)
+    ctx.register_rpc("decide", decide)

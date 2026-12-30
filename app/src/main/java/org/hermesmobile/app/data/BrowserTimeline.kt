@@ -128,7 +128,7 @@ internal object BrowserTimelineProtocol {
             BrowserStep.Verified, BrowserStep.Denied -> false
         }
 
-    private fun fields(row: JsonObject): BrowserOrder {
+    internal fun fields(row: JsonObject): BrowserOrder {
         require(row.keys == setOf("sku", "quantity", "pickup", "currency", "total_pence"))
         require(row["currency"] == JsonPrimitive("GBP"))
         val sku = CanonicalFeedEvent.text(row, "sku", 24).also { require(Sku.matches(it)) }

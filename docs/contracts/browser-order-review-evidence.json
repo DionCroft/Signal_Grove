@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "disposable authenticated Hermes browser order and typed decision inbox",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "inference": "deterministic local tool calls",
+  "host_seed": "hidden-03",
+  "signed_host_cases": [
+    {
+      "case": "allow_once",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "deny",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "browser_confirmation_lost_after_commit",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "expired",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "changed_review",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    },
+    {
+      "case": "wrong_profile",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true
+    }
+  ],
+  "android_api": 26,
+  "android_seed": "hidden-02",
+  "android_cases": [
+    {
+      "case": "phone_ack_lost_after_commit",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": true
+    },
+    {
+      "case": "deny",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": false
+    }
+  ],
+  "android_jvm_tests": 1673,
+  "debug_lint_errors": 0,
+  "python_fixture_tests": 13,
+  "debug_apk_sha256": "42c71c2f06d21c417ba2b917a8d00b901f975c2cf3f745b95fd3e9efcb57fce7",
+  "companion_apk_sha256": "98e883ff9557d129718ad76cdf0ebd988d7634f3039325756559181dce19d1f3"
+}

@@ -130,7 +130,10 @@ internal data class CanonicalViewerState(
     val scheduledInbox: CanonicalScheduledInboxRead? = null,
     val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false,
     val verifiedWorkspace: VerifiedWorkerWorkspace? = null,
-    val browserTimeline: ObservedBrowserTimeline? = null
+    val browserTimeline: ObservedBrowserTimeline? = null,
+    val browserReview: BrowserReview? = null,
+    val browserDecisionId: String? = null,
+    val browserDecision: BrowserDecisionFeedback? = null
 ) {
     val busy get()=phase in setOf(CanonicalViewerPhase.Loading,CanonicalViewerPhase.Opening)
     override fun toString()="CanonicalViewerState("+phase+")"
@@ -389,6 +392,7 @@ internal class CanonicalViewerController(
     private suspend fun followBrowserTimeline(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
         val owner = link.attachment.snapshot.owner
         var last: BrowserTimeline? = null
+        var readReviews = true
         while (current(id, access) && connection === link) {
             val timeline = try {
                 link.readBrowserTimeline(last)
@@ -398,7 +402,7 @@ internal class CanonicalViewerController(
                 return
             } catch (_: Exception) {
                 if (current(id, access) && connection === link) {
-                    state.update { it.copy(browserTimeline = it.browserTimeline?.copy(connected = false)) }
+                    state.update { it.copy(browserTimeline = it.browserTimeline?.copy(connected = false), browserReview = null) }
                 }
                 return
             }
@@ -407,10 +411,48 @@ internal class CanonicalViewerController(
             if (timeline != null) {
                 last = timeline
                 val observed = ObservedBrowserTimeline(owner, timeline, android.os.SystemClock.elapsedRealtime())
-                state.update { it.copy(browserTimeline = observed) }
+                val review = if (!readReviews || timeline.latest?.step != BrowserStep.Review) null else try {
+                    link.readBrowserReview(timeline)
+                } catch (_: CanonicalNotSupported) {
+                    readReviews = false
+                    null
+                }
+                requireCurrent(id, access)
+                if (connection !== link) return
+                state.update { it.copy(browserTimeline = observed, browserReview = review) }
                 if (timeline.latest?.step?.finished == true) return
             }
             delay(2_000)
+        }
+    }
+
+    fun decideBrowserReview(review: BrowserReview, choice: BrowserReviewChoice, foregroundUnlocked: () -> Boolean) {
+        val id = generation
+        val access = acceptedContext ?: return
+        val link = connection ?: return
+        fun permitted() = current(id, access) && connection === link &&
+            state.value.phase == CanonicalViewerPhase.Following &&
+            state.value.browserTimeline?.owner == review.owner && foregroundUnlocked()
+
+        val before = state.value
+        if (!permitted() || !review.same(before.browserReview) || before.browserDecisionId == review.id ||
+            !review.fresh(android.os.SystemClock.elapsedRealtime())) return
+        state.update { it.copy(browserDecisionId = review.id, browserDecision = BrowserDecisionFeedback.Sending) }
+        scope.launch {
+            val result = try {
+                if (link.decideBrowserReview(review, choice) { permitted() && review.same(state.value.browserReview) }) {
+                    BrowserDecisionFeedback.Recorded
+                } else BrowserDecisionFeedback.Refused
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: CanonicalReviewChanged) {
+                BrowserDecisionFeedback.Refused
+            } catch (_: Exception) {
+                BrowserDecisionFeedback.Unknown
+            }
+            if (current(id, access) && state.value.browserDecisionId == review.id) {
+                state.update { it.copy(browserDecision = result) }
+            }
         }
     }
 
