@@ -30,6 +30,12 @@ public final class NativeLlmBindings {
     private enum Trial {
         CATALOGUE("", "public", "", PACKET, "grove-planner-selection-v1", 32),
         CHOICES("--choices", "constrained", "-choices", CONSTRAINED, "grove-constrained-v1", 32),
+        RECOVERY("--recovery", "recovery", "-recovery",
+                "bf27a8730f53bf20f82379377603f5c7e923ece14afd2aa42173fa7e357e62a5",
+                "grove-recovery-v1", 33),
+        EXTRACT("--extract", "extract", "-extract",
+                "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
+                "grove-extract-v1", 21),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
@@ -90,10 +96,12 @@ public final class NativeLlmBindings {
         String[] roles = {"user"};
         byte[][] text = {probe.getString("prompt").getBytes(StandardCharsets.UTF_8)};
         String[] choices = new String[0];
-        if (trial == Trial.CHOICES) {
+        if (trial == Trial.CHOICES || trial == Trial.RECOVERY) {
             // This is the digest-checked list of offered IDs, never a model answer.
             org.json.JSONArray offered = probe.getJSONArray("choices");
-            if (offered.length() < 4 || offered.length() > 5) throw new IllegalStateException("Offer count");
+            boolean valid = trial == Trial.RECOVERY ? offered.length() == 3
+                    : offered.length() == 4 || offered.length() == 5;
+            if (!valid) throw new IllegalStateException("Offer count");
             choices = new String[offered.length()];
             for (int i = 0; i < choices.length; i++) {
                 choices[i] = offered.getString(i);
@@ -175,6 +183,10 @@ public final class NativeLlmBindings {
         File packet = new File(root, trial.packet + ".jsonl");
         File journal = new File(root, name + trial.suffix + (accelerated ? "-dot" : "") + ".jsonl");
         verify(packet, trial.hash);
+        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT) {
+            verify(new File(root, "libsignal_grove_llm.so"),
+                    "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9");
+        }
         verify(model, name.equals("qwen") ? QWEN : LFM3);
         memory("baseline");
         loadLibrary();
@@ -189,6 +201,8 @@ public final class NativeLlmBindings {
                  BufferedReader input = new BufferedReader(new InputStreamReader(
                          new FileInputStream(packet), StandardCharsets.UTF_8))) {
                 String scope = trial == Trial.LABELLED ? "unpaired_smoke" : "selection_only";
+                if (trial == Trial.RECOVERY) scope = "review_recovery";
+                if (trial == Trial.EXTRACT) scope = "fields_and_receipt";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {
@@ -225,6 +239,9 @@ public final class NativeLlmBindings {
         else if (args.length > 1 && option.isEmpty()) throw new IllegalArgumentException("Missing lab packet");
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
+                if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT)
+                        && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
+                    throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);
                 return;
             }

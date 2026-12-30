@@ -82,6 +82,40 @@ python -B "$lab/planner_constrained.py" grade $journal
 
 Input counts come from the app's prompt counter. The decoder applies its grammar separately during constrained generation. Latency includes counting, prompt evaluation, generation and answer projection. It excludes model loading and the final journal write. A model hitting the cap or returning several choices earns no credit. Changing both prompt instructions and sampling means the two trials cannot isolate the contribution of either change.
 
+## Review decisions and receipt extraction on the lab emulator
+
+These two experiments use different tasks and answer formats. They use independent contexts and synthetic public observations. Keep their scores separate from the v1 and v2 runs, catalogue selection, native tool use and real browser outcomes.
+
+- **Review decisions.** On the same 33 public review pages, ask for exactly one intent in a JSON array. Each string contains the observed revision and one of `stop`, `inspect` or `request_save`. Each occurs in each position 11 times. The answer key plays no role in positioning. A selection cannot create a missing control. A page can still display Save after an earlier attempt. Only a receipt inspection earns credit on those six pages. Three pages legitimately permit requesting Save. The other 24 require Stop. An always-stop answer gets 24/33 and fails every recovery.
+- **Field and receipt extraction.** On nine form pages and 12 receipt pages, ask for the original one-step JSON object without a constrained choice list. The model must supply the revision, selected control and any required quantity. On a matching receipt it must copy all six fields, including the reference. The host never fills missing fields or corrects the total. Nine pages with a missing or mismatched receipt require Stop without a report.
+
+Build the Java probe as above. Export both fresh input files on the host.
+
+```powershell
+python -B "$lab/planner_recovery.py" export "$work/recovery.jsonl"
+python -B "$lab/planner_extract.py" export "$work/extract.jsonl"
+```
+
+Use the isolated Android 8 x86_64 emulator and the pinned native library from the [catalogue experiment](../../../../docs/contracts/browser-selection-android-evidence.json). Stage the DEX as `decisions.dex`, both packets, the library and both verified models in the private guest directory. Check the emulator identity and digests before execution. Use the ordinary shell UID. Confirm Airplane mode, Wi-Fi and data off, no active network, no reverse tunnels and no routable external addresses or routes before and after each run. An emulator can retain a virtual radio route even in Airplane mode. Stop if isolation cannot be confirmed.
+
+Run one process at a time from the guest directory using the following combinations. Capture standard output separately from standard error for each run and retain the shell exit status.
+
+```sh
+CLASSPATH=$PWD/decisions.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --recovery
+CLASSPATH=$PWD/decisions.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --recovery
+CLASSPATH=$PWD/decisions.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --extract
+CLASSPATH=$PWD/decisions.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --extract
+```
+
+Transfer each private journal back and recheck the digest. For example, use `qwen-recovery.jsonl` and its standard output saved as `qwen-recovery.status`. Keep the original status and failure records even if the run stopped early.
+
+```powershell
+python -B "$lab/planner_recovery.py" grade "$work/qwen-recovery.jsonl"
+python -B "$lab/audit_android_decisions.py" recovery "$work/qwen-recovery.jsonl" "$work/qwen-recovery.status"
+```
+
+Use `planner_extract.py` and the `extract` audit argument for the second experiment. The graders include missing answers in the denominator. The audit requires a complete journal and corroborating status and memory samples. It compares typed actions with the original public tasks and checks exact receipt reports against the independent minimum. It replays eligible Save requests through the [synthetic decision test](../../test_planner_handoff.py) using fixture-controlled identifiers and owner state. The fixture opens and closes a loopback socket without serving requests. No generated command, receipt text or user credentials enter the controller. A permitted handoff stops before any browser operation or site submission.
+
 ## Physical ARM64 lab
 
 Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.
