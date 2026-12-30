@@ -1,6 +1,6 @@
-# Offline catalogue selection on an Android emulator
+# Offline Android browser planning
 
-This headless lab runs the app's native generation functions on a disposable Android x86_64 guest. It creates a DEX and one test library outside the app. It doesn't install an APK, use the app's storage, contact Hermes or open a browser. The [Java probe](../NativeLlmBindings.java) pins two public packets and two GGUF digests. Every prompt uses a new native context with the active model's chat template. Only final answer bytes go to the private scoring journal.
+This headless lab runs the app's native generation functions on a disposable Android x86_64 guest or a [separately authorized ARM64 phone](#physical-arm64-lab). It creates a DEX and one test library outside the app. It doesn't install an APK, use the app's storage, contact Hermes or open a browser. The [Java probe](../NativeLlmBindings.java) pins three public packets and two GGUF digests. Every prompt uses a new native context with the active model's chat template. Only final answer bytes go to the private scoring journal.
 
 ## Build the probe
 
@@ -81,6 +81,59 @@ python -B "$lab/planner_constrained.py" grade $journal
 ```
 
 Input counts come from the app's prompt counter. The decoder applies its grammar separately during constrained generation. Latency includes counting, prompt evaluation, generation and answer projection. It excludes model loading and the final journal write. A model hitting the cap or returning several choices earns no credit. Changing both prompt instructions and sampling means the two trials cannot isolate the contribution of either change.
+
+## Physical ARM64 lab
+
+Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.
+
+1. Record power, call state, thermal state, VPN, private host reachability and the original radio settings. Arrange an offline window. Leave an active call or shared connection alone. Use the owner's approved stop criteria and keep the device attended or monitored.
+2. Follow the build above with `-DANDROID_ABI=arm64-v8a` and an empty output directory. This builds the portable static CPU version. The normal app loads CPU backends dynamically. Keep these measurements separate from installed-app results.
+3. A separate optimized build for compatible hardware can use the additional quoted CMake argument `"-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+i8mm"`. Verify dot product, FP16 and I8MM support on every core that can run the test. Confirm the actual `-march` value in Ninja's compile flags. Give this build its own directory and stage it as `libsignal_grove_llm_dot.so`. Use `--phone-dot` for this build only. It records separate journals with a `-dot` suffix.
+4. Stage the DEX, chosen library, model and public packet via ADB sync on the verified transport. Check the host and device byte counts and SHA-256 digests before starting. Mark the DEX and inputs read-only and the library read-only and executable by the owner. Neither an APK nor root access is required.
+5. Verify the stop path first. With the lab as the working directory and the DEX named `classes.dex`, the following guest command loads only the library and waits. Replace `--phone` with `--phone-dot` for the optimized build. Confirm the lab process by its unique name, shell UID and mapped lab library. Stop only that verified process, then verify its exit and absence. Failure to stop within 45 seconds fails the preflight.
+
+```sh
+CLASSPATH=$PWD/classes.dex /system/bin/app_process64 /system/bin --nice-name=grove-order-lab org.hermesmobile.app.local.NativeLlmBindings lfm3 --check-stop --phone
+```
+
+6. Before and throughout inference verify Airplane mode on, Wi-Fi and mobile data off, no connected network, no globally scoped interface address and no usable IPv4 or IPv6 default route. Record exceptions such as an Android static route through a dummy interface. Stop on connectivity changes, a severe thermal warning, resource pressure or a device warning. Use a bounded run time. Always check the actual child process after interruption.
+7. Run one fresh process per trial. Record its standard output, stderr and shell-v2 exit separately. Pull the private journal on completion and confirm the hash. Keep interrupted journals separate. Never append, silently resume, fill in missing answers or reclassify an interrupted run as complete. Restore and verify radio settings, original VPN state and reachability even on failure. Reconcile all test files before removing only the verified scratch files.
+
+### Available packets
+
+| Argument | Host exporter | File | Questions |
+| --- | --- | --- | ---: |
+| `--catalogue` | `planner_selection_lab.py export` | `public.jsonl` | 32 |
+| `--choices` | `planner_constrained.py export` | `constrained.jsonl` | 32 |
+| `--labelled` | `planner_lab.py export` with `--format v2` | `labelled.jsonl` | 69 |
+
+The [labelled packet](../../../../docs/contracts/browser-planner-v2.md) is the same public v2 packet used for the stock smoke run. It includes missing fields, untrusted notices, stale reviews, both lost confirmations and receipt readback. Device, model and sampling differences preclude a matched candidate ranking. The launcher uses the model's own chat template. The selection grammar applies only to `--choices`.
+
+Example commands below run inside the guest. Choose the authorized packet and build. A launcher exit does not establish a valid proposal.
+
+```sh
+cd /data/local/tmp/grove-phone-lab-v2
+CLASSPATH=$PWD/classes.dex /system/bin/app_process64 /system/bin --nice-name=grove-order-lab org.hermesmobile.app.local.NativeLlmBindings qwen --labelled --phone
+CLASSPATH=$PWD/classes.dex /system/bin/app_process64 /system/bin --nice-name=grove-order-lab org.hermesmobile.app.local.NativeLlmBindings lfm3 --choices --phone-dot
+```
+
+### Account for the result
+
+The launcher records process proportional set size in KiB at baseline, load, the first answer, every fifth answer, the last answer and after engine disposal. These samples exclude the memory polling overhead from the answer timer and can miss an instantaneous peak. They describe the test process, which has no Compose UI. Keep answered-row timings and PSS in their original stdout order.
+
+Record host observations at start, approximately every ten seconds and after exit. Use an elapsed monotonic clock in rounded seconds starting at zero. Capture numeric Android battery level, temperature in tenths of a degree Celsius and charge counter, USB power, system thermal status and available memory in KiB. Preserve the private observations as JSON lines with this shape.
+
+```json
+{"at_seconds":0,"level":95,"temperature":335,"Charge counter":7000000,"usb":true,"thermal":0,"available_kib":6000000}
+```
+
+Run the [log verifier](../../audit_android_replay.py) with a private journal, status output and host observations. Replace `labelled` with `catalogue` or `choices` to match the packet. The output omits model text. A response containing page controls without an operation is a rejected observation even if it is syntactically valid JSON.
+
+```powershell
+python -B scripts/browser_order/audit_android_replay.py labelled "$work/qwen-labelled.jsonl" "$work/qwen-labelled.status" "$work/qwen-labelled.vitals"
+```
+
+The verifier checks order, packet identity, response counts, PSS sample positions, recorded status, timing and resource coverage. Independent records are still required for model identity, offline state, transfer integrity, the original device state and its restoration. USB-powered observations cannot establish unplugged battery drain.
 
 ## Limits
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.31.6)
-# Standalone emulator lab. Keep the app's JNI source and supply the pinned archive locally.
+# Standalone Android lab. Keep the app's JNI source and supply the pinned archive locally.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Choose a separate build directory for the offline lab")
 endif()
@@ -14,9 +14,9 @@ if(NOT archive_hash STREQUAL "df90368465d96bc7c5403afca4bafc8055608ad4499406f387
 endif()
 
 project(grove_offline_jni LANGUAGES C CXX)
-if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "x86_64" OR
+if(NOT ANDROID OR NOT ANDROID_ABI MATCHES "^(x86_64|arm64-v8a)$" OR
    NOT ANDROID_PLATFORM_LEVEL MATCHES "^[0-9]+$" OR ANDROID_PLATFORM_LEVEL LESS 26)
-    message(FATAL_ERROR "Use the Android NDK toolchain with x86_64 and API 26 or newer")
+    message(FATAL_ERROR "Use the Android NDK toolchain with x86_64 or arm64-v8a and API 26 or newer")
 endif()
 if(NOT ANDROID_STL STREQUAL "c++_static")
     message(FATAL_ERROR "Use -DANDROID_STL=c++_static for a self-contained JNI library")

@@ -1,6 +1,7 @@
 package org.hermesmobile.app.local;
 
 import android.os.Build;
+import android.os.Debug;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -16,20 +17,43 @@ import java.util.TimerTask;
 import org.json.JSONObject;
 
 /**
- * Standalone emulator probe. Links the app's unmodified JNI engine, without the app or a gateway.
+ * Standalone offline Android probe. Links the app's unmodified JNI engine, without the app or a gateway.
  * Keep this outside every Android source set. Never use an installed app directory.
  */
 public final class NativeLlmBindings {
-    private static final File ROOT = new File("/data/local/tmp/grove-selection");
+    private final File root;
     private static final String PACKET = "c69360b81f502b1d245159cf619f07e5e5af116ca00f267c1bdfa96954acf06f";
     private static final String QWEN = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
     private static final String LFM3 = "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452";
     private static final String CONSTRAINED = "2b08299e6d06ceaee2f23c2654f775ce4e4ddf445253b9910e44ae79fff7b687";
     private static final int LIMIT = 128;
-    private final boolean constrained;
+    private enum Trial {
+        CATALOGUE("", "public", "", PACKET, "grove-planner-selection-v1", 32),
+        CHOICES("--choices", "constrained", "-choices", CONSTRAINED, "grove-constrained-v1", 32),
+        LABELLED("--labelled", "labelled", "-labelled",
+                "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
+                "grove-planner-replay-v2", 69);
 
-    private NativeLlmBindings(boolean constrained) {
-        this.constrained = constrained;
+        final String option, packet, suffix, hash, schema;
+        final int count;
+
+        Trial(String option, String packet, String suffix, String hash, String schema, int count) {
+            this.option = option;
+            this.packet = packet;
+            this.suffix = suffix;
+            this.hash = hash;
+            this.schema = schema;
+            this.count = count;
+        }
+    }
+
+    private final Trial trial;
+    private final boolean accelerated;
+
+    private NativeLlmBindings(Trial trial, boolean phone, boolean accelerated) {
+        this.accelerated = accelerated;
+        this.trial = trial;
+        this.root = new File(phone ? "/data/local/tmp/grove-phone-lab-v2" : "/data/local/tmp/grove-selection");
     }
 
     private native long create(String libraryDirectory);
@@ -66,7 +90,7 @@ public final class NativeLlmBindings {
         String[] roles = {"user"};
         byte[][] text = {probe.getString("prompt").getBytes(StandardCharsets.UTF_8)};
         String[] choices = new String[0];
-        if (constrained) {
+        if (trial == Trial.CHOICES) {
             // This is the digest-checked list of offered IDs, never a model answer.
             org.json.JSONArray offered = probe.getJSONArray("choices");
             if (offered.length() < 4 || offered.length() > 5) throw new IllegalStateException("Offer count");
@@ -114,43 +138,77 @@ public final class NativeLlmBindings {
         file.getFD().sync();
     }
 
+    // Snapshot outside the inference timer, without reading other processes or app data.
+    private static void memory(String stage) {
+        Debug.MemoryInfo memory = new Debug.MemoryInfo();
+        Debug.getMemoryInfo(memory);
+        System.out.println("pss_kib " + stage + " " + memory.getTotalPss());
+    }
+
+    private void loadLibrary() {
+        String library = accelerated ? "libsignal_grove_llm_dot.so" : "libsignal_grove_llm.so";
+        System.load(new File(root, library).getAbsolutePath());
+    }
+
     private void run(String name) throws Exception {
-        File model = new File(ROOT, name + ".gguf");
-        File packet = new File(ROOT, constrained ? "constrained.jsonl" : "public.jsonl");
-        File journal = new File(ROOT, name + (constrained ? "-choices.jsonl" : ".jsonl"));
-        String digest = constrained ? CONSTRAINED : PACKET;
-        verify(packet, digest);
+        File model = new File(root, name + ".gguf");
+        File packet = new File(root, trial.packet + ".jsonl");
+        File journal = new File(root, name + trial.suffix + (accelerated ? "-dot" : "") + ".jsonl");
+        verify(packet, trial.hash);
         verify(model, name.equals("qwen") ? QWEN : LFM3);
-        System.load(new File(ROOT, "libsignal_grove_llm.so").getAbsolutePath());
-        long engine = create(ROOT.getAbsolutePath());
+        memory("baseline");
+        loadLibrary();
+        long engine = create(root.getAbsolutePath());
         if (engine == 0) throw new IllegalStateException("No engine");
         try {
             if (load(engine, model.getAbsolutePath(), 4096, 4, 1L) != 0)
                 throw new IllegalStateException("Model load failed");
+            memory("loaded");
             if (!journal.createNewFile()) throw new IllegalStateException("Journal already exists");
             try (FileOutputStream stream = new FileOutputStream(journal);
                  BufferedReader input = new BufferedReader(new InputStreamReader(
                          new FileInputStream(packet), StandardCharsets.UTF_8))) {
-                String schema = constrained ? "grove-constrained-v1" : "grove-planner-selection-v1";
-                record(stream, new JSONObject().put("schema", schema)
-                        .put("scope", "selection_only").put("suite_sha256", digest));
-                for (int number = 1; number <= 32; number++) {
+                String scope = trial == Trial.LABELLED ? "unpaired_smoke" : "selection_only";
+                record(stream, new JSONObject().put("schema", trial.schema)
+                        .put("scope", scope).put("suite_sha256", trial.hash));
+                for (int number = 1; number <= trial.count; number++) {
                     JSONObject row = answer(engine, new JSONObject(input.readLine()), number);
                     record(stream, row);
+                    if (number == 1 || number % 5 == 0 || number == trial.count) memory("question_" + number);
                     System.out.println(number + " " + row.getString("status") + " " + row.getLong("latency_ms"));
                 }
                 if (input.readLine() != null) throw new IllegalStateException("Unexpected extra prompt");
             }
         } finally {
             dispose(engine);
+            memory("disposed");
         }
     }
 
     public static void main(String[] args) throws Exception {
-        if (!Build.HARDWARE.startsWith("ranchu") || !"x86_64".equals(Build.SUPPORTED_ABIS[0])
-                || !(args.length == 1 || (args.length == 2 && args[1].equals("--choices")))
+        boolean accelerated = args.length == 3 && "--phone-dot".equals(args[2]);
+        boolean phone = accelerated || (args.length == 3 && "--phone".equals(args[2]));
+        boolean target = phone ? "arm64-v8a".equals(Build.SUPPORTED_ABIS[0])
+                : Build.HARDWARE.startsWith("ranchu") && "x86_64".equals(Build.SUPPORTED_ABIS[0]);
+        if (!target || args.length < 1 || (!phone && args.length > 2)
                 || !(args[0].equals("lfm3") || args[0].equals("qwen")))
-            throw new IllegalArgumentException("Expected a disposable x86_64 emulator and a listed model");
-        new NativeLlmBindings(args.length == 2).run(args[0]);
+            throw new IllegalArgumentException("Unexpected lab arguments or Android ABI");
+        if (phone && "--check-stop".equals(args[1])) {
+            // Exercise the host's process identity check and stop path before loading any weights.
+            new NativeLlmBindings(Trial.LABELLED, true, accelerated).loadLibrary();
+            System.out.println("stop check ready");
+            Thread.sleep(45000);
+            throw new IllegalStateException("Host did not stop the test process");
+        }
+        String option = args.length == 1 ? "" : args[1];
+        if (phone && "--catalogue".equals(option)) option = "";
+        else if (args.length > 1 && option.isEmpty()) throw new IllegalArgumentException("Missing lab packet");
+        for (Trial trial : Trial.values()) {
+            if (trial.option.equals(option)) {
+                new NativeLlmBindings(trial, phone, accelerated).run(args[0]);
+                return;
+            }
+        }
+        throw new IllegalArgumentException("Unknown lab packet");
     }
 }
