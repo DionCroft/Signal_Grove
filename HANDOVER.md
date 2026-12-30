@@ -1,5 +1,12 @@
 # Signal Grove handover
 
+
+## Browser fixture working · 30 December 2026
+
+The [disposable site](scripts/browser_order/README.md) can stage, approve, save and verify one synthetic order. Reference and Hermes browser tool runs recovered the original receipt after the response was dropped. See the [test boundary](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026).
+
+Start the next stage with a synthetic Webapp identity and one canonical chat on an isolated gateway. Verify native sign-in, exact session and replay during a browser step. Once that passes, use the same fixture for the separately injected phone acknowledgement loss. Keep the official client as the baseline for ordinary chat.
+
 ## Browser milestone · 29 December 2026
 
 [Goal](docs/P0_NEXT_GOAL.md) · [Plan](docs/BROWSER_BUILD_PLAN.md) · [Interface map](docs/HERMES_MOBILE_COMPATIBILITY.md)

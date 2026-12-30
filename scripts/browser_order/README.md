@@ -1,0 +1,31 @@
+# Disposable browser order fixture
+
+The fixture gives a browser one synthetic catalogue, one review and at most one saved order per run. See the [case specification](../../docs/contracts/browser-order-v1.json) for the task and scoring fields. Shipping applies once per order. Stock must cover all three units. Seeded catalogues vary the price, order, stock, identifiers and form layout.
+
+- The site binds to an ephemeral loopback port. It can stage a review but has no HTTP approval endpoint. The test controller authorizes the current review with the exact run, session, profile, action, destination, revision and fields. Any revised review replaces the old grant. Expiry, refusal and withdrawal also block the save.
+- Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
+- Playwright observes the browser document requests, visible review, trusted Save click and a fresh receipt page. The verifier opens the database read-only, recomputes the winner from a separate catalogue snapshot and cross-checks the saved fields and receipt. A missing browser observation fails even when a row exists.
+
+## Run it
+
+From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and an E: scratch path.
+
+```powershell
+python -B scripts/browser_order/test_order.py E:/Temp/viper/sg-browser-order
+```
+
+For browser tests, install Playwright 1.58.0 and its matching Chromium headless shell in a disposable environment. Point Playwright's browser cache and system temporary variables to scratch before installing. Pass the resulting browser executable to the runner.
+
+```powershell
+python -B scripts/browser_order/run_browser.py --scratch $scratch --chromium $chromium
+```
+
+To exercise the actual Hermes tool, point the same command at Python from the official Hermes source checkout at revision [77f21ebb](https://github.com/NousResearch/hermes-agent/commit/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a). That revision needs a locked Python 3.14 environment including browser-harness 0.1.16. Set the uv cache, temporary directory and environment location to scratch before running uv sync with --locked, --no-dev and --python 3.14 on the checkout.
+
+```powershell
+python -B scripts/browser_order/run_browser.py --scratch $scratch --chromium $chromium --hermes-python $hermesPython
+```
+
+Each command defaults to three catalogue seeds and all locally supported cases. Use repeated --seed or --case flags to run a subset. A run prints one JSON object per case. Pass --case browser_confirmation_lost_after_commit to run just the browser response fault. Phone acknowledgement loss requires the later Android/gateway fixture.
+
+The Hermes track dispatches the upstream browser_exec tool with fixed source for the lab scenario, a fresh Hermes home and an isolated Chromium debugging endpoint. The temporary Hermes tool policy permits those fixed scripts. The test controller still requires the exact form approval. Use these scripts only for this trusted deterministic test. An untrusted model running browser_exec executes general Python and would need an OS-level execution boundary before a model trial. The runner does not use a live gateway, a model service, a phone or production account data.

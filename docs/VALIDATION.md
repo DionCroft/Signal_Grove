@@ -1,5 +1,16 @@
 # Current development validation — audit follow-up
 
+
+## Isolated browser order fixture · 30 December 2026
+
+The [browser order fixture](../scripts/browser_order/README.md) passed eight Python tests, 30 reference browser scenarios and 30 scenarios through Hermes's registered browser_exec tool. Both browser tracks used Chromium Headless Shell 145.0.7632.6 and three synthetic catalogues. The [evidence record](contracts/browser-order-v1-evidence.json) pins the Hermes source, browser harness and observer versions.
+
+Each track saved exactly one matching order in each of three normal and three lost-confirmation cases. In lost-confirmation runs the site committed before closing the connection without a response. The observer recorded the failed document POST and a fresh receipt page. The independent verifier confirmed one trusted Save activation, one browser submission, one committed row and matching fields and reference. Retry used the receipt GET. A test with eight concurrent attempts accepted the first and recorded the other seven as spent.
+
+Seven negative cases per catalogue recorded zero submits and zero orders. The three deliberate unapproved browser submits per track were rejected with zero writes. A valid row without browser proof was independently rejected by the verifier. An early native run hit a loading race after clicking Review. The final driver waits for the review fields and the receipt marker before reading them.
+
+Hermes ran fixed browser scripts through the upstream dispatcher in a fresh local home. The model comparison, authenticated gateway stream, phone acknowledgement fault and Android controls require the next fixtures.
+
 ## Beta.20 public preview
 
 **16 December 2026.** The [experimental prerelease](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.20) publishes the exact signed APK tested on Xiaomi. The tag points to the passing revision `02b909b`. The APK was built from `b4154f5`. The two source archives differ only in one instrumentation test and four documents. The release includes the public certificate, SHA256SUMS, runtime SBOM and build provenance.

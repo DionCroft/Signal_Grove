@@ -1,10 +1,10 @@
 # Signal Grove project state
 
-## Browser control and local AI · 29 December 2026
+## Browser control and local AI · 30 December 2026
 
-**Planning complete.** The [new milestone](docs/BROWSER_BUILD_PLAN.md) takes priority over general client parity. [Read-only comparison](docs/HERMES_MOBILE_COMPATIBILITY.md) identified a different active gateway from the beta.20 phone trial. The official connector, browser execution, real phone sign-in and screen control remain unproven on that deployment. The historical messaging and physical evidence below retains its original scope.
+**Isolated browser milestone started.** The [site and verifier](scripts/browser_order/README.md) passed all 60 scripted Chromium scenarios and eight Python tests. Hermes's registered browser tool saved once and discovered the same receipt after a lost browser confirmation. No model or Android channel participated. See [scope and evidence](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026).
 
-**Next action when development resumes.** Build the [synthetic order case](docs/contracts/browser-order-v1.json) and a separate read-only verifier on the execution worker. First demonstrate the reference driver's one-save, zero-denial and lost-response cases without a model. No live gateway change or model switch.
+**Next action when development resumes.** Start the maintained gateway in a disposable home with a synthetic profile. Connect the emulator using the documented native authorization flow, record the negotiated capabilities and prove one synthetic turn can recover its exact session and event sequence after disconnect.
 
 ## Private messaging · 16 December 2026
 

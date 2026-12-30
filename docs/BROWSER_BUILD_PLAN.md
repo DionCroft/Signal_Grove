@@ -7,6 +7,9 @@
 
 ## First milestone · Save one disposable lab order
 
+
+**30 December checkpoint.** The [site, verifier and two browser drivers](../scripts/browser_order/README.md) passed their isolated [save and lost-confirmation checks](VALIDATION.md#isolated-browser-order-fixture--30-december-2026). Start the authenticated lab connection and event replay next. Keep the native tool result as a reference when testing model choices.
+
 > Open the lab supply page. Choose the in-stock blue notebook with the lowest total cost for three, including shipping. Set quantity to 3, choose Pickup B and show me the review. Wait for my approval before saving. Then reopen the saved order and report its reference and total.
 
 Use the [shared case](contracts/browser-order-v1.json) on an isolated site with no checkout, money, mail or real account. Shipping is charged once per order, including Pickup B. In the published sample, B1 costs £6.50 after shipping. B2 wins at £6.15. B3 has only two left and G1 is green. Generate new hidden seeds for tests so hard-coding B2 cannot pass.

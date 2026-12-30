@@ -1,5 +1,10 @@
 # Evidence navigation
 
+
+## Browser order proof · 30 December 2026
+
+[Validation](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026) records the approved save, deliberately lost confirmation, fresh browser readback and refusal cases. The [machine-readable totals](docs/contracts/browser-order-v1-evidence.json) cover three catalogues in each browser track. These are isolated scripted runs.
+
 ## Browser plan · 29 December 2026
 
 The [interface comparison](docs/HERMES_MOBILE_COMPATIBILITY.md) distinguishes the official guide, pinned public contracts, installed source and prior device evidence. Read-only checks covered service status, launcher source and install stamp, Tailscale route targets, the established HTTPS root and unsigned identity response, and relevant generated methods. No authenticated session, browser or push assertion follows from those checks.

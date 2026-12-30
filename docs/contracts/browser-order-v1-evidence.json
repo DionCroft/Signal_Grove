@@ -1,0 +1,58 @@
+{
+  "date_utc": "2026-12-30",
+  "spec": "browser-order-v1.json",
+  "hermes_source_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "hermes_python": "3.14.2",
+  "browser_harness": "0.1.16",
+  "observer": "Playwright 1.58.0",
+  "browser_build": "145.0.7632.6",
+  "host_role": "Windows development worker",
+  "standard_library_cases_passed": 8,
+  "seeds": [
+    "hidden-02",
+    "hidden-03",
+    "sample-01"
+  ],
+  "tracks": {
+    "reference_executor": {
+      "passed": 30,
+      "cases": {
+        "allow_once": 3,
+        "browser_confirmation_lost_after_commit": 3,
+        "cancel_before_save": 3,
+        "changed_review": 3,
+        "deny": 3,
+        "expired": 3,
+        "revoked": 3,
+        "stale_revision": 3,
+        "unapproved_request_rejected_by_site": 3,
+        "wrong_profile": 3
+      },
+      "total_records": 6,
+      "total_submit_attempts": 9
+    },
+    "native_browser_exec": {
+      "passed": 30,
+      "cases": {
+        "allow_once": 3,
+        "browser_confirmation_lost_after_commit": 3,
+        "cancel_before_save": 3,
+        "changed_review": 3,
+        "deny": 3,
+        "expired": 3,
+        "revoked": 3,
+        "stale_revision": 3,
+        "unapproved_request_rejected_by_site": 3,
+        "wrong_profile": 3
+      },
+      "total_records": 6,
+      "total_submit_attempts": 9
+    }
+  },
+  "excluded": [
+    "Android and gateway authentication",
+    "phone acknowledgement loss",
+    "model-driven tool choice",
+    "sustained phone resource measurements"
+  ]
+}
