@@ -18,8 +18,12 @@ CASES = {
 }
 
 
-def check_history(events, controller, decision, items, case):
+def check_history(events, controller, decision, items, case, *, transfer_mode=None):
     transfer, before, after, approved = CASES[case]
+    if transfer_mode is not None:
+        require(transfer_mode == "disconnect" and case in ("pause_resume", "correct_pickup_deny"),
+                "unknown disconnect case")
+        transfer = transfer_mode
     kinds = ["received", "gateway_started", "catalogue", "review", "paused", "resuming", "review"]
     if case == "cancel_before_save":
         kinds.extend(["stopping", "cancelled"])

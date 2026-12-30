@@ -30,6 +30,7 @@ from review_preview import capture_review
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
 )
+from disconnect_trial import ViewerGap
 from form_witness import _read as read_form
 from guarded_form import FormGate
 from guarded_scripts import script as form_script
@@ -754,9 +755,10 @@ def guarded_steps(context, scenario, site, observe, responses, prior, items, ind
 
 
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
-              android_review=False, android_restart=False, *, controller_lease=False):
+              android_review=False, android_restart=False, *, controller_lease=False, disconnect_all=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
+    gap = ViewerGap(scratch, controller_lease, android_review) if disconnect_all else None
     changed = case in CHANGED_CASES
     cancel = case == "cancel_before_save"
     deny = case in ("deny", "correct_pickup_deny", "preview_withheld")
@@ -926,7 +928,24 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             viewer = lease_trial.handover_to_android(
                 stack, origin, authorization, activity, site, offer, android_observe, android_settled, case)
         elif controller_lease:
-            channel, viewer = lease_trial.handover(stack, origin, authorization, context, activity, site, offer, case)
+            def drop_all(first, second):
+                checkpoint = get_replay(channel, sid, epoch, baseline)
+                gap.arm()
+                for socket in (original, second.channel.ws, first.channel.ws):
+                    socket.close()
+                gap.wait_empty(context, activity)
+                require(activity.take_decision(offer, expected_review, site) == "waiting"
+                        and rows(site) == (0, 0) and not observe.submits, "pending decision crossed the gate")
+                gap.before_reconnect(context, activity)
+                replacement = lease_trial.Peer(stack, origin, authorization, site)
+                get_replay(replacement, sid, epoch, checkpoint["last_sequence"])
+                resumed = replacement.call("session.resume", session_id=sid)
+                require(resumed["stored_session_id"] == sid and resumed["replay_epoch"] == epoch,
+                        "new controller attached to another conversation")
+                return replacement
+
+            channel, viewer = lease_trial.handover(stack, origin, authorization, context, activity, site, offer, case,
+                                                   drop_all=drop_all if gap else None)
         elif not android_review and (cancel or case == "pause_resume" or case in CORRECTION_CASES):
             # Force the race where Allow was already received but Save has not been dispatched.
             result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice="allow_once")
@@ -1021,6 +1040,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(rows(site) == (1, 1) and len(observe.saves) == 1,
                     "site did not record one approved browser save")
             saved = tool_steps(get_replay(channel, sid, epoch, baseline)["events"], review_steps + ["save"])[-1]
+            if gap and client_loss:
+                gap.arm()
             activity.record("saved", gateway_sequence=saved["seq"])
             if client_loss:
                 drop = get_replay(channel, sid, epoch, baseline)
@@ -1042,7 +1063,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                             "unexpected effect before cold recovery")
                 elif android_review:
                     android_observe("browser_socket_closed")
-                else:
+                if gap:
+                    channel.ws.close()
+                    gap.wait_empty(context, activity)
+                elif not android_review:
                     original.close()
                     channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
                     if android:
@@ -1074,6 +1098,14 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                         browser=observe.report(fresh), correction=correction)
         if allow:
             scenario.final_reply = receipt_reply(scenario.receipt_output, fresh, total_label, result)
+            if gap and client_loss:
+                # No viewer participates in readback or independent receipt verification.
+                gap.before_reconnect(context, activity)
+                channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
+                get_replay(channel, sid, epoch, last_confirmed)
+                resumed = channel.call("session.resume", session_id=sid)
+                require(resumed["stored_session_id"] == sid and resumed["replay_epoch"] == epoch,
+                        "receipt recovery switched conversations")
             verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
                                   review_steps + ["save", "readback"])[-1]
             activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1])
@@ -1105,7 +1137,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 viewer, offer, first_timeline["events"] + tail["events"], case)
         elif controller_lease:
             result["controller_lease"] = lease_trial.confirm_replay(
-                channel, viewer, offer, first_timeline["events"] + tail["events"], case)
+                channel, viewer, offer, first_timeline["events"] + tail["events"], case, dropped_all=bool(gap))
         if correction:
             resume = tail["events"][1]
             require(resume["pickup"] == correction["pickup"] and resume["revision"] == prior["revision"],
@@ -1147,6 +1179,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             result["refusal_replay"] = verify_refusal_replay(channel, activity, site, offer, expected_review, case)
             require(not observe.saves and not observe.submits, "late choice submitted a refused order")
         saved_transcript(channel, scenario, sid, admission)
+        if gap:
+            result["disconnect_all"] = gap.finish(
+                channel, sid, epoch, first_timeline["events"] + tail["events"], admission,
+                lambda cursor: read_timeline(channel, sid, site.run_id, cursor))
         require(scenario.requests == len(review_steps) + (3 if allow else 1) and scenario.rejections == 0,
                 "unexpected inference continuation or duplicate prompt")
         if case in DELAY_CASES:
@@ -1197,6 +1233,8 @@ def main():
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
+    parser.add_argument("--disconnect-all", action="store_true",
+                        help="Prove zero connected gateway viewers before reattachment")
     parser.add_argument("--controller-lease", action="store_true",
                         help="Exclusive control on the disposable gateway with host peers or one Android emulator")
     parser.add_argument("--reference-selector", action="store_true",
@@ -1215,6 +1253,14 @@ def main():
     if args.usb_lab_apks is not None and (not args.android_review or not args.android_adb
                                           or args.android_process_restart):
         parser.error("USB requires --android-adb and --android-review. Restart is emulator-only.")
+    if args.disconnect_all:
+        pending = args.controller_lease and not args.android_adb and not args.android_review and (
+            args.case in (["pause_resume"], ["correct_pickup_deny"]))
+        saved = not args.controller_lease and args.case == ["phone_ack_lost_after_commit"] and (
+            bool(args.android_adb) == args.android_review)
+        if (not (pending or saved) or args.usb_lab_apks
+                or args.reference_selector or args.android_selector):
+            parser.error("Complete viewer loss requires one host lease review or a host/emulator lost acknowledgement")
     guest = None
     cases = args.case or RECOVERY_CASES
     if args.controller_lease:
@@ -1277,7 +1323,8 @@ def main():
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
                                                  activity, android, args.android_review, args.android_process_restart,
-                                                 controller_lease=args.controller_lease)
+                                                 controller_lease=args.controller_lease,
+                                                 disconnect_all=args.disconnect_all)
                         except BaseException:
                             scenario.release()
                             raise

@@ -52,8 +52,8 @@ class Peer:
             require(self.decide(offer, reply) == "changed", "closed controller remained writable")
 
 
-def handover(stack, origin, authorization, context, activity, site, offer, case):
-    mode = CASES[case]
+def handover(stack, origin, authorization, context, activity, site, offer, case, *, drop_all=None):
+    mode = "disconnect" if drop_all else CASES[case]
     first = Peer(stack, origin, authorization, site)
     second = Peer(stack, origin, authorization, site)
     before = first.events()
@@ -76,6 +76,10 @@ def handover(stack, origin, authorization, context, activity, site, offer, case)
     start = monotonic()
     if mode == "release":
         require(first.lease("release", sequence=sequence)["status"] == "released", "release failed")
+    elif drop_all:
+        # The admission, current writer and competing viewer all leave. Only a
+        # newly attached connection can discover that the saved Allow is stale.
+        second = drop_all(first, second)
     elif mode == "disconnect":
         first.channel.ws.close()
     limit = (DURATION_NS / 1e9 + 4) if mode == "timeout" else 4
@@ -151,11 +155,12 @@ def refuse_viewer_stop(viewer, expected):
             "a viewer stopped the current controller")
 
 
-def confirm_replay(peer, viewer, offer, events, case):
+def confirm_replay(peer, viewer, offer, events, case, *, dropped_all=False):
     require(peer.events() == viewer.events() == events, "reconnected viewer missed the result")
     require(viewer.lease()["status"] == "closed" and viewer.decide(offer) == "changed",
             "closed decision reopened")
-    return dict(transfer=CASES[case], concurrent_claim_refused=True, viewer_writes_refused=True,
+    return dict(transfer="disconnect" if dropped_all else CASES[case], concurrent_claim_refused=True,
+                viewer_writes_refused=True,
                 prior_allow_retired=True, former_writer_refused=True, fresh_review_required=True,
                 same_timeline=True, sealed=case != "correct_pickup_deny",
                 viewer_stop_refused=case in ("cancel_before_save", "stop_during_save"))
