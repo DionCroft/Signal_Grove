@@ -1,0 +1,17 @@
+{
+  "upstream_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "native_password_pkce": true,
+  "code_reuse_rejected": true,
+  "anonymous_identity_denied": true,
+  "selected_profile": "default",
+  "canonical_event_replay_advertised": true,
+  "exact_reconnect_advertised": false,
+  "negotiated_protocol": "hermes-gateway-v1",
+  "provider_admissions": 1,
+  "original_session_retained": true,
+  "ordered_replay_after_disconnect": true,
+  "stored_prompt_count": 1,
+  "stored_reply_count": 1,
+  "receipt_matches": true,
+  "tail_event_count": 6
+}

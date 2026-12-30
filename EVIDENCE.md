@@ -1,6 +1,10 @@
 # Evidence navigation
 
 
+## Gateway recovery proof · 30 December 2026
+
+The [isolated gateway receipt](docs/contracts/browser-gateway-wire-evidence.json) records native sign-in, canonical replay, one provider admission and one stored message pair across a simulated disconnect. The browser fixture below verifies an independent order save.
+
 ## Browser order proof · 30 December 2026
 
 [Validation](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026) records the approved save, deliberately lost confirmation, fresh browser readback and refusal cases. The [machine-readable totals](docs/contracts/browser-order-v1-evidence.json) cover three catalogues in each browser track. These are isolated scripted runs.

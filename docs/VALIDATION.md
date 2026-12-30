@@ -1,6 +1,14 @@
 # Current development validation — audit follow-up
 
 
+## Isolated Hermes gateway wire · 30 December 2026
+
+The [host probe](../scripts/browser_order/gateway_wire.py) started the real upstream gateway in a fresh Windows home using a synthetic loopback provider. Native password sign-in completed the PKCE browser exchange. The listener rejected reuse of the authorization code and refused anonymous identity. The negotiated runtime advertised durable admissions and event replay over the canonical socket.
+
+One prompt reached the provider. The first socket received a partial reply and recorded its replay cursor before closing. A new ticketed socket resumed the original session and received six newer events in order. The final transcript held one user prompt and one assistant reply. The receipt matched the original admission. The runtime did not advertise the optional exact-reconnect extension. [Evidence record](contracts/browser-gateway-wire-evidence.json)
+
+These checks validate the gateway side with a Python wire client. The authenticated Android channel and phone acknowledgement fault remain separate acceptance items.
+
 ## Isolated browser order fixture · 30 December 2026
 
 The [browser order fixture](../scripts/browser_order/README.md) passed eight Python tests, 30 reference browser scenarios and 30 scenarios through Hermes's registered browser_exec tool. Both browser tracks used Chromium Headless Shell 145.0.7632.6 and three synthetic catalogues. The [evidence record](contracts/browser-order-v1-evidence.json) pins the Hermes source, browser harness and observer versions.

@@ -4,7 +4,9 @@
 
 **Isolated browser milestone started.** The [site and verifier](scripts/browser_order/README.md) passed all 60 scripted Chromium scenarios and eight Python tests. Hermes's registered browser tool saved once and discovered the same receipt after a lost browser confirmation. No model or Android channel participated. See [scope and evidence](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026).
 
-**Next action when development resumes.** Start the maintained gateway in a disposable home with a synthetic profile. Connect the emulator using the documented native authorization flow, record the negotiated capabilities and prove one synthetic turn can recover its exact session and event sequence after disconnect.
+**Gateway wire proof.** The [isolated gateway](docs/VALIDATION.md#isolated-hermes-gateway-wire--30-december-2026) accepted native password PKCE and a ticketed socket. A disconnect mid-reply recovered the original receipt and session. The runtime advertised standard replay and omitted the optional exact-reconnect extension.
+
+**Next action.** Run Signal Grove's native client against the same disposable gateway. Persist a replay checkpoint using Room, close the client during streaming, and verify that the original conversation and receipt are recovered after reviewed reopen.
 
 ## Private messaging · 16 December 2026
 

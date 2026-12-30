@@ -6,6 +6,14 @@ The fixture gives a browser one synthetic catalogue, one review and at most one 
 - Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
 - Playwright observes the browser document requests, visible review, trusted Save click and a fresh receipt page. The verifier opens the database read-only, recomputes the winner from a separate catalogue snapshot and cross-checks the saved fields and receipt. A missing browser observation fails even when a row exists.
 
+## Test the Hermes gateway connection
+
+Run the host-side probe with Python from the same locked Hermes environment used for browser_exec. Pass the pinned checkout and a new scratch directory. The probe starts the real gateway in a disposable home and uses a synthetic loopback model provider. It exercises native password sign-in and PKCE, a ticketed socket and exact session replay after disconnecting during the response.
+
+    & $hermesPython -B scripts/browser_order/gateway_wire.py --hermes-source $hermesSource --scratch $wireScratch
+
+The probe prints a compact evidence report and saves it in the scratch directory. Its synthetic dialogue tests the connection independently of the Chromium order scenarios below.
+
 ## Run it
 
 From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and an E: scratch path.
