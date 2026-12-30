@@ -14,6 +14,7 @@ A run contains the opaque `run_id`, `profile`, `server_ms`, `heartbeat_ms`, `lat
 | `gateway_started` | The pinned gateway reached the synthetic inference peer for this prompt. |
 | `catalogue` | The independent observer saw the catalogue load. The event carries the matching native tool start sequence. |
 | `review` | The observer matched the displayed fields to the current fixture review. The event carries the completed tool sequence, review revision and typed order. |
+| `review_changed` | A later browser result replaced the open review. The event contains the new completed tool sequence, revision and typed order. This ends the run without a Save. |
 | `paused` | The control transaction discarded the offer and any unconsumed Allow. |
 | `resuming` | The controller must obtain a fresh browser review and new decision. |
 | `saving` | The controller committed the handoff to the Save tool. A submit may be in flight. |
@@ -35,6 +36,14 @@ When the latest observation is a review, call `plugin.signal-grove-browser-lab.r
 Call `plugin.signal-grove-browser-lab.decide` with the same session and profile, the exact reviewed object and either allow_once or deny. The journal can record only the first choice. An identical call sees the original decision and a conflicting choice is refused. A late call cannot create a new decision. The plugin has access to its own inbox. The controller separately checks the deadline and applies the decision to the original site's review under the site's one-save transaction. Changing the site's revision or fields prevents the original decision releasing the new form.
 
 The isolated test uses a dedicated owner session. Production approvals and controller leases require their own verification.
+
+## A page replaces an open review
+
+The controller can report `review → review_changed` only while the original review is current. The new document must have a different action, a higher revision and a later completed browser tool call. Its run, session, profile and Save destination must still match. The controller checks the visible order against the form and catalogue, cancels the replacement at the site, releases the original image and removes the outstanding decision, including any unconsumed Allow. The journal stores the new observation without creating an offer for it. The original action is already invalid at the site. A late decision returns `changed`. A Stop or an earlier Save handoff has its own reconciliation path.
+
+Android closes the old review on receipt of this terminal event. The card compares the last reviewed fields with the new observation. It highlights changes in SKU, quantity, pickup and total and explains a revision change even if all four values match. The comparison dialog has a Close button and no decision or browser controls. A delayed response carrying the old offer cannot restore them. A reconnect can read the fifth event after the original four, read an empty tail after the fifth, or reconstruct the whole comparison from zero.
+
+This is distinct from [a requested pickup correction](#correct-a-pickup). After a plain Resume the fresh order must match all previous fields. An explicit pickup correction permits only that pickup to change. Both require another review and decision. A rejected decision alone provides no evidence of which field changed. The lab emits the comparison only when it actually observes the later document.
 
 ## Review still
 

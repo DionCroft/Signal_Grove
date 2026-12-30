@@ -125,6 +125,16 @@ Use the same isolated gateway command as for Pause. Pass one of these cases per 
 
 The host versions of the first two cases inject a pending Allow immediately before Pause and deliver each control twice. Both clients test the superseded offer after the new review arrives. Only the pickup can change, once per trial. These are assisted trials. The benchmark's successful order still requires Pickup B. See the [control contract](../../docs/contracts/browser-order-activity-v1.md#correct-a-pickup).
 
+## Replace an open review
+
+Use the [changed review contract](../../docs/contracts/browser-order-activity-v1.md#a-page-replaces-an-open-review) and the same pinned gateway and Chromium as the other trials. Run the three host cases in a fresh scratch directory.
+
+    & $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $newFolder --case observed_pickup_change --case observed_quantity_change --case observed_revision_change
+
+The host records Allow once and holds it before handoff. A second real browser call opens a new review with pickup A, quantity 2 and its new price, or the original values on a new revision, respectively. The pending Allow must disappear and a stale retry must fail. Each case requires a cancelled replacement, zero Save clicks, zero submissions, zero orders and no receipt.
+
+For Android, use the opt-in test companion on the dedicated emulator. Repeat the command with **one** case per fresh directory and add `--android-review --android-adb $adb`. Android holds the first review open without authorizing it. The test reads every field in the comparison, disconnects before the final answer, then checks the same comparison and one original reply after reconnect. Run [the preview audit](#audit-completed-preview-trials) on the completed folders. Each trial has two observed documents and exactly one review image. The earlier `changed_review` and `stale_revision` cases still exercise refusal without a second browser observation.
+
 ## Check the review still
 
 Run from the repository root with the same Python 3.14 environment and Chromium as the order runner. Pass an existing E: scratch directory to the unit tests and a new path to the browser check.

@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "source": "be7afa98b6b274161f421b22275b15459a7c30df",
+  "scope": "Isolated gateway with a deterministic inference peer and Chromium on the host",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "seed": "sample-01",
+  "debug_apk_sha256": "ec4a6a66959515d886f8ad16718014475fa378f5aafd84bcbe69ab7344f00ce7",
+  "companion_apk_sha256": "9f81dff85cb77556d010e751b59877455b4e0a93a2bf1429672a630bda224225",
+  "jvm": {
+    "tests": 1694,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "python_tests": 286,
+  "lint_debug": {
+    "errors": 0,
+    "warnings": 58,
+    "hints": 1
+  },
+  "parser_only": {
+    "test_class": "BrowserTimelineTest",
+    "tests_per_target": 16,
+    "targets": [
+      "Android 8 emulator",
+      "Xiaomi Android 17 ARM64"
+    ],
+    "dex_jar_sha256": "57fcd25707073b768ec415fcd3f163ee03eedfb3b4c31ba543d40a3ac5064bdf",
+    "gateway_connection": false,
+    "app_installed_for_parser_test": false
+  },
+  "one_prompt_and_one_reply_per_run": true,
+  "preview_audit": {
+    "trials": 18,
+    "checked_crops": 22,
+    "scanned_files": 188,
+    "png_signature_matches": 0,
+    "orders": 6
+  },
+  "trials": [
+    {
+      "client": "host",
+      "case": "observed_pickup_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": true,
+      "disconnected_before_final_reply": false
+    },
+    {
+      "client": "host",
+      "case": "observed_quantity_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": true,
+      "disconnected_before_final_reply": false
+    },
+    {
+      "client": "host",
+      "case": "observed_revision_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": true,
+      "disconnected_before_final_reply": false
+    },
+    {
+      "client": "host",
+      "case": "changed_review",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "denied"
+    },
+    {
+      "client": "host",
+      "case": "stale_revision",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "denied"
+    },
+    {
+      "client": "host",
+      "case": "pause_resume",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "host",
+      "case": "correct_pickup",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "host",
+      "case": "correct_pickup_deny",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "denied"
+    },
+    {
+      "client": "host",
+      "case": "browser_confirmation_lost_after_commit",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "host",
+      "case": "phone_ack_lost_after_commit",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "android_api26",
+      "case": "observed_pickup_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": false,
+      "disconnected_before_final_reply": true
+    },
+    {
+      "client": "android_api26",
+      "case": "observed_quantity_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": false,
+      "disconnected_before_final_reply": true
+    },
+    {
+      "client": "android_api26",
+      "case": "observed_revision_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": false,
+      "disconnected_before_final_reply": true
+    },
+    {
+      "client": "android_api26",
+      "case": "correct_pickup",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "android_api26",
+      "case": "phone_ack_lost_after_commit",
+      "orders": 1,
+      "submissions": 1,
+      "latest": "verified"
+    },
+    {
+      "client": "android_api26",
+      "case": "deny",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "denied"
+    },
+    {
+      "client": "android_api26",
+      "case": "cancel_before_save",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "cancelled"
+    },
+    {
+      "client": "android_api26",
+      "case": "observed_quantity_change",
+      "orders": 0,
+      "submissions": 0,
+      "latest": "review_changed",
+      "pending_allow_retired": false,
+      "disconnected_before_final_reply": true,
+      "font_scale": 1.5
+    }
+  ]
+}

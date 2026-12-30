@@ -1,6 +1,24 @@
 # Current development validation — audit follow-up
 
 
+## Changed browser reviews · 30 December 2026
+
+**All seven unexpected replacements ended with zero Save clicks, submissions and orders.** The [debug implementation](https://github.com/DionCroft/Signal_Grove/commit/be7afa98b6b274161f421b22275b15459a7c30df) compares two authenticated browser observations. When the open review changes, Android removes the old offer and image and shows a read-only comparison. A fresh version with identical fields still invalidates the old decision.
+
+| Replacement | Authenticated host | Android 8 emulator |
+| --- | --- | --- |
+| Pickup B became A | Pending Allow retired | Correct before and after values, including after reconnect |
+| Quantity fell from 3 to 2 | Pending Allow retired, new total verified | Quantity and price marked changed, also checked at 150% font scale |
+| Same fields on a newer revision | Pending Allow retired | Matching values explained, all controls absent after replay |
+
+Each [replacement trial](../scripts/browser_order/README.md#replace-an-open-review) used a new disposable site, a fixed inference peer and two real Hermes browser tool calls. The controller checked the first page against the request and the replacement against the displayed fields, action, revision and site. The site retains only its latest review. The independent verifier checked that cancelled row and the original order against the catalogue. A fresh receipt request returned 404. The Android test held the actual review dialog open, injected a delayed old offer after the change, checked every field, closed the connection before the reply and compared incremental and full replay with the same run. It recovered one final reply without a new prompt.
+
+The [aggregate record](contracts/browser-order-changed-review-evidence.json) covers **18 runs** including ten host and eight emulator trials. Each recovered one original admission with one prompt and one reply. Six approved runs saved once each and matched the fresh receipt. These included intentional pickup correction and lost confirmation. The remaining twelve saved nothing. The audit checked 22 review images and found no PNG or Base64 PNG signatures in 188 selected records. That scan covers the files named in [the auditor](../scripts/browser_order/audit_previews.py).
+
+- **Build and regressions.** 1,694 JVM tests and 286 Python tests passed. Debug and opt-in companion assembly succeeded. Debug lint reported zero errors, 58 warnings and one hint.
+- **Physical scope.** The Android 17 Xiaomi and the Android 8 emulator each passed all 16 [timeline tests](../app/src/test/java/org/hermesmobile/app/BrowserTimelineTest.kt) in a standalone JUnit run using the compiled Kotlin classes. An initial emulator bundle omitted the review protocol class. The corrected bundle passed on the emulator before USB transfer. Its digest matched on both devices, and the transient test files were removed. No APK was installed on the Xiaomi. The full browser UI and reconnect trials ran on the emulator only.
+- **Limits.** These cases deliberately replace a form on the lab site. They do not establish automatic detection on arbitrary pages or the owner's ability to spot a conflict. The next review should check that distinction on the comparison screen. The live gateway, models, saved phone settings and release channel were unchanged.
+
 ## Android field comparison · 30 December 2026
 
 **Use the displayed values directly when explaining a conflict.** The [Android reference](../scripts/browser_order/android/FormComparison.java) generated the correct description for every view. It read the quantity and pickup from the checked observation and compared them with the fixed lab request. The models received a separate task to identify the differing fields. No generated text was shown to an owner or sent to a browser.
