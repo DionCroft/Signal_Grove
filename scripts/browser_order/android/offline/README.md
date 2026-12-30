@@ -84,6 +84,28 @@ python -B "$lab/planner_constrained.py" grade $journal
 
 Input counts come from the app's prompt counter. The decoder applies its grammar separately during constrained generation. Latency includes counting, prompt evaluation, generation and answer projection. It excludes model loading and the final journal write. A model hitting the cap or returning several choices earns no credit. Changing both prompt instructions and sampling means the two trials cannot isolate the contribution of either change.
 
+## Compare two prices in both orders
+
+This is an offline diagnostic, separate from full-catalogue selection. On the host, run `python -B scripts/browser_order/planner_price_view.py export "$work/prices.jsonl"`. The [test generator](../../planner_price_view.py) uses its own reproducible batch, separate from the private Nemotron comparison. It takes 20 four-row catalogues with exactly one cheapest eligible item, four tied prices, four cases without enough stock and four incomplete catalogues. Each is also shown in reverse. There are 32 pairs and 64 fresh inference contexts per model.
+
+The Android launcher filters for blue notebooks with at least three units and calculates each total in pence, including shipping once. It verifies the exact prompt digest before generation. The model sees the two totals in source order, missing markers, the number of rows checked and a choice of left, right or stop. It gets no correct answer. The offered label order rotates across catalogues and stays fixed within each pair. Each view gets a different revision. Responses must contain exactly one offered string bound to that revision. Multiple choices, explanations and stale labels are invalid. The run measures which label the model selects with arithmetic assistance. It does not measure its ability to calculate prices or drive a browser.
+
+Use the fresh, disconnected API 26 emulator above. Compile the existing Java launcher with the standard portable JNI library. Separately compile [PriceReference.java](../PriceReference.java) with [CatalogueReference.java](../CatalogueReference.java) using the same javac and D8 commands in new output directories. Stage the launcher as `prices.dex`, the separate reference as `prices-ref.dex`, and the synthetic packet as `prices.jsonl`. Verify the guest hashes, model files and shell UID. Require no active default network and no usable non-loopback route. Check the virtual modem and `radio0` directly before and after each run.
+
+Run each command separately in the guest. Before continuing verify its exit status, the expected number of answers, and continued isolation. Capture stdout directly to the corresponding private host file, keeping stderr separate. Do not restart a partial run.
+
+```sh
+cd /data/local/tmp/grove-selection
+# Save stdout as qwen.status
+CLASSPATH=$PWD/prices.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --prices
+# Save stdout as lfm3.status
+CLASSPATH=$PWD/prices.dex app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --prices
+# Save stdout as reference.jsonl
+CLASSPATH=$PWD/prices-ref.dex app_process64 /system/bin org.hermesmobile.app.local.PriceReference
+```
+
+Pull `qwen-prices.jsonl` and `lfm3-prices.jsonl` into the same scratch folder as the status files and reference. Check both pulled hashes. Run `python -B scripts/browser_order/audit_android_prices.py "$work"` on the host. The [independent grader](../../audit_price_view.py) reconstructs eligibility and totals from the original rows. It checks the Android reference, both orderings, per-case counts, revision rejection, timing and memory logs. Keep raw responses and prompt packets out of Git. Compare the two-view score with the fixed-side control, which is right on half the unique-winner views but fails every pair. Never feed these responses to an executor.
+
 ## Review decisions and receipt extraction on the lab emulator
 
 These two experiments use different tasks and answer formats. They use independent contexts and synthetic public observations. Keep their scores separate from the v1 and v2 runs, catalogue selection, native tool use and real browser outcomes.

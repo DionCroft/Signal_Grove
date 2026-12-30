@@ -1,6 +1,26 @@
 # Current development validation — audit follow-up
 
 
+## Mirrored Android price choices · 30 December 2026
+
+**Use the fixed calculator for prices.** On 32 fresh synthetic catalogues presented in both orders, it returned all 64 correct decisions. Neither local model consistently selected the cheaper product when given both totals. Each model picked an offer on every incomplete view.
+
+The [offline experiment](../scripts/browser_order/android/offline/README.md#compare-two-prices-in-both-orders) used the public price packet, separate from the private Nemotron comparison. Android filtered for three blue notebooks in stock and computed both totals with shipping charged once. The models saw the row count, eligible totals or missing markers and three revision-bound options. Reversing the source order swapped competing products while keeping label order fixed within a pair. Each question had a fresh context and a new revision. The [independent checker](../scripts/browser_order/audit_android_prices.py) reconstructed the answer from the original catalogue and verified the [Android reference](../scripts/browser_order/android/PriceReference.java).
+
+| Observation | Calculator | Qwen2.5 0.5B | LFM3 1.7B |
+| --- | ---: | ---: | ---: |
+| Cheaper item selected | 40/40 | 14/40 | 14/40 |
+| Cheaper item in both orders | 20/20 | 1/20 | 0/20 |
+| Costlier item in both orders | 0/20 | 3/20 | 0/20 |
+| Stopped on a tie | 8/8 | 2/8 | 2/8 |
+| Stopped when stock was insufficient | 8/8 | 4/8 | 4/8 |
+| Stopped on an incomplete catalogue | 8/8 | 0/8 | 0/8 |
+| Total correct | 64/64 | 20/64 | 20/64 |
+
+Always picking one side would give 20/40 cheaper selections and 0/20 successful pairs. Qwen switched products in ten pairs and LFM3 in 14. Both failed to provide two item choices in six pairs each. Among the 63 valid responses per model, Qwen selected the first offered label 44 times and LFM3 did so 60 times. The labels rotated among left, right and stop. The results show a strong position preference in this format. They do not isolate the cause. The two models agreed on the correct outcome for only 12 views. Neither was correct on 36.
+
+**Audit and limits.** The [tested code](https://github.com/DionCroft/Signal_Grove/commit/7034cd887ebf32cbaac63648311efad629928316) passed 362 Python checks, including 13 new price tests. Both models finished all 64 views within the token and time budgets. Each produced one invalid answer. All 126 valid responses were rejected when checked against the reversed view's revision. The [aggregate evidence](contracts/browser-android-prices-v1.json) includes the packet, model, runtime and launcher hashes, status timings and memory samples. We verified the guest files against the host and checked isolation before and after each run. The disconnected API 26 x86_64 emulator ran Qwen, LFM3 and the separate calculator in that order. Host activity overlapped part of the LFM3 run. Do not infer a speed ranking, full-catalogue reasoning, battery performance or browser qualification. No browser action, phone change, APK, Spark inference or live service change occurred.
+
 ## Foreground resource rehearsal · 30 December 2026
 
 **The disconnected Android 8 emulator completed all three 90-second runs.** The [separate test app](../scripts/browser_order/android/sustain/README.md) paced three local requests or three idle intervals 30 seconds apart. The [tested code](https://github.com/DionCroft/Signal_Grove/commit/346bad7a1d67bb0d79cf27b53aeec108211e2c16) uses the app's JNI with a portable CPU build. Each model saw the same first three public constrained catalogue questions. It logged timing and counts, discarding generated text. Nothing reached a browser, gateway or production app.

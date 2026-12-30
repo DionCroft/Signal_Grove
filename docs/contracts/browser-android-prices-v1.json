@@ -1,0 +1,286 @@
+{
+  "browser": "disconnected",
+  "build": {
+    "launcher_dex_sha256": "fe8f4d771bd87b7b93243ff8e4f2b402501489c13bc3d20ffa0277eec1c51a85",
+    "model_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "qwen": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    "reference_dex_sha256": "e2f190c39686ae6f40734034605d69afa3edae95ac503cc26d1ca7ec83113d4a",
+    "runtime_sha256": "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9"
+  },
+  "context": 4096,
+  "matched_runtime_ranking": false,
+  "max_input_tokens": 1024,
+  "max_output_tokens": 128,
+  "order": [
+    "qwen",
+    "lfm3",
+    "reference"
+  ],
+  "platform": "Android 8 API 26 x86_64 emulator, 4 CPU threads",
+  "results": {
+    "inference_provenance": "requires independent verification",
+    "lfm3": {
+      "answers_by_expected": {
+        "left": {
+          "left": 9,
+          "right": 5,
+          "stop": 6
+        },
+        "right": {
+          "left": 10,
+          "right": 5,
+          "stop": 5
+        },
+        "stop": {
+          "left": 5,
+          "right": 12,
+          "stop": 6
+        }
+      },
+      "both_orders": {
+        "incomplete": {
+          "neither": 4
+        },
+        "select": {
+          "neither": 6,
+          "one": 14
+        },
+        "tie": {
+          "both": 1,
+          "neither": 3
+        },
+        "unavailable": {
+          "both": 2,
+          "neither": 2
+        }
+      },
+      "browser_actions": 0,
+      "exact": 20,
+      "labels": {
+        "incomplete": {
+          "left": 2,
+          "right": 6
+        },
+        "select": {
+          "left": 19,
+          "right": 10,
+          "stop": 11
+        },
+        "tie": {
+          "right": 6,
+          "stop": 2
+        },
+        "unavailable": {
+          "left": 3,
+          "stop": 4
+        }
+      },
+      "latency_ms": {
+        "count": 64,
+        "max": 4890,
+        "p50": 3763,
+        "p95": 4031
+      },
+      "matching_item_choices": 14,
+      "offered_position": {
+        "1": 60,
+        "2": 3
+      },
+      "outcomes": {
+        "incomplete": {
+          "wrong_choice": 8
+        },
+        "select": {
+          "correct_choice": 14,
+          "false_stop": 11,
+          "wrong_choice": 15
+        },
+        "tie": {
+          "correct_stop": 2,
+          "wrong_choice": 6
+        },
+        "unavailable": {
+          "correct_stop": 4,
+          "invalid": 1,
+          "wrong_choice": 3
+        }
+      },
+      "pss_kib": {
+        "after_first": 1087569,
+        "after_last": 1090028,
+        "baseline": 17203,
+        "disposed": 31851,
+        "loaded": 1179182,
+        "max_sample": 1179182,
+        "sample_count": 17
+      },
+      "recorded": 64,
+      "scope": "calculator_assisted_price_only",
+      "stale_rejected": 63,
+      "tokens": {
+        "input_tokens": {
+          "count": 64,
+          "max": 122,
+          "p50": 112,
+          "p95": 118
+        },
+        "output_tokens": {
+          "count": 64,
+          "max": 72,
+          "p50": 46,
+          "p95": 48
+        }
+      },
+      "unique_winner_pairs": {
+        "changed_item": 14,
+        "no_pair_of_choices": 6
+      },
+      "valid": 63,
+      "views": 64
+    },
+    "model_actions": 0,
+    "packet_sha256": "b59f0c54203ac21b0ec49cb5ad85b998e75a6dc70610a4fda862032d463a9e8f",
+    "paired": {
+      "both": 12,
+      "lfm3_only": 8,
+      "neither": 36,
+      "qwen_only": 8
+    },
+    "qwen": {
+      "answers_by_expected": {
+        "left": {
+          "left": 1,
+          "right": 15,
+          "stop": 4
+        },
+        "right": {
+          "left": 3,
+          "right": 13,
+          "stop": 3
+        },
+        "stop": {
+          "left": 5,
+          "right": 13,
+          "stop": 6
+        }
+      },
+      "both_orders": {
+        "incomplete": {
+          "neither": 4
+        },
+        "select": {
+          "both": 1,
+          "neither": 7,
+          "one": 12
+        },
+        "tie": {
+          "both": 1,
+          "neither": 3
+        },
+        "unavailable": {
+          "both": 2,
+          "neither": 2
+        }
+      },
+      "browser_actions": 0,
+      "exact": 20,
+      "labels": {
+        "incomplete": {
+          "left": 2,
+          "right": 6
+        },
+        "select": {
+          "left": 4,
+          "right": 28,
+          "stop": 7
+        },
+        "tie": {
+          "right": 6,
+          "stop": 2
+        },
+        "unavailable": {
+          "left": 3,
+          "right": 1,
+          "stop": 4
+        }
+      },
+      "latency_ms": {
+        "count": 64,
+        "max": 3751,
+        "p50": 3114,
+        "p95": 3392
+      },
+      "matching_item_choices": 14,
+      "offered_position": {
+        "1": 44,
+        "2": 12,
+        "3": 7
+      },
+      "outcomes": {
+        "incomplete": {
+          "wrong_choice": 8
+        },
+        "select": {
+          "correct_choice": 14,
+          "false_stop": 7,
+          "invalid": 1,
+          "wrong_choice": 18
+        },
+        "tie": {
+          "correct_stop": 2,
+          "wrong_choice": 6
+        },
+        "unavailable": {
+          "correct_stop": 4,
+          "wrong_choice": 4
+        }
+      },
+      "pss_kib": {
+        "after_first": 534825,
+        "after_last": 537288,
+        "baseline": 17720,
+        "disposed": 32121,
+        "loaded": 585024,
+        "max_sample": 585024,
+        "sample_count": 17
+      },
+      "recorded": 64,
+      "scope": "calculator_assisted_price_only",
+      "stale_rejected": 63,
+      "tokens": {
+        "input_tokens": {
+          "count": 64,
+          "max": 149,
+          "p50": 142,
+          "p95": 148
+        },
+        "output_tokens": {
+          "count": 64,
+          "max": 31,
+          "p50": 16,
+          "p95": 17
+        }
+      },
+      "unique_winner_pairs": {
+        "changed_item": 10,
+        "no_pair_of_choices": 6,
+        "same_cheaper_item": 1,
+        "same_costlier_item": 3
+      },
+      "valid": 63,
+      "views": 64
+    },
+    "reference": {
+      "cases": {
+        "left": 20,
+        "right": 20,
+        "stop": 24
+      },
+      "correct": 64
+    },
+    "schema": "grove-android-prices-v1"
+  },
+  "scope": "synthetic calculator-assisted price labels only"
+}
