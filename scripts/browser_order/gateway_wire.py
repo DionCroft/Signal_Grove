@@ -113,7 +113,8 @@ def gateway_environment(scratch, home, url, password):
 
 
 @contextmanager
-def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=None, controller_lease=False):
+def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=None, controller_lease=False,
+            receipt_card=False):
     home = scratch / "hermes-home"
     home.mkdir()
     password = token_urlsafe(24)
@@ -147,6 +148,8 @@ def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=No
         copytree(Path(__file__).with_name("plugin"), home / "plugins" / name)
         config["plugins"] = {"enabled": [name]}
         env["SIGNAL_GROVE_BROWSER_LAB_DB"] = str(browser_activity)
+        if receipt_card:
+            env["SIGNAL_GROVE_BROWSER_LAB_RECEIPT"] = "1"
     (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
     with (scratch / "gateway.log").open("wb") as log:

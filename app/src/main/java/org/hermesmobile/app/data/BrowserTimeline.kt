@@ -32,7 +32,8 @@ internal data class BrowserObservation(
     val sequence: Int, val atMs: Long, val step: BrowserStep, val order: BrowserOrder?,
     val revision: Int?, val gatewaySequence: Long?,
     // Only a requested change. The updated order must come from a later browser observation.
-    val pickup: String? = null
+    val pickup: String? = null,
+    val reference: String? = null
 ) {
     override fun toString() = "BrowserObservation($step)"
 }
@@ -41,7 +42,8 @@ internal enum class BrowserProgress { Active, WaitingForGateway, WorkerStalled, 
 
 internal data class BrowserTimeline(
     val runId: String, val serverMs: Long, val heartbeatMs: Long?, val events: List<BrowserObservation>,
-    val lease: BrowserLease? = null
+    val lease: BrowserLease? = null,
+    val verifiedReceipt: Boolean = false
 ) {
     val sequence get() = events.lastOrNull()?.sequence ?: 0
     val latest get() = events.lastOrNull()
@@ -81,6 +83,7 @@ internal object BrowserTimelineProtocol {
     const val HostCapability = "plugin-rpc-v1"
     private val RunId = Regex("[a-f0-9]{32}")
     private val Sku = Regex("[A-Za-z0-9_-]{1,24}")
+    private val Reference = Regex("ORDER-[0-9A-F]{12}")
     private const val MaxEvents = 32
 
     fun control(owner: CanonicalFeedOwner, timeline: BrowserTimeline, command: BrowserControl) = buildJsonObject {
@@ -116,10 +119,16 @@ internal object BrowserTimelineProtocol {
             return null
         }
         val run = raw as? JsonObject ?: error("Invalid browser timeline")
-        require(run.keys - "controller_lease" == setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
+        require(run.keys - "controller_lease" - "verified_receipt" ==
+            setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
         val leased = "controller_lease" in run
+        val verifiedReceipt = "verified_receipt" in run
         if (leased) require(run["controller_lease"] == JsonPrimitive(1))
-        if (previous != null) require(leased == (previous.lease != null))
+        if (verifiedReceipt) require(run["verified_receipt"] == JsonPrimitive(1))
+        if (previous != null) {
+            require(leased == (previous.lease != null))
+            require(verifiedReceipt == previous.verifiedReceipt)
+        }
         require(run["profile"] == JsonPrimitive(owner.target.profile))
         val id = CanonicalFeedEvent.text(run, "run_id", 32).also { require(RunId.matches(it)) }
         val checked = previous?.also { require(it.runId == id) }
@@ -132,7 +141,7 @@ internal object BrowserTimelineProtocol {
         val events = checked?.events.orEmpty().toMutableList()
         for (item in delta) {
             val row = item as? JsonObject ?: error("Invalid browser observation")
-            val event = observation(row, now)
+            val event = observation(row, now, verifiedReceipt)
             require(event.sequence == events.size + 1)
             require(canFollow(events.lastOrNull(), event))
             // Control events have no gateway cursor. Compare across them, including after reconnect.
@@ -160,19 +169,21 @@ internal object BrowserTimelineProtocol {
         // Resolve only after validating the owner, run and entire delta. A failed status read is never legacy.
         val lease = if (leased) resolve(id) else null
         if (previous?.lease != null) require(checkNotNull(lease).generation >= previous.lease.generation)
-        return BrowserTimeline(id, now, beat, events.toList(), lease)
+        return BrowserTimeline(id, now, beat, events.toList(), lease, verifiedReceipt)
     }
 
-    private fun observation(row: JsonObject, now: Long): BrowserObservation {
+    private fun observation(row: JsonObject, now: Long, verifiedReceipt: Boolean): BrowserObservation {
         val step = BrowserStep.entries.single { row["kind"] == JsonPrimitive(it.wire) }
         val review = step == BrowserStep.Review || step == BrowserStep.ReviewChanged
         val order = review || step == BrowserStep.Verified
+        val receipt = verifiedReceipt && step == BrowserStep.Verified
         val corrected = step == BrowserStep.Resuming && "pickup" in row
         val revision = review || corrected
         val canonical = order || step == BrowserStep.Catalogue || step == BrowserStep.Saved
         val expected = buildSet {
             addAll(listOf("sequence", "at_ms", "kind"))
             if (order) add("order")
+            if (receipt) add("reference")
             if (revision) add("revision")
             if (corrected) add("pickup")
             if (canonical) add("gateway_sequence")
@@ -183,7 +194,8 @@ internal object BrowserTimelineProtocol {
             if (order) fields(row["order"] as? JsonObject ?: error("Invalid browser review")) else null,
             if (revision) number(row, "revision", Int.MAX_VALUE.toLong()).toInt().also { require(it > 0) } else null,
             if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null,
-            if (corrected) pickup(row) else null
+            if (corrected) pickup(row) else null,
+            if (receipt) CanonicalFeedEvent.text(row, "reference", 18).also { require(Reference.matches(it)) } else null
         )
     }
 

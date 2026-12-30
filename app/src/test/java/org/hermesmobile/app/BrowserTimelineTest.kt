@@ -40,7 +40,92 @@ class BrowserTimelineTest {
         val end = checkNotNull(BrowserTimelineProtocol.read(timeline(6, saved, verified), owner, preview))
         assertEquals((1..6).toList(), end.events.map { it.sequence })
         assertEquals(item, end.latest?.order)
+        assertFalse(end.verifiedReceipt)
+        assertNull(end.latest?.reference)
         assertEquals(BrowserProgress.Finished, end.progress(false, 0))
+    }
+
+    private fun withReceipt(source: JsonObject, version: JsonElement = JsonPrimitive(1)): JsonObject {
+        val run = JsonObject(source.getValue("run").jsonObject + ("verified_receipt" to version))
+        return JsonObject(source + ("run" to run))
+    }
+
+    private val reference = "ORDER-0A123456BCDE"
+    private val savedEvent = record(5, "saved", ""","gateway_sequence":13""")
+
+    private fun receiptEvent(value: JsonElement = JsonPrimitive(reference)) =
+        record(6, "verified", ""","gateway_sequence":16,"order":$order,"reference":$value""")
+
+    @Test
+    fun verifiedReceiptSurvivesReconnectAndIsRedactedWithOrWithoutALease() {
+        val prior = timeline(5, received, gateway, catalogue, review, savedEvent)
+        val all = timeline(6, received, gateway, catalogue, review, savedEvent, receiptEvent())
+        for (leased in listOf(false, true)) {
+            val lease = BrowserLease(BrowserLeaseStatus.Closed, 3)
+            fun read(raw: JsonObject, previous: BrowserTimeline? = null) = checkNotNull(
+                BrowserTimelineProtocol.read(withReceipt(if (leased) withLease(raw) else raw), owner, previous) { lease }
+            )
+            val saved = read(prior)
+            assertTrue(saved.verifiedReceipt)
+            assertNull(saved.latest?.reference)
+            val verified = read(timeline(6, receiptEvent()), saved)
+            assertEquals(reference, verified.latest?.reference)
+            assertEquals(BrowserOrder("B2", 3, "B", 615), verified.latest?.order)
+            assertEquals(leased, verified.lease != null)
+            assertFalse(verified.toString().contains(reference))
+            assertFalse(verified.events.toString().contains(reference))
+            assertEquals(verified, read(all))
+            assertEquals(verified, read(timeline(6), verified))
+            assertThrows(IllegalArgumentException::class.java) {
+                val next = record(7, "verified", ""","gateway_sequence":17,"order":$order,"reference":${JsonPrimitive(reference)}""")
+                read(timeline(7, next), verified)
+            }
+        }
+    }
+
+    @Test
+    fun receiptModeRequiresAnExactStableVersionEvenOnEmptyDeltas() {
+        val raw = timeline(4, received, gateway, catalogue, review)
+        for (bad in listOf(JsonNull, JsonPrimitive(true), JsonPrimitive("1"), JsonPrimitive(1.0), JsonPrimitive(2))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(withReceipt(raw, bad), owner, null)
+            }
+        }
+        val preview = checkNotNull(BrowserTimelineProtocol.read(withReceipt(raw), owner, null))
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(4), owner, preview)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(withReceipt(timeline(4)), owner, reviewed())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(6, savedEvent, receiptEvent()), owner, reviewed())
+        }
+        val denied = checkNotNull(BrowserTimelineProtocol.read(withReceipt(timeline(5, record(5, "denied"))), owner, preview))
+        assertNull(denied.latest?.reference)
+        val extra = ""","reference":${JsonPrimitive(reference)}"""
+        for (bad in listOf(record(5, "denied", extra), record(5, "saved", ""","gateway_sequence":13$extra"""))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(withReceipt(timeline(5, bad)), owner, preview)
+            }
+        }
+    }
+
+    @Test
+    fun markedVerificationRequiresAnExactReferenceAndTheReviewedOrder() {
+        val prior = withReceipt(timeline(5, received, gateway, catalogue, review, savedEvent))
+        val saved = checkNotNull(BrowserTimelineProtocol.read(prior, owner, null))
+        val badValues = listOf(JsonNull, JsonPrimitive(123), JsonPrimitive(false), JsonArray(emptyList()),
+            JsonPrimitive(reference.lowercase()), JsonPrimitive(reference.replace("BC", "bc")),
+            JsonPrimitive(reference.dropLast(1)), JsonPrimitive(reference + "0"), JsonPrimitive(reference + "\n"),
+            JsonPrimitive(" $reference"), JsonPrimitive(reference.replace("BC", "BG")))
+        val badRows = listOf(record(6, "verified", ""","gateway_sequence":16,"order":$order"""),
+            receiptEvent().replace("615", "620"), receiptEvent().replace(":16,", ":13,"))
+        for (bad in badRows + badValues.map(::receiptEvent)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(withReceipt(timeline(6, bad)), owner, saved)
+            }
+        }
     }
 
     @Test

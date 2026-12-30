@@ -315,7 +315,8 @@ def saved_transcript(channel, scenario, sid, admission):
 
 @contextmanager
 def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None,
-                   case=None, restart=False, usb_apks=None, controller_lease=False):
+                   case=None, restart=False, usb_apks=None, controller_lease=False,
+                   receipt_card=False, contradict_reply=False):
     if usb_apks is not None:
         require(choice and not restart, "USB lab requires Android review without a process restart")
         base, app = usb_target(adb, *usb_apks)
@@ -343,6 +344,10 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
         require(usb_apks is None and choice and case in ANDROID_HANDOFF_CASES and not restart,
                 "Android controller handoff requires an emulator correction or Stop case")
         arguments += ["-e", "labControllerLease", "true"]
+    if receipt_card:
+        arguments += ["-e", "labReceiptCard", "true"]
+    if contradict_reply:
+        arguments += ["-e", "labContradictReply", "true"]
     recovery_arguments = arguments.copy()
     if restart:
         require(case == "phone_ack_lost_after_commit" and choice == "allow_once",
@@ -434,6 +439,27 @@ def read_timeline(channel, sid, run_id=None, after=0):
     report = channel.call(TIMELINE, session_id=sid, profile=PROFILE, run_id=run_id, after=after)
     require(report["version"] == 1 and report["session_id"] == sid, "browser timeline crossed sessions")
     return report["run"]
+
+
+def check_receipt_replay(initial, tail, replay, empty, fresh):
+    """The independent browser observation is the only source of the card's reference."""
+    events = initial["events"][:4] + tail["events"]
+    for window in (initial, tail, replay, empty):
+        version = window.get("verified_receipt")
+        require(type(version) is int and version == 1 and window["run_id"] == initial["run_id"],
+                "receipt capability or run changed during replay")
+    require(replay["events"] == events and not empty["events"]
+            and len(events) == tail["latest_sequence"] == replay["latest_sequence"] == empty["latest_sequence"],
+            "receipt replay changed the event history")
+    references = [row for row in events if "reference" in row]
+    if fresh is None:
+        require(not references and all(row["kind"] != "verified" for row in events),
+                "a refused order produced a receipt")
+    else:
+        last = events[-1]
+        require(references == [last] and last["kind"] == "verified"
+                and last["reference"] == fresh[0] and last["order"] == fresh[1],
+                "receipt differs from the independently verified order")
 
 
 def recorded_decision(context, channel, activity, site, offer, expected, choice, *, from_android=False, case=None, viewer=None):
@@ -755,7 +781,10 @@ def guarded_steps(context, scenario, site, observe, responses, prior, items, ind
 
 
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
-              android_review=False, android_restart=False, *, controller_lease=False, disconnect_all=False):
+              android_review=False, android_restart=False, *, controller_lease=False, disconnect_all=False,
+              receipt_card=False, contradict_reply=False):
+    require(not contradict_reply or (receipt_card and case in RECOVERY_CASES),
+            "contradictory replies require a receipt trial")
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     gap = ViewerGap(scratch, controller_lease, android_review) if disconnect_all else None
@@ -1015,6 +1044,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(decision == "stopping", "stop did not intercept Save")
         else:
             require(decision == choice, "exact review grant failed")
+        if contradict_reply and case == "deny":
+            # Only the controlled peer's chat text changes. No synthetic receipt enters the journal.
+            scenario.final_reply = "Saved ORDER-000000000000. Total £0.01."
         scenario.allowed = decision == "allow_once"
         scenario.review_step = None
         if not changed:
@@ -1096,8 +1128,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                         destination=site.url + "/save", catalogue=catalogue, case=case,
                         expected_submits=int(allow), expected_writes=int(allow),
                         browser=observe.report(fresh), correction=correction)
+        confirmed_reply = None
         if allow:
-            scenario.final_reply = receipt_reply(scenario.receipt_output, fresh, total_label, result)
+            confirmed_reply = receipt_reply(scenario.receipt_output, fresh, total_label, result)
+            scenario.final_reply = "No order was saved." if contradict_reply else confirmed_reply
             if gap and client_loss:
                 # No viewer participates in readback or independent receipt verification.
                 gap.before_reconnect(context, activity)
@@ -1108,7 +1142,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                         "receipt recovery switched conversations")
             verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
                                   review_steps + ["save", "readback"])[-1]
-            activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1])
+            activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1],
+                            **({"reference": fresh[0]} if receipt_card else {}))
         else:
             probe = context.new_page()
             require(probe.goto(site.url + "/receipt").status == 404, "independent receipt check found a save")
@@ -1179,6 +1214,15 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             result["refusal_replay"] = verify_refusal_replay(channel, activity, site, offer, expected_review, case)
             require(not observe.saves and not observe.submits, "late choice submitted a refused order")
         saved_transcript(channel, scenario, sid, admission)
+        if receipt_card:
+            replay = read_timeline(channel, sid)
+            empty = read_timeline(channel, sid, site.run_id, tail["latest_sequence"])
+            check_receipt_replay(first_timeline, tail, replay, empty, fresh)
+            require(rows(site) == (int(allow), int(allow))
+                    and len(observe.saves) == len(observe.submits) == int(allow),
+                    "reply or replay changed the number of effects")
+            result["receipt_card"] = dict(replay_matched=True, reference_present=allow,
+                                          synthetic_conflict=contradict_reply)
         if gap:
             result["disconnect_all"] = gap.finish(
                 channel, sid, epoch, first_timeline["events"] + tail["events"], admission,
@@ -1207,7 +1251,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     confirmed_review_sequence=observation["sequence"],
                     canonical_browser_events=len(steps), client_disconnect_simulated=client_loss,
                     order_attempts_before_decision=pre_decision[1], original_admission_recovered=True,
-                    prompt_count=1, reply_count=1, reply_matches_receipt=allow,
+                    prompt_count=1, reply_count=1, reply_matches_receipt=scenario.final_reply == confirmed_reply,
                     deterministic_provider_requests=scenario.requests,
                     browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
                     android_activity_verified=android_observe is not None, authenticated_review=True,
@@ -1243,6 +1287,10 @@ def main():
                         help="Lab calculator, stepwise calculator, or catalogue-only model observation")
     parser.add_argument("--selector-adb", type=Path)
     parser.add_argument("--selector-dex", type=Path)
+    parser.add_argument("--receipt-card", action="store_true",
+                        help="Publish the verified reference in the opt-in activity timeline")
+    parser.add_argument("--contradict-reply", action="store_true",
+                        help="Inject a false final message in a controlled receipt trial")
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
     parser.add_argument("--usb-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"),
@@ -1250,6 +1298,11 @@ def main():
     parser.add_argument("--android-process-restart", action="store_true",
                         help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
+    if args.receipt_card and (args.android_selector or args.reference_selector or args.usb_lab_apks
+                              or (args.android_adb and not args.android_review)):
+        parser.error("Use the receipt card with the host or the dedicated Android review emulator")
+    if args.contradict_reply and (not args.receipt_card or any(c not in RECOVERY_CASES for c in args.case or [])):
+        parser.error("Conflicting replies require --receipt-card with an approval, a lost confirmation or a denial")
     if args.usb_lab_apks is not None and (not args.android_review or not args.android_adb
                                           or args.android_process_restart):
         parser.error("USB requires --android-adb and --android-review. Restart is emulator-only.")
@@ -1314,17 +1367,20 @@ def main():
                 context, = browser.contexts
                 with inference_peer(scenario) as peer:
                     with gateway(source, folder, peer, browser_endpoint=endpoint,
-                                 browser_activity=activity.path, controller_lease=args.controller_lease
+                                 browser_activity=activity.path, controller_lease=args.controller_lease,
+                                 receipt_card=args.receipt_card
                                  ) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
-                                           usb_apks=args.usb_lab_apks, controller_lease=args.controller_lease)
+                                           usb_apks=args.usb_lab_apks, controller_lease=args.controller_lease,
+                                           receipt_card=args.receipt_card, contradict_reply=args.contradict_reply)
                                    if args.android_adb else None)
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
                                                  activity, android, args.android_review, args.android_process_restart,
                                                  controller_lease=args.controller_lease,
-                                                 disconnect_all=args.disconnect_all)
+                                                 disconnect_all=args.disconnect_all, receipt_card=args.receipt_card,
+                                                 contradict_reply=args.contradict_reply)
                         except BaseException:
                             scenario.release()
                             raise

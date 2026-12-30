@@ -272,6 +272,7 @@ class BrowserGatewayActivityTest {
                         assertEquals("B", order.pickup)
                         compose.runOnIdle { current = ObservedBrowserTimeline(owner, opened, SystemClock.elapsedRealtime()) }
                         compose.onNodeWithText("Order saved. Checking the receipt.", substring = true).assertIsDisplayed()
+                        compose.onNodeWithTag("browser-receipt").assertDoesNotExist()
                         marker.writeText("browser_saved_observed")
                         var last = opened
                         while (last.latest?.step != BrowserStep.Verified) {
@@ -296,6 +297,42 @@ class BrowserGatewayActivityTest {
     }
 }
 
+
+// The card has no access to the reply. Check the two surfaces separately against the lab transcript.
+private fun ComposeTestRule.assertReceiptResult(timeline: BrowserTimeline, reply: String) {
+    val args = InstrumentationRegistry.getArguments()
+    val card = args.getString("labReceiptCard") == "true"
+    val conflict = args.getString("labContradictReply") == "true"
+    assertEquals(card, timeline.verifiedReceipt)
+    val last = checkNotNull(timeline.latest)
+    assertTrue(last.step.finished)
+    if (last.step != BrowserStep.Verified) {
+        assertTrue(last.reference == null)
+        onNodeWithTag("browser-receipt").assertDoesNotExist()
+        if (card && last.step == BrowserStep.Denied) {
+            onNodeWithText("No order was saved, even if a reply says otherwise.", substring = true).assertIsDisplayed()
+            onNodeWithText("ORDER-", substring = true).assertDoesNotExist()
+        }
+        if (conflict) {
+            assertEquals(BrowserStep.Denied, last.step)
+            assertEquals("Saved ORDER-000000000000. Total £0.01.", reply)
+        } else assertTrue(!reply.startsWith("Saved ORDER-"))
+        return
+    }
+    val order = checkNotNull(last.order)
+    val price = "£" + order.totalPence / 100 + "." + (order.totalPence % 100).toString().padStart(2, '0')
+    onNodeWithText("Item ${order.sku} · Qty ${order.quantity} · Pickup ${order.pickup} · $price", substring = true)
+        .assertIsDisplayed()
+    if (card) {
+        val reference = checkNotNull(last.reference)
+        onNodeWithTag("browser-receipt").assertIsDisplayed().assertTextContains("Receipt $reference", substring = true)
+        onNodeWithText("If a reply disagrees, trust this receipt.", substring = true).assertIsDisplayed()
+        assertEquals(if (conflict) "No order was saved." else "Saved $reference. Total $price.", reply)
+    } else {
+        onNodeWithTag("browser-receipt").assertDoesNotExist()
+        assertTrue(reply.startsWith("Saved ORDER-") && reply.endsWith(". Total $price."))
+    }
+}
 
 @RunWith(AndroidJUnit4::class)
 class BrowserGatewayDecisionTest {
@@ -866,7 +903,7 @@ class BrowserGatewayDecisionTest {
                             }
                             assertEquals(admission.id, receipt.id)
                             assertTrue(receipt.reply.isNotBlank())
-                            assertEquals(step == BrowserStep.Verified, receipt.reply.startsWith("Saved ORDER-"))
+                            compose.assertReceiptResult(result, receipt.reply)
                             admission.id to null
                         }
                     }
@@ -910,11 +947,13 @@ class BrowserGatewayDecisionTest {
                             } else {
                                 assertEquals(beforeReconnect.events, afterReconnect.events.dropLast(1))
                                 assertEquals(BrowserStep.Verified, afterReconnect.latest?.step)
-                                assertTrue(checkNotNull(receipt.reply).startsWith("Saved ORDER-"))
                                 compose.runOnIdle {
                                     displayed = ObservedBrowserTimeline(owner, afterReconnect, SystemClock.elapsedRealtime())
                                 }
                                 compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
+                                compose.assertReceiptResult(afterReconnect, checkNotNull(receipt.reply))
+                                assertEquals(afterReconnect.events, viewer.readBrowserTimeline(null)?.events)
+                                assertEquals(afterReconnect.events, viewer.readBrowserTimeline(afterReconnect)?.events)
                             }
                         }
                     }
@@ -990,7 +1029,6 @@ class BrowserGatewayRestartTest {
                         assertEquals(SharedPromptStatus.Terminal, receipt.status)
                         assertEquals(admissionId, receipt.id)
                         assertEquals(admissionSequence, receipt.sequence)
-                        assertTrue(receipt.reply.startsWith("Saved ORDER-"))
                         assertTrue(event.payload["text"] == JsonPrimitive(receipt.reply))
                         assertEquals("confirmed", dao.managementOperation(pending.key)?.state)
                         assertTrue(viewer.pendingPrompt() == null)
@@ -1007,6 +1045,7 @@ class BrowserGatewayRestartTest {
                         }
                         compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
                         compose.onNodeWithText("Pickup B", substring = true).assertIsDisplayed()
+                        compose.assertReceiptResult(timeline, receipt.reply)
                         "browser_restarted " + android.os.Process.myPid() + " " + receipt.id + " " +
                             timeline.runId + " " + checkpoint.cursor.sequence
                     }

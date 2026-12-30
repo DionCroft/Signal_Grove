@@ -99,6 +99,12 @@ private enum class BrowserWords(
     ControlUnknown("Request status unknown. Check the latest step before trying again.", "请求状态未知。请先查看最新步骤。", "Qǐngqiú zhuàngtài wèizhī. Qǐng xiān chákàn zuìxīn bùzhòu."),
     Saved("Order saved. Checking the receipt.", "订单已保存，正在核对凭据。", "Dìngdān yǐ bǎocún, zhèngzài héduì píngjù."),
     Verified("Saved order verified", "已核实保存的订单", "Yǐ héshí bǎocún de dìngdān"),
+    Reference("Receipt {reference}", "收据 {reference}", "Shōujù {reference}"),
+    VerifiedNote("If a reply disagrees, trust this receipt. Do not submit again.",
+        "如回复与收据不符，请以收据为准。请勿重复提交。",
+        "Rú huífù yǔ shōujù bù fú, qǐng yǐ shōujù wéi zhǔn. Qǐng wù chóngfù tíjiāo."),
+    DeniedNote("No order was saved, even if a reply says otherwise.",
+        "订单未保存，即使回复称已保存。", "Dìngdān wèi bǎocún, jíshǐ huífù chēng yǐ bǎocún."),
     Denied("Order declined", "订单已拒绝", "Dìngdān yǐ jùjué"),
     Waiting("Still waiting for Hermes to pick up the request", "仍在等待 Hermes 接手请求", "Réng zài děngdài Hermes jiēshǒu qǐngqiú"),
     Stalled("Browser runner stopped reporting", "浏览器执行器已停止报告", "Liúlǎnqì zhíxíngqì yǐ tíngzhǐ bàogào"),
@@ -187,6 +193,15 @@ internal fun BrowserActivityCard(
             Text(label(last.step.words()), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium)
             last.order?.let { Text(browserOrderLabel(it), style = MaterialTheme.typography.bodySmall) }
+            if (timeline.verifiedReceipt) {
+                if (last.step == BrowserStep.Verified && last.reference != null) {
+                    Text(label(BrowserWords.Reference).replace("{reference}", last.reference),
+                        Modifier.testTag("browser-receipt"), style = MaterialTheme.typography.labelLarge)
+                    Text(label(BrowserWords.VerifiedNote), style = MaterialTheme.typography.bodySmall)
+                } else if (last.step == BrowserStep.Denied) {
+                    Text(label(BrowserWords.DeniedNote), style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if (last.step == BrowserStep.Paused) timeline.lastReview?.order?.let { witnessed ->
                 Text(label(BrowserWords.LastOrder), style = MaterialTheme.typography.labelSmall)
                 Text(browserOrderLabel(witnessed), style = MaterialTheme.typography.bodySmall)

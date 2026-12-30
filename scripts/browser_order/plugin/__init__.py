@@ -21,6 +21,8 @@ def register(ctx):
 
     leased = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_LEASE") == "1"
 
+    receipt_card = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_RECEIPT") == "1"
+
     def timeline(params, *, session_id):
         if (set(params) != {"session_id", "profile", "run_id", "after"}
                 or not session_id or params["profile"] != "default"
@@ -48,6 +50,7 @@ def register(ctx):
             "run_id": run_id, "profile": "default", "server_ms": time.time_ns() // 1_000_000,
             "heartbeat_ms": heartbeat_ms, "latest_sequence": latest, "events": events,
             **({"controller_lease": 1} if leased else {}),
+            **({"verified_receipt": 1} if receipt_card else {}),
         }}
 
     def review(params, *, session_id):
