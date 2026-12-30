@@ -1,0 +1,141 @@
+{
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "android_api": 26,
+  "android_debug_app_sha256": "ddaa588a1f055c0788d61c7961ffd737ed16d91ca1b3b4ef0a197aaaf5449a44",
+  "android_test_sha256": "712605ee7b3dc20ee5c693c13df7ac35437c5fcf33c8e6bc6574f9b1ba0e43d9",
+  "planner": "deterministic_android_reference",
+  "approval": "synthetic_android_review",
+  "remote_inference": false,
+  "completed_cases": 12,
+  "original_prompts": 12,
+  "terminal_replies": 12,
+  "proposals": 48,
+  "fixed_browser_calls": 79,
+  "submissions": 8,
+  "orders": 8,
+  "preview_files_scanned": 133,
+  "verified_without_viewers": true,
+  "cases": [
+    {
+      "case": "allow_once",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "browser_confirmation_lost_after_commit",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "cancel_before_save",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "correct_pickup_deny",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 6,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "deny",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "observed_quantity_change",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 6,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "pause_resume",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 8,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "allow_once",
+      "seed": "planner-example-02",
+      "selected_row": 3,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "allow_once",
+      "seed": "planner-example-217",
+      "selected_row": 0,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": true,
+      "files_scanned": 12
+    },
+    {
+      "case": "stop_during_save",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11
+    }
+  ]
+}

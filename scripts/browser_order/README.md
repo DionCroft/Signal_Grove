@@ -151,6 +151,40 @@ The [browser activity contract](../../docs/contracts/browser-order-activity-v1.m
 
 Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host refusal cases expired, changed_review, wrong_profile, stale_revision and revoked use the same independent verifier.
 
+### Prepare and review in one Android session
+
+Use the [dedicated emulator and test companion](#verify-the-android-client). Set `$scratch` to a new disposable directory on E: and use the pinned gateway and Chromium above. The local inference fixture calls the built-in browser tool. No model is loaded. Android supplies the original prompt, calculates the cheapest eligible row, proposes four fixed actions on the activity card and makes a separate synthetic owner decision. See the [preparation contract](../../docs/contracts/browser-order-activity-v1.md#prepare-an-order-from-the-android-activity-card).
+
+```powershell
+$order = "scripts/browser_order/gateway_order.py"
+$common = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--receipt-card",
+            "--phone-steps", "--android-review", "--android-adb", $adb)
+$trials = @()
+foreach ($case in "allow_once", "deny", "browser_confirmation_lost_after_commit",
+         "phone_ack_lost_after_commit", "cancel_before_save", "observed_quantity_change",
+         "pause_resume", "correct_pickup_deny", "stop_during_save", "restart",
+         "planner-example-217", "planner-example-02") {
+    $dir = Join-Path $scratch $case
+    $scenario = $case
+    $seed = "sample-01"
+    $extra = @()
+    if ($case -eq "restart") {
+        $scenario = "phone_ack_lost_after_commit"
+        $extra = @("--android-process-restart", "--disconnect-all")
+    } elseif ($case -like "planner-example-*") {
+        $scenario = "allow_once"
+        $seed = $case
+    }
+    & $hermesPython -B $order @common --seed $seed --case $scenario --scratch $dir @extra
+    if ($LASTEXITCODE) { throw "Inspect this fresh run before continuing" }
+    $trials += Join-Path $dir "1-$scenario"
+}
+& $hermesPython -B scripts/browser_order/audit_phone_steps.py @trials
+if ($LASTEXITCODE) { throw "The closed records disagree" }
+```
+
+The audit checks the four consumed proposals, the actual tool programs and their results, the current approval and review, submission count, saved order, verified receipt and final conversation. For the restart case it also checks that readback occurred while no viewer was connected. Keep raw run directories local. They contain synthetic sign-in material and machine-specific data. A failed test can already have saved an order. Inspect that run and use a new disposable store for any further trial.
+
 ### Test a contradictory final reply
 
 Use the same pinned Windows lab, synthetic owner and opt-in Android emulator fixture as the [handoff test](#transfer-control-to-the-android-emulator). Use fresh scratch folders for each invocation. No model or phone is required. The controlled peer changes only its final message. The browser, approval, independent ledger and receipt readback run normally.

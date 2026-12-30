@@ -12,7 +12,7 @@ A run contains the opaque `run_id`, `profile`, `server_ms`, `heartbeat_ms`, `lat
 | --- | --- |
 | `received` | The fixture received a native prompt admission. |
 | `gateway_started` | The pinned gateway reached the synthetic inference peer for this prompt. |
-| `catalogue` | The independent observer saw the catalogue load. The event carries the matching native tool start sequence. |
+| `catalogue` | The independent observer saw the catalogue load. The basic flow records the tool start sequence. The four-step preparation flow records the completed catalogue tool and its typed page. |
 | `review` | The observer matched the displayed fields to the current fixture review. The event carries the completed tool sequence, review revision and typed order. |
 | `review_changed` | A later browser result replaced the open review. The event contains the new completed tool sequence, revision and typed order. This ends the run without a Save. |
 | `paused` | The control transaction discarded the offer and any unconsumed Allow. |
@@ -36,6 +36,25 @@ With `--receipt-card`, the disposable gateway advertises the integer `verified_r
 The controller obtains the reference from a new receipt page. Before it publishes the event, the browser tool result, visible price, order fields, independent ledger and submit counts must agree. A Save click, redirect, assistant message or completed prompt alone cannot populate the reference. The earlier `saved` step still says verification is pending.
 
 For a verified order, Android shows the receipt number and reviewed fields, including the exact total. A declined order has no receipt. The card explains which result to trust if the reply disagrees. This guidance is fixed for those outcomes. The app does not classify arbitrary text or replace the chat transcript. No reply grants another submission. See the [isolated trials](../../scripts/browser_order/README.md#test-a-contradictory-final-reply).
+
+## Prepare an order from the Android activity card
+
+In the [opt-in emulator run](../../scripts/browser_order/README.md#prepare-and-review-in-one-android-session), `phone_steps: 1` is stable for the whole run. It requires `verified_receipt: 1`, the default profile and the debug loopback connection. It cannot be combined with a controller lease. The binding is to the authenticated conversation and run. It gives no guarantee that a second socket for the same owner is absent.
+
+The four page events come from completed gateway tools. Android offers one button per confirmed observation. It does not show a Save decision during preparation.
+
+| Sequence and event | Confirmed fields | Permitted proposal |
+| --- | --- | --- |
+| 3 · `catalogue` | Four typed rows with stock, unit price, shipping and opaque row IDs | Choose the unique cheapest eligible line for three blue notebooks, including shipping once. |
+| 4 · `item_selected` | Selected SKU, quantity and pickup both unset | Fill the quantity control with integer 3. |
+| 5 · `quantity_entered` | Same SKU, quantity 3, pickup unset | Choose the Pickup B control. |
+| 6 · `pickup_selected` | Same SKU, quantity 3, Pickup B | Request the order review. |
+
+Each tap calls `plugin.signal-grove-browser-lab.propose` with the session, profile, run, sequence and a proposal containing the current revision, opaque element ID and operation. Only the fill operation includes a value. The plugin accepts one record per current page and refuses duplicate, expired and out-of-scope requests. The fixture consumes that record once before dispatch. It independently checks the selected row and form against the observed browser, then allows only the corresponding fixed program. A recorded proposal is no proof of a page change. The next confirmed event supplies that evidence.
+
+A page expires 25 seconds after the original observation. Replaying it cannot extend that window. The Android controller rechecks freshness, connectivity, foreground state and device lock before sending. A local cancellation before transmission permits another deliberate tap on a still-current page. A server refusal or uncertain delivery closes that action on the current view. There is no automatic retry.
+
+The first review must match the calculated order in full. A deliberate correction requires a new review and a new decision. An unexpected replacement ends the run. The existing decision protocol below is the only way to authorize Save.
 
 ## Review and decide
 

@@ -1,6 +1,28 @@
 # Current development validation — audit follow-up
 
 
+## One Android order session · 30 December 2026
+
+**The same Android conversation now prepares the order, requests approval and recovers the verified receipt.** On the sample catalogue the Android calculator chose three B2 notebooks at £2.05 each with no shipping charge. The cheaper B3 had only two in stock. Three B1s plus shipping cost £6.50. The [two other catalogues](contracts/browser-android-review-steps-v1.json) put the winners in different rows.
+
+The [tested source](https://github.com/DionCroft/Signal_Grove/commit/181ce388fb4e707cddd961beef6bd7ba465041b9) used the [emulator procedure](../scripts/browser_order/README.md#prepare-and-review-in-one-android-session), Hermes `77f21ebb`, a deterministic local inference fixture and Chromium 145.0.7632.6. Android 8 instrumentation sent one prompt in each disposable conversation, tapped the real activity card and called the viewer link. The Android controller had separate unit tests. Hermes ran the actual browser tool on the isolated host. All choices and approvals were synthetic. This exercise did not use a phone model, a personal account or live services.
+
+| Final cases | Runs | Submissions / orders | Verified outcome |
+| --- | ---: | ---: | --- |
+| Allow once, three catalogues | 3 | 3 / 3 | A separate approval followed four page-specific proposals. Each fresh receipt agreed with the order ledger and reply. |
+| Lost browser response or lost Android acknowledgement | 2 | 2 / 2 | Recovered one original admission per conversation. No second prompt or Save. |
+| Process restart and no connected viewers | 1 | 1 / 1 | Hermes read back the result with no viewers. A different Android process recovered the same event sequence and receipt. |
+| Deny, cancel, unexpected quantity change | 3 | 0 / 0 | All three stopped before Save. The changed page retired the pending review across reconnect. |
+| Change pickup and decline | 1 | 0 / 0 | A new review showed A instead of B, rejected the old offer and recorded the new decision. |
+| Pause and resume | 1 | 1 / 1 | A fresh review of the same order preceded approval. |
+| Stop after commit | 1 | 1 / 1 | The card checked the outcome and showed the verified receipt. Stop could no longer cancel the save. |
+
+The [closed-run audit](../scripts/browser_order/audit_phone_steps.py) reconciled 12 distinct conversations, 48 consumed proposals, 79 fixed tool calls, 12 final replies, eight submissions and eight orders. A scan of 133 files found no raw PNG or standard Base64 PNG signature. The test also submitted a second copy of each **preparation** action and checked that the server refused it. Approval remained separate.
+
+The first development run recorded one order but lost the Android observation before finishing. It is excluded from the table. The original ledger was retained. Each subsequent run used a fresh fixture. The test now consumes the canonical message feed while polling the timeline, retaining the bounded queue. The earlier Android review flow also passed a separate lost-acknowledgement regression without the new mode.
+
+The debug build passed 1,716 JVM tests with no skips. Debug lint reported zero errors, 58 warnings and one hint. Python passed 422 planner checks, 9 demo audit checks, 21 review inbox checks, 14 order checks, 14 preview checks and 4 receipt replay checks. The new flow remains a loopback experiment. A physical trial of the combined flow, exclusive multi-device control in this mode, model qualification and a live rollout are outside this result.
+
 ## Verified browser receipts · 30 December 2026
 
 **A false chat reply could neither create nor erase the receipt on the Android activity card.** With the [receipt extension](contracts/browser-order-activity-v1.md#verified-receipt-on-the-activity-card) enabled, a verified order displayed its reference, SKU B2, quantity 3, Pickup B and £6.15. A decline displayed no receipt. Both outcomes carry guidance about conflicting messages. The card uses verified fields and leaves the original assistant answer intact. It does not attempt to interpret natural language.
