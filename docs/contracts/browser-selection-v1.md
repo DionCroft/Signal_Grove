@@ -83,10 +83,10 @@ Use the checker’s measured `weights`, `tokenizer`, `template` and `quantizatio
 
 ### Bind a Nemotron score to the observed run
 
-Use the generic `compare` command for rehearsal. For the planned stock/Armin comparison, run this offline check against the four original JSONL files and a separate observer log.
+Use the generic `compare` command for rehearsal. For the planned stock/Armin comparison, run this offline check against the four original JSONL files and separate block and request logs.
 
 ```powershell
-python -B scripts/browser_order/planner_nemotron.py --batch "$grading/batch.txt" --observations "$grading/observations.jsonl" "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl"
+python -B scripts/browser_order/planner_nemotron.py --batch "$grading/batch.txt" --observations "$grading/observations.jsonl" --requests "$grading/requests.jsonl" "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl"
 ```
 
 The operator records one UTF-8 JSON object per block in stock, Armin, Armin, stock order. Keep the observer outside the scoring adapter. Each record contains exactly these fields.
@@ -102,3 +102,21 @@ The operator records one UTF-8 JSON object per block in stock, Armin, Armin, sto
 For each sample include all fields of the candidate entry in the [checkpoint reference](browser-nemotron-checkpoints.json), using independently measured file pins and the actual loaded repository and revision. Include every `PINNED` and `FIXED` field from [the adapter policy](../../scripts/browser_order/planner_lab.py) except `schema`. Put overlapping keys only once. Verify the effective template, tokenizer and quantization match the measured files. Include sampling and reasoning options in the sampling manifest. Preserve the runtime, served identity and environment evidence privately. Do not populate missing observations from adapter claims or the public reference.
 
 The [checker](../../scripts/browser_order/planner_nemotron.py) validates the observations, checkpoint pins and normal paired scoring rules against one snapshot of each file. A pass establishes consistency of supplied records only. It cannot authenticate the observer, prove what ran or authorize a live trial. Keep missing or inconsistent evidence out of a matched result.
+
+### Verify all 64 scored requests
+
+A block can start and finish on the expected model even if another model served one prompt in between. Record a separate UTF-8 JSONL trace at the point where inference actually runs. Each event covers one scored question including failures. Keep warm-ups in the block records. The checker accepts four groups of 16 events in the original serial order. The request trace must be independent of the scoring adapter. Never reconstruct it from the answers after the run.
+
+| Required fields | Meaning |
+| --- | --- |
+| `schema`, `sequence`, `position` | `grove-nemotron-request-v1`, the integer block number 1–4 and the integer position 1–16 within it. |
+| `request_id`, `context_id` | Two different, nonzero, 32-character lowercase hexadecimal identifiers unique across all 64 calls. Use opaque, trial-local identifiers that preserve any reuse of an actual request or context. Keep service identifiers private. |
+| `suite_sha256`, `prompt_sha256` | Digest of the observed packet and digest of the exact prompt bytes supplied to the adapter as UTF-8, without an added line ending. |
+| `effective_sha256` | Digest of the independently observed effective settings and loaded checkpoint for **this** inference, using the same flat object as the block samples. |
+| `response_sha256` | Digest of the observed six-field result object, including ID, output, token counts, status and latency. Include errors and timeouts. |
+| `started_ns`, `finished_ns` | Integer monotonic times enclosing one request, on the same clock and inside its scoring block. Intervals must have positive duration and cannot overlap. Whole milliseconds rounded down must equal the reported latency. |
+| `attempts`, `fresh_context`, `fallback` | Integer `1`, boolean `true`, boolean `false`. Count any retry, even if the adapter only retained the final response. |
+
+For both object digests, use SHA-256 of the [compact sorted JSON](../../scripts/browser_order/planner_suite.py) in ASCII, with no line ending. All digests are lowercase hex. A missing trace permits only a rehearsal. When effective identity or fresh context cannot be observed, report that limit. Do not turn a block sample into 16 identical request measurements.
+
+[Regression tests](../../scripts/browser_order/test_planner_nemotron_requests.py) exercise a synthetic complete trace and reject switched runtime identity, changed prompts and answers, context reuse, duplicate or missing calls, overlapping times, retries and fallback. A passing check shows that the supplied evidence agrees. It cannot prove an observer saw every call, qualify browser control or replace the separate native-tool, recovery and swarm trials.
