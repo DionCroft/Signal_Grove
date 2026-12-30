@@ -25,7 +25,7 @@ Use the ordinary runner for Android, delay and correction cases. Neither runner 
 
 ## Android catalogue and gateway experiment
 
-The lab has two separate paths. `reference` lets a fixed Android calculator return a row number. The host checks the originating tab, live form and independent minimum before choosing a fixed review script. The synthetic owner decision, browser operations and receipt verification remain on the host. `models` observes one catalogue with the real Hermes browser. The gateway finishes the turn before the two local models receive the same row data. This path accepts no order cases or approval arguments. It registers only the catalogue script and limits the browser to GET on the fixture page.
+The lab has three modes. `steps` verifies a separate Android proposal for each form operation as described below. `reference` lets a fixed Android calculator return a row number. The host checks the originating tab, live form and independent minimum before choosing a fixed review script. The synthetic owner decision, browser operations and receipt verification remain on the host. `models` observes one catalogue with the real Hermes browser. The gateway finishes the turn before the two local models receive the same row data. This path accepts no order cases or approval arguments. It registers only the catalogue script and limits the browser to GET on the fixture page.
 
 Use the [standalone lab dependencies and verified models](android/offline/README.md) and the pinned host setup below. Use a fresh directory under the work drive for each run. Compile the following three Java files together in place of the one-file probe, then run the same D8 step on those classes. The standalone calculator regression uses a separate output directory.
 
@@ -58,6 +58,46 @@ foreach ($seed in "sample-01", "planner-example-02", "planner-example-217") {
 ```
 
 The [evidence report](../../docs/contracts/browser-android-catalogue-v1.json) contains aggregate checks and scores for public inputs. The audit verifies the saved order ledger, activity records and fixed case counts. It cannot independently regrade model text because the bridge discards that text. Each new run uses fresh row identifiers, so compare answers within the same captured observation. A correct answer never grants permission to act.
+
+## Check each Android form decision
+
+Use `--android-selector steps` for the deterministic Android reference. It picks a row and then receives three short observations. Each contains the current quantity and pickup, three opaque control IDs and a fresh revision. The only permissible sequence is to set quantity 3, select Pickup B and request review. The host observes the same tab before and after each Android exchange, rechecks the live fields and accepts an offer once within 30 seconds. A refused proposal ends the run. The gateway runs fixed browser operations only.
+
+The reference has no approval or Save command. Approval comes from a separate synthetic owner session on the host. The model experiment remains observation-only. This mode needs neither weights nor a JNI library. Use the isolated emulator, pinned gateway, private ADB server and build tools described above. Keep this DEX separate from `controller.dex`.
+
+```powershell
+$step = Join-Path $work "steps"
+if (Test-Path $step) { throw "Choose an unused work directory" }
+New-Item -ItemType Directory -Path "$step/java", "$step/dex" -Force | Out-Null
+$env:TEMP = $env:TMP = $env:TMPDIR = $step
+$jar = "$sdk/platforms/android-37.0/android.jar"
+$bt = "$sdk/build-tools/36.0.0"
+$units = "NativeLlmBindings", "AndroidCatalogue", "CatalogueReference", "FormPlanner", "FormPlannerTest"
+$files = foreach ($unit in $units) { "$android/$unit.java" }
+& "$jdk/bin/javac.exe" "-J-Djava.io.tmpdir=$step" --release 8 -encoding UTF-8 -cp $jar -d "$step/java" @files
+if ($LASTEXITCODE) { throw "Compile failed" }
+& "$jdk/bin/java.exe" "-Djava.io.tmpdir=$step" "-Duser.home=$step" -cp "$step/java;$jar" org.hermesmobile.app.local.FormPlannerTest
+if ($LASTEXITCODE) { throw "Form checks failed" }
+$classes = (Get-ChildItem "$step/java" -File -Recurse -Filter "*.class" | Where-Object { $_.Name -notlike "*Test*" }).FullName
+& "$jdk/bin/java.exe" "-Djava.io.tmpdir=$step" "-Duser.home=$step" -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib $jar --output "$step/dex" @classes
+if ($LASTEXITCODE) { throw "DEX build failed" }
+$dex = "$step/dex/classes.dex"
+$target = @("-H", "127.0.0.1", "-P", "5072", "-s", "emulator-5578")
+if ((& $adb @target emu avd name)[0].Trim() -ne "grove_selector_26") { throw "Wrong emulator" }
+& $adb @target shell "mkdir -p /data/local/tmp/grove-selection && test ! -e /data/local/tmp/grove-selection/steps.dex"
+if ($LASTEXITCODE) { throw "Check existing guest files first" }
+& $adb @target push $dex /data/local/tmp/grove-selection/steps.dex
+if ($LASTEXITCODE) { throw "Staging failed" }
+$inputs = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--selector-adb", $adb, "--selector-dex", $dex)
+& $hermesPython -B "$lab/gateway_order.py" @inputs --android-selector steps --seed planner-example-217 --scratch "$step/matrix" @cases
+if ($LASTEXITCODE) { throw "Matrix incomplete" }
+& $hermesPython -B "$lab/test_guarded_refusal.py" @inputs --scratch "$step/interventions"
+if ($LASTEXITCODE) { throw "Intervention checks failed" }
+& $hermesPython -B "$lab/audit_guarded_steps.py" "$step/matrix" "$step/interventions" $dex
+if ($LASTEXITCODE) { throw "Evidence did not reconcile" }
+```
+
+The [audit](audit_guarded_steps.py) checks stored call arguments as data, reconstructs the fixed programs for the run and selected product, and compares the tool results, activity and order ledgers. The intervention runner verifies the original proposal before substituting quantity 2, replaying the previous fill, substituting only an old revision, or changing the live pickup before dispatch. Keep raw conversations, screenshots, logs and trial IDs out of Git. Publish only the [aggregate evidence](../../docs/contracts/browser-android-steps-v1.json).
 
 ## Offline Android selection
 

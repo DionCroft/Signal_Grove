@@ -1,0 +1,38 @@
+{
+  "seed": "planner-example-217",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "dex_sha256": "f4d0fd0b5846f5463906d7e4e98a691e82f059012792d12a7f6cc38ab13a8bdf",
+  "planner": "deterministic_android_reference",
+  "approval": "synthetic_host",
+  "completed_cases": 10,
+  "fixed_browser_calls": 56,
+  "orders": 3,
+  "completed_cases_without_save": 7,
+  "preview_files_scanned": 100,
+  "refusal_call_prefixes": {
+    "wrong_quantity": [
+      "catalogue",
+      "item"
+    ],
+    "stale_action": [
+      "catalogue",
+      "item",
+      "quantity"
+    ],
+    "stale_revision": [
+      "catalogue",
+      "item",
+      "quantity"
+    ],
+    "page_changed": [
+      "catalogue",
+      "item",
+      "quantity",
+      "pickup"
+    ]
+  },
+  "refusal_reviews": 0,
+  "refusal_submissions": 0,
+  "refusal_orders": 0
+}

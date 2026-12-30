@@ -1,6 +1,25 @@
 # Current development validation — audit follow-up
 
 
+## Android form decisions through the isolated gateway · 30 December 2026
+
+**All ten order cases passed.** A disconnected Android 8 x86_64 emulator proposed the item and three form steps. The host ran the pinned Hermes gateway, loopback fixture and Chromium. A synthetic owner made the approval decisions over the authenticated channel. This experiment used a deterministic calculator with remote inference disabled. No model had browser access.
+
+| Outcome | Runs | Save attempts | Verified orders |
+| --- | ---: | ---: | ---: |
+| Allow once | 1 | 1 | 1 |
+| Confirmation lost after browser submission | 1 | 1 | 1 |
+| Client acknowledgement lost after commit | 1 | 1 | 1 |
+| Denied, expired, changed review, wrong profile, cancelled, revoked or stale | 7 | 0 | 0 |
+
+Each completed case retained one prompt and one final response in its original conversation. The three saved orders matched a fresh receipt tab, the response and the independent site ledger. There were zero attempts before approval. The [read-only audit](../scripts/browser_order/audit_guarded_steps.py) compared all 56 recorded browser calls with the exact allowed programs and matched their tool results. Ten review crops were checked. The preview check found no PNG signature in the 100 scanned lab files.
+
+The [intervention tests](../scripts/browser_order/test_guarded_refusal.py) first checked the original Android answer. Changing the proposed quantity to 2 stopped before filling the quantity. Replaying the earlier fill and substituting just the previous revision on an otherwise correct pickup each stopped before pickup. Changing the live pickup to A after Android requested review stopped at the host's final page check. All four trials ended with zero reviews, submissions and orders.
+
+[Reproduce the isolated run](../scripts/browser_order/README.md#check-each-android-form-decision) · [Aggregate results and build identifiers](contracts/browser-android-steps-v1.json)
+
+The lab suites passed 323 planner, 9 demo audit, 21 review inbox, 14 order and 14 preview inbox tests, plus 72 Java form checks. These results cover one public catalogue seed over the emulator bridge. Physical planning, private transport, model qualification and sustained Xiaomi measurements remain open. The app and live gateway were unchanged.
+
 ## Mirrored Android price choices · 30 December 2026
 
 **Use the fixed calculator for prices.** On 32 fresh synthetic catalogues presented in both orders, it returned all 64 correct decisions. Neither local model consistently selected the cheaper product when given both totals. Each model picked an offer on every incomplete view.
