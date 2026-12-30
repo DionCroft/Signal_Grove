@@ -2,16 +2,18 @@
 import argparse
 from collections import Counter
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 from secrets import token_hex
 
-from planner_lab import check_policy, distribution, line, matched, read_nonce, rows
+from planner_lab import MAX_LINE, check_policy, distribution, line, matched, read_nonce, rows
 from planner_selection_lab import PUBLIC, batch, outcome
 from planner_suite import export_bytes, tag
 
 
 SCHEMA = "grove-selection-pair-v1"
+BLOCK_SIZE = 16
 SCHEDULE = (("A", 0), ("B", 0), ("B", 1), ("A", 1))
 
 
@@ -29,7 +31,7 @@ def blocks(nonce):
             group = list(probe.controls).index(probe.expected["element"])
         counts[group] += 1
         halves[int(counts[group] > (3 if group in extra else 2))].append(probe)
-    if [len(h) for h in halves] != [16, 16]:
+    if [len(h) for h in halves] != [BLOCK_SIZE, BLOCK_SIZE]:
         raise ValueError("unexpected packet split")
     return halves
 
@@ -48,11 +50,26 @@ def create(destination, private_id):
         with (destination / f"part-{index}.jsonl").open("xb") as out:
             out.write(packet)
     return dict(schema=SCHEMA, sha256=[sha256(p).hexdigest() for p in packets],
-                sequence=[f"{name}{i + 1}" for name, i in SCHEDULE], questions_per_block=16)
+                sequence=[f"{name}{i + 1}" for name, i in SCHEDULE], questions_per_block=BLOCK_SIZE)
 
 
-def read_block(path, probes, number, previous_end):
-    with path.open("rb") as source:
+def freeze(paths):
+    """Keep the exact bytes checked by both the operator evidence and the scorer."""
+    if len(paths) != len(SCHEDULE):
+        raise ValueError("expected four blocks")
+    snapshots = []
+    limit = (BLOCK_SIZE + 1) * MAX_LINE
+    for path in paths:
+        with path.open("rb") as source:
+            data = source.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("oversized result block")
+        snapshots.append(data)
+    return tuple(snapshots)
+
+
+def read_block(data, probes, number, previous_end):
+    with BytesIO(data) as source:
         header = line(source)
         times = ("sequence", "started_ns", "finished_ns")
         if not header or any(type(header.get(k)) is not int for k in times):
@@ -72,13 +89,17 @@ def read_block(path, probes, number, previous_end):
 
 
 def compare(paths, nonce):
+    return compare_frozen(freeze(paths), nonce)
+
+
+def compare_frozen(snapshots, nonce):
     halves = blocks(nonce)
-    if len(paths) != len(SCHEDULE):
+    if len(snapshots) != len(SCHEDULE):
         raise ValueError("expected four blocks")
     previous = 0
     headers, answers = {}, {}
-    for number, (path, (candidate, group)) in enumerate(zip(paths, SCHEDULE, strict=True), 1):
-        header, answers[candidate, group], previous = read_block(path, halves[group], number, previous)
+    for number, (data, (candidate, group)) in enumerate(zip(snapshots, SCHEDULE, strict=True), 1):
+        header, answers[candidate, group], previous = read_block(data, halves[group], number, previous)
         if candidate in headers and any(header[k] != headers[candidate][k] for k in header if k != "suite_sha256"):
             raise ValueError("candidate changed between blocks")
         headers[candidate] = header

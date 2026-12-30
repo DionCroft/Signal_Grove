@@ -79,4 +79,26 @@ python -B $check measure armin "$arminSnapshot"
 python -B $check headers "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl"
 ```
 
-Use the checker’s measured `weights`, `tokenizer`, `template` and `quantization` fields in the paired records only after independent verification. Weight and tokenizer pins are SHA-256 over a compact ASCII JSON array in filename order. Each entry contains filename, byte length and lowercase SHA-256. The tokenizer group covers both tokenizer files. The template and quantization pins are the individual SHA-256 values. The header check verifies only those four claims in the planned order. Follow it with the full `compare` check above. A matching reference cannot establish a loaded model, an unmodified runtime, a warm-up or a browser result. If the effective settings differ, keep the runs descriptive and separate.
+Use the checker’s measured `weights`, `tokenizer`, `template` and `quantization` fields in the paired records only after independent verification. Weight and tokenizer pins are SHA-256 over a compact ASCII JSON array in filename order. Each entry contains filename, byte length and lowercase SHA-256. The tokenizer group covers both tokenizer files. The template and quantization pins are the individual SHA-256 values. The header check verifies only those four claims in the planned order. Use the combined checkpoint and scoring check below for any measured trial. A matching reference cannot establish a loaded model, an unmodified runtime, a warm-up or a browser result. If the effective settings differ, keep the runs descriptive and separate.
+
+### Bind a Nemotron score to the observed run
+
+Use the generic `compare` command for rehearsal. For the planned stock/Armin comparison, run this offline check against the four original JSONL files and a separate observer log.
+
+```powershell
+python -B scripts/browser_order/planner_nemotron.py --batch "$grading/batch.txt" --observations "$grading/observations.jsonl" "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl"
+```
+
+The operator records one UTF-8 JSON object per block in stock, Armin, Armin, stock order. Keep the observer outside the scoring adapter. Each record contains exactly these fields.
+
+| Fields | Evidence to retain |
+| --- | --- |
+| `schema`, `sequence` | `grove-nemotron-observation-v1` and the integer position from 1 through 4. |
+| `suite_sha256`, `result_sha256` | Lowercase SHA-256 of the observed input packet and of the entire result file, including its header and original line endings. |
+| `warmup_sha256`, `warmup_ok` | Lowercase SHA-256 of the same warm-up procedure and inputs in all four blocks, and boolean `true` after each successful warm-up. |
+| `warmup_started_ns`, `warmup_finished_ns`, `before_ns`, `after_ns` | Integer timestamps from the same monotonic clock as the scored blocks. Each warm-up starts after the preceding block's final observation. Take the first sample after warm-up and before scoring, the second after scoring. |
+| `before`, `after` | Flat objects with the observed checkpoint and effective settings described below. |
+
+For each sample include all fields of the candidate entry in the [checkpoint reference](browser-nemotron-checkpoints.json), using independently measured file pins and the actual loaded repository and revision. Include every `PINNED` and `FIXED` field from [the adapter policy](../../scripts/browser_order/planner_lab.py) except `schema`. Put overlapping keys only once. Verify the effective template, tokenizer and quantization match the measured files. Include sampling and reasoning options in the sampling manifest. Preserve the runtime, served identity and environment evidence privately. Do not populate missing observations from adapter claims or the public reference.
+
+The [checker](../../scripts/browser_order/planner_nemotron.py) validates the observations, checkpoint pins and normal paired scoring rules against one snapshot of each file. A pass establishes consistency of supplied records only. It cannot authenticate the observer, prove what ran or authorize a live trial. Keep missing or inconsistent evidence out of a matched result.
