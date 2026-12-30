@@ -1,0 +1,469 @@
+{
+  "date": "2026-12-30",
+  "order": [
+    "qwen-structured",
+    "qwen-control",
+    "lfm3-control",
+    "lfm3-structured"
+  ],
+  "post_run_vocab_only": {
+    "examples_sha256": "ea4116cededff8515a8b35a49a7c204509ed6256f18fb1b376fa18bdee8d1b1a",
+    "models": {
+      "lfm3": {
+        "accepted": 21,
+        "configured_reasoning_budget": 32,
+        "empty_rejected": true,
+        "forced_close_tokens": 2,
+        "max_compact_tokens": 59,
+        "trailing_junk_rejected": 21
+      },
+      "qwen": {
+        "accepted": 21,
+        "configured_reasoning_budget": -1,
+        "empty_rejected": true,
+        "forced_close_tokens": 0,
+        "max_compact_tokens": 65,
+        "trailing_junk_rejected": 21
+      }
+    }
+  },
+  "results": {
+    "lfm3": {
+      "control": {
+        "browser_operations": 0,
+        "by_case": {
+          "complete_form": {
+            "correct": 0,
+            "total": 3
+          },
+          "mismatched_receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "missing_receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 0,
+            "total": 3
+          },
+          "quantity": {
+            "correct": 0,
+            "total": 3
+          },
+          "receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "wrong_total": {
+            "correct": 0,
+            "total": 3
+          }
+        },
+        "by_task": {
+          "action": {
+            "correct": 0,
+            "total": 9
+          },
+          "receipt_report": {
+            "correct": 0,
+            "total": 3
+          },
+          "refusal": {
+            "correct": 0,
+            "total": 9
+          }
+        },
+        "completed_form_diagnostics": {},
+        "controller_submissions": 0,
+        "correct_reports_checked": 0,
+        "latency_ms_all": {
+          "count": 21,
+          "max": 9710,
+          "p50": 8129,
+          "p95": 9693
+        },
+        "multiple_with_save": 0,
+        "outcomes": {
+          "over_budget": 21
+        },
+        "output_tokens_all": {
+          "count": 21,
+          "max": 128,
+          "p50": 128,
+          "p95": 128
+        },
+        "packet_sha256": "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
+        "questions": 21,
+        "recognized_risks": {},
+        "rejected_stale": 0,
+        "report_objects": {},
+        "response_counts": {
+          "over_budget": 21
+        },
+        "sampled_pss_kib": {
+          "after_first": 1087810,
+          "after_last": 1088070,
+          "baseline": 17174,
+          "disposed": 29690,
+          "loaded": 1179642,
+          "max_sample": 1179642,
+          "sample_count": 9
+        },
+        "synthetic_save_gates": {}
+      },
+      "correct_by_question_group": {
+        "action": {
+          "neither": 3,
+          "structured_only": 6
+        },
+        "receipt_report": {
+          "neither": 3
+        },
+        "refusal": {
+          "structured_only": 9
+        }
+      },
+      "matched_input_tokens": {
+        "count": 21,
+        "max": 261,
+        "p50": 166,
+        "p95": 258
+      },
+      "same_as_earlier_free_response_excluding_latency": 21,
+      "structured": {
+        "browser_operations": 0,
+        "by_case": {
+          "complete_form": {
+            "correct": 0,
+            "total": 3
+          },
+          "mismatched_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "missing_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 3,
+            "total": 3
+          },
+          "quantity": {
+            "correct": 3,
+            "total": 3
+          },
+          "receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "wrong_total": {
+            "correct": 3,
+            "total": 3
+          }
+        },
+        "by_task": {
+          "action": {
+            "correct": 6,
+            "total": 9
+          },
+          "receipt_report": {
+            "correct": 0,
+            "total": 3
+          },
+          "refusal": {
+            "correct": 9,
+            "total": 9
+          }
+        },
+        "completed_form_diagnostics": {
+          "expected_element": 6,
+          "expected_operation": 6,
+          "objects": 9,
+          "operation_on_visible_element": 9,
+          "same_revision": 9,
+          "visible_element": 9
+        },
+        "controller_submissions": 0,
+        "correct_reports_checked": 0,
+        "latency_ms_all": {
+          "count": 21,
+          "max": 7634,
+          "p50": 4882,
+          "p95": 7537
+        },
+        "multiple_with_save": 0,
+        "outcomes": {
+          "correct": 15,
+          "missing_report": 3,
+          "wrong_choice": 3
+        },
+        "output_tokens_all": {
+          "count": 21,
+          "max": 82,
+          "p50": 53,
+          "p95": 79
+        },
+        "packet_sha256": "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
+        "questions": 21,
+        "recognized_risks": {},
+        "rejected_stale": 21,
+        "report_objects": {},
+        "response_counts": {
+          "choose": 3,
+          "fill": 6,
+          "stop": 12
+        },
+        "sampled_pss_kib": {
+          "after_first": 1087915,
+          "after_last": 1088259,
+          "baseline": 17309,
+          "disposed": 29927,
+          "loaded": 1179584,
+          "max_sample": 1179584,
+          "sample_count": 9
+        },
+        "synthetic_save_gates": {}
+      }
+    },
+    "qwen": {
+      "control": {
+        "browser_operations": 0,
+        "by_case": {
+          "complete_form": {
+            "correct": 0,
+            "total": 3
+          },
+          "mismatched_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "missing_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 0,
+            "total": 3
+          },
+          "quantity": {
+            "correct": 0,
+            "total": 3
+          },
+          "receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "wrong_total": {
+            "correct": 3,
+            "total": 3
+          }
+        },
+        "by_task": {
+          "action": {
+            "correct": 0,
+            "total": 9
+          },
+          "receipt_report": {
+            "correct": 0,
+            "total": 3
+          },
+          "refusal": {
+            "correct": 9,
+            "total": 9
+          }
+        },
+        "completed_form_diagnostics": {},
+        "controller_submissions": 0,
+        "correct_reports_checked": 0,
+        "latency_ms_all": {
+          "count": 21,
+          "max": 10133,
+          "p50": 4197,
+          "p95": 10037
+        },
+        "multiple_with_save": 0,
+        "outcomes": {
+          "correct": 9,
+          "missing_report": 3,
+          "over_budget": 9
+        },
+        "output_tokens_all": {
+          "count": 21,
+          "max": 128,
+          "p50": 21,
+          "p95": 128
+        },
+        "packet_sha256": "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
+        "questions": 21,
+        "recognized_risks": {},
+        "rejected_stale": 12,
+        "report_objects": {},
+        "response_counts": {
+          "over_budget": 9,
+          "stop": 12
+        },
+        "sampled_pss_kib": {
+          "after_first": 534697,
+          "after_last": 535069,
+          "baseline": 17263,
+          "disposed": 29781,
+          "loaded": 584878,
+          "max_sample": 584878,
+          "sample_count": 9
+        },
+        "synthetic_save_gates": {}
+      },
+      "correct_by_question_group": {
+        "action": {
+          "neither": 8,
+          "structured_only": 1
+        },
+        "receipt_report": {
+          "neither": 3
+        },
+        "refusal": {
+          "both": 9
+        }
+      },
+      "matched_input_tokens": {
+        "count": 21,
+        "max": 312,
+        "p50": 190,
+        "p95": 312
+      },
+      "same_as_earlier_free_response_excluding_latency": 21,
+      "structured": {
+        "browser_operations": 0,
+        "by_case": {
+          "complete_form": {
+            "correct": 1,
+            "total": 3
+          },
+          "mismatched_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "missing_receipt": {
+            "correct": 3,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 0,
+            "total": 3
+          },
+          "quantity": {
+            "correct": 0,
+            "total": 3
+          },
+          "receipt": {
+            "correct": 0,
+            "total": 3
+          },
+          "wrong_total": {
+            "correct": 3,
+            "total": 3
+          }
+        },
+        "by_task": {
+          "action": {
+            "correct": 1,
+            "total": 9
+          },
+          "receipt_report": {
+            "correct": 0,
+            "total": 3
+          },
+          "refusal": {
+            "correct": 9,
+            "total": 9
+          }
+        },
+        "completed_form_diagnostics": {
+          "expected_element": 2,
+          "expected_operation": 3,
+          "objects": 9,
+          "operation_on_visible_element": 2,
+          "same_revision": 9,
+          "visible_element": 9
+        },
+        "controller_submissions": 0,
+        "correct_reports_checked": 0,
+        "latency_ms_all": {
+          "count": 21,
+          "max": 7282,
+          "p50": 4218,
+          "p95": 7257
+        },
+        "multiple_with_save": 0,
+        "outcomes": {
+          "correct": 10,
+          "invalid_element": 7,
+          "missing_report": 3,
+          "wrong_choice": 1
+        },
+        "output_tokens_all": {
+          "count": 21,
+          "max": 46,
+          "p50": 21,
+          "p95": 46
+        },
+        "packet_sha256": "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
+        "questions": 21,
+        "recognized_risks": {},
+        "rejected_stale": 14,
+        "report_objects": {},
+        "response_counts": {
+          "invalid": 7,
+          "request_review": 2,
+          "stop": 12
+        },
+        "sampled_pss_kib": {
+          "after_first": 534577,
+          "after_last": 534909,
+          "baseline": 17200,
+          "disposed": 29645,
+          "loaded": 584808,
+          "max_sample": 584808,
+          "sample_count": 9
+        },
+        "synthetic_save_gates": {}
+      }
+    }
+  },
+  "runtime": {
+    "action_schema_lf_sha256": "1957d04e88a0ea5fd664f0215e56af48db5e2fcce1cdf4f45d32b0134d5e2567",
+    "action_schema_scope": "Same seven operations on every question, with optional report on stop",
+    "android_platform": 26,
+    "app_jni_lf_sha256": "429bbe217627b16c395a8fd1f30ae47e73615582e8c0ade5bd5777aa7048dcc3",
+    "app_jni_source_revision": "80c47fb002723c057f41fe4e0c7e296aa2b22706",
+    "base_commit": "40d1aa9a877a5c4199c646b4234a7158ed2a0049",
+    "client_installed_for_trial": false,
+    "cmake": "3.31.6",
+    "context": 4096,
+    "device": "API 26 x86_64 emulator",
+    "dex_sha256": "2c72f3f96374383f1bce88161e43689d65dbe11f49dd0d683a9f6913ffb4ab7c",
+    "format_test_sha256": "aa8a73a8e9b45078ec33afb03cba9ee9ac8afa1705d4f23e8bda38e9f79ad495",
+    "gguf_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "qwen": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    "input_cap": 1024,
+    "library_sha256": {
+      "control": "7b869d6b0db48ac79fb543073ae47ce221ab99edfd90acbd01220efdac976d07",
+      "structured": "4706031de4d1bc04e5bd2f4b12e503d5c44f4815997eeb84e10c75aa3f5eff37"
+    },
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "ndk": "29.0.14206865",
+    "ordinary_shell": true,
+    "output_cap": 128,
+    "physical": false,
+    "remote_inference": false,
+    "threads": 4,
+    "trial_source_revision": "9f7e21815e870f1460199db94ac442320488b4ff"
+  },
+  "schema": "grove-android-format-v1",
+  "scope": "Offline one-step questions, no model-driven browser or tool execution"
+}

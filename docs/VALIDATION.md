@@ -1,6 +1,29 @@
 # Current development validation — audit follow-up
 
 
+## Offline action format comparison · 30 December 2026
+
+**Keep both models in observation mode.** We tested whether helping the models finish a JSON object would help them choose a usable browser action. The [isolated Android lab](../scripts/browser_order/android/offline/README.md#fixed-output-shape-on-the-emulator) graded 84 answers on the same 21 public questions. The [aggregate results](contracts/browser-android-format-v1.json) include every failure, individual task counts, stale checks, sampled process memory, latency and runtime hashes.
+
+| Model | Decoder | Form actions | Exact receipts | Correct stops | Hit token cap | Median time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen2.5 0.5B | control | 0/9 | 0/3 | 9/9 | 9 | 4.20 s |
+| Qwen2.5 0.5B | structured | 1/9 | 0/3 | 9/9 | 0 | 4.22 s |
+| LFM3 1.7B | control | 0/9 | 0/3 | 0/9 | 21 | 8.13 s |
+| LFM3 1.7B | structured | 6/9 | 0/3 | 9/9 | 0 | 4.88 s |
+
+**Qwen.** The structured version returned nine form objects with the right page revision and a visible control. Only two paired an operation with a control that supported it. Just one requested review at the right time. Both versions stopped on all 12 receipt pages. That earned nine correct stops but missed all three required reports.
+
+**LFM3.** The control hit the 128-token ceiling on all 21 questions. The structured version completed every answer within budget, correctly filled all three quantities and chose all three pickups. It chose an available but incorrect operation on every complete form. It stopped on all 12 receipt pages. A controller that simply stops on every receipt would get the same nine negative cases right and miss the same three valid receipts.
+
+**Could the models express the right answers?** Yes. After the four runs, a separate [vocabulary check](../scripts/browser_order/android/offline/README.md#check-that-the-answer-format-is-reachable) accepted all 21 compact examples for each model, including the three full receipts. The first checker incorrectly tested bare JSON. Using each template's assistant prefix fixed that check without changing a model run or score. The longest compact answer required 65 tokens for Qwen and 59 for LFM3. Both fit with the applicable reasoning allowance, forced close and one end token. Qwen had no configured reasoning limit. LFM3 had a 32-token reasoning allowance and two forced closing tokens. A longer generated answer can still exceed the limit.
+
+**Repeatability.** The freshly built control library differed in hash from the [earlier trial](#offline-android-recovery-and-receipt-checks--30-december-2026). Both new controls reproduced the original answer bytes, status and token counts for all 42 questions. The controls in this table ran alongside their corresponding experimental builds. Across both versions, all 47 eligible actions or stops were rejected when replayed on a different revision.
+
+**Comparison limits.** The two libraries came from the same native build with different decoding settings. The control used the unchanged app JNI source. The structured version used a fixed schema with all seven operations and the constrained sampler's template-dependent reasoning limit. The change combines both effects. Each paired question had identical prompt bytes and input token counts. Qwen ran structured first, LFM3 ran control first. Context was 4,096 tokens with 1,024 input and 128 output caps, four CPU threads and an independent context per answer. Timing includes prompt counting and generation and excludes model loading. This small replay cannot establish performance on unseen tasks or sustained use on a real phone.
+
+**Checks.** 197 passed across 152 planner, 21 review, 14 order and ten preview tests. Both native hashes reproduced after reconfiguration. The experimental build refused ARM64. There were zero browser operations and zero submissions. All tests ran on the host or disconnected Android 8 x86_64 emulator. No APK, phone settings, app storage, live Hermes services or Spark settings changed.
+
 ## Offline Android recovery and receipt checks · 30 December 2026
 
 **The phone models remain observers.** The [emulator experiment](../scripts/browser_order/android/offline/README.md#review-decisions-and-receipt-extraction-on-the-lab-emulator) recorded 108 answers from the app's native engine. Each model received the same 54 independent questions. Failures count toward each score. See the [aggregate report](contracts/browser-android-decisions-v1.json) for the exact build, packets, model hashes, per-case scores, latency, sampled memory and approval outcomes.
