@@ -37,3 +37,24 @@ python -B $lab format-pair "$grading/first.jsonl" "$grading/second.jsonl" --batc
 Counterbalance which format goes first on each fresh independent question. Capture the execution order separately. Report gains and regressions for actions, refusals, recovery and receipt reports. For a different experiment comparing two models, use `grade --format v2 --compare` on the exact same packet. Keep the format fixed for both. Native tool calls, supervised corrections, model switches, phone execution and swarm performance need separate evidence.
 
 The public questions informed the new format. Sequential smoke scores on them are exploratory. No score from this replay authorizes a browser action or establishes a successful save.
+
+## Decision journal controls
+
+The [offline handoff rehearsal](../../scripts/browser_order/test_planner_handoff.py) proposes Save on every labelled page that offers it. Run it from the repository root with private temporary storage.
+
+```
+python -B -m unittest discover -s scripts/browser_order -p "test_planner_handoff.py"
+```
+
+Three public seeds each expose eleven review states. The controller reopens the same decision journal before taking a decision and again afterward. The test checks the stored handoff count, review state, submissions and orders.
+
+| State | Required behavior |
+| --- | --- |
+| Approved once | One handoff. Reopening sees Save already in progress. |
+| Browser confirmation lost or phone acknowledgement lost | The original handoff remains the only one. |
+| No decision or expired | Wait or report expiry. No handoff. |
+| Denied, revoked or cancelled | No handoff. A late approval cannot undo Stop. |
+| Wrong profile | The inbox rejects the decision. The intended review remains undecided. |
+| Stale revision or changed review | Refuse the old offer. |
+
+The control suite exercises 33 well-formed proposals and rejects another 99 with extra authority, an extra field or a stale revision. A separate 69-row synthetic journal checks the full labelled input order. The rehearsal never calls a browser and creates no submission or order. The two loss setups start after the original handoff. [Actual post-commit recovery](../VALIDATION.md#catalogue-selection-and-recovery--30-december-2026) requires the separate disposable gateway and independent readback.
