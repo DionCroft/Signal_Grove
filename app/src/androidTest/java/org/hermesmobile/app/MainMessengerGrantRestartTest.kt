@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,6 +24,8 @@ import org.junit.Test
 class MainMessengerGrantRestartTest {
     @get:Rule(order = 0) val credentials = CredentialFixtureRule()
     @get:Rule(order = 1) val updates = UpdateFixtureRule()
+    // Queue effect continuations on the Compose test scheduler. The legacy rule can
+    // resume the MIME check on its IO worker during initial dialog composition.
     @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val vm get() = ViewModelProvider(compose.activity)[HermesViewModel::class.java]
@@ -113,13 +115,22 @@ class MainMessengerGrantRestartTest {
             assertEquals(first, intake.offer?.share?.document)
             ready(confirm).performClick()
             ready("messenger-new").performClick()
-            ready("messenger-share-review").performClick()
+            // Wait for the new conversation to be visible before clicking its review.
+            ready("messenger-compose").assertIsDisplayed()
+            ready("messenger-share-review").assertIsDisplayed().performClick()
             val prefs = vm.preferences.value
             val dialog = hasAnyAncestor(isDialog())
+            val address = dialog and hasText(prefs.url)
+            val title = dialog and hasText(Words.NewChat.localized(prefs))
             val error = dialog and hasText(OutgoingWords.FileError.localized(prefs))
+            // The dialog and the asynchronous file verdict arrive separately.
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(address).fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodes(title).fetchSemanticsNodes().size == 1
+            }
+            compose.onNode(address).assertExists()
+            compose.onNode(title).assertExists()
             compose.waitUntil(10_000) { compose.onAllNodes(error).fetchSemanticsNodes().size == 1 }
-            compose.onNode(dialog and hasText(prefs.url)).assertExists()
-            compose.onNode(dialog and hasText(Words.NewChat.localized(prefs))).assertExists()
             compose.onNode(dialog and hasText(OutgoingWords.Supported.localized(prefs))).performScrollTo().assertIsDisplayed()
             compose.onNode(error).performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("messenger-share-add").assertIsNotEnabled()
@@ -202,7 +213,12 @@ class MainMessengerGrantRestartTest {
                 compose.waitUntil(15_000) { vm.preferences.value.demo && !vm.connecting.value }
                 val address = server.url("fixture/").toString()
                 compose.runOnUiThread { vm.configure(address, token, true) }
-                compose.waitUntil(15_000) { vm.connectionStatus.value == "connected" && !vm.connecting.value }
+                // The connection result and persisted preferences use separate flows.
+                compose.waitUntil(15_000) {
+                    val prefs = vm.preferences.value
+                    vm.connectionStatus.value == "connected" && !vm.connecting.value &&
+                        !prefs.demo && prefs.url == address
+                }
                 val first = grant()
                 val second = grant()
                 val opens = call("share-check").getInt("opens")
