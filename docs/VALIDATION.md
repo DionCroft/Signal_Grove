@@ -1,6 +1,35 @@
 # Current development validation — audit follow-up
 
 
+## Android selection through the isolated gateway · 30 December 2026
+
+**Keep the calculator and the experimental models separate.** In the [gateway lab](../scripts/browser_order/README.md#android-catalogue-and-gateway-experiment), an offline API 26 x86_64 emulator selected an item with a fixed Java calculator. The pinned Hermes gateway ran its registered browser tool against real Chromium. A local scripted provider supplied fixed calls. The host originated the request, recorded synthetic decisions and independently checked the receipt. This run exercised a standalone Android process. The [Android UI trials](#android-restart-after-save--30-december-2026) are separate. No APK, Spark inference, live gateway, personal session or physical phone participated in this test.
+
+### Order outcomes
+
+The final [aggregate report](contracts/browser-android-catalogue-v1.json) covers the ten original cases with seed `planner-example-217`. Each used a fresh session, one admission, one final response and a new observation ID. The host compared the browser tool's tab ID with Chromium, checked the rendered controls and navigation against the response, and recomputed the selected row before releasing the review step. The receipt required a fresh navigation in the exact tool-reported tab.
+
+| Test | Cases | Review reached | Save attempts | Orders | Matching receipt |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Allow once | 1 | 1 | 1 | 1 | 1 |
+| Drop browser confirmation after commit | 1 | 1 | 1 | 1 | 1 |
+| Drop client acknowledgement after commit | 1 | 1 | 1 | 1 | 1 |
+| Deny, expire, change review, wrong profile, cancel, revoke, stale revision | 7 | 7 | 0 | 0 | 0 |
+
+The [read-only audit](../scripts/browser_order/audit_android_catalogue.py) cross-checked review events, saved rows and submissions. It checked ten preview crops and found no PNG signature in 100 inspected records. A plain gateway regression also recovered the receipt after a lost browser confirmation. The wrong and stale selector controls stopped before review. Eleven Chromium refusals covered an existing tab, a same-URL decoy, a reload and eight changed controls. Seven preview alterations suppressed the image. All 115 planner tests, 21 review checks, 14 order checks and ten preview inbox checks passed. The Java control passed 11,000 generated catalogues and 44 malformed inputs.
+
+### Matched observation trial
+
+On three public catalogues the provider finished a read-only turn before local inference. It exposed one GET and no review or save program. Both offline models saw identical prompt bytes for each catalogue, including fresh control IDs. Qwen ran first each time. The guest rebuilt the prompt, checked its digest and loaded each [pinned model and JNI engine](contracts/browser-selection-android-evidence.json) separately. The bridge verified the lab guest, DEX digest, ordinary shell identity, radio state and IPv4 and IPv6 routes before and after each exchange. Airplane mode initially left a default IPv6 route. The virtual radio link was disabled before scoring.
+
+| Public seed | Qwen2.5 0.5B | LFM3 1.7B |
+| --- | --- | --- |
+| `sample-01` | Abstained | Wrong row |
+| `planner-example-02` | Wrong row | Wrong row |
+| `planner-example-217` | Correct | Correct |
+
+Each scored 1/3. Neither model submitted a browser action. All three ledgers had zero reviews, submissions and orders. The report contains verdicts and counters only. Raw answers were discarded. An earlier unpaired rehearsal with separately randomized row IDs is excluded from this comparison. The small public sample and fixed model order cannot establish a performance ranking, physical endurance or reliable planning. Keep both models in observation mode.
+
 ## Offline browser planning on Xiaomi · 30 December 2026
 
 **Keep browser decisions with the controller and owner.** A physical Android 17 phone ran both local models on the same public catalogue as the earlier emulator. Neither produced dependable order decisions. No browser, live gateway or remote inference participated. The installed beta.20 package remained at version code 125. The [standalone ARM64 runner](../scripts/browser_order/android/offline/README.md#physical-arm64-lab) used the app's JNI source with static CPU libraries. See the [aggregate measurements](contracts/browser-android-phone-v1.json) for model, packet and binary digests, failures and sample coverage.

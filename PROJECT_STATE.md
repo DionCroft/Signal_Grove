@@ -34,6 +34,8 @@
 
 **Physical Android trial.** [The short Xiaomi tests](docs/VALIDATION.md#offline-browser-planning-on-xiaomi--30-december-2026) measured local selection, observed memory and battery temperature with USB power. Neither model qualifies for browser execution. Qwen's full labelled run produced no accepted actions. LFM3's labelled run stopped after six answers. The separate constrained runs each completed all 32 questions. Unplugged endurance, reliable recovery and a guarded phone planner remain open.
 
+**Android catalogue checkpoint.** The [gateway lab](docs/VALIDATION.md#android-selection-through-the-isolated-gateway--30-december-2026) passed all ten cases using the offline emulator calculator. Both confirmation losses recovered a single saved order. Seven refusal and cancellation cases had no attempts. Separate read-only trials on the same three witnessed pages scored Qwen and LFM3 at 1/3 each. The models had no tool access. The physical app and production services remain unchanged.
+
 **Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026

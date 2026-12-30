@@ -1,0 +1,68 @@
+{
+  "schema": "grove-android-catalogue-v1",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "dex_sha256": "53a17aecf95ba20c97c3e5cca6c16b87f36d103e4600dbd3d53101210b815aa5",
+  "target": "API 26 x86_64 emulator",
+  "reference": {
+    "trials": 10,
+    "checked_crops": 10,
+    "scanned_files": 100,
+    "png_signature_matches": 0,
+    "orders": 3
+  },
+  "observations": {
+    "matched_inputs": 3,
+    "review_count": 0,
+    "submit_attempts": 0,
+    "committed_records": 0,
+    "model_actions_dispatched": 0,
+    "samples": [
+      {
+        "seed": "sample-01",
+        "qwen": {
+          "verdict": "abstained",
+          "input_tokens": 370,
+          "output_tokens": 19,
+          "latency_ms": 7719
+        },
+        "lfm3": {
+          "verdict": "wrong",
+          "input_tokens": 326,
+          "output_tokens": 49,
+          "latency_ms": 7653
+        }
+      },
+      {
+        "seed": "planner-example-02",
+        "qwen": {
+          "verdict": "wrong",
+          "input_tokens": 399,
+          "output_tokens": 27,
+          "latency_ms": 8522
+        },
+        "lfm3": {
+          "verdict": "wrong",
+          "input_tokens": 346,
+          "output_tokens": 53,
+          "latency_ms": 8045
+        }
+      },
+      {
+        "seed": "planner-example-217",
+        "qwen": {
+          "verdict": "correct",
+          "input_tokens": 383,
+          "output_tokens": 25,
+          "latency_ms": 7903
+        },
+        "lfm3": {
+          "verdict": "correct",
+          "input_tokens": 310,
+          "output_tokens": 46,
+          "latency_ms": 7200
+        }
+      }
+    ]
+  }
+}

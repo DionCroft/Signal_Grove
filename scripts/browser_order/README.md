@@ -23,6 +23,42 @@ The optional host mode stops after opening the catalogue. The observer compares 
 
 Use the ordinary runner for Android, delay and correction cases. Neither runner accepts generated programs or external model responses. These checks use a new session for every synthetic trial. The host socket test covers a client disconnect while the gateway stays running.
 
+## Android catalogue and gateway experiment
+
+The lab has two separate paths. `reference` lets a fixed Android calculator return a row number. The host checks the originating tab, live form and independent minimum before choosing a fixed review script. The synthetic owner decision, browser operations and receipt verification remain on the host. `models` observes one catalogue with the real Hermes browser. The gateway finishes the turn before the two local models receive the same row data. This path accepts no order cases or approval arguments. It registers only the catalogue script and limits the browser to GET on the fixture page.
+
+Use the [standalone lab dependencies and verified models](android/offline/README.md) and the pinned host setup below. Use a fresh directory under the work drive for each run. Compile the following three Java files together in place of the one-file probe, then run the same D8 step on those classes. The standalone calculator regression uses a separate output directory.
+
+```powershell
+$android = "$lab/android"
+& "$jdk/bin/javac.exe" "-J-Djava.io.tmpdir=$work" --release 8 -encoding UTF-8 -classpath $jar `
+    -d "$work/java" "$android/NativeLlmBindings.java" "$android/AndroidCatalogue.java" "$android/CatalogueReference.java"
+& "$jdk/bin/javac.exe" "-J-Djava.io.tmpdir=$work" --release 8 -encoding UTF-8 `
+    -d "$work/test" "$android/CatalogueReference.java" "$android/CatalogueReferenceTest.java"
+& "$jdk/bin/java.exe" "-Djava.io.tmpdir=$work" -cp "$work/test" org.hermesmobile.app.local.CatalogueReferenceTest
+```
+
+Use only the disposable `grove_selector_26` x86_64 API 26 emulator on `emulator-5578`, dedicated ADB server port 5072. Stage the new DEX as `/data/local/tmp/grove-selection/controller.dex` alongside the pinned library and weights. The guest verifies the JNI digest from the [offline run](../../docs/contracts/browser-selection-android-evidence.json) and both model identities on their respective loads. Confirm the guest has no default network and its virtual radio link is down. A stale IPv6 route can survive Airplane mode. The bridge refuses enabled links, external routes, reverse tunnels, an unexpected guest, elevated shell or a DEX mismatch before and after each exchange. It passes only the synthetic observation and expected prompt digest over standard input. No app installation or phone sign-in is involved.
+
+Run from the repository root with the variables in the host example and the ten `$cases` arguments above. Stop on any error. Use distinct empty output locations and preserve incomplete attempts.
+
+```powershell
+$dex = "$work/dex/classes.dex"
+$inputs = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--selector-adb", $adb, "--selector-dex", $dex)
+& $hermesPython -B "$lab/test_catalogue_witness.py" --chromium $chromium --scratch "$work/witness"
+& $hermesPython -B "$lab/gateway_order.py" @inputs --android-selector reference --seed planner-example-217 --scratch "$work/matrix" @cases
+$paired = @()
+foreach ($seed in "sample-01", "planner-example-02", "planner-example-217") {
+    $folder = "$work/observe-$seed"
+    $paired += $folder
+    & $hermesPython -B "$lab/gateway_order.py" @inputs --android-selector models --seed $seed --scratch $folder
+    if ($LASTEXITCODE) { throw "Observation failed" }
+}
+& $hermesPython -B "$lab/audit_android_catalogue.py" --dex $dex "$work/matrix" @paired
+```
+
+The [evidence report](../../docs/contracts/browser-android-catalogue-v1.json) contains aggregate checks and scores for public inputs. The audit verifies the saved order ledger, activity records and fixed case counts. It cannot independently regrade model text because the bridge discards that text. Each new run uses fresh row identifiers, so compare answers within the same captured observation. A correct answer never grants permission to act.
+
 ## Offline Android selection
 
 Use the [standalone Android probe](android/offline/README.md) to grade the app's actual native inference code on the public catalogue. It records a separate journal for each model and output format. The Android app, gateway and browser stay outside this test. See [measured results](../../docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026), [physical trials](../../docs/VALIDATION.md#offline-browser-planning-on-xiaomi--30-december-2026) and the [matched candidate protocol](../../docs/contracts/browser-selection-v1.md#matched-selection-comparison) for the separate host comparison.

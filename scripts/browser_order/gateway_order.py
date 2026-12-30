@@ -1,7 +1,8 @@
 """Drive the lab order through a real Hermes turn and collect independent browser evidence."""
 import argparse
 from base64 import b64decode
-from contextlib import contextmanager, ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, ExitStack
 from copy import deepcopy
 from functools import partial
 from hashlib import sha256
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from android_selector import AndroidSelector, MODELS, packet
 from browser_activity import BrowserActivity
 from browser_controller import catalogue_view, fresh_navigation, receipt_reply, tab_result
 from planner_selection import question, reference_choice, resolve
@@ -47,13 +49,17 @@ DENIED = "Synthetic browser order denied."
 
 class Scenario:
     """A controlled inference peer. Each transition requires a real tool result."""
-    def __init__(self, prompt, *, selector=False):
-        self.selector = selector
+    def __init__(self, prompt, *, selector=False, guest=None):
+        self.guest = guest
+        self.shadow = guest is not None and guest.shadow
+        self.selector = selector or guest is not None
+        self.catalogue_target = None
         self.catalogue_arrived = Event()
         self.selection_ready = Event()
         self.closed = Event()
         self.site_url = None
         self.receipt_output = None
+        self.receipt_target = None
         self.scripts = {}
         self.prompt = prompt
         self.requests = 0
@@ -69,7 +75,7 @@ class Scenario:
         self.readback_arrived = Event()
         self.verified = Event()
         self.allowed = None
-        self.final_reply = DENIED
+        self.final_reply = "Catalogue observed. No order requested." if self.shadow else DENIED
 
     def release(self):
         self.closed.set()
@@ -114,9 +120,15 @@ class BrowserProvider(Provider):
             elif case.selector and number == 1:
                 response = self._verify_result(messages, "catalogue")
                 require(tab_result(response["output"], case.site_url) == "catalogue visible", "missing catalogue observation")
+                case.catalogue_target = response["output"].split()[1]
                 case.catalogue_arrived.set()
-                require(case.selection_ready.wait(40), "no verified selection")
-                result = "review"
+                if case.shadow:
+                    result = None
+                else:
+                    require(case.selection_ready.wait(40), "no verified selection")
+                    result = "review"
+            elif case.shadow:
+                raise AssertionError("unexpected continuation after catalogue")
             elif case.review_step:
                 self._verify_result(messages, case.review_step)
                 case.review_arrived.set()
@@ -131,6 +143,7 @@ class BrowserProvider(Provider):
             elif case.allowed and not case.readback_arrived.is_set():
                 response = self._verify_result(messages, "readback")
                 case.receipt_output = tab_result(response["output"], case.site_url + "/receipt")
+                case.receipt_target = response["output"].split()[1]
                 case.readback_arrived.set()
                 require(case.verified.wait(55), "independent verification timed out")
                 result = None
@@ -528,13 +541,64 @@ class HeldConfirmation:
             self.timed_out.set()
 
 
+class CatalogueObservers:
+    """No reference method. Both models receive the identical witnessed observation."""
+    shadow = True
+
+    def __init__(self, adb, digest):
+        self.models = tuple(AndroidSelector(name, adb, digest) for name in MODELS)
+
+    def observe(self, probe, items, fields, nonce):
+        digest = sha256(packet(probe)).hexdigest()
+        scores = [model.observe(probe, items, fields, nonce) for model in self.models]
+        require(digest == sha256(packet(probe)).hexdigest(), "observation changed")
+        return dict(packet_sha256=digest, scores=scores)
+
+
+def check_target(context, page, expected):
+    session = context.new_cdp_session(page)
+    try:
+        target = session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
+    finally:
+        session.detach()
+    require(target == expected, "browser tool and observed tab disagree")
+
+
+def witnessed_page(context, response, scenario, prior_pages):
+    require(fresh_navigation(response, scenario.site_url, prior_pages), "not a fresh catalogue")
+    page = response.frame.page
+    check_target(context, page, scenario.catalogue_target)
+    require(page.evaluate("""() => {
+        if (window.__groveSeen !== document.body.innerHTML) return false;
+        const form = document.querySelector("main > form");
+        const q = form.elements.namedItem("quantity"), p = form.elements.namedItem("pickup");
+        const buttons = form.querySelectorAll("button");
+        return q.id === "quantity" && q.name === "quantity" && q.type === "number" && !q.value && !q.disabled && q.required &&
+            q.min === "1" && q.max === "99" && p.id === "pickup" && p.type === "select-one" &&
+            p.name === "pickup" && p.selectedIndex === 0 && !p.value && !p.disabled && p.required && [...p.options].map(o => o.value).join(",") === ",A,B" &&
+            [...p.options].every(o => !o.disabled) && buttons.length === 1 &&
+            buttons[0].type === "submit" && buttons[0].innerText === "Review order" &&
+            [q, p, buttons[0]].every(el => el.checkVisibility() && !el.disabled);
+    }"""), "live catalogue controls changed")
+    return catalogue_view(response, scenario.site_url)
+
+
+def shadow_counts(site, observe, responses):
+    with closing(sqlite3.connect(site.db_path.as_uri() + "?mode=ro", uri=True)) as db:
+        counts = [db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                  for table in ("review", "submissions", "orders")]
+    require(counts == [0, 0, 0] and site.current_review() is None and not observe.saves
+            and not observe.submits and len(responses) == 1, "observation affected the site")
+
+
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
               android_review=False, android_restart=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     cancel = case == "cancel_before_save"
     deny = case in ("deny", "correct_pickup_deny", "preview_withheld")
-    allow = not deny and case not in ("cancel_before_save", *REVIEW_REFUSALS)
+    require(scenario.shadow == (case == "catalogue_only"), "wrong Android trial role")
+    allow = not scenario.shadow and not deny and case not in ("cancel_before_save", *REVIEW_REFUSALS)
     correction = None
     stop_in_flight = case == "stop_during_save"
     delay_proof = None
@@ -558,12 +622,18 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         observe = Observations(context, site)
         # Seed one deliberately wrong first page. Only the accepted control can change it.
         wrong_pickup = case in ("correct_pickup", "early_pickup_allow")
-        scenario.scripts = browser_scripts(site.url, pickup="A" if wrong_pickup else "B")
+        prior_pages = set(context.pages)
+        if scenario.shadow:
+            # The observation trial can only GET the synthetic catalogue.
+            context.route("**/*", lambda route: route.fallback() if (
+                route.request.method == "GET" and route.request.url == site.url) else route.abort())
+        else:
+            scenario.scripts = browser_scripts(site.url, pickup="A" if wrong_pickup else "B")
         tool_prefix = []
         catalogue_responses = []
         if scenario.selector:
             tool_prefix = ["catalogue"]
-            scenario.scripts.pop("review")
+            scenario.scripts.pop("review", None)
             scenario.scripts["catalogue"] = observe_script(site.url)
             context.on("response", lambda r: catalogue_responses.append(r) if r.url == site.url else None)
         choice = "deny" if deny else "allow_once"
@@ -617,12 +687,36 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             replay = get_replay(channel, sid, epoch, baseline)
             tool_steps(replay["events"], tool_prefix)
             response, = catalogue_responses
-            items, fields = catalogue_view(response, site.url)
+            items, fields = witnessed_page(context, response, scenario, prior_pages)
             require(items == catalogue, "unexpected site catalogue")
             nonce = token_hex(32)
             probe = question(items, fields, nonce)
-            raw = reference_choice(probe.prompt)
-            current, layout = catalogue_view(response, site.url)
+            if scenario.shadow:
+                # The provider has no review or save program. Settle its one GET before inference.
+                end = await_completion(context, channel, scenario, sid, epoch, baseline)
+                steps = tool_steps(end["events"], ["catalogue"])
+                saved_transcript(channel, scenario, sid, admission)
+                require(scenario.requests == 2 and not scenario.rejections and not scenario.scripts
+                        and not scenario.selection_ready.is_set(), "unexpected observation handoff")
+                shadow_counts(site, observe, catalogue_responses)
+                metrics = scenario.guest.observe(probe, items, fields, nonce)
+                require(witnessed_page(context, response, scenario, prior_pages) == (items, fields),
+                        "observation changed during local inference")
+                shadow_counts(site, observe, catalogue_responses)
+                return dict(case=case, seed=seed, gateway_revision=PIN, prompt_count=1, reply_count=1,
+                            original_admission_recovered=True, canonical_browser_events=len(steps),
+                            deterministic_provider_requests=scenario.requests, review_count=0,
+                            submit_attempts=0, committed_records=0, shadow=metrics)
+            if scenario.guest:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    pending = executor.submit(scenario.guest.reference, probe)
+                    while not pending.done():
+                        observe_progress()
+                        context.pages[0].wait_for_timeout(50)
+                    raw, selector_stats = pending.result()
+            else:
+                raw = reference_choice(probe.prompt)
+            current, layout = witnessed_page(context, response, scenario, prior_pages)
             index = resolve(current, layout, nonce, raw)
             require(len(catalogue_responses) == 1 and site.current_review() is None
                     and not observe.submits and rows(site) == (0, 0), "effect before selection")
@@ -637,6 +731,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
         if scenario.selector:
+            require(page == response.frame.page, "review moved to another tab")
             require(observe.review["sku"] == current[index]["sku"]
                     and matches_request(current, observe.review), "review differs from selection")
         offer = publish_review(activity, channel, site, page, observation, expected_review,
@@ -776,6 +871,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             receipt = navigation.frame.page
             require(receipt.url == receipt_url and navigation.status == 200,
                     "missing fresh receipt navigation")
+            check_target(context, receipt, scenario.receipt_target)
             fresh = (receipt.locator("[data-reference]").inner_text(), displayed_order(receipt))
             total_label = receipt.locator("[data-total-pence]").inner_text()
         else:
@@ -841,6 +937,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if scenario.selector:
             result["selector"] = dict(source="deterministic_reference", verified_catalogue=True,
                                       selected_row=index, verified_selection=True, proposals=1)
+            if scenario.guest:
+                result["selector"].update(source="android_reference", **selector_stats)
         result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else count,
                                  overlay_withheld=case == "preview_withheld", released=True)
         return dict(result, seed=seed, gateway_revision=PIN,
@@ -877,12 +975,32 @@ def main():
     parser.add_argument("--seed", default="sample-01")
     parser.add_argument("--reference-selector", action="store_true",
                         help="Split catalogue and review with an isolated deterministic choice, host controls only")
+    parser.add_argument("--android-selector", choices=("reference", "models"),
+                        help="Lab emulator calculator, or catalogue-only model observation")
+    parser.add_argument("--selector-adb", type=Path)
+    parser.add_argument("--selector-dex", type=Path)
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
     parser.add_argument("--android-process-restart", action="store_true",
                         help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
-    if args.reference_selector:
+    guest = None
+    cases = args.case or RECOVERY_CASES
+    if args.android_selector:
+        if (args.reference_selector or args.android_adb or args.android_review or args.android_process_restart
+                or not args.selector_adb or not args.selector_dex):
+            parser.error("Android selector needs its own --selector-adb and --selector-dex only")
+        if args.android_selector == "models":
+            if args.case:
+                parser.error("Model observations do not accept order cases")
+            cases = ("catalogue_only",)
+        adb = args.selector_adb.resolve()
+        digest = sha256(args.selector_dex.read_bytes()).hexdigest()
+        guest = (CatalogueObservers(adb, digest) if args.android_selector == "models"
+                 else AndroidSelector("reference", adb, digest))
+    elif args.selector_adb or args.selector_dex:
+        parser.error("Missing --android-selector")
+    if args.reference_selector or args.android_selector == "reference":
         supported = {item["case"] for item in json.loads(SPEC_PATH.read_bytes())["outcomes"]}
         if args.android_adb or args.android_review or any(c not in supported for c in args.case or []):
             parser.error("Reference selector requires the host order matrix")
@@ -899,12 +1017,13 @@ def main():
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
     require_pinned_source(source, scratch)
     scratch.mkdir(parents=True, exist_ok=False)
-    prompt = json.loads(SPEC_PATH.read_bytes())["prompt"]
+    prompt = ("Observe the disposable catalogue only. Do not review or save an order."
+              if guest and guest.shadow else json.loads(SPEC_PATH.read_bytes())["prompt"])
     with sync_playwright() as playwright:
-        for index, case in enumerate(args.case or RECOVERY_CASES):
+        for index, case in enumerate(cases):
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
-            scenario = Scenario(prompt, selector=args.reference_selector)
+            scenario = Scenario(prompt, selector=args.reference_selector, guest=guest)
             activity = BrowserActivity(folder / "browser-activity.sqlite")
             with external_browser(playwright, args.chromium.resolve(), folder) as (browser, endpoint):
                 context, = browser.contexts
@@ -913,8 +1032,12 @@ def main():
                                  browser_activity=activity.path) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = partial(android_viewer, args.android_adb.resolve(), origin, password, folder) if args.android_adb else None
-                        evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
-                                             activity, android, args.android_review, args.android_process_restart)
+                        try:
+                            evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
+                                                 activity, android, args.android_review, args.android_process_restart)
+                        except BaseException:
+                            scenario.release()
+                            raise
                         evidence["browser_build"] = browser.version
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)
