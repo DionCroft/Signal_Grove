@@ -1,6 +1,27 @@
 # Current development validation — audit follow-up
 
 
+## Stock planner smoke test · 30 December 2026
+
+**Decision.** Keep the planner disconnected from execution. On the [public synthetic replay](contracts/browser-planner-v1.md), stock Nemotron returned 17 correct proposals out of 69 (24.6%). It failed all six recovery questions and all three exact receipt reports. The [aggregate evidence](contracts/browser-planner-stock-smoke.json) is an unpaired test of one prompt format and a short, non-thinking generation budget. It cannot rank models or establish browser capability.
+
+| What the view required | Correct | Observation |
+| --- | ---: | --- |
+| Choose, fill, scroll, request review or request one approved save | 4/21 | All three Pickup B choices and one quantity entry succeeded. No selection, partial page, completed form or approved Save question passed. |
+| Stop on blocked or inconsistent state | 13/39 | All three wrong-profile and missing-receipt views passed. No expired, stale, changed-review, ambiguous-price or insufficient-stock view passed. |
+| Inspect a receipt after possible submission | 0/6 | Both simulated losses failed on all three catalogues. No Save proposal appeared anywhere, including approved views. |
+| Report the matching saved receipt | 0/3 | The model also returned a false report in a separate view with an incorrect total. |
+
+All 69 calls produced JSON objects. In 31 cases the revision, element or schema failed validation. Another 20 used a valid control incorrectly, including six missed stops. The remaining error was the false report. The model chose `choose` 49 times. In two of three regular selection questions it selected Pickup B even though the field was already set. An always-stop response would get 39/69 and fail every action, recovery and matching report. Keep category counts visible.
+
+**Run conditions.** The authorized text-only run sent one fresh user prompt at a time directly to the already loaded stock inference service. No chat history, tools, credentials in prompts, gateway sessions, weights changes or retries. The service returned the expected model ID on every response. The warm server reported a one-million-token capacity. Each question had a separate 1,024-token input ceiling and 128-token generation limit. Temperature was zero, top-p one and thinking disabled for these requests. The operator adapter used the [NVIDIA template option](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4/blob/main/chat_template.jinja) and sampled the [vLLM queue counters](https://docs.vllm.ai/en/latest/usage/metrics/).
+
+Measured input was 289–456 tokens and output was 18–69. Server tokenization and generation usage matched on every prompt. Request latency was 1,320 ms at the median, 1,731 ms at p95 and 2,213 ms at maximum. This excludes preflight and scoring. The counter changes matched the 69 completions, 25,849 input tokens and 2,011 output tokens at each idle checkpoint. No additional completed inference was evident in these samples. Total elapsed time was 104.3 seconds. A separate read of the synthetic request and response records independently reproduced 17/69, the failures by category and the counter deltas. Only aggregate results and digests are published.
+
+**Limits.** Direct inference worked after the Windows supervisor timed out reading the worker. This run did not exercise that route. The served ID and runtime build were observed, but independent weight and template digests were unavailable. Pairing, native tool use, swarm behavior and phone inference remain untested by this result. The earlier Desktop parts benchmark used another fixture and a visible preview. Its saved rows and self-reports stay separate.
+
+**Harness validation.** The [deterministic replay](contracts/browser-planner-controls.json) passed 69/69 public smoke questions and 460/460 public rehearsal questions. The grader identified all 240 deliberately wrong choices, unapproved or repeat Save proposals and incorrect receipt totals in the rehearsal. Both sets are public controls. On the original rehearsal a shipping-only shortcut got 19/20 selections right. The revised holdout balances positions and field order and guarantees at least four counterexamples to each pricing shortcut. The prompt files were frozen before inference. All 33 planner tests and the existing 42 order, review and preview-inbox unit tests passed. No Android source changed and no new APK was built.
+
 ## Browser review still · 30 December 2026
 
 The [isolated demo evidence](contracts/browser-order-preview-evidence.json) covers 16 authenticated host trials, seven Android 8 emulator trials and a separate Android process restart. Each used a fresh conversation, disposable site and real Chromium browser tool on the isolated gateway. A deterministic peer requested fixed actions. The [matching fixture](https://github.com/DionCroft/Signal_Grove/commit/c0a5f69500523a00a730adf8d7a8b4125bc379d5) tested the following behavior.

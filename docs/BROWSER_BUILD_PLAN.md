@@ -34,6 +34,8 @@ The isolated fixture has a typed review, page observations, a one-use gate and a
 
 ## Model and tool comparison
 
+**30 December · Text-only checkpoint.** The [first stock smoke run](VALIDATION.md#stock-planner-smoke-test--30-december-2026) scored 17/69 on the [one-step contract](contracts/browser-planner-v1.md). Recovery and receipt reporting scored zero. The planner has no authority to act. Preserve these inputs and the failed result. The next offline experiment should separate current values from editable choices, label each action explicitly and show the receipt as a complete record. Keep the same distracting controls, approval requirements and scoring rules. Test a new format under a separate version so it cannot overwrite this baseline. Confirm identical prompt bytes, independent contexts, provenance and the comparison plan with Experimental Testing before any paired run. Further live inference and any model switch require separate authorization.
+
 **First candidate** is the standard Nemotron 3.5 Super VL baseline already used by Experimental Testing. Compare its separately identified uncensored variant on exactly the same cases. Request exact checkpoint, quantization, chat template, tool parsing, runtime, served identity and inference limits before recording any result. Include [SmolSwarm-9B](https://huggingface.co/HuggingFaceSwarms/SmolSwarm-9B) and other eligible models only after individual qualification. The experimental inference environment and the deployed gateway are different systems. The earlier separate Chromium form-fill and download check is a useful control, but does not establish a model-driven submission. No model is a browser winner yet.
 
 | Track | Test | Claim a pass would support |

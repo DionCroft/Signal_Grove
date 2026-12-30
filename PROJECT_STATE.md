@@ -24,7 +24,9 @@
 
 **Review still.** [The isolated demo](docs/VALIDATION.md#browser-review-still--30-december-2026) displays a real Chromium crop inside the secure Android review dialog. The seven pixel changes all suppressed the image. The emulator showed a distinct image after correction and kept the typed order available when a label covered the page. The gateway and emulator retained one submission and one receipt in each lost-confirmation trial.
 
-**Next action.** Review the deterministic browser demo. Before model execution, agree the exact observation and action format with Experimental Testing and prove a separate disposable executor boundary. Keep native tool use, constrained planning, recovery, human assistance and swarm results separate. No model trials, live changes or release are authorized by this checkpoint.
+**Planner replay.** The [offline controls](docs/contracts/browser-planner-v1.md) passed 529 independent questions. In a separately authorized [stock text-only smoke test](docs/VALIDATION.md#stock-planner-smoke-test--30-december-2026), Nemotron answered 17/69 correctly, including 0/6 recovery choices and 0/3 receipt reports. All 69 calls were reconciled. No browser operations or phone tests ran in this trial.
+
+**Next action.** Keep execution disabled. Review a second, explicitly labelled observation format with Experimental Testing against the same tasks. Freeze matched inputs and verify checkpoint, tokenizer and template identity before a paired trial. Prove separate executor confinement before native model-driven browsing. Further live tests, model switches and rollout require separate authorization.
 
 ## Private messaging · 16 December 2026
 
