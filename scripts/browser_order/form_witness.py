@@ -33,20 +33,33 @@ class _ReadOnlySite(OrderSite):
         return Handler
 
 
-def _validate(items, states):
+def _checked_pairs(items, states):
     order = expected_order(items)
     require(order is not None and matches_request(items, order), "expected one verified winner")
-    require(type(states) is list and len(states) == 5, "expected five witnessed views")
     for state in states:
         require(type(state) is dict and state.keys() == {"sku", "quantity", "pickup"}
                 and state["sku"] == order["sku"] and state["pickup"] in (None, "A", "B")
                 and (state["quantity"] is None or type(state["quantity"]) is int and state["quantity"] in (2, 3)),
                 "unexpected fixture state")
     pairs = Counter((s["quantity"], s["pickup"]) for s in states)
+    row = next(i for i, item in enumerate(items) if item["sku"] == order["sku"])
+    return row, pairs
+
+
+def _validate(items, states):
+    require(type(states) is list and len(states) == 5, "expected five witnessed views")
+    row, pairs = _checked_pairs(items, states)
     baseline = [(None, "B"), (3, None), (3, "B"), (3, "B")]
     require(any(pairs == Counter([*baseline, conflict]) for conflict in ((2, "B"), (3, "A"))),
             "unexpected mix of views")
-    return next(i for i, item in enumerate(items) if item["sku"] == order["sku"])
+    return row
+
+
+def _validate_comparisons(items, states):
+    require(type(states) is list and len(states) == 4, "expected four comparison views")
+    row, pairs = _checked_pairs(items, states)
+    require(pairs == Counter([(3, "B"), (2, "B"), (3, "A"), (2, "A")]), "unexpected comparison views")
+    return row
 
 
 # Live values are properties, not necessarily reflected in the DOM attributes.
@@ -135,9 +148,18 @@ def _verify_ledger(path):
 
 def capture(browser, seed, folder, states):
     """Preserve input order, including deliberately repeated views on independent pages."""
+    return _capture(browser, seed, folder, states, _validate)
+
+
+def capture_comparisons(browser, seed, folder, states):
+    """Observe all four complete quantity and pickup combinations on independent pages."""
+    return _capture(browser, seed, folder, states, _validate_comparisons)
+
+
+def _capture(browser, seed, folder, states, validate):
     expected = read_catalogue(render_catalogue(seed))
     require(expected[0] == catalogue(seed), "unexpected seed catalogue")
-    row = _validate(expected[0], states)
+    row = validate(expected[0], states)
     observed = []
     site = _ReadOnlySite(folder / "orders.sqlite", seed)
     try:

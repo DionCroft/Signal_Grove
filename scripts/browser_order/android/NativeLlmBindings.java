@@ -48,6 +48,9 @@ public final class NativeLlmBindings {
         FORMS("--forms", "forms", "-forms",
                 "180dae68c8df66daf2cc125b0fa5a217567179bd96f6e1f29084c875a312a321",
                 "grove-form-holdout-v1", 100),
+        DIFFERENCES("--differences", "differences", "-differences",
+                "91c5d32a33510200db52e4bbc95bf949f1e798d811246a8e85c41686a7f81c4e",
+                "grove-field-differences-v1", 80),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
@@ -112,10 +115,11 @@ public final class NativeLlmBindings {
         String[] roles = {"user"};
         byte[][] text = {probe.getString("prompt").getBytes(StandardCharsets.UTF_8)};
         String[] choices = new String[0];
-        if (trial == Trial.CHOICES || trial == Trial.RECOVERY) {
+        if (trial == Trial.CHOICES || trial == Trial.RECOVERY || trial == Trial.DIFFERENCES) {
             // This is the digest-checked list of offered IDs, never a model answer.
             org.json.JSONArray offered = probe.getJSONArray("choices");
             boolean valid = trial == Trial.RECOVERY ? offered.length() == 3
+                    : trial == Trial.DIFFERENCES ? offered.length() == 4
                     : offered.length() == 4 || offered.length() == 5;
             if (!valid) throw new IllegalStateException("Offer count");
             choices = new String[offered.length()];
@@ -199,12 +203,19 @@ public final class NativeLlmBindings {
         }
     }
 
+    // The standalone reference reads the same pinned observations with no model loaded.
+    static File differencePacket() throws Exception {
+        File file = new File(new NativeLlmBindings(Trial.DIFFERENCES, false, false).root, "differences.jsonl");
+        verify(file, Trial.DIFFERENCES.hash);
+        return file;
+    }
+
     private void run(String name) throws Exception {
         File model = new File(root, name + ".gguf");
         File packet = new File(root, trial.packet + ".jsonl");
         File journal = new File(root, name + trial.suffix + (accelerated ? "-dot" : "") + ".jsonl");
         verify(packet, trial.hash);
-        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT) {
+        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT || trial == Trial.DIFFERENCES) {
             verify(new File(root, "libsignal_grove_llm.so"),
                     "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9");
         }
@@ -228,6 +239,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
                 if (trial == Trial.RECEIPTS) scope = "closed_gateway_receipts";
                 if (trial == Trial.FORMS) scope = "unseen_forms";
+                if (trial == Trial.DIFFERENCES) scope = "field_differences";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {
@@ -265,7 +277,7 @@ public final class NativeLlmBindings {
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
                 if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
-                        || trial == Trial.CONTROL || trial.usesSchema())
+                        || trial == Trial.DIFFERENCES || trial == Trial.CONTROL || trial.usesSchema())
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);

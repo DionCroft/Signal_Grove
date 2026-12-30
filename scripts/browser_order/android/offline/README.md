@@ -233,6 +233,36 @@ python -B "$lab/audit_android_forms.py" "$work/witness" "$work/lfm3-forms.jsonl"
 
 The first three questions per catalogue reuse the checklist verbatim. A separate pair uses identical conflict instructions on a complete form and on one wrong field. The pair passes only when the model requests review on the former and stops on the latter. The [view check](../../planner_form_gate.py) reconstructs the cheapest eligible item and the one allowed next step without reading the scoring key. Every match must fail when the revision changes. These checks return labels only. A match cannot grant permission or drive a browser. The log audit checks consistency. It cannot prove inference provenance on its own.
 
+### Explain conflicting fields without giving a model control
+
+The [comparison trial](../../planner_differences.py) asks which fields differ. It never offers a browser operation. Compare the model's choice with a [small deterministic function](../FormComparison.java) that takes two complete, trusted values. The function describes the actual and requested values directly. Never feed a prediction into that function. These English descriptions are standalone lab fixtures outside the app's resource layer.
+
+1. In a new private directory on the work drive, use the same loopback Chromium setup as the preceding trial. The browser checks four complete forms per fresh catalogue, covering both fields correct, just quantity wrong, just pickup wrong and both wrong. Re-export from the records and verify identical hashes.
+
+```powershell
+python -B "$lab/planner_differences.py" "$work/witness" "$work/differences.jsonl" --capture
+python -B "$lab/planner_differences.py" "$work/witness" "$work/rebuilt.jsonl"
+Get-FileHash "$work/differences.jsonl","$work/rebuilt.jsonl"
+```
+
+2. Check that the 20 ledgers contain zero reviews, submission attempts and orders. Keep the private batch, observed pages and ledgers on the host. The offline packet contains the displayed quantity and pickup, the prompt, revision and four possible labels. It omits product and grading data. Each label appears equally often in each position for each case.
+3. Pin the verified digest in the `DIFFERENCES` entry of a separate local Java build for a new batch. Use the [original library](#build-the-probe) and include `FormComparison.java` and `ComparisonReference.java` alongside `NativeLlmBindings.java` in the Java compilation before D8. For the host checks, compile `FormComparisonTest.java` with `FormComparison.java` separately, then run `org.hermesmobile.app.local.FormComparisonTest` with that classpath.
+4. Verify the guest, complete isolation, model files, DEX and unmodified `libsignal_grove_llm.so`. Stage `differences.dex` and `differences.jsonl` in the existing lab directory on the Android 8 x86_64 emulator. Run the three commands serially there. Retain stdout on the host as `reference.jsonl`, `lfm3-differences.status` and `qwen-differences.status` respectively. Capture errors separately. Stop on any nonzero exit or change in isolation.
+
+```sh
+CLASSPATH=$PWD/differences.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.ComparisonReference
+CLASSPATH=$PWD/differences.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --differences
+CLASSPATH=$PWD/differences.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --differences
+```
+
+5. Pull the two journals named `lfm3-differences.jsonl` and `qwen-differences.jsonl` and verify hashes. Grade on the host with the original records and private logs.
+
+```powershell
+python -B "$lab/audit_android_differences.py" "$work/witness" $work
+```
+
+The [audit](../../audit_android_differences.py) checks all 80 reference explanations against a separate truth table. Each model must return one of the four offered revision-bound labels in a singleton array. Only the exact set of differing fields counts. Reporting a match on a conflicting form and raising an alarm on a correct one are separate errors. Invalid, late and incomplete responses receive no credit. A whole catalogue passes only when all four independent answers are right. Keep model identity and process evidence separately. A journal alone cannot establish which model ran or whether anyone found a description helpful.
+
 ## Physical ARM64 lab
 
 Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.

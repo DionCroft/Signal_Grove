@@ -1,4 +1,5 @@
 """Offline tests for the form observer. No HTTP server or browser required."""
+from itertools import permutations
 from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
@@ -16,6 +17,8 @@ class FormWitnessTest(unittest.TestCase):
         self.sku = expected_order(self.items)["sku"]
         self.states = [dict(sku=self.sku, quantity=q, pickup=p)
                        for q, p in [(None, "B"), (3, None), (3, "B"), (3, "B"), (2, "B")]]
+        self.comparisons = [dict(sku=self.sku, quantity=q, pickup=p)
+                            for q, p in [(2, "A"), (3, "B"), (3, "A"), (2, "B")]]
         self.url = "http://127.0.0.1:1234/lab/test"
 
     def test_paired_complete_forms_and_one_conflict(self):
@@ -25,6 +28,42 @@ class FormWitnessTest(unittest.TestCase):
             self.assertEqual(self.items[row]["sku"], self.sku)
         with self.assertRaises(AssertionError):
             witness._validate(self.items, self.states[:-1])
+
+    def test_all_comparison_orders_use_the_same_winner(self):
+        for order in permutations(self.comparisons):
+            row = witness._validate_comparisons(self.items, list(order))
+            self.assertEqual(self.items[row]["sku"], self.sku)
+
+    def test_comparisons_reject_wrong_mix_before_opening_site(self):
+        states = self.comparisons
+        wrong = next(item["sku"] for item in self.items if item["sku"] != self.sku)
+        changes = [dict(sku=wrong), dict(extra=True), dict(quantity=True), dict(quantity=2.0),
+                   dict(quantity=None), dict(pickup=None), dict(pickup="C"), dict(pickup="A")]
+        invalid = [states[:-1], self.states, tuple(states), states[:-1] + [None], states[:-1] + [{}]]
+        invalid.extend(states[:-1] + [dict(states[-1], **change)] for change in changes)
+        with patch.object(witness, "_ReadOnlySite") as site:
+            for bad in invalid:
+                with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                    witness.capture_comparisons(None, "witness-test", Path("."), bad)
+            with self.assertRaises(AssertionError):
+                witness.capture(None, "witness-test", Path("."), states)
+            site.assert_not_called()
+
+    def test_comparison_capture_preserves_observed_order_and_checks_ledger(self):
+        browser = Mock()
+        with (patch.object(witness, "_ReadOnlySite") as site,
+              patch.object(witness, "_view") as view,
+              patch.object(witness, "_verify_ledger") as verify):
+            site.return_value.gets = 4
+            site.return_value.refused = 0
+            observed = [state.copy() for state in self.comparisons]
+            view.side_effect = [((self.items, ["quantity", "pickup"]), state) for state in observed]
+            result = witness.capture_comparisons(browser, "witness-test", Path("."), self.comparisons)
+            self.assertEqual([call.args[3] for call in view.call_args_list], self.comparisons)
+            for actual, returned in zip(observed, result["states"], strict=True):
+                self.assertIs(actual, returned)
+            browser.new_context.return_value.close.assert_called_once_with()
+            verify.assert_called_once_with(site.return_value.db_path)
 
     def test_reject_changes_before_site_opens(self):
         wrong = next(item["sku"] for item in self.items if item["sku"] != self.sku)
