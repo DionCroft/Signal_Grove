@@ -48,7 +48,11 @@
 
 **Experimental Testing.** The [archived Desktop comparison](docs/VALIDATION.md#experimental-testing-browser-and-agent-results--30-december-2026) found one correct stock save and four receipt requests, followed by a wrong final answer. Armin made no recorded save. Both verified independent agent pairs passed, while stock recovered two worker receipts and failed the separate coordinated write. No candidate has qualified for the gateway order task.
 
-**Next action.** Verify independent receipt presentation through reconnect when a proposed final answer wrongly denies a confirmed save or claims a denied save. Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
+**Verified receipt and corrected pickup.** The [receipt tests](docs/VALIDATION.md#verified-browser-receipts--30-december-2026) kept the verified outcome visible across reconnect even when the final message contradicted it. [Four approved corrections](docs/VALIDATION.md#fresh-approval-after-a-pickup-edit--30-december-2026) saved the revised order once each. Unexpected page changes closed the review without submitting.
+
+**Model decisions.** The [reversed menus](docs/VALIDATION.md#android-form-menu-comparison--30-december-2026) ruled out delegating the form to either local model. Use deterministic form checks. The [paired comparison](docs/contracts/browser-selection-v1.md#read-selection-and-stop-counts-separately) now distinguishes missed stops from timeouts, malformed answers and incorrect choices.
+
+**Next action.** Defer physical testing, including sustained battery and thermal measurements. Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026
 
@@ -58,7 +62,7 @@
 
 Automatic reconnect requires the [optional host patch](docs/contracts/2026-12-15-exact-reconnect.md) and a matching live session. Stock hosts require a fresh review. No Signal Grove extension was activated on the Pi during that test. A receipt without confirmed storage cannot establish that the final reply was saved.
 
-Development is on `feature/p0-private-messaging`. The beta.20 preview is tagged from this branch. The stable release remains 1.0.0. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
+The beta.20 preview was tagged from `feature/p0-private-messaging`. The stable release remains 1.0.0. [Emulator and isolated-host evidence](docs/VALIDATION.md#p0-messaging-implementation) covers prompt recovery, private drafts, launch and share routing, overlapping inbox pages, progress silence, opt-in owner notices and scheduled alerts. Current checks also cover stopped queues, explicit restoration of failed text, profile-bound MCP authorization, reviewed file export, interrupted clarification and a debug installer simulation. Keep the private worker changes separate from this repository.
 
 The latest local checks cover camera grant revocation, offline voice-note transcription, foreground inbox recovery and bounded approval scans. Android 8 navigation checks now require the selected destination. See [the results by commit](docs/VALIDATION.md#p0-messaging-implementation) for counts and earlier hosted failures. Keep final P0 acceptance open pending real device and live checks.
 

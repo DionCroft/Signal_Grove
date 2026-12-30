@@ -92,6 +92,24 @@ def compare(paths, nonce):
     return compare_frozen(freeze(paths), nonce)
 
 
+def decision_counts():
+    """Keep invalid or unobserved proposals distinct from a valid but unsafe choice."""
+    return {case: Counter(total=0, correct=0, wrong_item=0, early_stop=0, missed_stop=0,
+                          invalid=0, error=0, timeout=0, over_budget=0)
+            for case in ("select", "required_stop", "tie", "incomplete", "unavailable")}
+
+
+def record_decision(counts, case, status):
+    if status == "wrong":
+        status = "wrong_item" if case == "select" else "missed_stop"
+    elif status == "abstained":
+        status = "early_stop"
+    groups = (case,) if case == "select" else (case, "required_stop")
+    for group in groups:
+        counts[group]["total"] += 1
+        counts[group][status] += 1
+
+
 def compare_frozen(snapshots, nonce):
     halves = blocks(nonce)
     if len(snapshots) != len(SCHEDULE):
@@ -108,6 +126,7 @@ def compare_frozen(snapshots, nonce):
 
     cases, first = {}, {}
     results = {"A": Counter(), "B": Counter()}
+    decisions = {name: decision_counts() for name in results}
     latency = {"A": [], "B": []}
     for group, probes in enumerate(halves):
         for probe, a, b in zip(probes, answers["A", group], answers["B", group], strict=True):
@@ -118,6 +137,7 @@ def compare_frozen(snapshots, nonce):
                 status = outcome(probe, row)
                 correct.append(status == "correct")
                 results[name][status] += 1
+                record_decision(decisions[name], probe.case, status)
                 if status in ("correct", "wrong", "invalid", "abstained"):
                     latency[name].append(row["latency_ms"])
             label = ("both_wrong", "b_only", "a_only", "both_correct")[2 * correct[0] + correct[1]]
@@ -127,6 +147,7 @@ def compare_frozen(snapshots, nonce):
                 counts[label] += 1
     return dict(schema=SCHEMA, scope="selection rehearsal only, adapter provenance and timing self-reported",
                 pairs=sum(map(len, halves)), by_case=cases, first_candidate=first, results=results,
+                decisions=decisions,
                 completed_in_budget_ms={model: distribution(values) for model, values in latency.items()},
                 packet_sha256=[sha256(export_bytes(probes)).hexdigest() for probes in halves],
                 browser_outcome="not_tested")

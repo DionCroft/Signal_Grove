@@ -1,6 +1,18 @@
 # Current development validation — audit follow-up
 
 
+## Selection and refusal outcomes · 30 December 2026
+
+**The same 30/32 score concealed different decisions.** The [paired grader](contracts/browser-selection-v1.md#read-selection-and-stop-counts-separately) now breaks down the 20 catalogues with a winner and the 12 requiring a stop. Each refusal reason retains its own counts. The original paired scores, timing checks and restrictions on browser use remain in place.
+
+In a synthetic four-block comparison, both candidates recorded one wrong answer and one timeout. A chose an item on a tie and timed out on a normal selection. B timed out on the tie and chose the wrong item on a normal selection. The [combined check](../scripts/browser_order/test_planner_nemotron_requests.py) validated all 64 synthetic request records across 32 pairs and reported these differences. A separate test replayed the same choice as both a completed response and a timeout. Only the completed response counted as a missed stop.
+
+The [planner tests](../scripts/browser_order/test_planner_selection_pair.py) initially changed just one candidate's input length in the new budget fixture. The input parity check rejected the comparison. Moving that condition to the output budget preserved matched inputs. The corrected suite passed all 519 browser lab checks, including 455 planner tests, 9 demo audits, 21 review inbox tests, 16 order tests, 14 preview inbox tests and 4 receipt replay tests. All 15 runtime model tests passed. Dependency checks covered 528 components and 1,130 artifacts.
+
+Android inputs matched [the tested revision](https://github.com/DionCroft/Signal_Grove/commit/d4db2a315f808af40217baae05a6be0e911196a4). A clean build passed 1,719 JVM tests without skips and assembled the debug app and instrumentation package. Both lint variants finished without errors. Debug reported 58 warnings, release 57 warnings and each reported one hint.
+
+This checkpoint covers the isolated lab and local build only. It measures no live model performance. Keep model output disconnected from browser control. Physical tests and sustained resource measurements are deferred. The downloadable beta.20 APK, signing identity and production services are unchanged.
+
 ## Android form menu comparison · 30 December 2026
 
 **Neither model reliably chose the next step when the same choices appeared in reverse order.** Keep Android's deterministic form checks, the gateway's independent checks and the owner's approval in control. This experiment made zero browser requests on behalf of a model.

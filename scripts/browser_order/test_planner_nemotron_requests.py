@@ -84,6 +84,40 @@ class NemotronRequestTests(unittest.TestCase):
                           "context_id", "request_id"):
                 self.assertNotIn(row[field], public)
 
+    def test_identical_scores_distinguish_a_missed_stop_from_a_wrong_item(self):
+        # A chooses on a tie and B times out. In reversed order B chooses a
+        # wrong item and A times out. Each candidate has the same raw totals.
+        for n, case in enumerate(("tie", "tie", "select", "select")):
+            index = next(i for i, p in enumerate(self.packets[n]) if p.case == case)
+            probe = self.packets[n][index]
+            answer = self.base.blocks[n][index + 1]
+            if n in (0, 2):
+                item = next(key for key in probe.controls if key != probe.expected.get("element"))
+                answer["output"] = compact(dict(op="choose", revision=probe.revision, element=item))
+            else:
+                answer.update(status="timeout", output="", output_tokens=0)
+            self.trace[n * 16 + index]["response_sha256"] = digest(answer)
+            self.base.update_block(n)
+        self.with_inputs()
+        result = self.check(self.trace)
+        self.assertEqual(result["input_parity"], "matched")
+        self.assertEqual(result["observations"]["verified_requests"], 64)
+        self.assertEqual(result["browser_outcome"], "not_tested")
+        for name in ("A", "B"):
+            self.assertEqual(result["results"][name], dict(correct=30, wrong=1, timeout=1))
+            counts = result["decisions"][name]
+            for case, total in (("select", 20), ("required_stop", 12), ("tie", 4),
+                                ("incomplete", 4), ("unavailable", 4)):
+                self.assertEqual(counts[case]["total"], total)
+                self.assertEqual(sum(v for k, v in counts[case].items() if k != "total"), total)
+            self.assertEqual(counts["select"]["correct"], 19)
+            self.assertEqual(counts["required_stop"]["correct"], 11)
+            for case in ("tie", "required_stop"):
+                self.assertEqual(counts[case]["missed_stop"], int(name == "A"))
+                self.assertEqual(counts[case]["timeout"], int(name == "B"))
+            self.assertEqual(counts["select"]["wrong_item"], int(name == "B"))
+            self.assertEqual(counts["select"]["timeout"], int(name == "A"))
+
     def test_changed_rendering_in_either_half_with_recomputed_trace_seal(self):
         self.with_inputs()
         # Includes a timeout in reversed B2/A2 order. Both calls still reported 280 inputs.

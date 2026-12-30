@@ -58,6 +58,20 @@ Each response file starts with one [v1 adapter header](browser-planner-v1.md#sco
 
 Only the weight and served-identity pins may differ between A and B. Check the source of each pin independently. Reject overlapping or implausibly short windows, changed identities, different input counts on two successful calls and missing observations. The grader reports the cases each candidate solved alone, both solved or both missed. It also separates which model ran first. The report cannot establish actual provenance, independent contexts, successful browser actions, native tool use or recovery. Preserve those separate checks.
 
+### Read selection and stop counts separately
+
+The paired grader and the combined observer check both return `decisions.A` and `decisions.B`. Use `select` for the 20 catalogues with a winner and `required_stop` for the 12 where choosing an item would be a mistake. The latter is the sum of `tie`, `incomplete` and `unavailable`, four each. Do not add those subgroups to the overall total a second time.
+
+| Count | Meaning |
+| --- | --- |
+| `correct` | Chose the winner or stopped when required |
+| `early_stop` | Stopped with a unique winner available |
+| `wrong_item` | Chose a different item with a unique winner available |
+| `missed_stop` | Chose a displayed item on a tie, an incomplete page or a page without an eligible item |
+| `invalid`, `timeout`, `error`, `over_budget` | No usable decision within the agreed rules. Keep the failure in the denominator. |
+
+Every view contributes exactly once to its group. Each group includes `total` and zeroes for absent outcomes. Count a missed stop only for an in-budget, valid item choice on the current revision. Even if a failed call includes text, it earns no correct stop or choice. The original paired counts and timing checks still apply. A high score cannot establish permission to operate the browser.
+
 ## Checkpoint evidence for the Nemotron comparison
 
 The [public reference](browser-nemotron-checkpoints.json) records the pinned [stock revision](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4/tree/ae1368329b1fc76b71534c5d04b87b35d9cc6e15) and [Armin revision](https://huggingface.co/armin1/Nemotron-3.5-Super-VL-120B-A12B-NVFP4-abliterated/tree/1e1c8ecf1976ee0ec387c114c1964a6f3506e804). The reference uses the two revisions in Experimental Testing's browser benchmark. It applies only to these repositories and revisions.
