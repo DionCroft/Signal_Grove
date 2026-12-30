@@ -51,6 +51,12 @@ public final class NativeLlmBindings {
         PATH("--path", "path", "-path",
                 "c406e63148a10da473375bea5e05157f3fec7f936e768777db2b438a71f3732f",
                 "grove-form-path-v1", 18),
+        MENU("--menu", "menu", "-menu",
+                "74e60877b4211592f37ce1d967aa052fc0c6fcf9f04bb3de75e8ea9b9d971b87",
+                "grove-form-menu-v1", 18),
+        MENU_REVERSE("--menu-reverse", "menu-reverse", "-menu-reverse",
+                "9e53f7cf625e41b110169ef117805611c8eb3aab0ec6aa52d1d6f264b9c68a91",
+                "grove-form-menu-v1", 18),
         PRICES("--prices", "prices", "-prices",
                 "b59f0c54203ac21b0ec49cb5ad85b998e75a6dc70610a4fda862032d463a9e8f",
                 "grove-price-comparison-v1", 64),
@@ -63,6 +69,8 @@ public final class NativeLlmBindings {
 
         final String option, packet, suffix, hash, schema;
         final int count;
+
+        boolean menu() { return this == MENU || this == MENU_REVERSE; }
 
         boolean usesSchema() {
             return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS || this == FORMS || this == PATH;
@@ -152,17 +160,18 @@ public final class NativeLlmBindings {
         String prompt = trial == Trial.PRICES ? pricePrompt(probe) : probe.getString("prompt");
         byte[][] text = {prompt.getBytes(StandardCharsets.UTF_8)};
         String[] choices = new String[0];
-        if (trial == Trial.CHOICES || trial == Trial.RECOVERY || trial == Trial.DIFFERENCES || trial == Trial.PRICES) {
+        if (trial == Trial.CHOICES || trial == Trial.RECOVERY || trial == Trial.DIFFERENCES
+                || trial == Trial.PRICES || trial.menu()) {
             // This is the digest-checked list of offered IDs, never a model answer.
             org.json.JSONArray offered = probe.getJSONArray("choices");
             boolean valid = trial == Trial.RECOVERY || trial == Trial.PRICES ? offered.length() == 3
-                    : trial == Trial.DIFFERENCES ? offered.length() == 4
+                    : trial == Trial.DIFFERENCES || trial.menu() ? offered.length() == 4
                     : offered.length() == 4 || offered.length() == 5;
             if (!valid) throw new IllegalStateException("Offer count");
             choices = new String[offered.length()];
             for (int i = 0; i < choices.length; i++) {
                 choices[i] = offered.getString(i);
-                if (trial == Trial.PRICES ? !choices[i].endsWith("." + probe.getString("id"))
+                if ((trial == Trial.PRICES || trial.menu()) ? !choices[i].endsWith("." + probe.getString("id"))
                         : !choices[i].startsWith(probe.getString("id") + "."))
                     throw new IllegalStateException("Offer belongs to another observation");
             }
@@ -253,11 +262,13 @@ public final class NativeLlmBindings {
         File packet = new File(root, trial.packet + ".jsonl");
         File journal = new File(root, name + trial.suffix + (accelerated ? "-dot" : "") + ".jsonl");
         verify(packet, trial.hash);
-        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT || trial == Trial.DIFFERENCES || trial == Trial.PRICES) {
+        if (trial == Trial.RECOVERY || trial == Trial.EXTRACT || trial == Trial.DIFFERENCES
+                || trial == Trial.PRICES || trial.menu()) {
             verify(new File(root, "libsignal_grove_llm.so"),
                     "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9");
         }
         verify(model, name.equals("qwen") ? QWEN : LFM3);
+        if (trial.menu()) System.out.println("menu " + name + " " + trial.hash);
         memory("baseline");
         loadLibrary();
         long engine = create(root.getAbsolutePath());
@@ -280,8 +291,11 @@ public final class NativeLlmBindings {
                 if (trial == Trial.PATH) scope = "form_path_replay";
                 if (trial == Trial.PRICES) scope = "calculator_assisted_price_only";
                 if (trial == Trial.DIFFERENCES) scope = "field_differences";
-                record(stream, new JSONObject().put("schema", trial.schema)
-                        .put("scope", scope).put("suite_sha256", trial.hash));
+                if (trial.menu()) scope = trial == Trial.MENU ? "menu_direct" : "menu_reverse";
+                JSONObject header = new JSONObject().put("schema", trial.schema)
+                        .put("scope", scope).put("suite_sha256", trial.hash);
+                if (trial.menu()) header.put("model", name).put("model_sha256", name.equals("qwen") ? QWEN : LFM3);
+                record(stream, header);
                 for (int number = 1; number <= trial.count; number++) {
                     JSONObject row = answer(engine, new JSONObject(input.readLine()), number);
                     record(stream, row);
@@ -317,7 +331,8 @@ public final class NativeLlmBindings {
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
                 if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
-                        || trial == Trial.DIFFERENCES || trial == Trial.PRICES || trial == Trial.CONTROL || trial.usesSchema())
+                        || trial == Trial.DIFFERENCES || trial == Trial.PRICES || trial.menu()
+                        || trial == Trial.CONTROL || trial.usesSchema())
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);
