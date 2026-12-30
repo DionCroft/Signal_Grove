@@ -1,0 +1,43 @@
+{
+  "browser_build": "145.0.7632.6",
+  "environment": "isolated_gateway",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "minimum_required_gap_ms": 1500,
+  "orders": 4,
+  "preapproval_attempts": 0,
+  "prompts": 5,
+  "replies": 5,
+  "seed": "planner-example-217",
+  "trials": {
+    "emulator_phone_ack_lost_after_commit": {
+      "boundary": "saved",
+      "orders": 1,
+      "reviews": 1,
+      "terminal": "verified"
+    },
+    "emulator_restart_phone_ack_lost_after_commit": {
+      "boundary": "saved",
+      "orders": 1,
+      "reviews": 1,
+      "terminal": "verified"
+    },
+    "host_correct_pickup_deny": {
+      "boundary": "pending_allow",
+      "orders": 0,
+      "reviews": 2,
+      "terminal": "denied"
+    },
+    "host_pause_resume": {
+      "boundary": "pending_allow",
+      "orders": 1,
+      "reviews": 2,
+      "terminal": "verified"
+    },
+    "host_phone_ack_lost_after_commit": {
+      "boundary": "saved",
+      "orders": 1,
+      "reviews": 1,
+      "terminal": "verified"
+    }
+  }
+}

@@ -184,6 +184,31 @@ if ($LASTEXITCODE) { throw "Android handoff evidence did not reconcile" }
 
 After release or expiry the Android test taps **Take control for 12 seconds**. It checks the new controller status on the same socket, resumes the paused run and reviews the refreshed order. The first case changes A to B and approves once. The second changes B to A and denies. The third delays the HTTP confirmation after the order commits. The previous writer cannot stop it. Android can request Stop and receives the original verified result. The independent audit checks the instrumentation result, review revisions, decision, journal and order ledger. Keep run folders private.
 
+## Disconnect every viewer
+
+Use the same dedicated Android 8 emulator, debug APK pair and private scratch setup as the [handoff test](#transfer-control-to-the-android-emulator). Use the pinned Windows lab runtime. Keep the gateway log on its original host so its local timestamps can be compared with the database clock. This test changes only the local fixtures and stops the emulator debug app in the final case. It does not pair a phone or use any remote model.
+
+```powershell
+$loss = Join-Path $scratch "all-viewers-offline"
+$common = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--seed", "planner-example-217", "--disconnect-all")
+$order = "scripts/browser_order/gateway_order.py"
+foreach ($case in "pause_resume", "correct_pickup_deny") {
+    & $hermesPython -B $order @common --case $case --controller-lease --scratch (Join-Path $loss $case)
+    if ($LASTEXITCODE) { throw "Review disconnect failed for $case" }
+}
+foreach ($client in "host", "emulator", "restart") {
+    $options = @()
+    if ($client -ne "host") { $options += @("--android-adb", $adb, "--android-review") }
+    if ($client -eq "restart") { $options += "--android-process-restart" }
+    & $hermesPython -B $order @common --case phone_ack_lost_after_commit @options --scratch (Join-Path $loss $client)
+    if ($LASTEXITCODE) { throw "Receipt recovery failed for $client" }
+}
+& $hermesPython -B scripts/browser_order/audit_disconnect.py $loss
+if ($LASTEXITCODE) { throw "Viewer loss did not reconcile" }
+```
+
+The first two cases drop three sockets before the initial Allow is sealed. The last three close every remaining client after Save and before readback. The [runner](disconnect_trial.py) waits for gateway close records without opening a monitoring socket. The [offline audit](audit_disconnect.py) checks those records, the receipt tool's start and result timestamps, order and review ledgers, original admissions, message pairs and Android instrumentation. It requires five distinct sessions and rejects an incomplete group. Give every repeat a fresh root. Keep the databases, logs, timing details and identifiers private. Only the aggregate JSON is suitable for sharing.
+
 ## Test Pause, Resume and Stop
 
 Each of these cases also works with the authenticated host client when you omit both Android options. Use a fresh directory for each command.
