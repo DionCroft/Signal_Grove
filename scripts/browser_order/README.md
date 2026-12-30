@@ -58,6 +58,27 @@ Use the same isolated gateway command as for Pause. Pass one of these cases per 
 
 The host versions of the first two cases inject a pending Allow immediately before Pause and deliver each control twice. Both clients test the superseded offer after the new review arrives. Only the pickup can change, once per trial. These are assisted trials. The benchmark's successful order still requires Pickup B. See the [control contract](../../docs/contracts/browser-order-activity-v1.md#correct-a-pickup).
 
+## Check the review still
+
+Run from the repository root with the same Python 3.14 environment and Chromium as the order runner. Pass an existing E: scratch directory to the unit tests and a new path to the browser check.
+
+```powershell
+& $hermesPython -B scripts/browser_order/test_preview_inbox.py $scratch
+& $hermesPython -B scripts/browser_order/test_review_preview.py --chromium $chromium --scratch $newFolder
+```
+
+For the [review still](../../docs/contracts/browser-order-activity-v1.md#review-still), build the matching opt-in Android companion. Run `--android-review --android-adb $adb --case correct_pickup` to check two different real page images, stale responses, a simulated owner change and a disconnected card. Use a fresh folder with `--case preview_withheld` to check a covering label. Android must still show the typed review, with no image, and Deny must leave the ledger empty.
+
+A failed clean capture fails the positive test. The overlay case specifically requires the controller to refuse the image. Neither the runner nor the evidence report needs an image file. Keep the synthetic conversation, browser profile, control journal and test logs in scratch.
+
+## Audit completed preview trials
+
+Pass one or more completed scratch roots from the current gateway runner. Use each trial once. Run this after the gateway exits so the files are settled.
+
+    & $hermesPython -B scripts/browser_order/audit_previews.py $hostTrials $androidTrial
+
+The command checks the terminal step against the requested case, joins the ordered observations to the site's run and session, checks the submission count and verifies saved fields against the catalogue. It also checks for raw PNG and standard Base64 signatures in the order and activity databases, Hermes state database, session JSON, top-level fixture and Hermes logs, and evidence file. The output contains aggregate counts only. This scan excludes browser profiles, rotated logs, database sidecars and Android storage. It cannot detect every possible encoding. It supplements the live browser checks.
+
 ## Exercise the activity warnings
 
 Run each case with a fresh directory using the Android review command above. Select `--case delayed_pickup`, `--case stalled_controller` or `--case unchanged_step`. The fixture waits for the Android card to show the appropriate warning before resuming. Each trial spends at least 15 seconds at the held boundary. The controller compares server timestamps and verifies the heartbeat independently of the Android assertion.

@@ -1,8 +1,10 @@
 """Drive the lab order through a real Hermes turn and collect independent browser evidence."""
 import argparse
+from base64 import b64decode
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from functools import partial
+from hashlib import sha256
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -18,6 +20,7 @@ from playwright.sync_api import sync_playwright
 
 from browser_activity import BrowserActivity
 from plugin.review_inbox import now_ms
+from review_preview import capture_review
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
 )
@@ -33,7 +36,7 @@ REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision
 CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny")
 CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save", *CORRECTION_CASES)
 DELAY_CASES = ("delayed_pickup", "stalled_controller", "unchanged_step")
-CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES
+CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES + ("preview_withheld",)
 PLUGIN = "plugin.signal-grove-browser-lab."
 TIMELINE = PLUGIN + "timeline"
 DENIED = "Synthetic browser order denied."
@@ -412,6 +415,37 @@ def wait_for_step(context, activity, expected, limit=20):
     return activity.step()
 
 
+def publish_review(activity, channel, site, page, observation, expected, *, withheld=False, lifetime_ms=35_000):
+    if withheld:
+        # Fixture-only overlay. The DOM order and grant are unchanged.
+        page.evaluate("""() => {
+            const rect = document.querySelector('[data-order]').getBoundingClientRect();
+            const extra = document.createElement('div');
+            extra.textContent = 'Out of scope';
+            Object.assign(extra.style, {position:'fixed', left:rect.x + 5 + 'px', top:rect.y + 5 + 'px',
+                background:'white', color:'black', zIndex:'99'});
+            document.body.appendChild(extra);
+        }""")
+        require(displayed_order(page) == observation["order"], "overlay changed the reviewed order")
+    crop = capture_review(page, site, expected, observation["order"])
+    require((crop is None) == withheld, "unexpected result from the review crop comparison")
+    offer = activity.offer_review(expected, observation["order"], gateway_sequence=observation["sequence"],
+                                  lifetime_ms=lifetime_ms, preview=crop)
+    if offer is None:
+        return None
+    visible = channel.call(PLUGIN + "review", session_id=site.session_id, profile=site.profile,
+                           run_id=site.run_id, revision=expected.revision, preview=True)
+    require(visible["review"] == offer, "preview request changed the review")
+    image = visible["preview"]
+    if withheld:
+        require(image is None, "the unexpected pixels left the controller")
+    else:
+        require(image and image["sha256"] == sha256(crop).hexdigest()
+                and b64decode(image["data"], validate=True) == crop and image["review_id"] == offer["id"],
+                "the gateway did not serve the exact witnessed crop")
+    return offer
+
+
 def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous,
                   catalogue, correction):
     """A resume uses a second native tool result. It never reuses the prior grant."""
@@ -433,7 +467,7 @@ def refresh_order(context, site, scenario, activity, channel, epoch, baseline, r
             "resume reused the prior site revision")
     if correction:
         verify_correction(catalogue=catalogue, after=observation["order"], **correction)
-    offer = activity.offer_review(expected, observation["order"], gateway_sequence=tool["seq"])
+    offer = publish_review(activity, channel, site, page, observation, expected)
     return observation, expected, offer
 
 
@@ -479,7 +513,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     cancel = case == "cancel_before_save"
-    allow = case not in ("deny", "correct_pickup_deny", "cancel_before_save", *REVIEW_REFUSALS)
+    deny = case in ("deny", "correct_pickup_deny", "preview_withheld")
+    allow = not deny and case not in ("cancel_before_save", *REVIEW_REFUSALS)
     correction = None
     stop_in_flight = case == "stop_during_save"
     delay_proof = None
@@ -503,7 +538,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         # Seed one deliberately wrong first page. Only the accepted control can change it.
         wrong_pickup = case in ("correct_pickup", "early_pickup_allow")
         scenario.scripts = browser_scripts(site.url, pickup="A" if wrong_pickup else "B")
-        choice = "deny" if case in ("deny", "correct_pickup_deny") else "allow_once"
+        choice = "deny" if deny else "allow_once"
+        stack.callback(activity.discard_preview)
         android_observe = None
         android_settled = None
         if android_review:
@@ -555,8 +591,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         page = locate_page(context, site.url + "/review")
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
-        offer = activity.offer_review(expected_review, observation["order"], gateway_sequence=review_tool["seq"],
-                                      lifetime_ms=1_250 if case == "expired" else 35_000)
+        offer = publish_review(activity, channel, site, page, observation, expected_review,
+                               withheld=case == "preview_withheld", lifetime_ms=1_250 if case == "expired" else 35_000)
         first_timeline = read_timeline(channel, sid)
         require(first_timeline["run_id"] == site.run_id and first_timeline["heartbeat_ms"] is not None
                 and [row["kind"] for row in first_timeline["events"][:4]] ==
@@ -567,6 +603,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         pre_decision = rows(site)
         require(pre_decision == (0, 0) and not observe.submits, "browser submitted before review")
         if case in ("changed_review", "stale_revision"):
+            activity.discard_preview()
             pickup = "A" if case == "changed_review" else expected_review.pickup
             revised = site.stage(expected_review.sku, expected_review.quantity, pickup)
             require(revised.revision > expected_review.revision and revised.action_id != expected_review.action_id,
@@ -583,6 +620,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             else:
                 decision = recorded_decision(context, channel, activity, site, offer, expected_review,
                                              choice, from_android=android_review, case=case)
+            activity.discard_preview()
+            retired = channel.call(PLUGIN + "review", session_id=sid, profile=site.profile,
+                                   run_id=site.run_id, revision=offer["revision"], preview=True)
+            require(retired["preview"] is None, "the gateway retained a superseded crop")
             if decision not in ("paused", "resuming"):
                 break
             require(len(review_steps) == 1, "only one revision change is supported in this trial")
@@ -745,6 +786,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if case in DELAY_CASES:
             require(delay_proof is not None, "no confirmed Android warning")
             result["delay"] = delay_proof
+        result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else len(review_steps),
+                                 overlay_withheld=case == "preview_withheld", released=True)
         return dict(result, seed=seed, gateway_revision=PIN,
                     confirmed_review_version=observation["version"],
                     confirmed_review_revision=observation["page_revision"],
@@ -787,7 +830,8 @@ def main():
     if not args.android_review and any(case in DELAY_CASES for case in args.case or []):
         parser.error("Delay cases require the Android activity card and --android-review")
     if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
-                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", *CONTROL_CASES, *DELAY_CASES)):
+                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", "preview_withheld",
+                                                     *CONTROL_CASES, *DELAY_CASES)):
         parser.error("Choose one Android control, delay, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")

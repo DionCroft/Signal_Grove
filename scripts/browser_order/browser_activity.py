@@ -5,6 +5,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from plugin.preview import PreviewBuffer
 from plugin.review_inbox import append, canonical, latest, now_ms, transaction
 from verify_order import matches_request
 
@@ -13,6 +14,7 @@ class BrowserActivity:
     def __init__(self, path):
         self.path = path
         self._last_beat = 0.0
+        self._preview = None
         with self._write() as connection:
             connection.executescript("""
                 CREATE TABLE run (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, heartbeat_ms INTEGER);
@@ -50,7 +52,12 @@ class BrowserActivity:
         return (all(offer[key] == getattr(expected, key) for key in identity)
                 and canonical(offer["order"]) == canonical({key: getattr(expected, key) for key in fields}))
 
-    def offer_review(self, expected, order, *, gateway_sequence, lifetime_ms=35_000):
+    def discard_preview(self):
+        if self._preview is not None:
+            self._preview.close()
+            self._preview = None
+
+    def offer_review(self, expected, order, *, gateway_sequence, lifetime_ms=35_000, preview=None):
         offer = {"id": uuid4().hex, "run_id": expected.run_id, "session_id": expected.session_id,
                  "profile": expected.profile, "revision": expected.revision, "operation": "save_order",
                  "destination": expected.destination, "order": order, "expires_ms": now_ms() + lifetime_ms}
@@ -73,6 +80,15 @@ class BrowserActivity:
                         or boundary.get("revision", previous["revision"]) != previous["revision"]
                         or canonical(requested) != canonical(order)):
                     raise ValueError("Refreshed page disagrees with the reviewed change")
+            self.discard_preview()
+            if preview is not None:
+                # Only the controller and the lab RPC reader share the crop. The journal
+                # transaction publishes its offer after the volatile buffer is complete.
+                self._preview = PreviewBuffer()
+                try:
+                    self._preview.publish(offer, boundary["sequence"] + 1, preview)
+                except (OSError, ValueError):
+                    self.discard_preview()
             db.execute("INSERT INTO review VALUES (?, ?, ?, ?, NULL, NULL)",
                        (expected.run_id, expected.revision, canonical(offer), offer["expires_ms"]))
             append(db, "review", gateway_sequence=gateway_sequence, revision=expected.revision, order=order)

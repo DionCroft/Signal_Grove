@@ -6,7 +6,8 @@ from pathlib import Path
 import sqlite3
 import time
 
-from .review_inbox import control, now_ms, submit, transaction
+from .preview import read_preview
+from .review_inbox import canonical, control, latest, now_ms, submit, transaction
 
 
 def register(ctx):
@@ -47,8 +48,10 @@ def register(ctx):
         }}
 
     def review(params, *, session_id):
-        if (set(params) != {"session_id", "profile", "run_id", "revision"}
-                or not session_id or params["profile"] != "default"
+        if (type(params) is not dict or set(params) - {"preview"} != {"session_id", "profile", "run_id", "revision"}
+                or type(params.get("preview", False)) is not bool
+                or not session_id or params["session_id"] != session_id or params["profile"] != "default"
+                or type(params["run_id"]) is not str or not params["run_id"]
                 or type(params["revision"]) is not int or params["revision"] < 1):
             raise ValueError("Invalid lab review request")
         with transaction(database) as connection:
@@ -57,9 +60,24 @@ def register(ctx):
                   FROM review JOIN run USING (run_id)
                  WHERE run.session_id = ? AND run.run_id = ? AND review.revision = ?
             """, (session_id, params["run_id"], params["revision"])).fetchone()
-        now = now_ms()
-        offer = json.loads(row[0]) if row and row[2] is None and row[1] > now else None
-        return {"version": 1, "server_ms": now, "review": offer}
+            now = now_ms()
+            offer = json.loads(row[0]) if row and row[2] is None and row[1] > now else None
+            response = {"version": 1, "server_ms": now, "review": offer}
+            if params.get("preview"):
+                response["preview"] = None
+                event = latest(connection)
+                if (offer and event and event.get("kind") == "review"
+                        and offer.get("session_id") == session_id
+                        and offer.get("profile") == params["profile"]
+                        and offer.get("run_id") == params["run_id"]
+                        and offer.get("revision") == params["revision"] == event.get("revision")
+                        and offer.get("expires_ms") == row[1]
+                        and canonical(offer.get("order")) == canonical(event.get("order"))):
+                    response["preview"] = read_preview(offer, event["sequence"])
+                    response["server_ms"] = now_ms()
+                    if response["server_ms"] >= row[1]:
+                        response.update(review=None, preview=None)
+            return response
 
     def decide(params, *, session_id):
         return submit(database, session_id, params)

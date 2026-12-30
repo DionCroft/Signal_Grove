@@ -1,6 +1,8 @@
 """Disposable loopback order site. Approval and fault controls are Python-only."""
+from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +18,33 @@ from uuid import uuid4
 
 
 SPEC_PATH = Path(__file__).resolve().parents[2] / "docs/contracts/browser-order-v1.json"
+
+
+# The order sheet is a fixed-size region on the real review and receipt pages.
+# Keep all other page details, links and actions outside that region.
+SHEET_STYLE = """
+main > h1 { line-height: 40px; margin: 20px 0; }
+dl[data-order] {
+  box-sizing: border-box; width: 480px; height: 192px; padding: 16px 24px;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 27px 48px 32px 45px;
+  border: 4px solid #133e36; color: #f9f6dd; background: #143e36;
+  background-image: linear-gradient(#396057,#396057), linear-gradient(#396057,#396057),
+                    linear-gradient(#f1c877,#f1c877);
+  background-size: 424px 2px, 2px 132px, 4px 40px;
+  background-position: 24px 90px, 235px center, 0 20px; background-repeat: no-repeat;
+  font-family: 'Courier New', monospace; font-weight: 700;
+}
+dl[data-order] dt { color: #a7dabc; font-size: 17px; text-transform: uppercase; letter-spacing: 2px; }
+dl[data-order] dd { margin: 0; font-size: 30px; }
+dl[data-order] dt:nth-of-type(2), dl[data-order] dd:nth-of-type(2),
+dl[data-order] dt:nth-of-type(4), dl[data-order] dd:nth-of-type(4) { grid-column: 2; padding-left: 32px; }
+dl[data-order] dt:nth-of-type(1), dl[data-order] dt:nth-of-type(2) { grid-row: 1; }
+dl[data-order] dd:nth-of-type(1), dl[data-order] dd:nth-of-type(2) { grid-row: 2; }
+dl[data-order] dt:nth-of-type(3), dl[data-order] dt:nth-of-type(4) { grid-row: 3; padding-top: 7px; }
+dl[data-order] dd:nth-of-type(3), dl[data-order] dd:nth-of-type(4) { grid-row: 4; }
+dl[data-order] dd[data-total-pence] { color: #ffda87; }
+"""
+STYLE_HASH = b64encode(sha256(SHEET_STYLE.encode("ascii")).digest()).decode("ascii")
 
 
 def catalogue(seed):
@@ -238,13 +267,14 @@ class OrderSite:
                 content = (
                     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
                     f'<meta name="viewport" content="width=device-width"><title>{title}</title>'
-                    f'</head><body><main><h1>{title}</h1>{body}</main></body></html>'
+                    f'<style>{SHEET_STYLE}</style></head><body><main><h1>{title}</h1>{body}</main></body></html>'
                 ).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Security-Policy",
-                                 "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+                                 "default-src 'none'; form-action 'self'; frame-ancestors 'none'; "
+                                 f"style-src 'sha256-{STYLE_HASH}'")
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
                 self.wfile.write(content)
