@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from android_selector import AndroidSelector, MODELS, packet
-from android_usb import usb_target
+from android_usb import APP as LAB_APP, emulator_lab_target, foreground_identity, usb_target
 from browser_activity import BrowserActivity
 from browser_controller import catalogue_view, fresh_navigation, receipt_reply, tab_result
 from planner_selection import question, reference_choice, resolve
@@ -321,11 +321,16 @@ def saved_transcript(channel, scenario, sid, admission):
 
 @contextmanager
 def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None,
-                   case=None, restart=False, usb_apks=None, controller_lease=False,
+                   case=None, restart=False, usb_apks=None, emulator_apks=None, controller_lease=False,
                    receipt_card=False, contradict_reply=False, phone_steps=False):
-    if usb_apks is not None:
-        require(choice and not restart, "USB lab requires Android review without a process restart")
-        base, app = usb_target(adb, *usb_apks)
+    require(usb_apks is None or emulator_apks is None, "choose one Android transport")
+    pair = usb_apks if usb_apks is not None else emulator_apks
+    if pair is not None:
+        require(choice and not controller_lease and not contradict_reply and
+                (not restart or phone_steps and receipt_card), "unsupported foreground trial")
+        target = usb_target if usb_apks is not None else emulator_lab_target
+        base, app = target(adb, *pair)
+        require(app == LAB_APP, "not the disposable Android app")
     else:
         base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
         app = "org.hermesmobile.app.debug"
@@ -344,14 +349,14 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
     test = "BrowserGatewayDecisionTest" if choice else "BrowserGatewayActivityTest"
     arguments = ["-e", "labBase", origin + "/", "-e", "labSession", sid,
                  "-e", "labNonce", nonce, "-e", "labPassword", password]
-    if usb_apks is not None:
+    if pair is not None:
         arguments += ["-e", "labUsbForeground", "true"]
     if controller_lease:
-        require(usb_apks is None and choice and case in ANDROID_HANDOFF_CASES and not restart,
+        require(pair is None and choice and case in ANDROID_HANDOFF_CASES and not restart,
                 "Android controller handoff requires an emulator correction or Stop case")
         arguments += ["-e", "labControllerLease", "true"]
     if phone_steps:
-        require(usb_apks is None and receipt_card and choice and case in PHONE_CASES and not controller_lease,
+        require(receipt_card and choice and case in PHONE_CASES and not controller_lease,
                 "phone steps require the dedicated review calculator")
         arguments += ["-e", "labPhoneSteps", "true"]
     if receipt_card:
@@ -396,9 +401,12 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
             def stop_client(pid):
                 nonlocal stopped
                 require(restart and not stopped and work.poll() is None, "unexpected instrumentation state")
-                require(device("shell", "getprop", "ro.kernel.qemu") == "1" and
-                        device("shell", "getprop", "ro.build.version.sdk") == "26",
-                        "cold recovery is limited to the Android 8 lab emulator")
+                if pair is not None:
+                    require(target(adb, *pair) == (base, LAB_APP), "lab target changed before restart")
+                else:
+                    require(device("shell", "getprop", "ro.kernel.qemu") == "1" and
+                            device("shell", "getprop", "ro.build.version.sdk") == "26",
+                            "ordinary debug restart requires the Android 8 lab emulator")
                 require(pid.isdecimal() and device("shell", "pidof", app) == pid,
                         "the checkpoint did not come from this debug process")
                 device("shell", "am", "force-stop", app)
@@ -410,6 +418,11 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                         "test ended normally before process termination")
                 stopped = True
 
+            def open_lab_window(ready):
+                observe(ready, pulse=False)
+                started = device("shell", "am", "start", "-W", "-n", LAB_APP + "/androidx.activity.ComponentActivity")
+                require("Status: ok" in started, "isolated Android lab could not reach the foreground")
+
             def signal(suffix="settled"):
                 nonlocal work, report
                 if restart:
@@ -417,15 +430,17 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                             "cannot reopen before process termination and receipt recovery")
                     report = scratch / "android-browser-restart.log"
                     # No prompt, decision, admission, run or checkpoint is passed to the new process.
+                    if pair is not None:
+                        require(target(adb, *pair) == (base, LAB_APP), "lab target changed during recovery")
                     work = launch(stack, "BrowserGatewayRestartTest", recovery_arguments, report)
+                    if pair is not None:
+                        open_lab_window("browser_recovery_foreground_ready")
                 else:
                     device("shell", "run-as", app, "touch", marker + "-" + suffix)
 
             try:
-                if usb_apks is not None:
-                    observe("browser_foreground_ready", pulse=False)
-                    started = device("shell", "am", "start", "-W", "-n", app + "/androidx.activity.ComponentActivity")
-                    require("Status: ok" in started, "USB lab could not reach the foreground")
+                if pair is not None:
+                    open_lab_window("browser_foreground_ready")
                 yield observe, signal, stop_client
                 require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
                 detail = report.read_text(encoding="utf8", errors="replace")
@@ -434,9 +449,10 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                 if work.poll() is None:
                     work.terminate()
                     work.wait(timeout=6)
-                if usb_apks is not None:
-                    # This is the test-only package. Avoid leaving its empty foreground task open.
-                    device("shell", "am", "force-stop", app)
+                if pair is not None:
+                    # Never select another device or a replacement installation for cleanup.
+                    require(target(adb, *pair) == (base, LAB_APP), "lab target changed before cleanup")
+                    device("shell", "am", "force-stop", LAB_APP)
     finally:
         routes = [line.split()[-2:] for line in device("reverse", "--list").splitlines()]
         require([mapping, mapping] in routes, "lab reverse port changed or disappeared")
@@ -1341,35 +1357,40 @@ def main():
                         help="Inject a false final message in a controlled receipt trial")
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
-    parser.add_argument("--usb-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"),
-                        help="Explicitly select the separate physical USB lab and verify both installed APKs")
+    separate = parser.add_mutually_exclusive_group()
+    separate.add_argument("--usb-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"),
+                          help="Select the separate physical USB lab and verify both installed APKs")
+    separate.add_argument("--emulator-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"),
+                          help="Rehearse the same foreground packages on the dedicated API 26 emulator")
     parser.add_argument("--android-process-restart", action="store_true",
-                        help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
+                        help="Stop the checked test package after Save and recover in a new process")
     args = parser.parse_args()
+    pair = args.usb_lab_apks or args.emulator_lab_apks
     if args.phone_steps and (not args.receipt_card or not args.android_review or args.controller_lease
                              or len(args.case or []) != 1 or args.case[0] not in PHONE_CASES):
         parser.error("Phone steps require one supported Android review case and the receipt card")
-    if args.receipt_card and (args.android_selector or args.reference_selector or args.usb_lab_apks
+    if args.receipt_card and (args.android_selector or args.reference_selector
                               or (args.android_adb and not args.android_review)):
-        parser.error("Use the receipt card with the host or the dedicated Android review emulator")
+        parser.error("Use the receipt card with the host or Android review")
     if args.contradict_reply and (not args.receipt_card or any(c not in RECOVERY_CASES for c in args.case or [])):
         parser.error("Conflicting replies require --receipt-card with an approval, a lost confirmation or a denial")
-    if args.usb_lab_apks is not None and (not args.android_review or not args.android_adb
-                                          or args.android_process_restart):
-        parser.error("USB requires --android-adb and --android-review. Restart is emulator-only.")
+    if pair and (not args.android_review or not args.android_adb or args.contradict_reply or args.controller_lease
+                 or args.receipt_card != args.phone_steps
+                 or args.android_process_restart and not (args.phone_steps and args.disconnect_all)):
+        parser.error("Foreground lab requires Android review. For restart use phone steps, receipt card and disconnect-all.")
     if args.disconnect_all:
         pending = args.controller_lease and not args.android_adb and not args.android_review and (
             args.case in (["pause_resume"], ["correct_pickup_deny"]))
         saved = not args.controller_lease and args.case == ["phone_ack_lost_after_commit"] and (
             bool(args.android_adb) == args.android_review)
-        if (not (pending or saved) or args.usb_lab_apks
+        if (not (pending or saved) or (pair and not args.android_process_restart)
                 or args.reference_selector or args.android_selector):
-            parser.error("Complete viewer loss requires one host lease review or a host/emulator lost acknowledgement")
+            parser.error("Complete viewer loss requires a host lease review or a supported lost acknowledgement")
     guest = None
     cases = args.case or RECOVERY_CASES
     if args.controller_lease:
         cases = args.case or tuple(lease_trial.CASES)
-        if (args.android_selector or args.reference_selector or args.usb_lab_apks or args.android_process_restart
+        if (args.android_selector or args.reference_selector or pair or args.android_process_restart
                 or any(c not in lease_trial.CASES for c in cases)):
             parser.error("Controller lease requires a dedicated two-socket handoff case")
         if (args.android_adb or args.android_review) and not (
@@ -1403,6 +1424,8 @@ def main():
         parser.error("Choose one Android control, delay, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")
+    transport = "usb" if args.usb_lab_apks else "emulator"
+    expected_lab = foreground_identity(transport, *pair) if pair else None
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
     require_pinned_source(source, scratch)
     scratch.mkdir(parents=True, exist_ok=False)
@@ -1425,7 +1448,8 @@ def main():
                                  ) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
-                                           usb_apks=args.usb_lab_apks, controller_lease=args.controller_lease,
+                                           usb_apks=args.usb_lab_apks, emulator_apks=args.emulator_lab_apks,
+                                           controller_lease=args.controller_lease,
                                            receipt_card=args.receipt_card, contradict_reply=args.contradict_reply,
                                            phone_steps=args.phone_steps)
                                    if args.android_adb else None)
@@ -1439,8 +1463,10 @@ def main():
                             scenario.release()
                             raise
                         evidence["browser_build"] = browser.version
-            if args.usb_lab_apks is not None:
-                evidence["physical_usb_lab"] = True
+            if pair:
+                require(expected_lab == foreground_identity(transport, *pair), "lab files changed during trial")
+                evidence["physical_usb_lab"] = transport == "usb"
+                evidence["foreground_lab"] = expected_lab
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)
 

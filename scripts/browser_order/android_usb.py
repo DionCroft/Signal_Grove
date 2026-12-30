@@ -1,4 +1,4 @@
-"""Resolve the opt-in physical lab only. No installs, permission changes, or saved device identifiers."""
+"""Resolve the opt-in lab on a physical phone or the dedicated emulator. No installs, permission changes, or saved device identifiers."""
 import hashlib
 from pathlib import Path
 import re
@@ -23,7 +23,7 @@ def _read(args):
             return result.stdout.decode("ascii").replace("\r\n", "\n").removesuffix("\n")
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
-    raise RuntimeError("USB lab query failed. Check the connection and USB debugging authorization.")
+    raise RuntimeError("Android lab query failed. Check the ADB connection and authorization.")
 
 
 def _transport(server):
@@ -32,6 +32,10 @@ def _transport(server):
     serial = _read([*server, "-d", "get-serialno"])
     _require(re.fullmatch(r"[A-Za-z0-9_-]+", serial) and serial != "unknown"
              and not serial.startswith("emulator-"), reason)
+    return _bind_transport(server, serial, reason, usb=True)
+
+
+def _bind_transport(server, serial, reason, *, usb):
     lines = _read([*server, "devices", "-l"]).splitlines()
     _require(lines and lines[0].rstrip() == "List of devices attached", reason)
     selected = None
@@ -46,8 +50,10 @@ def _transport(server):
         transports.add(ids[0])
         if fields[0] == serial:
             _require(selected is None and fields[1] == "device", reason)
+            if not usb:
+                _require(not any(f.startswith("usb:") for f in fields), reason)
             selected = ids[0]
-        else:
+        elif usb:
             # Allow unrelated simulators and network transports, never another plausible USB row.
             _require(not any(f.startswith("usb:") for f in fields)
                      and re.fullmatch(r"emulator-[0-9]+|.+:[0-9]+|.+\._adb-tls-connect\._tcp\.?", fields[0]), reason)
@@ -92,10 +98,29 @@ def _verify_runner(base):
     _require(relevant == [(TEST, RUNNER, APP)], reason)
 
 
+def _digests(app_apk, test_apk):
+    pair = _local_digest(app_apk), _local_digest(test_apk)
+    _require(pair[0] != pair[1], "Expected distinct app and companion APKs.")
+    return pair
+
+
+def foreground_identity(transport, app_apk, test_apk):
+    """Portable package fingerprints. Keep device, process and account identifiers local."""
+    _require(transport in ("emulator", "usb"), "Unknown Android lab transport.")
+    app, test = _digests(app_apk, test_apk)
+    return dict(transport=transport, app_sha256=app, test_sha256=test)
+
+
+def _lab_pair(base, app_digest, test_digest):
+    _verify_package(base, APP, app_digest)
+    _verify_package(base, TEST, test_digest)
+    _verify_runner(base)
+    return base, APP
+
+
 def usb_target(adb, app_apk, test_apk):
     """Bind later calls to the validated transport. Supply preverified debug app and companion files."""
-    app_digest, test_digest = _local_digest(app_apk), _local_digest(test_apk)
-    _require(app_digest != test_digest, "Expected distinct app and companion APKs.")
+    digests = _digests(app_apk, test_apk)
     base = _transport([str(adb), "-P", "5037"])
 
     def prop(key):
@@ -106,7 +131,20 @@ def usb_target(adb, app_apk, test_apk):
              and prop("ro.product.cpu.abi") == "arm64-v8a"
              and prop("ro.kernel.qemu") in ("", "0") and prop("ro.boot.qemu") in ("", "0"),
              "This trial requires a physical ARM64 device running Android 8 or newer.")
-    _verify_package(base, APP, app_digest)
-    _verify_package(base, TEST, test_digest)
-    _verify_runner(base)
-    return base, APP
+    return _lab_pair(base, *digests)
+
+
+def emulator_lab_target(adb, app_apk, test_apk):
+    """Rehearse with the same disposable pair on the named API 26 emulator only."""
+    digests = _digests(app_apk, test_apk)
+    server = [str(adb), "-P", "5038"]
+    serial = "emulator-5590"
+    reason = "Expected the dedicated API 26 browser lab emulator."
+    base = _bind_transport(server, serial, reason, usb=False)
+    _require(_read([*base, "shell", "getprop", "ro.kernel.qemu"]) == "1"
+             and _read([*base, "shell", "getprop", "ro.build.version.sdk"]) == "26", reason)
+    # The emulator console addresses the serial. Pin all shell operations to the original transport.
+    response = _read([*server, "-s", serial, "emu", "avd", "name"])
+    _require(re.fullmatch(r"sg_browser_gateway_api26\r?\nOK\r?", response)
+             and _read([*base, "get-serialno"]) == serial, reason)
+    return _lab_pair(base, *digests)

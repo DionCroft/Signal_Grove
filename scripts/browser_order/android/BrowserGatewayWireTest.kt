@@ -342,23 +342,32 @@ private fun ComposeTestRule.assertReceiptResult(timeline: BrowserTimeline, reply
     }
 }
 
-@RunWith(AndroidJUnit4::class)
-class BrowserGatewayDecisionTest {
-    private val usb = InstrumentationRegistry.getArguments().getString("labUsbForeground") == "true"
+/** Both processes use the same Compose card and wait for their own resumed lab window. */
+abstract class BrowserGatewayCardFixture {
+    private val usb = (InstrumentationRegistry.getArguments().getString("labUsbForeground") ?: "false").toBooleanStrict()
+
+    init {
+        if (usb) {
+            val runner = InstrumentationRegistry.getInstrumentation()
+            check(BuildConfig.DEBUG && runner.targetContext.packageName == "org.hermesmobile.app.browserlab")
+            check(runner.context.packageName == "org.hermesmobile.app.browserlab.test")
+            check(InstrumentationRegistry.getArguments().getString("labControllerLease") == null)
+        }
+    }
+
     @get:Rule val compose: ComposeTestRule = if (usb) createEmptyComposeRule() else createComposeRule()
     private var foreground: ComponentActivity? = null
 
     // Android's USB shell starts the lab's single empty window. Run the same assertions and the same UI
     // in that foreground activity, without ActivityScenario launching a second package on teardown.
-    private fun showCard(marker: File, content: @Composable () -> Unit) {
+    protected fun showCard(marker: File, recovery: Boolean = false, content: @Composable () -> Unit) {
         if (!usb) {
             (compose as ComposeContentTestRule).setContent(content)
             return
         }
         val runner = InstrumentationRegistry.getInstrumentation()
         val target = runner.targetContext.packageName
-        check(BuildConfig.DEBUG && target == "org.hermesmobile.app.browserlab")
-        marker.writeText("browser_foreground_ready")
+        marker.writeText(if (recovery) "browser_recovery_foreground_ready" else "browser_foreground_ready")
         val deadline = SystemClock.elapsedRealtime() + 20_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             runner.runOnMainSync {
@@ -385,7 +394,10 @@ class BrowserGatewayDecisionTest {
             foreground = null
         }
     }
+}
 
+@RunWith(AndroidJUnit4::class)
+class BrowserGatewayDecisionTest : BrowserGatewayCardFixture() {
     private fun decodedPixels(review: BrowserReview): IntArray {
         val bitmap = checkNotNull(decodeBrowserReviewPreview(checkNotNull(review.preview)))
         try {
@@ -519,7 +531,7 @@ class BrowserGatewayDecisionTest {
         val handoff = (args.getString("labControllerLease") ?: "false").toBooleanStrict()
         require(!handoff || ((correction != null || scenario == "stop_during_save") &&
             !restart && args.getString("labUsbForeground") == null))
-        require(!phoneSteps || (!handoff && !usb && args.getString("labReceiptCard") == "true"))
+        require(!phoneSteps || (!handoff && args.getString("labReceiptCard") == "true"))
         require((phoneSteps && (closure != null || scenario in setOf("allow_once", "browser_confirmation_lost_after_commit"))) ||
             observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
@@ -1095,9 +1107,7 @@ class BrowserGatewayDecisionTest {
 
 /** Starts in a fresh process. Admission, replay cursor and order identity are deliberately not test inputs. */
 @RunWith(AndroidJUnit4::class)
-class BrowserGatewayRestartTest {
-    @get:Rule val compose = createComposeRule()
-
+class BrowserGatewayRestartTest : BrowserGatewayCardFixture() {
     @Test
     fun coldStartReadsTheOriginalAdmissionAndVerifiedOrder() {
         val args = InstrumentationRegistry.getArguments()
@@ -1114,7 +1124,8 @@ class BrowserGatewayRestartTest {
         val preferences = context.getSharedPreferences("credentials", 0)
         val before = preferences.all
         var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
-        compose.setContent { displayed?.let { BrowserActivityCard(it, online = true) } }
+        require(args.getString("labPhoneSteps") != "true" || args.getString("labReceiptCard") == "true")
+        showCard(marker, recovery = true) { displayed?.let { BrowserActivityCard(it, online = true) } }
         val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
         val recovered = try {
             runBlocking {

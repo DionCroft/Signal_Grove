@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from android_usb import foreground_identity
 from audit_demo import decision
 from audit_disconnect import check_readback_window, instrumentation
 from audit_guarded_steps import FORM, SPEC, read, verify_programs
@@ -188,9 +189,22 @@ def check_result(name, text, destination, final):
     require(output == expected + "\n", "unexpected browser tool output")
 
 
-def audit_trial(folder):
+def check_foreground(evidence, expected):
+    if expected is None:
+        require("physical_usb_lab" not in evidence and "foreground_lab" not in evidence,
+                "foreground records require an explicit transport and both APKs")
+        return
+    require(exact(evidence.get("foreground_lab"), expected)
+            and evidence.get("physical_usb_lab") is (expected["transport"] == "usb")
+            and evidence.get("android_process_restart_verified") is ("disconnect_all" in evidence)
+            and ("disconnect_all" not in evidence or evidence.get("case") == "phone_ack_lost_after_commit"),
+            "wrong Android transport, APK pair or restart evidence")
+
+
+def audit_trial(folder, expected_lab=None):
     identity, _, scans, saves = check(folder)
     evidence = json.loads((folder / "evidence.json").read_bytes())
+    check_foreground(evidence, expected_lab)
     case, seed = evidence["case"], evidence["seed"]
     require(case in (*CLOSED, *APPROVED) and saves == int(case in APPROVED), "unknown case or effect")
     require(evidence["android_prompt"] is True and evidence["android_activity_verified"] is True
@@ -254,10 +268,12 @@ def audit_trial(folder):
                           browser_calls=len(names), orders=saves, restart=restart, files_scanned=scans)
 
 
-def audit(folders):
+def audit(folders, expected_lab=None):
     runs, sessions, trials = set(), set(), []
     for folder in folders:
-        (run, sid), result = audit_trial(folder.resolve(strict=True))
+        (run, sid), result = audit_trial(folder.resolve(strict=True), expected_lab)
+        if expected_lab:
+            result["foreground_lab"] = expected_lab
         require(run not in runs and sid not in sessions, "duplicate run or conversation")
         runs.add(run)
         sessions.add(sid)
@@ -267,5 +283,11 @@ def audit(folders):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    pair = parser.add_mutually_exclusive_group()
+    pair.add_argument("--emulator-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"))
+    pair.add_argument("--usb-lab-apks", type=Path, nargs=2, metavar=("APP", "TEST"))
     parser.add_argument("folders", type=Path, nargs="+")
-    print(json.dumps(audit(parser.parse_args().folders), indent=2))
+    args = parser.parse_args()
+    paths = args.usb_lab_apks or args.emulator_lab_apks
+    target = foreground_identity("usb" if args.usb_lab_apks else "emulator", *paths) if paths else None
+    print(json.dumps(audit(args.folders, target), indent=2))
