@@ -1,6 +1,28 @@
 # Current development validation — audit follow-up
 
 
+## Isolated browser reviews on Xiaomi · 30 December 2026
+
+**The physical Android 17 phone recovered one approved order after losing its connection to the test gateway.** The original admission produced one final reply and one matching browser receipt. The site recorded one submission and one order. Reopening the same run did not send another prompt or repeat Save.
+
+The [tested source](https://github.com/DionCroft/Signal_Grove/commit/a9b2d8e0a0551581f3af8b26ba4f9c5bc8ffdc89) uses a [separate USB fixture](../scripts/browser_order/android/device/README.md). The Android test signed in to a synthetic account, sent the request through Signal Grove's canonical client and interacted with the actual Compose review card. The isolated host ran the pinned Hermes gateway, Chromium, disposable site and independent verifier. A deterministic inference peer drove fixed browser calls. Each trial used a new session and a fresh site with the same catalogue.
+
+| Xiaomi foreground trials | Verified result |
+| --- | --- |
+| Deny, Stop before Save, correct then deny, unexpected overlay | Four runs, zero submissions. The overlay suppressed the image while the typed fields remained usable. |
+| Unexpected pickup change, quantity and price change, revision change with identical values | Three runs, zero submissions. The old controls disappeared. The read-only comparison survived a disconnect and replay. |
+| Pause and resume, deliberate pickup correction | Each run required a new review. One approved order per run. |
+| Lost phone acknowledgement, Stop while the confirmation was held | Each recovered one existing order. Stop showed reconciliation when the server had already committed the order. |
+| Delayed pickup, stopped controller, live controller with an unchanged page | Each warning appeared after the 15-second threshold and cleared on recovery. Each run continued to one approved order. |
+
+The [evidence summary](contracts/browser-order-usb-evidence.json) records **14 successful phone trials**. Seven saved exactly once and seven recorded zero submissions. All completed runs recovered one prompt and one reply. Three additional host-only cases rejected expiry, a wrong profile and revocation. The original Android 8 emulator path still passed Deny. Across these 18 completed trials the preview audit checked 20 images and scanned 195 records with no matching raw or Base64 PNG signatures.
+
+Two earlier phone builds failed and are excluded from the completed counts. Xiaomi refused a background launch before admission. A foreground retry reached Deny but failed during AndroidX cleanup when it attempted to open an absent companion activity. Both had zero submissions. The final fixture uses one foreground activity from setup through teardown. Each case verifies installed hashes and a matching runner and releases the temporary bridge. Both temporary lab packages were removed after the tests. All five pre-existing Signal Grove APK hashes and Android user IDs matched the baseline. No phone settings were changed.
+
+The ordinary debug build and opt-in instrumentation assembled. Gradle reused its 1,694 passing JVM results for unchanged inputs. Debug lint reported zero errors, 58 warnings and one hint. All 298 Python checks passed.
+
+This demonstrates a foreground lab workflow over USB. The disconnect was an intentional socket closure with the phone still attached. Live pairing, an unscripted owner walkthrough, background availability, physical process loss, untrusted model execution and sustained local inference are separate checks. No live deployment or release APK was involved.
+
 ## Changed browser reviews · 30 December 2026
 
 **All seven unexpected replacements ended with zero Save clicks, submissions and orders.** The [debug implementation](https://github.com/DionCroft/Signal_Grove/commit/be7afa98b6b274161f421b22275b15459a7c30df) compares two authenticated browser observations. When the open review changes, Android removes the old offer and image and shows a read-only comparison. A fresh version with identical fields still invalidates the old decision.

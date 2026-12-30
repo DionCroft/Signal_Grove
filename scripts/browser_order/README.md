@@ -109,6 +109,8 @@ The [control transitions](../../docs/contracts/browser-order-activity-v1.md#cont
 
 ## Verify the Android client
 
+For a separately authorized physical test, follow the [USB lab procedure](android/device/README.md). It uses two test-only application IDs and requires the hashes of both installed packages to match the supplied APKs. Use the default emulator path below for process restart and observation-only checks.
+
 Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the opt-in test from the [Android fixture directory](android/BrowserGatewayWireTest.kt) into app/src/androidTest/java/org/hermesmobile/app/ in that snapshot. Build and install the debug APK and test companion. On Windows the fixture expects the disposable emulator on console port 5590 with a separate ADB server on port 5038.
 
     & $hermesPython -B scripts/browser_order/gateway_wire.py --hermes-source $hermesSource --scratch $wireScratch --android-adb $adb

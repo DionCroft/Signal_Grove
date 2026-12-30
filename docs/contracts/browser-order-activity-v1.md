@@ -110,6 +110,10 @@ Hermes completes a fresh receipt readback while the app is absent. A separate in
 
 ## Validate with Android
 
+The [physical USB fixture](../../scripts/browser_order/android/device/README.md) uses a separate test-only APK pair. It runs the same Android decision test in one foreground window. The host verifies the USB transport and packages before creating a temporary loopback mapping with no rebinding. A readiness marker permits opening the empty test window. Only the resumed activity may display the card. The marker never carries a grant, prompt or completion. Android uses the synthetic account and the same canonical gateway methods as the emulator. Only the order controller can release Save. The host records `physical_usb_lab` after the Android assertions and gateway checks finish. Instrumentation failure, a missing result or a lost mapping fails the trial.
+
+The following procedure is for the regular debug emulator.
+
 Copy the opt-in `BrowserGatewayWireTest.kt` fixture into the debug snapshot's Android test tree, assemble both APKs and install them on the dedicated emulator. Run the gateway order command using a new scratch directory and `--case phone_ack_lost_after_commit --android-adb $adb`.
 
 The observer attaches from Android after the host socket closes at the recorded Save boundary. It checks the prior browser steps, then displays verification from the same run and successive journal event. The host checks the one saved order and original admission. The host test client supplies the decision in this observer scenario.

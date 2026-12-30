@@ -1,0 +1,256 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "source": "a9b2d8e0a0551581f3af8b26ba4f9c5bc8ffdc89",
+  "scope": "Foreground test-only APKs on Xiaomi Android 17 ARM64 over USB",
+  "inference": "deterministic loopback peer",
+  "gateway": "isolated host",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "chromium": "145.0.7632.6",
+  "seed": "sample-01",
+  "test_app_sha256": "e19325f580a46fd795b0efc72805930eda229733ffadab3518f760a7d98d1b1d",
+  "companion_sha256": "f456afc30f1d17c54e28c6a1734d7190fb1ff201ed31eb1d645877b8c47c6089",
+  "earlier_failed_build_trials": [
+    {
+      "reason": "Activity launch refused before admission",
+      "admissions": 0,
+      "submissions": 0,
+      "orders": 0
+    },
+    {
+      "reason": "AndroidX teardown activity unavailable after denial",
+      "admissions": 1,
+      "submissions": 0,
+      "orders": 0
+    }
+  ],
+  "python_tests": 298,
+  "jvm_tests_up_to_date": 1694,
+  "debug_lint": {
+    "errors": 0,
+    "warnings": 58,
+    "hints": 1
+  },
+  "post_trial": {
+    "temporary_packages_removed": 2,
+    "existing_package_hashes_and_uids_matched": 5,
+    "device_settings_changed": false
+  },
+  "completed_audit": {
+    "trials": 18,
+    "checked_crops": 20,
+    "scanned_files": 195,
+    "png_signature_matches": 0,
+    "orders": 7
+  },
+  "each_completed_run": {
+    "prompts": 1,
+    "replies": 1,
+    "admissions_recovered": 1
+  },
+  "trials": [
+    {
+      "client": "usb",
+      "case": "deny",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "observed_quantity_change",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "review_changed"
+      ],
+      "reconnected_after_change": true
+    },
+    {
+      "client": "usb",
+      "case": "phone_ack_lost_after_commit",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "original_admission_recovered": true
+    },
+    {
+      "client": "usb",
+      "case": "cancel_before_save",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "stopping",
+        "cancelled"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "pause_resume",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "paused",
+        "resuming",
+        "review",
+        "saving",
+        "saved",
+        "verified"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "stalled_controller",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "step": "catalogue",
+      "step_age_ms": 15582,
+      "heartbeat_age_ms": 16004,
+      "android_warning_verified": true
+    },
+    {
+      "client": "usb",
+      "case": "delayed_pickup",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "step": "received",
+      "step_age_ms": 15714,
+      "heartbeat_age_ms": 379,
+      "android_warning_verified": true
+    },
+    {
+      "client": "usb",
+      "case": "unchanged_step",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "step": "catalogue",
+      "step_age_ms": 15640,
+      "heartbeat_age_ms": 358,
+      "android_warning_verified": true
+    },
+    {
+      "client": "usb",
+      "case": "stop_during_save",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "saving",
+        "reconciling",
+        "saved",
+        "verified"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "correct_pickup",
+      "submit_attempts": 1,
+      "orders": 1,
+      "tail": [
+        "paused",
+        "resuming",
+        "review",
+        "saving",
+        "saved",
+        "verified"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "observed_revision_change",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "review_changed"
+      ],
+      "reconnected_after_change": true
+    },
+    {
+      "client": "usb",
+      "case": "observed_pickup_change",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "review_changed"
+      ],
+      "reconnected_after_change": true
+    },
+    {
+      "client": "usb",
+      "case": "correct_pickup_deny",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "paused",
+        "resuming",
+        "review",
+        "denied"
+      ]
+    },
+    {
+      "client": "usb",
+      "case": "preview_withheld",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    },
+    {
+      "client": "host",
+      "case": "expired",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    },
+    {
+      "client": "host",
+      "case": "wrong_profile",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    },
+    {
+      "client": "host",
+      "case": "revoked",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    },
+    {
+      "client": "emulator",
+      "case": "deny",
+      "submit_attempts": 0,
+      "orders": 0,
+      "tail": [
+        "denied"
+      ]
+    }
+  ]
+}
