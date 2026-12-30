@@ -113,7 +113,7 @@ def gateway_environment(scratch, home, url, password):
 
 
 @contextmanager
-def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=None):
+def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=None, controller_lease=False):
     home = scratch / "hermes-home"
     home.mkdir()
     password = token_urlsafe(24)
@@ -150,7 +150,14 @@ def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=No
     (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
     with (scratch / "gateway.log").open("wb") as log:
-        with subprocess.Popen([sys.executable, "-B", "-m", "gateway.run"], cwd=source, env=env,
+        command = [sys.executable, "-B", "-m", "gateway.run"]
+        if controller_lease:
+            require(browser_activity is not None, "exclusive control requires the isolated browser lab")
+            env["SIGNAL_GROVE_BROWSER_LAB_LEASE"] = "1"
+            adapter = str(Path(__file__).resolve().with_name("lease_bootstrap.py"))
+            command = [sys.executable, "-B", "-c", "import runpy, sys; "
+                       "runpy.run_path(sys.argv.pop(1), run_name='__main__')", adapter]
+        with subprocess.Popen(command, cwd=source, env=env,
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **options) as process:
             try:
                 with httpx.Client(base_url=origin, trust_env=False, timeout=1.5) as transport:

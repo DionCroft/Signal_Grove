@@ -86,7 +86,14 @@ def register(ctx):
     def change_step(params, *, session_id, **kwargs):
         return control(database, session_id, params)
 
-    ctx.register_rpc("control", change_step)
     ctx.register_rpc("timeline", timeline)
     ctx.register_rpc("review", review)
-    ctx.register_rpc("decide", decide)
+    if os.environ.get("SIGNAL_GROVE_BROWSER_LAB_LEASE") == "1":
+        from .controller_lease import ControllerLease
+        writer = ControllerLease(database)
+        ctx.register_rpc("lease", writer.request)
+        ctx.register_rpc("control", writer.control)
+        ctx.register_rpc("decide", writer.decide)
+    else:
+        ctx.register_rpc("control", change_step)
+        ctx.register_rpc("decide", decide)

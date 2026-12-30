@@ -46,7 +46,18 @@ _TRANSITIONS = {
 _PICKUPS = {"resume_pickup_a": "A", "resume_pickup_b": "B"}
 
 
-def control(path, session_id, params):
+def leased(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='controller'").fetchone() is not None
+
+
+def _writer(db, guard):
+    # Enforce at the write boundary even if a strict journal is opened by the legacy plugin.
+    if leased(db):
+        return guard is not None and guard(db)
+    return guard is None
+
+
+def control(path, session_id, params, *, guard=None):
     """Acknowledge one command at one observed cursor. Never authorize Save here."""
     if type(params) is not dict or type(params.get("command")) is not str:
         return {"version": 1, "status": "invalid"}
@@ -64,6 +75,8 @@ def control(path, session_id, params):
     recorded = {"version": 1, "status": "recorded"}
     cursor, command = params["sequence"], "resume" if pickup else params["command"]
     with transaction(path, write=True) as db:
+        if not _writer(db, guard):
+            return changed
         if not db.execute("SELECT 1 FROM run WHERE run_id = ? AND session_id = ?",
                           (params["run_id"], session_id)).fetchone():
             return changed
@@ -106,7 +119,7 @@ def current_review(event, offer):
             and canonical(event.get("order")) == canonical(offer["order"]))
 
 
-def submit(path, session_id, params, *, clock=now_ms):
+def submit(path, session_id, params, *, clock=now_ms, guard=None):
     if (set(params) != {"session_id", "profile", "review", "choice"}
             or not session_id or params["profile"] != "default"
             or params["session_id"] != session_id
@@ -116,6 +129,8 @@ def submit(path, session_id, params, *, clock=now_ms):
     requested = canonical(params["review"])
     choice = params["choice"]
     with transaction(path, write=True) as db:
+        if not _writer(db, guard):
+            return {"version": 1, "status": "changed"}
         row = db.execute("""
             SELECT review.body, review.expires_ms, review.choice
               FROM review JOIN run USING (run_id)

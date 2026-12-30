@@ -35,6 +35,7 @@ from guarded_form import FormGate
 from guarded_scripts import script as form_script
 from hermes_driver import browser_scripts
 from order_site import OrderSite, SPEC_PATH
+import lease_trial
 from run_browser import Observations, displayed_order, external_browser, locate_page
 from verify_order import matches_request, require, verify, verify_correction, verify_replacement
 
@@ -429,7 +430,7 @@ def read_timeline(channel, sid, run_id=None, after=0):
     return report["run"]
 
 
-def recorded_decision(context, channel, activity, site, offer, expected, choice, *, from_android=False, case=None):
+def recorded_decision(context, channel, activity, site, offer, expected, choice, *, from_android=False, case=None, viewer=None):
     if case == "wrong_profile":
         try:
             channel.call(PLUGIN + "decide", session_id=site.session_id, profile="unserved-lab",
@@ -456,10 +457,16 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
         decision = dict(session_id=site.session_id, profile=site.profile, review=visible["review"], choice=choice)
         result = channel.call(PLUGIN + "decide", **decision)
         require(result == {"version": 1, "status": "recorded"}, "authenticated decision was not recorded")
-        require(channel.call(PLUGIN + "decide", **decision) == result, "same decision changed on retry")
-        opposite = "deny" if choice == "allow_once" else "allow_once"
-        require(channel.call(PLUGIN + "decide", **{**decision, "choice": opposite})["status"] == "decided",
-                "an opposite decision replaced the first one")
+        if isinstance(channel, lease_trial.Peer):
+            channel.finish(offer, choice)
+            if case == "cancel_before_save":
+                lease_trial.refuse_viewer_stop(viewer, "review")
+                send_control(channel, site, "stop")
+        else:
+            require(channel.call(PLUGIN + "decide", **decision) == result, "same decision changed on retry")
+            opposite = "deny" if choice == "allow_once" else "allow_once"
+            require(channel.call(PLUGIN + "decide", **{**decision, "choice": opposite})["status"] == "decided",
+                    "an opposite decision replaced the first one")
 
     if case == "revoked":
         require(site.withdraw_pending(expected, "revoked"), "revocation did not close the review")
@@ -742,7 +749,7 @@ def guarded_steps(context, scenario, site, observe, responses, prior, items, ind
 
 
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
-              android_review=False, android_restart=False):
+              android_review=False, android_restart=False, *, controller_lease=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     changed = case in CHANGED_CASES
@@ -909,7 +916,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             revised = site.stage(expected_review.sku, expected_review.quantity, pickup)
             require(revised.revision > expected_review.revision and revised.action_id != expected_review.action_id,
                     "fixture did not change the exact reviewed order")
-        if not android_review and (cancel or case == "pause_resume" or case in CORRECTION_CASES):
+        viewer = None
+        if controller_lease:
+            channel, viewer = lease_trial.handover(stack, origin, authorization, context, activity, site, offer, case)
+        elif not android_review and (cancel or case == "pause_resume" or case in CORRECTION_CASES):
             # Force the race where Allow was already received but Save has not been dispatched.
             result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice="allow_once")
             require(result["status"] == "recorded", "expected pending decision before control")
@@ -923,7 +933,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 decision = step
             else:
                 decision = recorded_decision(context, channel, activity, site, offer, expected_review,
-                                             choice, from_android=android_review, case=case)
+                                             choice, from_android=android_review, case=case, viewer=viewer)
             activity.discard_preview()
             retired = channel.call(PLUGIN + "review", session_id=sid, profile=site.profile,
                                    run_id=site.run_id, revision=offer["revision"], preview=True)
@@ -988,6 +998,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 if android_review:
                     android_settled("committed")
                 else:
+                    if controller_lease:
+                        lease_trial.refuse_viewer_stop(viewer, "saving")
                     send_control(channel, site, "stop")
                 wait_for_step(context, activity, ("reconciling",), 18)
                 require(not held.timed_out.is_set() and (site.url + "/save", 303) not in observe.responses,
@@ -1069,13 +1081,16 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             expected_tail = ["review_changed"]
         elif cancel:
             expected_tail = ["stopping", "cancelled"]
-        elif case == "pause_resume" or case in CORRECTION_CASES:
-            expected_tail = ["paused", "resuming", "review", *expected_tail]
         elif stop_in_flight:
             expected_tail.insert(1, "reconciling")
+        if controller_lease or case == "pause_resume" or case in CORRECTION_CASES:
+            expected_tail = ["paused", "resuming", "review", *expected_tail]
         require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
                 and [row["sequence"] for row in tail["events"]] == list(range(5, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
+        if controller_lease:
+            result["controller_lease"] = lease_trial.confirm_replay(
+                channel, viewer, offer, first_timeline["events"] + tail["events"], case)
         if correction:
             resume = tail["events"][1]
             require(resume["pickup"] == correction["pickup"] and resume["revision"] == prior["revision"],
@@ -1167,6 +1182,8 @@ def main():
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
+    parser.add_argument("--controller-lease", action="store_true",
+                        help="Two authenticated host peers on the disposable gateway with a scoped adapter")
     parser.add_argument("--reference-selector", action="store_true",
                         help="Split catalogue and review with an isolated deterministic choice, host controls only")
     parser.add_argument("--android-selector", choices=("reference", "steps", "models"),
@@ -1185,6 +1202,11 @@ def main():
         parser.error("USB requires --android-adb and --android-review. Restart is emulator-only.")
     guest = None
     cases = args.case or RECOVERY_CASES
+    if args.controller_lease:
+        cases = args.case or tuple(lease_trial.CASES)
+        if (args.android_adb or args.android_review or args.android_selector or args.reference_selector
+                or any(c not in lease_trial.CASES for c in cases)):
+            parser.error("Controller lease requires a dedicated two-socket handoff case")
     if args.android_selector:
         if (args.reference_selector or args.android_adb or args.android_review or args.android_process_restart
                 or not args.selector_adb or not args.selector_dex):
@@ -1223,18 +1245,20 @@ def main():
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
             scenario = Scenario(prompt, selector=args.reference_selector, guest=guest)
-            activity = BrowserActivity(folder / "browser-activity.sqlite")
+            activity = BrowserActivity(folder / "browser-activity.sqlite", controller_lease=args.controller_lease)
             with external_browser(playwright, args.chromium.resolve(), folder) as (browser, endpoint):
                 context, = browser.contexts
                 with inference_peer(scenario) as peer:
                     with gateway(source, folder, peer, browser_endpoint=endpoint,
-                                 browser_activity=activity.path) as (origin, public_origin, password):
+                                 browser_activity=activity.path, controller_lease=args.controller_lease
+                                 ) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
                         android = (partial(android_viewer, args.android_adb.resolve(), origin, password, folder,
                                            usb_apks=args.usb_lab_apks) if args.android_adb else None)
                         try:
                             evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
-                                                 activity, android, args.android_review, args.android_process_restart)
+                                                 activity, android, args.android_review, args.android_process_restart,
+                                                 controller_lease=args.controller_lease)
                         except BaseException:
                             scenario.release()
                             raise

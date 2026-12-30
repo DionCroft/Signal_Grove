@@ -5,13 +5,14 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from plugin.controller_lease import create_controller, handoff_state
 from plugin.preview import PreviewBuffer
 from plugin.review_inbox import append, canonical, latest, now_ms, transaction
 from verify_order import matches_request
 
 
 class BrowserActivity:
-    def __init__(self, path):
+    def __init__(self, path, *, controller_lease=False):
         self.path = path
         self._last_beat = 0.0
         self._preview = None
@@ -23,6 +24,8 @@ class BrowserActivity:
                     expires_ms INTEGER NOT NULL, choice TEXT CHECK (choice IN ('allow_once', 'deny')),
                     received_ms INTEGER);
             """)
+            if controller_lease:
+                create_controller(connection)
 
     @contextmanager
     def _write(self):
@@ -174,8 +177,12 @@ class BrowserActivity:
                     or not 0 <= received < offer["expires_ms"]):
                 return "refused"
             # A witnessed page can still be wrong. Never issue a site grant for a failed task.
-            if choice == "allow_once" and not matches_request(site.catalogue, offer["order"]):
-                return "refused"
+            if choice == "allow_once":
+                if not matches_request(site.catalogue, offer["order"]):
+                    return "refused"
+                state = handoff_state(db, offer["id"])
+                if state != "ready":
+                    return state
             if not site.decide(expected, choice, profile=site.profile, session_id=site.session_id,
                                ttl=remaining, deadline=offer["expires_ms"] / 1000):
                 return "refused"
