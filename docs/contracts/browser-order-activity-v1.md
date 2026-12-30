@@ -29,6 +29,14 @@ The typed order holds SKU, quantity, pickup, GBP and total in pence. The plugin 
 
 The fixture controller updates the heartbeat separately from browser progress. Reading the timeline does not refresh the heartbeat. The card distinguishes a delayed gateway pickup, stale controller heartbeat and an unchanged step while the controller is still reporting. A pending review can wait without automatically being labelled stalled as long as the controller reports. Saving and verifying appear as separate states. The canonical admission receipt establishes conversation completion.
 
+## Verified receipt on the activity card
+
+With `--receipt-card`, the disposable gateway advertises the integer `verified_receipt: 1` on every non-null run, including empty deltas. Only the terminal `verified` event must then carry `reference`, a string matching the entire pattern `ORDER-[0-9A-F]{12}`. The marker is independent of `controller_lease`. Unmarked v1 runs keep their original schema. A missing, changed or newly added marker during replay, a misplaced or malformed reference, a repeated verification or a different order invalidates the update.
+
+The controller obtains the reference from a new receipt page. Before it publishes the event, the browser tool result, visible price, order fields, independent ledger and submit counts must agree. A Save click, redirect, assistant message or completed prompt alone cannot populate the reference. The earlier `saved` step still says verification is pending.
+
+For a verified order, Android shows the receipt number and reviewed fields, including the exact total. A declined order has no receipt. The card explains which result to trust if the reply disagrees. This guidance is fixed for those outcomes. The app does not classify arbitrary text or replace the chat transcript. No reply grants another submission. See the [isolated trials](../../scripts/browser_order/README.md#test-a-contradictory-final-reply).
+
 ## Review and decide
 
 When the latest observation is a review, call `plugin.signal-grove-browser-lab.review` for the selected session, default profile, run ID and review revision. Hermes authorizes the socket for that exact session through its plugin RPC gate. A live offer includes an opaque one-use ID, operation, loopback destination, normalized order and expiry. The app compares the response to the observed page revision, shows the exact fields and destination, and checks the device is foreground and unlocked again before sending the decision.

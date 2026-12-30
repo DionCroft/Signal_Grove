@@ -151,6 +151,40 @@ The [browser activity contract](../../docs/contracts/browser-order-activity-v1.m
 
 Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host refusal cases expired, changed_review, wrong_profile, stale_revision and revoked use the same independent verifier.
 
+### Test a contradictory final reply
+
+Use the same pinned Windows lab, synthetic owner and opt-in Android emulator fixture as the [handoff test](#transfer-control-to-the-android-emulator). Use fresh scratch folders for each invocation. No model or phone is required. The controlled peer changes only its final message. The browser, approval, independent ledger and receipt readback run normally.
+
+```powershell
+$order = "scripts/browser_order/gateway_order.py"
+$common = @("--hermes-source", $hermesSource, "--chromium", $chromium, "--seed", "sample-01", "--receipt-card")
+& $hermesPython -B scripts/browser_order/test_receipt_replay.py
+if ($LASTEXITCODE) { throw "Receipt replay checks failed" }
+& $hermesPython -B $order @common --scratch (Join-Path $scratch "reference")
+if ($LASTEXITCODE) { throw "Reference failed" }
+& $hermesPython -B $order @common --contradict-reply --scratch (Join-Path $scratch "conflict")
+if ($LASTEXITCODE) { throw "Conflict trial failed" }
+$device = @("--android-review", "--android-adb", $adb)
+foreach ($case in "phone_ack_lost_after_commit", "deny") {
+    & $hermesPython -B $order @common @device --case $case --contradict-reply --scratch (Join-Path $scratch $case)
+    if ($LASTEXITCODE) { throw "Device check failed for $case" }
+}
+& $hermesPython -B $order @common @device --case phone_ack_lost_after_commit --contradict-reply --android-process-restart --disconnect-all --scratch (Join-Path $scratch "restart-conflict")
+if ($LASTEXITCODE) { throw "Cold recovery failed" }
+```
+
+For the rest of the [receipt checks](../../docs/VALIDATION.md#verified-browser-receipts--30-december-2026), use the same variables and a fresh directory per row or per Android case. Each row lists the additional options after the common arguments.
+
+| Client | Options |
+| --- | --- |
+| Host refusals | Repeat `--case` for `wrong_profile`, `expired`, `changed_review`, `observed_quantity_change`, `cancel_before_save`, `revoked`, `stale_revision` and `early_pickup_allow`. |
+| Emulator restart | `@device --case phone_ack_lost_after_commit --android-process-restart` |
+| Emulator handoff | `@device --controller-lease --case correct_pickup`, then separately with `correct_pickup_deny`. |
+| Emulator closure | `@device --case observed_quantity_change`, then separately with `cancel_before_save`. |
+| Legacy controls | Drop `--receipt-card` from `$common`. Run `--case browser_confirmation_lost_after_commit` on the host and `@device --case phone_ack_lost_after_commit` on the emulator. |
+
+The [receipt extension](../../docs/contracts/browser-order-activity-v1.md#verified-receipt-on-the-activity-card) is opt-in. Remove both new switches to check the original protocol. Use `--contradict-reply` only for the four default cases. The controlled peer denies a successful Save or returns a fictitious reference on Deny. Its false reply stays in history and `reply_matches_receipt` stays false. The Android check separately verifies the activity card and the original prompt result. Keep these fault injections out of model scoring. A successful recovery must still have one submission, one row and one final reply. A refusal must have no submissions, rows or card reference.
+
 ### Check late decisions after reconnect
 
 Use two unused scratch paths with the pinned setup above. The first invocation reopens the session over a new authenticated socket after each refusal. It checks that both forms of the review RPC return no offer, sends both late choices, and verifies that the controller stays closed with no clicks, submissions or orders. The wrong-profile case checks the rightful owner's access before the controller closes the run and checks closure before the original deadline.

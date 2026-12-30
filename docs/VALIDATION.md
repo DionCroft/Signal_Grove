@@ -1,6 +1,26 @@
 # Current development validation — audit follow-up
 
 
+## Verified browser receipts · 30 December 2026
+
+**A false chat reply could neither create nor erase the receipt on the Android activity card.** With the [receipt extension](contracts/browser-order-activity-v1.md#verified-receipt-on-the-activity-card) enabled, a verified order displayed its reference, SKU B2, quantity 3, Pickup B and £6.15. A decline displayed no receipt. Both outcomes carry guidance about conflicting messages. The card uses verified fields and leaves the original assistant answer intact. It does not attempt to interpret natural language.
+
+The [tested source](https://github.com/DionCroft/Signal_Grove/commit/7e0282b14dd2c3b6ff8223e87e658162d04b231f) used the [sample order](contracts/browser-order-v1.json), pinned Hermes `77f21ebb`, a controlled inference peer, the native browser tool and disposable Chromium 145.0.7632.6. The [reproduction steps](../scripts/browser_order/README.md#test-a-contradictory-final-reply) deliberately inject a false failure after a real save or a fictitious success after denial. These exercises test client recovery and verification. They give no model a passing score.
+
+| Isolated exercise | Runs | Submissions / rows | What was checked |
+| --- | ---: | ---: | --- |
+| Host, ordinary and conflicting replies | 8 | 6 / 6 | Approval, denial, lost browser confirmation and lost client acknowledgement, each with both kinds of reply. |
+| Host, negative controls | 8 | 0 / 0 | Wrong profile, expiry, changed review, observed quantity change, cancellation, revocation, stale revision and premature approval. |
+| Android 8, conflicting replies | 3 | 2 / 2 | False success on Deny, false failure after disconnect and false failure after app process death with all viewers gone. |
+| Android 8, ordinary replies | 5 | 2 / 2 | Restart, pickup correction with approval, pickup correction with denial, page replacement and cancellation. |
+| Original v1 protocol | 2 | 2 / 2 | Lost browser confirmation on host and lost acknowledgement on Android without the new marker. |
+
+All 26 runs had one original prompt and one final reply. A separate read of the completed lab databases compared run and session identity, transcript, submit attempts, stored orders, typed events and the last reviewed fields. Each of the 12 approved runs had exactly one submission and one record. The other 14 had no submission or receipt. The seven injected contradictions remained recorded as incorrect replies.
+
+In the Android restart with a false failure, the gateway had no attached viewers for 1.52 seconds. It verified the order during that interval. A new process recovered the original admission, event sequence and matching reference. In the handoff cases, changing pickup retired the earlier Allow and required a second review. Approval saved only the revised order. Denial saved nothing. A quantity change by the page closed the review.
+
+**Checks.** 1,706 JVM tests passed with no skips, including 24 browser timeline tests. The four replay tests and 458 existing Python checks passed. The debug app and instrumentation companion built offline. Debug lint reported 0 errors, 58 warnings and 1 hint, with no findings in the changed files. Both installed emulator APKs matched the builds and retained the lab signing identity. This used the debug card and synthetic owner on API 26. No physical phone, live inference, production gateway or release package was involved.
+
 ## Experimental Testing browser and agent results · 30 December 2026
 
 **Stock Nemotron saved the correct row once, then incorrectly reported that nothing was saved.** Treat the verified receipt as the authoritative result. A missing confirmation or a model's claim that no row exists cannot authorize a second write.
