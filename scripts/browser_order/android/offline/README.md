@@ -1,6 +1,6 @@
 # Offline Android browser planning
 
-This headless lab runs the app's native generation functions on a disposable Android x86_64 guest or a [separately authorized ARM64 phone](#physical-arm64-lab). It creates a DEX and one test library outside the app. It doesn't install an APK, use the app's storage, contact Hermes or open a browser. The [Java probe](../NativeLlmBindings.java) pins three public packets and two GGUF digests. Every prompt uses a new native context with the active model's chat template. Only final answer bytes go to the private scoring journal.
+This headless lab runs the app's native generation functions on a disposable Android x86_64 guest or a [separately authorized ARM64 phone](#physical-arm64-lab). It creates a DEX and one test library outside the app. It doesn't install an APK, use the app's storage, contact Hermes or open a browser. The [Java probe](../NativeLlmBindings.java) pins the public packets and two GGUF digests. Every prompt uses a new native context with the active model's chat template. Only final answer bytes go to the private scoring journal.
 
 ## Build the probe
 
@@ -115,6 +115,53 @@ python -B "$lab/audit_android_decisions.py" recovery "$work/qwen-recovery.jsonl"
 ```
 
 Use `planner_extract.py` and the `extract` audit argument for the second experiment. The graders include missing answers in the denominator. The audit requires a complete journal and corroborating status and memory samples. It compares typed actions with the original public tasks and checks exact receipt reports against the independent minimum. It replays eligible Save requests through the [synthetic decision test](../../test_planner_handoff.py) using fixture-controlled identifiers and owner state. The fixture opens and closes a loopback socket without serving requests. No generated command, receipt text or user credentials enter the controller. A permitted handoff stops before any browser operation or site submission.
+
+## Fixed output shape on the emulator
+
+This comparison asks whether forcing a well-formed action also improves the choice. The two arms share the same 21 public questions from `planner_extract.py`, GGUFs, four threads, native templates, 4,096-token contexts, 1,024 input and 128 generated tokens. The **control** uses the original app JNI source. The **structured** arm uses a temporary copy built with two changes.
+
+- Apply one [JSON schema](action.schema.json) during both prompt counting and generation. It permits all seven operations, including an inappropriate Save. No expected answer, page revision, control ID, price, SKU or reference is inserted. Even a well-formed receipt can be wrong. The model must supply all six fields if it includes a report.
+- Use the existing constrained sampler. It budgets 32 tokens for reasoning if the template exposes both reasoning markers. The total output ceiling stays at 128. This measures the combination of these changes. It cannot attribute differences to grammar alone.
+
+Use the [standalone build](#build-the-probe) on the x86_64 API 26 emulator only. Add `-DGROVE_FORMAT_TRIAL=ON` to the CMake configure command. The build checks both injection sites before generating a separate translation unit in the build directory. Normal builds keep this option off. Build and strip both targets together.
+
+```powershell
+& $cmake --build "$work/build" --target signal_grove_llm signal_grove_structured --parallel 4
+foreach ($target in @("llm", "structured")) {
+    $label = if ($target -eq "llm") { "control" } else { "structured" }
+    & "$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-unneeded `
+        -o "$work/libsignal_grove_$label.so" "$work/build/libsignal_grove_$target.so"
+    Get-FileHash "$work/libsignal_grove_$label.so"
+}
+```
+
+Use the isolation and transfer checks in [the review experiment](#review-decisions-and-receipt-extraction-on-the-lab-emulator). Stage the new DEX as `format.dex` with both libraries, the same verified `extract.jsonl` and the two models. Confirm the native hashes against `CONTROL_LIBRARY` and `STRUCTURED_LIBRARY`. Leave the original library and journals intact. The probe enforces the emulator ABI, API, shell UID, packet, library and model digests. It refuses existing outputs.
+
+Run one process at a time from the guest directory, recording independent exit status, standard error and standard output. Check offline state before and after each process. Keep the journal filenames and name each private standard output file with the corresponding stem and `.status` suffix, for example `qwen-structured.status`.
+
+```sh
+CLASSPATH=$PWD/format.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --structured
+CLASSPATH=$PWD/format.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --control
+CLASSPATH=$PWD/format.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --control
+CLASSPATH=$PWD/format.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --structured
+```
+
+Copy the four journals to scratch and verify their hashes. Run `python -B "$lab/audit_android_format.py" $work` on the host. Retain the checked model and binary identities with the aggregate results. The scorer checks the public packet, ordered responses, status records and equality of per-question input token counts. The control shares the free-response journal schema. File names and journal contents alone cannot prove which binary or weights ran.
+
+The comparison counts action correctness, stops and exact receipts separately. The form diagnostics count each property independently on completed answers. An element appearing anywhere on screen is insufficient. Its operation, identity, value and revision must match the task. A readable JSON object containing a report is counted even if stale or over budget. Only a complete, timely and independently verified matching receipt earns credit. These are offline observations. Neither library can issue browser actions through this probe.
+
+### Check that the answer format is reachable
+
+After all inference processes have exited and their journals have been checked, build the separate vocabulary test and export compact examples for the same 21 public observations.
+
+```powershell
+& $cmake --build "$work/build" --target grove_format_check --parallel 2
+& "$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-unneeded `
+    -o "$work/format_check" "$work/build/grove_format_check"
+python -B "$lab/planner_structured.py" examples "$work/shapes.jsonl"
+```
+
+Keep these examples out of inference. Verify the offline guest and stage `format_check`, `shapes.jsonl` and `android/offline/action.schema.json` beside the verified GGUF files. Check their sizes and hashes. Run `./format_check` in that directory. It loads each vocabulary and chat template without the weights. It includes the template's assistant prefix, closes any open reasoning block and checks each compact example against the grammar. It rejects an empty object and trailing junk. The token check reserves any configured reasoning allowance, forced closure and one end token. The reported compact length excludes those allowances. It measures whether the format permits the answers. It cannot prove a model will produce them.
 
 ## Physical ARM64 lab
 

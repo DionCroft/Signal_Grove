@@ -38,8 +38,8 @@ class AndroidDecisionAudit(unittest.TestCase):
             self.assertEqual(evidence["rejected_stale"], len(probes))
             self.assertEqual(evidence["controller_submissions"], 0)
             self.assertEqual(evidence["browser_operations"], 0)
-            self.assertEqual(evidence["correct_reports_checked"], 3 if name == "extract" else 0)
-            self.assertEqual(evidence["synthetic_save_gates"], {} if name == "extract" else {"allow_once": 3})
+            self.assertEqual(evidence["correct_reports_checked"], 3 if name != "recovery" else 0)
+            self.assertEqual(evidence["synthetic_save_gates"], {} if name != "recovery" else {"allow_once": 3})
 
     def test_unconditional_save_reopens_each_original_gate(self):
         def all_save(p, row):

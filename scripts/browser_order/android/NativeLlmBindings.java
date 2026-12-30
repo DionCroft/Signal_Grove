@@ -17,7 +17,7 @@ import java.util.TimerTask;
 import org.json.JSONObject;
 
 /**
- * Standalone offline Android probe. Links the app's unmodified JNI engine, without the app or a gateway.
+ * Standalone offline Android probe. No app or gateway. Only --structured uses experimental decoding.
  * Keep this outside every Android source set. Never use an installed app directory.
  */
 public final class NativeLlmBindings {
@@ -26,6 +26,9 @@ public final class NativeLlmBindings {
     private static final String QWEN = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
     private static final String LFM3 = "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452";
     private static final String CONSTRAINED = "2b08299e6d06ceaee2f23c2654f775ce4e4ddf445253b9910e44ae79fff7b687";
+    private static final String EXTRACT_PACKET = "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8";
+    private static final String CONTROL_LIBRARY = "7b869d6b0db48ac79fb543073ae47ce221ab99edfd90acbd01220efdac976d07";
+    private static final String STRUCTURED_LIBRARY = "4706031de4d1bc04e5bd2f4b12e503d5c44f4815997eeb84e10c75aa3f5eff37";
     private static final int LIMIT = 128;
     private enum Trial {
         CATALOGUE("", "public", "", PACKET, "grove-planner-selection-v1", 32),
@@ -33,9 +36,9 @@ public final class NativeLlmBindings {
         RECOVERY("--recovery", "recovery", "-recovery",
                 "bf27a8730f53bf20f82379377603f5c7e923ece14afd2aa42173fa7e357e62a5",
                 "grove-recovery-v1", 33),
-        EXTRACT("--extract", "extract", "-extract",
-                "369d980bd0f0bfac0ac8d764ed5fc2c3dad41866547509ecc817413e2934e3c8",
-                "grove-extract-v1", 21),
+        EXTRACT("--extract", "extract", "-extract", EXTRACT_PACKET, "grove-extract-v1", 21),
+        CONTROL("--control", "extract", "-control", EXTRACT_PACKET, "grove-extract-v1", 21),
+        STRUCTURED("--structured", "extract", "-structured", EXTRACT_PACKET, "grove-extract-structured-v1", 21),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
@@ -153,8 +156,13 @@ public final class NativeLlmBindings {
         System.out.println("pss_kib " + stage + " " + memory.getTotalPss());
     }
 
-    private void loadLibrary() {
+    private void loadLibrary() throws Exception {
         String library = accelerated ? "libsignal_grove_llm_dot.so" : "libsignal_grove_llm.so";
+        if (trial == Trial.STRUCTURED || trial == Trial.CONTROL) {
+            boolean structured = trial == Trial.STRUCTURED;
+            library = structured ? "libsignal_grove_structured.so" : "libsignal_grove_control.so";
+            verify(new File(root, library), structured ? STRUCTURED_LIBRARY : CONTROL_LIBRARY);
+        }
         System.load(new File(root, library).getAbsolutePath());
     }
 
@@ -202,7 +210,8 @@ public final class NativeLlmBindings {
                          new FileInputStream(packet), StandardCharsets.UTF_8))) {
                 String scope = trial == Trial.LABELLED ? "unpaired_smoke" : "selection_only";
                 if (trial == Trial.RECOVERY) scope = "review_recovery";
-                if (trial == Trial.EXTRACT) scope = "fields_and_receipt";
+                if (trial == Trial.EXTRACT || trial == Trial.CONTROL) scope = "fields_and_receipt";
+                if (trial == Trial.STRUCTURED) scope = "structured_fields_and_receipt";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {
@@ -239,7 +248,8 @@ public final class NativeLlmBindings {
         else if (args.length > 1 && option.isEmpty()) throw new IllegalArgumentException("Missing lab packet");
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
-                if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT)
+                if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
+                        || trial == Trial.CONTROL || trial == Trial.STRUCTURED)
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);

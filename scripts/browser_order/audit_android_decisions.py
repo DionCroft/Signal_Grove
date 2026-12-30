@@ -11,12 +11,13 @@ from planner_action import parse_action
 import planner_extract
 from planner_lab import distribution, line, rows
 import planner_recovery
+import planner_structured
 from planner_suite import SMOKE, compact, probes
 from test_planner_handoff import rehearse
 from verify_order import matches_request, require
 
 
-TRIALS = {"recovery": planner_recovery, "extract": planner_extract}
+TRIALS = {"recovery": planner_recovery, "extract": planner_extract, "structured": planner_structured}
 
 
 def _eligible(answer):

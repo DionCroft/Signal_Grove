@@ -52,7 +52,49 @@ endforeach()
 add_subdirectory("${llama_src}" llama.cpp)
 
 add_library(signal_grove_llm SHARED "${app_cpp}/signal_grove_llm.cpp")
-target_include_directories(signal_grove_llm PRIVATE "${llama_src}/common")
-target_link_libraries(signal_grove_llm PRIVATE llama-common llama android log)
-target_compile_options(signal_grove_llm PRIVATE -Wall -Wextra -Werror=return-type)
-target_link_options(signal_grove_llm PRIVATE -Wl,-z,max-page-size=16384)
+
+# Optional diagnostic only. Leave the normal JNI target, APK and helpers unchanged.
+# Generate a separate translation unit, failing on drift at either experiment hook.
+option(GROVE_FORMAT_TRIAL "Enable the standalone action format comparison" OFF)
+if(GROVE_FORMAT_TRIAL)
+    if(NOT ANDROID_ABI STREQUAL "x86_64" OR NOT ANDROID_PLATFORM_LEVEL EQUAL 26)
+        message(FATAL_ERROR "Use the dedicated x86_64 API 26 emulator for the action format comparison")
+    endif()
+    set(engine "${app_cpp}/signal_grove_llm.cpp")
+    set(schema "${CMAKE_CURRENT_SOURCE_DIR}/action.schema.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${engine}" "${schema}")
+    file(READ "${engine}" source)
+    file(READ "${schema}" shape)
+    set(inputs "auto input = signal_grove::local_chat_inputs(helper_ids);")
+    set(budget "apply_local_chat_sampling(session, vocab, sampling, limit, env->GetArrayLength(helper_choices) != 0);")
+    foreach(hook IN ITEMS inputs budget)
+        string(FIND "${source}" "${${hook}}" first)
+        string(FIND "${source}" "${${hook}}" last REVERSE)
+        if(first LESS 0 OR NOT first EQUAL last)
+            message(FATAL_ERROR "Check the structured trial hook ${hook}")
+        endif()
+    endforeach()
+    string(REPLACE "${inputs}" "${inputs}
+    if (!helper_ids.empty()) throw std::invalid_argument(\"unexpected choices\");
+    input.json_schema = R\"shape(${shape})shape\";" source "${source}")
+    string(REPLACE "${budget}" "apply_local_chat_sampling(session, vocab, sampling, limit, true);"
+           source "${source}")
+    set(variant "${CMAKE_CURRENT_BINARY_DIR}/structured.cpp")
+    file(CONFIGURE OUTPUT "${variant}" CONTENT "${source}" @ONLY)
+    add_library(signal_grove_structured SHARED EXCLUDE_FROM_ALL "${variant}")
+    target_include_directories(signal_grove_structured PRIVATE "${app_cpp}")
+
+    # Vocabularies and the grammar only. Never link example answers into the trial.
+    add_executable(grove_format_check EXCLUDE_FROM_ALL format_check.cpp)
+    target_include_directories(grove_format_check PRIVATE "${app_cpp}" "${llama_src}/common" "${llama_src}/src")
+    target_link_libraries(grove_format_check PRIVATE llama-common llama android log)
+endif()
+
+foreach(engine_target IN ITEMS signal_grove_llm signal_grove_structured)
+    if(TARGET "${engine_target}")
+        target_include_directories(${engine_target} PRIVATE "${llama_src}/common")
+        target_link_libraries(${engine_target} PRIVATE llama-common llama android log)
+        target_compile_options(${engine_target} PRIVATE -Wall -Wextra -Werror=return-type)
+        target_link_options(${engine_target} PRIVATE -Wl,-z,max-page-size=16384)
+    endif()
+endforeach()
