@@ -17,7 +17,7 @@ import java.util.TimerTask;
 import org.json.JSONObject;
 
 /**
- * Standalone offline Android probe. No app or gateway. Only --structured uses experimental decoding.
+ * Standalone offline Android probe. No app or gateway. Structured trials use experimental decoding.
  * Keep this outside every Android source set. Never use an installed app directory.
  */
 public final class NativeLlmBindings {
@@ -39,6 +39,9 @@ public final class NativeLlmBindings {
         EXTRACT("--extract", "extract", "-extract", EXTRACT_PACKET, "grove-extract-v1", 21),
         CONTROL("--control", "extract", "-control", EXTRACT_PACKET, "grove-extract-v1", 21),
         STRUCTURED("--structured", "extract", "-structured", EXTRACT_PACKET, "grove-extract-structured-v1", 21),
+        CHECKLIST("--checklist", "checklist", "-checklist",
+                "a743d60e676ba318f255fcd7e339a19d91e3f835fab9d1d8acb45317d11746bd",
+                "grove-checklist-v1", 21),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
@@ -158,8 +161,8 @@ public final class NativeLlmBindings {
 
     private void loadLibrary() throws Exception {
         String library = accelerated ? "libsignal_grove_llm_dot.so" : "libsignal_grove_llm.so";
-        if (trial == Trial.STRUCTURED || trial == Trial.CONTROL) {
-            boolean structured = trial == Trial.STRUCTURED;
+        boolean structured = trial == Trial.STRUCTURED || trial == Trial.CHECKLIST;
+        if (structured || trial == Trial.CONTROL) {
             library = structured ? "libsignal_grove_structured.so" : "libsignal_grove_control.so";
             verify(new File(root, library), structured ? STRUCTURED_LIBRARY : CONTROL_LIBRARY);
         }
@@ -212,6 +215,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.RECOVERY) scope = "review_recovery";
                 if (trial == Trial.EXTRACT || trial == Trial.CONTROL) scope = "fields_and_receipt";
                 if (trial == Trial.STRUCTURED) scope = "structured_fields_and_receipt";
+                if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {
@@ -249,7 +253,7 @@ public final class NativeLlmBindings {
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
                 if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
-                        || trial == Trial.CONTROL || trial == Trial.STRUCTURED)
+                        || trial == Trial.CONTROL || trial == Trial.STRUCTURED || trial == Trial.CHECKLIST)
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);

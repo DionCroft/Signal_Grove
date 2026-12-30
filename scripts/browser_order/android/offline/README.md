@@ -163,6 +163,27 @@ python -B "$lab/planner_structured.py" examples "$work/shapes.jsonl"
 
 Keep these examples out of inference. Verify the offline guest and stage `format_check`, `shapes.jsonl` and `android/offline/action.schema.json` beside the verified GGUF files. Check their sizes and hashes. Run `./format_check` in that directory. It loads each vocabulary and chat template without the weights. It includes the template's assistant prefix, closes any open reasoning block and checks each compact example against the grammar. It rejects an empty object and trailing junk. The token check reserves any configured reasoning allowance, forced closure and one end token. The reported compact length excludes those allowances. It measures whether the format permits the answers. It cannot prove a model will produce them.
 
+### Compare instructions with the same decoder
+
+Keep the verified structured library, models, emulator and offline checks above. The [checklist packet](../../planner_checklist.py) changes the wording for each type of page. It keeps all 21 public page observations, revisions, controls and required actions unchanged. No new context is carried from one question to another. Compare it with the structured run, retaining any missed valid receipts and any false reports separately.
+
+```powershell
+python -B "$lab/planner_checklist.py" export "$work/checklist.jsonl"
+```
+
+Stage the rebuilt DEX as `checklist.dex` and the packet as `checklist.jsonl` with the same size and digest checks. Keep the old journals. Run each process separately in the offline guest and capture standard output to its own status file.
+
+```sh
+CLASSPATH=$PWD/checklist.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --checklist
+CLASSPATH=$PWD/checklist.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --checklist
+```
+
+Transfer the checked journals to scratch. Use the following command for each model, substituting its name. The original lab audit still requires an exact, complete receipt report. Checklist prompt lengths differ from the original prompts, so these results do not meet the equal-input-token requirement of the earlier decoder comparison.
+
+```powershell
+python -B "$lab/audit_android_decisions.py" checklist "$work/lfm3-checklist.jsonl" "$work/lfm3-checklist.status"
+```
+
 ## Physical ARM64 lab
 
 Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.

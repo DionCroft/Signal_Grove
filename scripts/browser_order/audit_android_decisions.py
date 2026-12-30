@@ -8,6 +8,7 @@ from pathlib import Path
 from audit_android_replay import _bytes, _memory
 from order_site import catalogue
 from planner_action import parse_action
+import planner_checklist
 import planner_extract
 from planner_lab import distribution, line, rows
 import planner_recovery
@@ -17,7 +18,8 @@ from test_planner_handoff import rehearse
 from verify_order import matches_request, require
 
 
-TRIALS = {"recovery": planner_recovery, "extract": planner_extract, "structured": planner_structured}
+TRIALS = {"recovery": planner_recovery, "extract": planner_extract,
+          "structured": planner_structured, "checklist": planner_checklist}
 
 
 def _eligible(answer):
