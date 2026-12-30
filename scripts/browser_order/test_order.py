@@ -119,6 +119,25 @@ class OrderTests(unittest.TestCase):
                    catalogue=self.site.catalogue, case="allow_once", expected_submits=1,
                    expected_writes=1, browser={"saw_catalogue": False})
 
+    def test_standard_receipt_requires_exact_field_and_counter_types(self):
+        self.assertTrue(self.decide("allow_once"))
+        self.assertEqual(self.save(), "committed")
+        with self.site.db() as db:
+            reference, = db.execute("SELECT reference FROM orders").fetchone()
+        order = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
+        form = dict(action=self.review.action_id, revision=str(self.review.revision))
+        browser = dict(saw_catalogue=True, review=order, save_count=1, submit_count=1,
+                       submitted_form=form, fresh_receipt=(reference, order), confirmation_lost=False)
+        arguments = dict(run_id=self.site.run_id, profile=self.site.profile, session_id=self.site.session_id,
+                         destination=self.site.url + "/save", catalogue=self.site.catalogue,
+                         case="allow_once", expected_submits=1, expected_writes=1)
+        self.assertTrue(verify(self.site.db_path, browser=browser, **arguments)["receipt_match"])
+        for changes in (dict(review=dict(order, quantity=3.0)), dict(submit_count=True), dict(save_count=1.0),
+                        dict(confirmation_lost=0), dict(saw_catalogue=1),
+                        dict(fresh_receipt=(reference, dict(order, total_pence=615.0)))):
+            with self.subTest(change=changes), self.assertRaises(AssertionError):
+                verify(self.site.db_path, browser=dict(browser, **changes), **arguments)
+
     def test_corrected_denial_needs_new_closed_review_and_zero_attempts(self):
         before = dict(sku="B2", quantity=3, pickup="B", currency="GBP", total_pence=615)
         correction = dict(before=before, pickup="A")

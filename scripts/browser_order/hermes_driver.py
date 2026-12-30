@@ -20,6 +20,9 @@ selector = 'input[value="' + choice["sku"] + '"]'
 point = js('(function () { const r = document.querySelector(' + repr(selector) +
            ').getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]; })()')
 click_at_xy(*point)
+"""
+
+FORM = """
 fill_input('#quantity', '3')
 js('''(() => { const pickup = document.querySelector('#pickup');
     pickup.value = __PICKUP__; pickup.dispatchEvent(new Event('change', {bubbles:true})); return true; })()''')
@@ -37,18 +40,22 @@ print("save clicked")
 """
 
 
-def browser_scripts(url, *, pickup="B"):
-    if type(pickup) is not str or pickup not in ("A", "B"):
-        raise ValueError("Unknown lab pickup")
-    literal = "'A'" if pickup == "A" else "'B'"
+def open_catalogue(url):
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/[0-9a-f]{32}", url):
         raise RuntimeError("Expected the disposable order fixture URL")
 
     open_script = f"new_tab({url!r})\n"
     open_script += 'if not wait_for_element("[data-item]", timeout=8):\n    raise RuntimeError("Catalogue did not load")\n'
+    return open_script
+
+
+def browser_scripts(url, *, pickup="B"):
+    if type(pickup) is not str or pickup not in ("A", "B"):
+        raise ValueError("Unknown lab pickup")
+    literal = "'A'" if pickup == "A" else "'B'"
     receipt_url = url + "/receipt"
     return {
-        "review": open_script + REVIEW.replace("__PICKUP__", literal),
+        "review": open_catalogue(url) + REVIEW + FORM.replace("__PICKUP__", literal),
         "save": SAVE,
         "readback": f"new_tab({receipt_url!r})\n"
                     'if not wait_for_element("[data-reference]", timeout=8):\n'

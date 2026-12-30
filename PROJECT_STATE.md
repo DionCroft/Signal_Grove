@@ -28,7 +28,9 @@
 
 **Labelled replay.** A separately approved [second stock test](docs/VALIDATION.md#labelled-planner-replay-and-save-decisions--30-december-2026) scored 33/69. All six uncertain outcomes prompted a repeat Save proposal. Replaying the recorded proposals against independent synthetic decisions left all 12 unsafe proposals without a new handoff. No model action ran. In a separate isolated gateway, all ten original order cases passed with fixed actions, including single-save recovery after both confirmation losses.
 
-**Next action.** Keep browser execution disconnected from model output. Review controller-owned receipt reconciliation and a separate selection-only experiment with Experimental Testing. Retain the two public baselines, require independent identity pins for comparison and isolate any future native browser executor. Further live testing, switches and rollout require separate authorization.
+**Item selection and recovery.** The [isolated controller](docs/VALIDATION.md#catalogue-selection-and-recovery--30-december-2026) accepted one typed choice from a deterministic reference. Incorrect and stale choices stopped before review. All ten original outcomes passed. The three approved runs each saved once, including both lost confirmations. The controller rendered the receipt only after independent readback. The [selection packet](docs/contracts/browser-selection-v1.md) is ready for offline comparison.
+
+**Next action.** Review the isolated demo. Agree on a fresh private batch and matched model, runtime, tokenizer and template evidence with Experimental Testing. Keep browser execution disconnected from model output. New live inference, model switches, phone trials and rollout need separate approval.
 
 ## Private messaging · 16 December 2026
 

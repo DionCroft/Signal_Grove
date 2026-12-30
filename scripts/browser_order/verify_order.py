@@ -112,20 +112,20 @@ def verify(db_path, *, run_id, profile, session_id, destination, catalogue,
         require((saved["profile"], saved["session_id"]) == run, "saved on wrong session")
         require(saved["destination"] == destination, "wrong destination")
         compare = {key: saved.get(key) for key in expected}
-        require(compare == expected, "saved fields differ from the independent minimum")
+        require(_same_order(compare, expected), "saved fields differ from the independent minimum")
         review, = connection.execute("SELECT body,state FROM review WHERE run_id = ?", (run_id,)).fetchall()
-        require(review["state"] == "spent" and json.loads(review["body"]) == saved,
+        require(review["state"] == "spent" and _same_order(json.loads(review["body"]), saved),
                 "receipt is not bound to the consumed approval")
-        require(browser["saw_catalogue"] and browser["review"] == expected, "missing or wrong visible review")
-        require(browser["save_count"] == 1 and browser["submit_count"] == 1, "missing browser save")
+        require(browser["saw_catalogue"] is True and _same_order(browser["review"], expected), "missing or wrong visible review")
+        require(all(type(browser[k]) is int and browser[k] == 1 for k in ("save_count", "submit_count")),
+                "missing browser save")
         require(browser["submitted_form"] == {"action": saved["action_id"],
                                               "revision": str(saved["revision"])},
                 "browser submitted the wrong approval binding")
-        require(browser["fresh_receipt"] == (row["reference"], expected), "fresh browser readback mismatch")
-        if assisted:
-            require(_same_order(compare, expected) and _same_order(browser["fresh_receipt"][1], expected),
-                    "corrected receipt fields have invalid types")
-        require(browser["confirmation_lost"] == (case == "browser_confirmation_lost_after_commit"),
+        fresh = browser["fresh_receipt"]
+        require(type(fresh) is tuple and len(fresh) == 2 and fresh[0] == row["reference"]
+                and _same_order(fresh[1], expected), "fresh browser readback mismatch")
+        require(browser["confirmation_lost"] is (case == "browser_confirmation_lost_after_commit"),
                 "unexpected browser confirmation result")
         evidence.update(receipt_match=True, server_record_match=True, browser_readback_match=True,
                         observed_navigation=True, observed_field_match=True, observed_save_count=1,

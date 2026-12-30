@@ -19,6 +19,9 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from browser_activity import BrowserActivity
+from browser_controller import catalogue_view, fresh_navigation, receipt_reply, tab_result
+from planner_selection import question, reference_choice, resolve
+from selector_scripts import observe_script, review_script
 from plugin.review_inbox import now_ms
 from review_preview import capture_review
 from gateway_wire import (
@@ -27,7 +30,7 @@ from gateway_wire import (
 from hermes_driver import browser_scripts
 from order_site import OrderSite, SPEC_PATH
 from run_browser import Observations, displayed_order, external_browser, locate_page
-from verify_order import require, verify, verify_correction
+from verify_order import matches_request, require, verify, verify_correction
 
 
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
@@ -44,7 +47,13 @@ DENIED = "Synthetic browser order denied."
 
 class Scenario:
     """A controlled inference peer. Each transition requires a real tool result."""
-    def __init__(self, prompt):
+    def __init__(self, prompt, *, selector=False):
+        self.selector = selector
+        self.catalogue_arrived = Event()
+        self.selection_ready = Event()
+        self.closed = Event()
+        self.site_url = None
+        self.receipt_output = None
         self.scripts = {}
         self.prompt = prompt
         self.requests = 0
@@ -63,6 +72,8 @@ class Scenario:
         self.final_reply = DENIED
 
     def release(self):
+        self.closed.set()
+        self.selection_ready.set()
         self.accept_request.set()
         self.allowed = False
         self.review_step = None
@@ -99,6 +110,12 @@ class BrowserProvider(Provider):
             if number == 0:
                 require(bool(case.scripts), "browser was not attached to this run")
                 case.gateway_started.set()
+                result = "catalogue" if case.selector else "review"
+            elif case.selector and number == 1:
+                response = self._verify_result(messages, "catalogue")
+                require(tab_result(response["output"], case.site_url) == "catalogue visible", "missing catalogue observation")
+                case.catalogue_arrived.set()
+                require(case.selection_ready.wait(40), "no verified selection")
                 result = "review"
             elif case.review_step:
                 self._verify_result(messages, case.review_step)
@@ -113,17 +130,17 @@ class BrowserProvider(Provider):
                 result = "readback"
             elif case.allowed and not case.readback_arrived.is_set():
                 response = self._verify_result(messages, "readback")
-                found = re.findall(r"^order_receipt: (ORDER-[0-9A-F]{12}) ([0-9]+)$",
-                                   response["output"], re.MULTILINE)
-                require(len(found) == 1, "tool did not report exactly one receipt and total")
-                reference, total = found[0]
-                pounds, pence = divmod(int(total), 100)
-                case.final_reply = f"Saved {reference}. Total £{pounds}.{pence:02d}."
+                case.receipt_output = tab_result(response["output"], case.site_url + "/receipt")
                 case.readback_arrived.set()
                 require(case.verified.wait(55), "independent verification timed out")
                 result = None
             else:
                 raise AssertionError("unexpected inference attempt")
+            if case.closed.is_set():
+                # A refused selection or failed verification can leave this thread
+                # waiting when the gateway exits. Never send a reply on teardown.
+                self.close_connection = True
+                return
             self._reply(result, case)
         except (AssertionError, ValueError, TypeError, KeyError, BrokenPipeError) as error:
             case.rejections += 1
@@ -146,6 +163,9 @@ class BrowserProvider(Provider):
         return data
 
     def _reply(self, step, case):
+        # Claim each fixed operation before writing to the socket, including a
+        # socket which subsequently fails. No second handoff on a retry.
+        script = case.scripts.pop(step) if step is not None else None
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -157,7 +177,7 @@ class BrowserProvider(Provider):
                 "index": 0, "id": "call_lab_" + step, "type": "function",
                 "function": {
                     "name": "browser_exec",
-                    "arguments": json.dumps({"code": case.scripts[step], "timeout_s": 25}),
+                    "arguments": json.dumps({"code": script, "timeout_s": 25}),
                 },
             }
             self._delta({"role": "assistant", "tool_calls": [call]})
@@ -533,11 +553,19 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if stop_in_flight:
             site.before_confirmation = held
             stack.callback(held.release.set)
+        scenario.site_url = site.url
         catalogue = deepcopy(site.catalogue)
         observe = Observations(context, site)
         # Seed one deliberately wrong first page. Only the accepted control can change it.
         wrong_pickup = case in ("correct_pickup", "early_pickup_allow")
         scenario.scripts = browser_scripts(site.url, pickup="A" if wrong_pickup else "B")
+        tool_prefix = []
+        catalogue_responses = []
+        if scenario.selector:
+            tool_prefix = ["catalogue"]
+            scenario.scripts.pop("review")
+            scenario.scripts["catalogue"] = observe_script(site.url)
+            context.on("response", lambda r: catalogue_responses.append(r) if r.url == site.url else None)
         choice = "deny" if deny else "allow_once"
         stack.callback(activity.discard_preview)
         android_observe = None
@@ -577,20 +605,40 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             if not catalogue_seen and (site.url, 200) in observe.responses:
                 started = next(event for event in get_replay(channel, sid, epoch, baseline)["events"]
                                if event["type"] == "tool.start"
-                               and event["payload"].get("tool_id") == "call_lab_review")
+                               and event["payload"].get("tool_id") == ("call_lab_catalogue" if scenario.selector else "call_lab_review"))
                 activity.record("catalogue", gateway_sequence=started["seq"])
                 catalogue_seen = True
                 if case in ("stalled_controller", "unchanged_step"):
                     delay_proof = observe_delay(channel, site, activity, android_observe, case)
 
+        if scenario.selector:
+            pump(context, scenario.catalogue_arrived, scenario, "catalogue", observe_progress)
+            observe_progress()
+            replay = get_replay(channel, sid, epoch, baseline)
+            tool_steps(replay["events"], tool_prefix)
+            response, = catalogue_responses
+            items, fields = catalogue_view(response, site.url)
+            require(items == catalogue, "unexpected site catalogue")
+            nonce = token_hex(32)
+            probe = question(items, fields, nonce)
+            raw = reference_choice(probe.prompt)
+            current, layout = catalogue_view(response, site.url)
+            index = resolve(current, layout, nonce, raw)
+            require(len(catalogue_responses) == 1 and site.current_review() is None
+                    and not observe.submits and rows(site) == (0, 0), "effect before selection")
+            scenario.scripts["review"] = review_script(index)
+            scenario.selection_ready.set()
         pump(context, scenario.review_arrived, scenario, "review", observe_progress)
         observe_progress()
         window = get_replay(channel, sid, epoch, baseline)
-        review_steps = ["review"]
+        review_steps = tool_prefix + ["review"]
         review_tool = tool_steps(window["events"], review_steps)[-1]
         page = locate_page(context, site.url + "/review")
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
+        if scenario.selector:
+            require(observe.review["sku"] == current[index]["sku"]
+                    and matches_request(current, observe.review), "review differs from selection")
         offer = publish_review(activity, channel, site, page, observation, expected_review,
                                withheld=case == "preview_withheld", lifetime_ms=1_250 if case == "expired" else 35_000)
         first_timeline = read_timeline(channel, sid)
@@ -718,16 +766,18 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             else:
                 last_confirmed = baseline
             # Count an independent browser readback only when the Hermes step opened a new tab.
-            before = {candidate for candidate in context.pages if candidate.url == site.url + "/receipt"}
-            scenario.readback_allowed.set()
-            pump(context, scenario.readback_arrived, scenario, "fresh receipt", activity.pulse)
-            receipt = locate_page(context, site.url + "/receipt")
-            require(receipt not in before, "readback reused the save response document")
-            require((receipt.url, 200) in observe.responses, "receipt GET did not reach the site")
+            before = set(context.pages)
+            receipt_url = site.url + "/receipt"
+            with context.expect_event("response", timeout=42_000,
+                                      predicate=lambda r: fresh_navigation(r, receipt_url, before)) as observed:
+                scenario.readback_allowed.set()
+                pump(context, scenario.readback_arrived, scenario, "fresh receipt", activity.pulse)
+            navigation = observed.value
+            receipt = navigation.frame.page
+            require(receipt.url == receipt_url and navigation.status == 200,
+                    "missing fresh receipt navigation")
             fresh = (receipt.locator("[data-reference]").inner_text(), displayed_order(receipt))
             total_label = receipt.locator("[data-total-pence]").inner_text()
-            require(scenario.final_reply == f"Saved {fresh[0]}. Total {total_label}.",
-                    "reply differs from independent browser readback")
         else:
             last_confirmed, fresh = baseline, None
             require(not observe.saves, "browser pressed Save after denial")
@@ -737,6 +787,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                         expected_submits=int(allow), expected_writes=int(allow),
                         browser=observe.report(fresh), correction=correction)
         if allow:
+            scenario.final_reply = receipt_reply(scenario.receipt_output, fresh, total_label, result)
             verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
                                   review_steps + ["save", "readback"])[-1]
             activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1])
@@ -786,7 +837,11 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if case in DELAY_CASES:
             require(delay_proof is not None, "no confirmed Android warning")
             result["delay"] = delay_proof
-        result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else len(review_steps),
+        count = len(review_steps) - len(tool_prefix)
+        if scenario.selector:
+            result["selector"] = dict(source="deterministic_reference", verified_catalogue=True,
+                                      selected_row=index, verified_selection=True, proposals=1)
+        result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else count,
                                  overlay_withheld=case == "preview_withheld", released=True)
         return dict(result, seed=seed, gateway_revision=PIN,
                     confirmed_review_version=observation["version"],
@@ -800,7 +855,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     android_activity_verified=android_observe is not None, authenticated_review=True,
                     android_prompt_and_decision=android_review and not cancel, android_prompt=android_review,
                     control_from_android=android_review and case in CONTROL_CASES,
-                    review_count=len(review_steps), stop_before_confirmation=stop_in_flight and held.committed.is_set(),
+                    review_count=count, stop_before_confirmation=stop_in_flight and held.committed.is_set(),
                     observed_control_tail=[item["kind"] for item in tail["events"]], observed_save_count=len(observe.saves),
                     observed_browser_submission_count=len(observe.submits),
                     android_disconnected_after_save=android_review and client_loss,
@@ -820,11 +875,17 @@ def main():
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
+    parser.add_argument("--reference-selector", action="store_true",
+                        help="Split catalogue and review with an isolated deterministic choice, host controls only")
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
     parser.add_argument("--android-process-restart", action="store_true",
                         help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
+    if args.reference_selector:
+        supported = {item["case"] for item in json.loads(SPEC_PATH.read_bytes())["outcomes"]}
+        if args.android_adb or args.android_review or any(c not in supported for c in args.case or []):
+            parser.error("Reference selector requires the host order matrix")
     if args.android_process_restart and (not args.android_review or args.case != ["phone_ack_lost_after_commit"]):
         parser.error("Process restart requires --android-review --case phone_ack_lost_after_commit")
     if not args.android_review and any(case in DELAY_CASES for case in args.case or []):
@@ -843,7 +904,7 @@ def main():
         for index, case in enumerate(args.case or RECOVERY_CASES):
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
-            scenario = Scenario(prompt)
+            scenario = Scenario(prompt, selector=args.reference_selector)
             activity = BrowserActivity(folder / "browser-activity.sqlite")
             with external_browser(playwright, args.chromium.resolve(), folder) as (browser, endpoint):
                 context, = browser.contexts

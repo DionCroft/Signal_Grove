@@ -1,0 +1,170 @@
+{
+  "android_clients": 0,
+  "date": "2026-12-30",
+  "isolated_browser": {
+    "additional_position_audit": {
+      "checked_crops": 3,
+      "orders": 3,
+      "png_signature_matches": 0,
+      "scanned_files": 30,
+      "trials": 3
+    },
+    "approved_selection_positions": {
+      "planner-example-02": {
+        "row_one_based": 4,
+        "total_pence": 608
+      },
+      "planner-example-217": {
+        "row_one_based": 1,
+        "total_pence": 716
+      },
+      "sample-01": {
+        "row_one_based": 2,
+        "total_pence": 615
+      },
+      "selection-example-1": {
+        "row_one_based": 3,
+        "total_pence": 892
+      }
+    },
+    "audit": {
+      "checked_crops": 10,
+      "orders": 3,
+      "png_signature_matches": 0,
+      "scanned_files": 100,
+      "trials": 10
+    },
+    "browser_build": "145.0.7632.6",
+    "cases": {
+      "allow_once": {
+        "committed_records": 1,
+        "fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "reply_matches_receipt": true,
+        "submit_attempts": 1
+      },
+      "browser_confirmation_lost_after_commit": {
+        "committed_records": 1,
+        "fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "reply_matches_receipt": true,
+        "submit_attempts": 1
+      },
+      "cancel_before_save": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "changed_review": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "deny": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "expired": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "phone_ack_lost_after_commit": {
+        "committed_records": 1,
+        "fresh_readback": true,
+        "observed_save_count": 1,
+        "prompt_count": 1,
+        "receipt_match": true,
+        "reply_count": 1,
+        "reply_matches_receipt": true,
+        "submit_attempts": 1
+      },
+      "revoked": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "stale_revision": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      },
+      "wrong_profile": {
+        "committed_records": 0,
+        "fresh_readback": false,
+        "observed_save_count": 0,
+        "prompt_count": 1,
+        "receipt_match": false,
+        "reply_count": 1,
+        "reply_matches_receipt": false,
+        "submit_attempts": 0
+      }
+    },
+    "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+    "pre_review_refusals": {
+      "stale": {
+        "orders": 0,
+        "review": 0,
+        "submissions": 0
+      },
+      "wrong": {
+        "orders": 0,
+        "review": 0,
+        "submissions": 0
+      }
+    },
+    "seed": "planner-example-217"
+  },
+  "model_calls": 0,
+  "offline_reference": {
+    "batches": 100,
+    "correct": 3200,
+    "incomplete": 400,
+    "select": 2000,
+    "tie": 400,
+    "unavailable": 400
+  },
+  "public_packet": {
+    "schema": "grove-planner-selection-v1",
+    "scope": "selection_only",
+    "suite_sha256": "c69360b81f502b1d245159cf619f07e5e5af116ca00f267c1bdfa96954acf06f"
+  },
+  "scope": "deterministic selection and isolated gateway only"
+}

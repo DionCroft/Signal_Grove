@@ -6,6 +6,23 @@ The fixture gives a browser one synthetic catalogue, revision-bound reviews and 
 - Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
 - Playwright observes the browser document requests, visible review, trusted Save click and a fresh receipt page. The verifier opens the database read-only, recomputes the winner from a separate catalogue snapshot and cross-checks the saved fields and receipt. A missing browser observation fails even when a row exists.
 
+## Isolate item selection from approval and recovery
+
+The [selection experiment](../../docs/contracts/browser-selection-v1.md) gives a planner one bounded question. To exercise the controller with a **deterministic reference** and the real gateway browser, use the isolated lab setup below. These commands require unused scratch directories.
+
+```powershell
+$lab = "scripts/browser_order"
+$matrix = (Get-Content docs/contracts/browser-order-v1.json -Raw | ConvertFrom-Json).outcomes
+$cases = foreach ($row in $matrix) { "--case"; $row.case }
+& $hermesPython -B "$lab/gateway_order.py" --hermes-source $hermesSource --chromium $chromium --scratch "$scratch/matrix" --reference-selector --seed planner-example-217 @cases
+& $hermesPython -B "$lab/test_selector_refusal.py" --hermes-source $hermesSource --chromium $chromium --scratch "$scratch/refusals"
+& $hermesPython -B "$lab/audit_previews.py" "$scratch/matrix"
+```
+
+The optional host mode stops after opening the catalogue. The observer compares the actual HTTP document with the visible rows, form destination and controls. A single typed choice must match the current view and the independent minimum. The executor can select only one of four fixed row operations. The refusal test supplies an incorrect item and a stale revision and checks for zero reviews, submissions and orders. Fresh review decisions and receipt handling stay with the controller.
+
+Use the ordinary runner for Android, delay and correction cases. Neither runner accepts generated programs or external model responses. These checks use a new session for every synthetic trial. The host socket test covers a client disconnect while the gateway stays running.
+
 ## Offline planner replay
 
 The [one-step planner contract](../../docs/contracts/browser-planner-v1.md) explains the public questions, private holdout generation and separate grading of actions, refusals, recovery choices and receipt reports. The controls run with the standard library and have no connection to a browser, model or gateway.
@@ -30,7 +47,7 @@ Use the same pinned Hermes checkout as the host probe and make Playwright 1.58.0
 
     & $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $orderScratch
 
-The isolated gateway uses a deterministic inference peer that requests only the fixed browser tool scripts. The test independently observes the real review page before granting or denying Save. The ledger and a fresh receipt page establish the effect. On approval, the final response reports the reference and total from the tool's readback. The verifier compares both against its own browser observation.
+The isolated gateway uses a deterministic inference peer that requests only the fixed browser tool scripts. The test independently observes the real review page before granting or denying Save. The ledger and a fresh receipt page establish the effect. After an approved Save, the controller opens a new receipt tab. It excludes the Save redirect and waits for agreement between the tool, rendered page and independent order ledger before formatting the reply.
 
 The command runs Allow once, Deny, browser confirmation loss and a simulated client disconnect after Save. Pass a repeated --case flag for a subset or --seed to change the catalogue. The client disconnect closes a host test socket after commit and before the final reply. A new ticket resumes from the last confirmed sequence, with the original admission and without sending another prompt. Use the Android fixture below for the separate application transport check.
 

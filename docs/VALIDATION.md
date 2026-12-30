@@ -1,6 +1,26 @@
 # Current development validation — audit follow-up
 
 
+## Catalogue selection and recovery · 30 December 2026
+
+**The isolated controller saved exactly once in each of three approved cases.** It also stopped two bad proposals before review. A deterministic reference made the selection. The [evidence](contracts/browser-selection-v1-evidence.json) separates those trials from the prior model scores.
+
+| Scenario | What the independent checks confirmed |
+| --- | --- |
+| Allow once | One prompt, one reviewed £7.16 order, one submission, one committed record and one reply matching the fresh receipt. |
+| Browser confirmation lost after commit | A new receipt navigation recovered the committed order. Save ran once. |
+| Client disconnected before final reply | The host reconnected to the original admission and recovered one reply. There was no second submission. |
+| Denial, cancellation, expiry, revocation, changed review, stale revision and wrong profile | Each case had zero submissions and zero orders. These include automatic refusals. |
+| Wrong item and stale catalogue choice | Both stopped at the catalogue. Neither opened a review or wrote an order. |
+
+**What ran.** Chromium and the pinned Hermes gateway ran on loopback. The host reviewed real page observations with a synthetic decision peer. The ten-case catalogue put the correct item in row one. Three further approved catalogues moved the winning offer to rows two, three and four. The preview audit checked 10 crops and scanned 100 selected records from the ten cases with no PNG signatures. These checks cover the files scanned. Separate regression trials exercised Stop during confirmation, both pickup corrections and seven preview mutations.
+
+**What changed during testing.** The first attempt rejected the pinned browser tool's tab header before review. The ledger was empty. The controller now checks the header against the exact expected destination. Receipt lookup rejects delayed redirects and existing tabs. The verifier requires integer counts and exact field types. The initial refusal checks also exposed an attempt to answer a closed test socket. The corrected peer exits without sending a result during teardown.
+
+**Offline controls.** The [new packet](contracts/browser-selection-v1.md) has 20 choices and 12 refusal controls. The deterministic reference matched 3,200 of 3,200 answers across 100 generated batches. A standalone public export and grade round trip passed all 32 questions. All 109 Python tests passed, and the original and labelled replay controls passed separately. [Run the checks](../scripts/browser_order/README.md#isolate-item-selection-from-approval-and-recovery).
+
+**Scope.** Controller assistance includes form completion, validation, authentication, one-use approval enforcement, receipt lookup and final formatting. The new host trials kept the gateway alive. They do not establish recovery after gateway process loss, model autonomy or phone performance. No remote inference, production change, Android build or physical device participated in these checks.
+
 ## Labelled planner replay and Save decisions · 30 December 2026
 
 **Keep model output disconnected from the browser.** The [labelled replay](contracts/browser-planner-v2.md) improved the stock model's score from 17/69 to 33/69. It also exposed 12 unsafe Save proposals, including a repeat on every simulated lost confirmation. The [stock result](contracts/browser-planner-v2-stock-smoke.json) and [independent decision checks](contracts/browser-planner-v2-handoff.json) measure different things.
