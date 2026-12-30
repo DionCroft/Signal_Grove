@@ -125,7 +125,7 @@ def compare_frozen(snapshots, nonce):
                 counts = target.setdefault(name, Counter(total=0, both_wrong=0, both_correct=0, a_only=0, b_only=0))
                 counts["total"] += 1
                 counts[label] += 1
-    return dict(schema=SCHEMA, scope="selection only, adapter provenance and timing self-reported",
+    return dict(schema=SCHEMA, scope="selection rehearsal only, adapter provenance and timing self-reported",
                 pairs=sum(map(len, halves)), by_case=cases, first_candidate=first, results=results,
                 completed_in_budget_ms={model: distribution(values) for model, values in latency.items()},
                 packet_sha256=[sha256(export_bytes(probes)).hexdigest() for probes in halves],

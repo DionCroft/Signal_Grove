@@ -40,6 +40,18 @@ class NemotronRequestTests(unittest.TestCase):
                     finished_ns=start + answer["latency_ms"] * 1_000_000 + 999_999,
                     attempts=1, fresh_context=True, fallback=False))
 
+    def seal(self):
+        for n, sample in enumerate(self.base.observations):
+            group = self.trace[n * 16:(n + 1) * 16]
+            sample.update(schema="grove-nemotron-observation-v2", requests_sha256=sha256(lines(*group)).hexdigest())
+
+    def with_inputs(self):
+        for n, event in enumerate(self.trace):
+            answer = self.base.blocks[n // 16][n % 16 + 1]
+            event.update(schema="grove-nemotron-request-v2", input_count=answer["input_tokens"],
+                         input_sha256=digest([n // 32, n % 16] + [2] * (answer["input_tokens"] - 2)))
+        self.seal()
+
     def check(self, records):
         self.base.observer.write_bytes(lines(*self.base.observations))
         self.requests.write_bytes(lines(*records))
@@ -51,15 +63,77 @@ class NemotronRequestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(rows)
 
-    def test_all_requests_verified_without_disclosing_dispatch_details(self):
+    def test_legacy_trace_cannot_establish_equal_inputs(self):
         result = self.check(self.trace)
+        self.assertEqual(result["input_parity"], "unobserved")
+        self.assertIn("rehearsal", result["scope"])
+        self.assertEqual(result["observations"]["matched_input_pairs"], 0)
+        self.assertEqual(result["observations"]["verified_requests"], 64)
+
+    def test_all_requests_verified_without_disclosing_dispatch_details(self):
+        self.with_inputs()
+        result = self.check(self.trace)
+        self.assertEqual(result["input_parity"], "matched")
+        self.assertEqual(result["observations"]["matched_input_pairs"], 32)
         self.assertEqual(result["observations"]["verified_requests"], 64)
         self.assertEqual(result["pairs"], 32)
         self.assertEqual(result["browser_outcome"], "not_tested")
         public = compact(result)
         for row in self.trace:
-            for field in ("prompt_sha256", "response_sha256", "effective_sha256", "context_id", "request_id"):
+            for field in ("prompt_sha256", "input_sha256", "response_sha256", "effective_sha256",
+                          "context_id", "request_id"):
                 self.assertNotIn(row[field], public)
+
+    def test_changed_rendering_in_either_half_with_recomputed_trace_seal(self):
+        self.with_inputs()
+        # Includes a timeout in reversed B2/A2 order. Both calls still reported 280 inputs.
+        answer = self.base.blocks[2][5]
+        answer.update(status="timeout", output="", output_tokens=0)
+        self.trace[36]["response_sha256"] = digest(answer)
+        self.base.update_block(2)
+        self.seal()
+        self.assertEqual(self.check(self.trace)["input_parity"], "matched")
+        for index in (16, 36, 52):
+            prior = self.trace[index]["input_sha256"]
+            self.trace[index]["input_sha256"] = tag("other order")
+            self.seal()
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.check(self.trace)
+            self.trace[index]["input_sha256"] = prior
+
+    def test_block_seal_binds_both_matching_fingerprints(self):
+        self.with_inputs()
+        for index in (0, 16):
+            self.trace[index]["input_sha256"] = tag("same changed evidence")
+        with self.assertRaises(ValueError):
+            self.check(self.trace)
+
+    def test_malformed_or_reused_evidence_even_when_both_sides_match(self):
+        self.with_inputs()
+        prior = [self.trace[n].copy() for n in (0, 16)]
+        for changes in (dict(input_count=True), dict(input_count=281), dict(input_sha256="0" * 64),
+                        dict(input_sha256=None), dict(input_sha256="a" * 63), dict(input_sha256="A" * 64),
+                        dict(input_count=0, input_sha256=None), dict(input_sha256=self.trace[1]["input_sha256"])):
+            for index, row in zip((0, 16), prior, strict=True):
+                self.trace[index] = dict(row, **changes)
+            self.seal()
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.check(self.trace)
+
+    def test_v2_with_no_log_is_rehearsal_and_mixed_versions_are_rejected(self):
+        legacy = self.base.observations[0].copy()
+        first = self.trace[0].copy()
+        self.with_inputs()
+        result = self.base.check(self.base.observations)
+        self.assertIn("rehearsal", result["scope"])
+        self.assertEqual(result["input_parity"], "unobserved")
+        self.trace[0] = first
+        self.seal()
+        with self.assertRaises(ValueError):
+            self.check(self.trace)
+        self.base.observations[0] = legacy
+        with self.assertRaises(ValueError):
+            self.base.check(self.base.observations)
 
     def test_mid_block_change_invisible_at_both_endpoints(self):
         self.base.check(self.base.observations)

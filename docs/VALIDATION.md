@@ -1,6 +1,21 @@
 # Current development validation — audit follow-up
 
 
+## Nemotron input comparison · 30 December 2026
+
+**The offline rehearsal matched 64 synthetic inputs across 32 pairs.** This tests the [serving observer](../scripts/browser_order/planner_pair_observer.py) and [offline grader](../scripts/browser_order/planner_nemotron.py). No model ran. The observer compared token counts and fingerprints after simulated chat formatting. The grader independently checked both orders, A1/B1 and B2/A2, against the corresponding questions and block records.
+
+| Synthetic case | Outcome |
+| --- | --- |
+| Swap two tokens without changing the prompt or count | The observer stopped the second dispatch. The grader separately rejected unequal evidence in either model order, including a timeout. |
+| Fail before inference on one request | Both candidates kept all 32 questions in the score. Only 63 inputs and 31 pairs were observed, so the report was limited to rehearsal. |
+| Change the matching fingerprints on both sides | The block digest check rejected the altered trace. |
+| Submit legacy records or omit the request log | The report showed no observed input parity. Mixed versions failed validation. |
+
+**Checks.** All 433 Python tests passed across planner (375), demo audit (9), review (21), order (14) and preview (14). A separate [command-line run](contracts/browser-selection-v1.md#bind-a-nemotron-score-to-the-observed-run) verified the complete rehearsal, the missing-log downgrade and refusal to score a changed A2 fingerprint even after recalculating the block digest. Keep the batch file produced by the preparation command byte-for-byte intact, including its single LF ending.
+
+**Still open.** These checks establish consistency of supplied records. Real stock and Armin measurements require a separately authorized instrumented serving host. Input parity alone says nothing about answer quality, browser control or recovery.
+
 ## Browser recovery after all viewers disconnect · 30 December 2026
 
 **Five scenarios passed twice with fresh synthetic data.** Each group produced five original prompts, five terminal replies and four approved orders. The denied review created no order. Every approved run had one submission, one order and a matching receipt. The [public summary](contracts/browser-disconnect-v1.json) represents one complete group. Both groups produced the same summary.

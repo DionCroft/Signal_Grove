@@ -92,9 +92,10 @@ The [response adapter](../../scripts/browser_order/planner_pair_adapter.py) and 
 1. Construct `Observer(destination, packets=paths, packet_sha256=digests, warmup_sha256=digest)` with the two agreed files in part order and the digest of the agreed warm-up procedure bytes. It retains the expected prompt IDs and hashes. Use the default monotonic clock for measurements.
 2. Call `warmup(sequence, procedure, effective)` immediately before each warm-up. Supply the current measured settings, including all fields required for a block sample below. The public pins check those observations. They cannot supply them. After the warm-up call `warmup_finished(ok=success)`, take a fresh sample, then call `ready(effective)`.
 3. For this block, the adapter calls `run_block(packet, destination, sequence=n, packet_sha256=digest, pins=pins, generate=transport)`. Its transport receives the exact user string once per question. No system examples, prior turns or tool definitions belong in that call. The service must enforce the context and time budgets. It must disable retries and fallback.
-4. At actual dispatch call `dispatch(prompt, effective, request_id=rid, context_id=cid, fresh_context=fresh)`. The request and context identifiers must be stable, distinct, nonempty strings from the serving system. Reuse must preserve identity across the whole experiment. Never invent substitute IDs. The observer salts them in one namespace for the trial. Stop if the actual context identity or effective settings cannot be observed.
-5. At completion call `complete(request_id=rid, context_id=cid, attempts=count, fallback=used, output=text, status=status, input_tokens=inputs, output_tokens=outputs)` with the actual result. Forward the two returned timestamps as `started_ns` and `finished_ns` alongside exactly the four result fields to the adapter. This measures inference on the host and excludes client transport time. Preserve explicit failures. An interrupted transport leaves a dispatch in the private adapter journal. Do not resume an interrupted block or replay its last prompt.
-6. Take another independent sample and call `close_block(effective)`. The observer derives its own digest of the expected result bytes using the observed answers and the first and last dispatch times. It clears its temporary answer buffer and writes the block sample. Start a new adapter process for the next part, even when the same model runs twice.
+4. After the service applies the chat template and tokenizer, call `dispatch(prompt, effective, request_id=rid, context_id=cid, fresh_context=fresh, input_ids=ids)` immediately before inference. Pass the full ordered input sequence, including special tokens and any cached prefix, without batch padding. Capture what the engine actually admits. A client-side rendering or usage count cannot establish that. The request and context identifiers must be stable, distinct, nonempty strings from the serving system. Reuse must preserve identity across the whole experiment. Never invent substitute IDs. The observer salts them in one namespace for the trial. Stop if the actual context identity or effective settings cannot be observed.
+5. Use a list or tuple of 1–1,024 nonnegative integer token IDs below 2³¹. Only an explicit failure before inference may use `input_ids=None`, with zero input tokens, zero output tokens and empty output. A timeout after admission still needs its complete input. The observer fingerprints the IDs in memory. Never write them to either log or pass them to the scoring adapter.
+6. At completion call `complete(request_id=rid, context_id=cid, attempts=count, fallback=used, output=text, status=status, input_tokens=inputs, output_tokens=outputs)` with the actual result. Forward the two returned timestamps as `started_ns` and `finished_ns` alongside exactly the four result fields to the adapter. This measures inference on the host and excludes client transport time. Preserve explicit failures. An interrupted transport leaves a dispatch in the private adapter journal. Do not resume an interrupted block or replay its last prompt.
+7. Take another independent sample and call `close_block(effective)`. The observer derives its own digest of the expected result bytes using the observed answers and the first and last dispatch times. It clears its temporary answer buffer and writes the block sample. Start a new adapter process for the next part, even when the same model runs twice.
 
 Drain the approved transport and require `observer.phase == "done"` before grading. Preserve both observer logs and the four private result files unchanged. A failed hook invalidates the observations, including an extra call after the final block. Discard the score if the supervisor cannot establish complete observation, if serving restarted without continuity of measurements, or if it cannot account for an interrupted request.
 
@@ -112,8 +113,9 @@ The operator records one UTF-8 JSON object per block in stock, Armin, Armin, sto
 
 | Fields | Evidence to retain |
 | --- | --- |
-| `schema`, `sequence` | `grove-nemotron-observation-v1` and the integer position from 1 through 4. |
+| `schema`, `sequence` | `grove-nemotron-observation-v2` and the integer position from 1 through 4. |
 | `suite_sha256`, `result_sha256` | Lowercase SHA-256 of the observed input packet and of the entire result file, including its header and original line endings. |
+| `requests_sha256` | SHA-256 of the 16 request events for this block in dispatch order. Encode each event as compact sorted ASCII JSON with one trailing LF, including the last event. |
 | `warmup_sha256`, `warmup_ok` | Lowercase SHA-256 of the same warm-up procedure and inputs in all four blocks, and boolean `true` after each successful warm-up. |
 | `warmup_started_ns`, `warmup_finished_ns`, `before_ns`, `after_ns` | Integer timestamps from the same monotonic clock as the scored blocks. Each warm-up starts after the preceding block's final observation. Take the first sample after warm-up and before scoring, the second after scoring. |
 | `before`, `after` | Flat objects with the observed checkpoint and effective settings described below. |
@@ -128,14 +130,25 @@ A block can start and finish on the expected model even if another model served 
 
 | Required fields | Meaning |
 | --- | --- |
-| `schema`, `sequence`, `position` | `grove-nemotron-request-v1`, the integer block number 1–4 and the integer position 1–16 within it. |
+| `schema`, `sequence`, `position` | `grove-nemotron-request-v2`, the integer block number 1–4 and the integer position 1–16 within it. |
 | `request_id`, `context_id` | Two different, nonzero, 32-character lowercase hexadecimal identifiers unique across all 64 calls. Use opaque, trial-local identifiers that preserve any reuse of an actual request or context. Keep service identifiers private. |
 | `suite_sha256`, `prompt_sha256` | Digest of the observed packet and digest of the exact prompt bytes supplied to the adapter as UTF-8, without an added line ending. |
+| `input_count`, `input_sha256` | Number of admitted tokens and SHA-256 of the ordered integer array in compact ASCII JSON without a line ending. The count must equal the recorded `input_tokens`. Use `0` and `null` only for the pre-inference failure above. |
 | `effective_sha256` | Digest of the independently observed effective settings and loaded checkpoint for **this** inference, using the same flat object as the block samples. |
 | `response_sha256` | Digest of the observed six-field result object, including ID, output, token counts, status and latency. Include errors and timeouts. |
 | `started_ns`, `finished_ns` | Integer monotonic times enclosing one request, on the same clock and inside its scoring block. Intervals must have positive duration and cannot overlap. Whole milliseconds rounded down must equal the reported latency. |
 | `attempts`, `fresh_context`, `fallback` | Integer `1`, boolean `true`, boolean `false`. Count any retry, even if the adapter only retained the final response. |
 
-For both object digests, use SHA-256 of the [compact sorted JSON](../../scripts/browser_order/planner_suite.py) in ASCII, with no line ending. All digests are lowercase hex. A missing trace permits only a rehearsal. When effective identity or fresh context cannot be observed, report that limit. Do not turn a block sample into 16 identical request measurements.
+For the effective settings and response object digests, use SHA-256 of the [compact sorted JSON](../../scripts/browser_order/planner_suite.py) in ASCII, with no line ending. All digests are lowercase hex. A missing trace permits only a rehearsal. When effective identity or fresh context cannot be observed, report that limit. Do not turn a block sample into 16 identical request measurements.
+
+**Interpret the report.** The observer and the offline grader check input equality separately. The grader pairs each question by packet and position in A1/B1 and B2/A2 order. Every distinct question must have its own input. A changed token order, different length, reused input, mixed log versions or inconsistent block digest invalidates the comparison.
+
+| `input_parity` | Meaning |
+| --- | --- |
+| `matched` | All 64 observed inputs agree across 32 pairs. Check operator provenance separately. |
+| `incomplete` | At least one request failed before inference. Keep the failure in the score and label the run a rehearsal. |
+| `unobserved` | No request log or legacy v1 observations. Use for rehearsal only. |
+
+`verified_requests` counts reconciled records. Use `observed_inputs` and `matched_input_pairs` to check actual coverage. The selection packet and response adapter retain their v1 formats. Keep the packet, private observations, token fingerprints and answers out of public evidence.
 
 [Regression tests](../../scripts/browser_order/test_planner_nemotron_requests.py) exercise a synthetic complete trace and reject switched runtime identity, changed prompts and answers, context reuse, duplicate or missing calls, overlapping times, retries and fallback. A passing check shows that the supplied evidence agrees. It cannot prove an observer saw every call, qualify browser control or replace the separate native-tool, recovery and swarm trials.

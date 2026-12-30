@@ -12,7 +12,8 @@ from planner_selection_pair import SCHEDULE, blocks, compare_frozen, freeze
 from planner_suite import compact
 
 
-SCHEMA = "grove-nemotron-observation-v1"
+LEGACY = "grove-nemotron-observation-v1"
+SCHEMA = "grove-nemotron-observation-v2"
 TIMES = ("warmup_started_ns", "warmup_finished_ns", "before_ns", "after_ns")
 FIELDS = {"schema", "sequence", "suite_sha256", "result_sha256", "warmup_sha256", "warmup_ok",
           "before", "after", *TIMES}
@@ -24,7 +25,8 @@ def require(condition):
         raise ValueError("inconsistent Nemotron observations")
 
 
-REQUEST_SCHEMA = "grove-nemotron-request-v1"
+LEGACY_REQUEST = "grove-nemotron-request-v1"
+REQUEST_SCHEMA = "grove-nemotron-request-v2"
 REQUEST_FIELDS = {"schema", "sequence", "position", "suite_sha256", "prompt_sha256", "response_sha256",
                   "effective_sha256", "request_id", "context_id", "started_ns", "finished_ns", "attempts",
                   "fresh_context", "fallback"}
@@ -34,20 +36,37 @@ def _digest(record):
     return sha256(compact(record).encode("ascii")).hexdigest()
 
 
-def _verify_requests(requests, snapshots, nonce, effective):
+def _input(event, response):
+    size, fingerprint = event["input_count"], event["input_sha256"]
+    require(type(size) is int and size == response["input_tokens"] and 0 <= size <= FIXED["input_limit"])
+    if size == 0:
+        require(fingerprint is None and response["status"] != "ok"
+                and response["output_tokens"] == 0 and response["output"] == "")
+        return None
+    require(type(fingerprint) is str and re.fullmatch("[0-9a-f]{64}", fingerprint)
+            and fingerprint != "0" * 64)
+    return size, fingerprint
+
+
+def _verify_requests(requests, snapshots, nonce, effective, seals):
     """Reconcile a separate dispatch trace with the exact bytes already scored."""
     halves = blocks(nonce)
     seen = set()
-    count = 0
+    schema = REQUEST_SCHEMA if seals else LEGACY_REQUEST
+    fields = REQUEST_FIELDS | {"input_count", "input_sha256"} if seals else REQUEST_FIELDS
+    inputs = {}
+    distinct = {}
+    count = observed = paired = 0
     with requests.open("rb") as stream:
         for data, (_, half), identity in zip(snapshots, SCHEDULE, effective, strict=True):
+            trace = sha256()
             source = BytesIO(data)
             header = line(source)
             previous = header["started_ns"]
             for position, probe in enumerate(halves[half], 1):
                 response = line(source)
                 event = line(stream)
-                require(event and event.keys() == REQUEST_FIELDS and event["schema"] == REQUEST_SCHEMA)
+                require(event and event.keys() == fields and event["schema"] == schema)
                 require(all(type(event[k]) is int for k in
                             ("sequence", "position", "started_ns", "finished_ns", "attempts")))
                 require(event["attempts"] == 1 and event["fresh_context"] is True and event["fallback"] is False)
@@ -55,6 +74,18 @@ def _verify_requests(requests, snapshots, nonce, effective):
                 require(event["suite_sha256"] == header["suite_sha256"] and event["effective_sha256"] == identity)
                 require(event["prompt_sha256"] == sha256(probe.prompt.encode("utf8")).hexdigest())
                 require(response and response["id"] == probe.revision and event["response_sha256"] == _digest(response))
+                if seals:
+                    trace.update(compact(event).encode("ascii") + b"\n")
+                    rendered = _input(event, response)
+                    if rendered is not None:
+                        observed += 1
+                        # Pair by packet and position, including B2 before A2.
+                        key = (half, position)
+                        require(distinct.setdefault(rendered[1], key) == key)
+                        if key in inputs:
+                            require(inputs[key] == rendered)
+                            paired += 1
+                        inputs[key] = rendered
                 for field in ("request_id", "context_id"):
                     token = event[field]
                     require(type(token) is str and re.fullmatch("[0-9a-f]{32}", token)
@@ -66,8 +97,11 @@ def _verify_requests(requests, snapshots, nonce, effective):
                 previous = end
                 count += 1
             require(line(source) is None)
+            if seals:
+                require(trace.hexdigest() == seals[header["sequence"] - 1])
         require(line(stream) is None and count == 64)
-    return count
+    return dict(request_schema=schema, verified_requests=count,
+                observed_inputs=observed, matched_input_pairs=paired)
 
 
 def compare(paths, nonce, observations, requests=None):
@@ -77,11 +111,21 @@ def compare(paths, nonce, observations, requests=None):
     reference = checkpoints._capture(checkpoints.PROOF)
     checkpoints.check_headers(headers, reference)
     previous, warmup = 0, None
-    effective = []
+    effective, seals = [], []
+    schema = None
     with observations.open("rb") as stream:
         for header, data, (candidate, _) in zip(headers, snapshots, SCHEDULE, strict=True):
             row = line(stream)
-            require(row is not None and row.keys() == FIELDS and row["schema"] == SCHEMA)
+            require(row and row.get("schema") in (LEGACY, SCHEMA))
+            schema = schema or row["schema"]
+            require(row["schema"] == schema)
+            if schema == SCHEMA:
+                require(row.keys() == FIELDS | {"requests_sha256"})
+                seal = row["requests_sha256"]
+                require(type(seal) is str and re.fullmatch("[0-9a-f]{64}", seal))
+                seals.append(seal)
+            else:
+                require(row.keys() == FIELDS)
             require(type(row["sequence"]) is int and row["sequence"] == header["sequence"])
             require(row["result_sha256"] == sha256(data).hexdigest()
                     and row["suite_sha256"] == header.get("suite_sha256"))
@@ -107,13 +151,23 @@ def compare(paths, nonce, observations, requests=None):
         require(line(stream) is None)
 
     report = compare_frozen(snapshots, nonce)
-    report["scope"] = "selection only, supplied observations consistent, runtime identity not independently attested"
-    report["observations"] = dict(schema=SCHEMA, blocks=len(headers), A="stock", B="armin")
-    if requests is not None:
-        count = _verify_requests(requests, snapshots, nonce, effective)
-        report["observations"].update(request_schema=REQUEST_SCHEMA, verified_requests=count)
-    else:
+    evidence = dict(schema=schema, blocks=len(headers), A="stock", B="armin",
+                    observed_inputs=0, matched_input_pairs=0)
+    report["observations"] = evidence
+    report["input_parity"] = "unobserved"
+    if requests is None:
         report["scope"] = "selection rehearsal only, no per-request observations"
+        return report
+
+    evidence.update(_verify_requests(requests, snapshots, nonce, effective, seals))
+    if not seals:
+        report["scope"] = "selection rehearsal only, legacy trace lacks rendered inputs"
+    elif evidence["matched_input_pairs"] != report["pairs"]:
+        report["scope"] = "selection rehearsal only, incomplete rendered input evidence"
+        report["input_parity"] = "incomplete"
+    else:
+        report["input_parity"] = "matched"
+        report["scope"] = "selection only, supplied inputs agree, runtime identity not independently attested"
     return report
 
 

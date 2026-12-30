@@ -58,7 +58,13 @@ class PairObserverTests(unittest.TestCase):
         self.observer.warmup_finished(ok=True)
         self.observer.ready(self.actual)
 
+    @staticmethod
+    def rendered(prompt):
+        # Only fixtures simulate a serving engine. The fingerprint depends on order.
+        return [0, 191232, *sha256(prompt.encode()).digest(), *range(222)]
+
     def dispatch(self, **changes):
+        changes.setdefault("input_ids", self.rendered(changes.get("prompt", self.prompt)))
         args = dict(self.ids, prompt=self.prompt, fresh_context=True, effective=self.actual)
         self.observer.dispatch(**{**args, **changes})
 
@@ -67,7 +73,7 @@ class PairObserverTests(unittest.TestCase):
                     output_tokens=8, attempts=1, fallback=False)
         return self.observer.complete(**{**args, **changes})
 
-    def run_one(self, n, *, change_reply=False):
+    def run_one(self, n, *, change_reply=False, swap=False, failed_before_input=False):
         variant = ("stock", "armin", "armin", "stock")[n - 1]
         part = 0 if n <= 2 else 1
         self.actual = sample(variant)
@@ -77,8 +83,15 @@ class PairObserverTests(unittest.TestCase):
         def generate(prompt):
             i = next(serial)
             ids = dict(request_id=f"private-request-{n}-{i}", context_id=f"private-context-{n}-{i}")
-            self.dispatch(prompt=prompt, **ids)
+            tokens = self.rendered(prompt)
+            if swap and i == 7:
+                tokens[0], tokens[1] = tokens[1], tokens[0]
+            if failed_before_input and i == 3:
+                tokens = None
+            self.dispatch(prompt=prompt, input_ids=tokens, **ids)
             values = dict(output='test only £\n', status="ok", input_tokens=256, output_tokens=8)
+            if tokens is None:
+                values.update(status="error", output="", input_tokens=0, output_tokens=0)
             if i == 7:
                 values.update(output="", status="timeout", output_tokens=0)
             start, end = self.finish(**ids, **values)
@@ -102,6 +115,15 @@ class PairObserverTests(unittest.TestCase):
         report = self.grade()
         self.assertEqual(report["observations"]["verified_requests"], 64)
         self.assertEqual(report["browser_outcome"], "not_tested")
+        self.assertEqual(report["input_parity"], "matched")
+        self.assertEqual(report["observations"]["observed_inputs"], 64)
+        self.assertEqual(report["observations"]["matched_input_pairs"], 32)
+        event = json.loads(self.observer.requests.read_bytes().splitlines()[0])
+        data = json.dumps(self.rendered(self.prompt), separators=(",", ":")).encode("ascii")
+        self.assertEqual(event["input_sha256"], sha256(data).hexdigest())
+        self.assertNotIn(event["input_sha256"], json.dumps(report))
+        self.assertNotIn("input_ids", event)
+        self.assertNotIn(data, self.observer.requests.read_bytes())
         for model in ("A", "B"):
             self.assertEqual(report["results"][model]["timeout"], 2)
             self.assertEqual(sum(report["results"][model].values()), 32)
@@ -109,6 +131,56 @@ class PairObserverTests(unittest.TestCase):
         for value in ("private-request", "private-context", "test only", self.prompt[:24], NONCE):
             self.assertNotIn(value.encode(), raw)
         self.assertEqual(self.observer.requests.read_text().count('"fresh_context":true'), 64)
+
+    def test_pre_inference_failure_keeps_both_scores_but_disallows_matched_claim(self):
+        for n in range(1, 5):
+            self.run_one(n, failed_before_input=n == 3)
+        report = self.grade()
+        self.assertEqual(report["observations"]["observed_inputs"], 63)
+        self.assertEqual(report["observations"]["matched_input_pairs"], 31)
+        self.assertEqual(report["input_parity"], "incomplete")
+        self.assertIn("rehearsal", report["scope"])
+        self.assertEqual(report["results"]["B"]["error"], 1)
+        self.assertEqual(report["pairs"], 32)
+
+    def test_same_length_substitution_stops_dispatch_before_inference(self):
+        self.run_one(1)
+        with self.assertRaises(ValueError):
+            self.run_one(2, swap=True)
+        self.assertEqual(self.observer.phase, "failed")
+        self.assertEqual(len(self.observer.requests.read_bytes().splitlines()), 22)
+
+    def test_distinct_questions_cannot_share_a_rendered_sequence(self):
+        self.begin()
+        ids = self.rendered(self.prompt)
+        self.dispatch(input_ids=ids)
+        ids[0] = 1  # A reused caller buffer cannot change what was observed.
+        self.finish()
+        with self.assertRaises(ValueError):
+            self.dispatch(prompt=self.halves[0][1].prompt, input_ids=self.rendered(self.prompt),
+                          request_id="next request", context_id="next context")
+
+    def test_invalid_rendered_inputs_poison_observation(self):
+        for tokens in ([], "123", [False], [1.0], [-1], [2**31], [[2]], [1] * 1025):
+            with self.subTest(tokens=repr(tokens)[:20]):
+                self.root = Path(self.enterContext(TemporaryDirectory()))
+                self.observer = self.new_observer()
+                self.begin()
+                with self.assertRaises(ValueError):
+                    self.dispatch(input_ids=tokens)
+                self.assertEqual(self.observer.phase, "failed")
+
+    def test_missing_or_inconsistent_tokens_even_on_failure(self):
+        for tokens, changes in ((None, {}), (None, dict(input_tokens=0, status="error")),
+                                ([0], dict(status="timeout")), ([1], {})):
+            with self.subTest(tokens=tokens, changes=changes):
+                self.root = Path(self.enterContext(TemporaryDirectory()))
+                self.observer = self.new_observer()
+                self.begin()
+                self.dispatch(input_ids=tokens)
+                with self.assertRaises(ValueError):
+                    self.finish(**changes)
+                self.assertEqual(self.observer.requests.read_bytes(), b"")
 
     def test_extra_call_after_final_block_invalidates_evidence(self):
         for n in range(1, 5):

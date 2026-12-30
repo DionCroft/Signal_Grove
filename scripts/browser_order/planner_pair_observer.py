@@ -37,6 +37,16 @@ def _digest(data):
     return sha256(data).hexdigest()
 
 
+def _rendered(ids):
+    """Snapshot the final unpadded sequence at admission, including special tokens."""
+    if ids is None:
+        return 0, None  # Explicit failure before inference, checked at completion.
+    _check(type(ids) in (list, tuple) and 1 <= len(ids) <= POLICY["input_limit"])
+    ordered = tuple(ids)
+    _check(all(type(i) is int and 0 <= i < 2**31 for i in ordered))
+    return len(ordered), _digest(_encoded(ordered))
+
+
 def _packet(path, digest):
     # Keep only correlation IDs and prompt hashes, never the grading key.
     with path.open("rb") as stream:
@@ -96,6 +106,8 @@ class Observer:
         self._seen = set()
         self._answers = bytearray()
         self._baseline = {}
+        self._inputs = {}
+        self._revisions = {}
         self._latest_ns = 0
         self.phase = "idle"
         self.completed = 0
@@ -153,17 +165,17 @@ class Observer:
         """Supply a new runtime sample taken after warmup_finished returned."""
         _check(self.phase == "sampling")
         before = self._sample(effective)
-        self._block = dict(schema="grove-nemotron-observation-v1", sequence=self.completed + 1,
+        self._requests_digest = sha256()
+        self._block = dict(schema="grove-nemotron-observation-v2", sequence=self.completed + 1,
                            suite_sha256=self.digests[self.half], warmup_sha256=self.warmup_hash,
                            warmup_started_ns=self._warm_start, warmup_finished_ns=self._warm_finish,
                            warmup_ok=True, before=before, before_ns=self._now())
         self._position = 0
         self.phase = "ready"
 
-
     @_once
-    def dispatch(self, prompt, effective, *, request_id, context_id, fresh_context):
-        """Observe the exact user text and actual allocated identifiers before generation."""
+    def dispatch(self, prompt, effective, *, request_id, context_id, fresh_context, input_ids):
+        """Observe the final model input at dispatch. Never reconstruct it from usage."""
         _check(self.phase == "ready" and self._position < 16 and fresh_context is True)
         revision, digest = self._halves[self.half][self._position]
         _check(type(prompt) is str and len(prompt) <= 8192 and _digest(prompt.encode("utf8")) == digest)
@@ -172,8 +184,13 @@ class Observer:
         for key in identities:
             _check(key not in self._seen)
             self._seen.add(key)
+        size, fingerprint = _rendered(input_ids)
+        if fingerprint is not None:
+            _check(self._inputs.setdefault(revision, (size, fingerprint)) == (size, fingerprint))
+            _check(self._revisions.setdefault(fingerprint, revision) == revision)
         self._revision = revision
-        self._event = dict(schema="grove-nemotron-request-v1", sequence=self.completed + 1,
+        self._event = dict(schema="grove-nemotron-request-v2", sequence=self.completed + 1,
+                           input_count=size, input_sha256=fingerprint,
                            position=self._position + 1, suite_sha256=self.digests[self.half],
                            effective_sha256=_digest(_encoded(sample)), prompt_sha256=digest,
                            request_id=identities[0], context_id=identities[1], fresh_context=True,
@@ -194,6 +211,9 @@ class Observer:
         _check(type(output) is str and len(output) <= 8192 and type(status) is str
                and status in ("ok", "timeout", "error", "over_budget"))
         _check(all(type(v) is int and 0 <= v <= 2**31 - 1 for v in (input_tokens, output_tokens)))
+        _check(input_tokens == event["input_count"])
+        if event["input_sha256"] is None:
+            _check(status != "ok" and output_tokens == 0 and output == "")
         if status == "ok":
             _check(0 < input_tokens <= POLICY["input_limit"] and 0 < output_tokens <= POLICY["output_limit"]
                    and duration <= 180_000_000_000)
@@ -203,6 +223,7 @@ class Observer:
         output.encode("utf8")
         event.update(finished_ns=finish, attempts=attempts, fallback=fallback, response_sha256=_digest(row))
         _append(self.requests, event)
+        self._requests_digest.update(_encoded(event) + b"\n")
         self._answers.extend(row + b"\n")
         self._position += 1
         self.phase = "ready"
@@ -223,7 +244,8 @@ class Observer:
         digest = sha256(_encoded(header) + b"\n")
         digest.update(self._answers)
         self._answers.clear()
-        block.update(after=after, after_ns=self._now(), result_sha256=digest.hexdigest())
+        block.update(after=after, after_ns=self._now(), result_sha256=digest.hexdigest(),
+                     requests_sha256=self._requests_digest.hexdigest())
         _append(self.observations, block)
         self.completed += 1
         self.phase = "done" if self.completed == len(SCHEDULE) else "idle"
