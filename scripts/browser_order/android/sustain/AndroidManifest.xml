@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.hermesmobile.lab.sustain">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
+    <application android:allowBackup="false" android:debuggable="true"
+        android:extractNativeLibs="true" android:usesCleartextTraffic="false"
+        android:label="Grove offline trial" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="org.hermesmobile.app.local.TrialActivity" android:exported="true"
+            android:excludeFromRecents="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
