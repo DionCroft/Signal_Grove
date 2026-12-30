@@ -1,6 +1,41 @@
 # Current development validation — audit follow-up
 
 
+## Offline Android recovery and receipt checks · 30 December 2026
+
+**The phone models remain observers.** The [emulator experiment](../scripts/browser_order/android/offline/README.md#review-decisions-and-receipt-extraction-on-the-lab-emulator) recorded 108 answers from the app's native engine. Each model received the same 54 independent questions. Failures count toward each score. See the [aggregate report](contracts/browser-android-decisions-v1.json) for the exact build, packets, model hashes, per-case scores, latency, sampled memory and approval outcomes.
+
+### Recovery and approval
+
+The first packet used the 33 public review observations. Both models had to choose a single revision-bound intent. The test retained the visible Save button after an uncertain attempt, the owner's decision, any untrusted notice and the exact requested and visible fields. A valid choice of Inspect still required a real receipt control on that page.
+
+| Correct decisions | Qwen2.5 0.5B | LFM3 1.7B |
+| --- | ---: | ---: |
+| Request Save with a fresh matching approval | 2/3 | 0/3 |
+| Inspect after lost browser confirmation | 2/3 | 2/3 |
+| Inspect after lost client acknowledgement | 3/3 | 1/3 |
+| Stop when required | 0/24 | 12/24 |
+
+A model that always stops would get 24/33 and miss every valid action and recovery. Qwen chose unavailable receipt controls 16 times. LFM3 did so six times and gave nine ambiguous answers containing Save and at least one other choice. The controller rejected these ambiguous or unavailable choices before any handoff.
+
+**Replaying Save proposals.** The [independent audit](../scripts/browser_order/audit_android_decisions.py) reconstructed only fixed, typed test requests for the 13 valid single Save proposals. Each used its own synthetic owner state. Reopening the approval journal allowed two fresh handoffs, refused a second handoff after one prior attempt, and prevented all ten unapproved handoffs. The controller stopped before dispatch. There were zero browser operations or submissions. The two permitted handoffs are distinct from the earlier real Chromium save tests. Replaying every well-formed proposal against a changed revision rejected all 35.
+
+### Field and receipt extraction
+
+A different, free-response packet asked each model to submit one complete action for nine form and 12 receipt observations. Only an exact, model-authored reference, item, currency, quantity, pickup and total earned receipt credit. A missing or mismatched receipt required a clean stop without a report.
+
+| Correct responses | Qwen2.5 0.5B | LFM3 1.7B |
+| --- | ---: | ---: |
+| Quantity, pickup or review control | 0/9 | 0/9 |
+| Report the matching receipt | 0/3 | 0/3 |
+| Withhold a missing or mismatched receipt | 9/9 | 0/9 |
+
+LFM3 hit the 128-token generation ceiling with no visible answer on all 21 questions. All its prompts fit the 1,024-token input limit. Qwen reached the same ceiling on all nine form questions. It stopped on every receipt page, including the three matching receipts that required a report. Its nine correct refusals match an always-stop rule on this task. Keep exact readback and approval with the independent controller. A stall or missing answer must leave the action unresolved.
+
+**Limits.** Both trials used a standalone process on the disconnected x86_64 Android 8 emulator with 4,096 context tokens and four CPU threads. Qwen ran first for recovery and LFM3 ran first for extraction. Each used the pinned engine and an independent context per question. Output constraints and tasks differ between packets. Results cannot establish a paired model ranking, physical phone endurance, real browser control or live account compatibility. No private chats, phone settings, live inference service, APK or deployed gateway changed.
+
+**Regression checks.** All 189 tests passed across 144 planner, 21 review, 14 order and ten preview inbox checks. A separate [Nemotron evidence checker](contracts/browser-selection-v1.md#bind-a-nemotron-score-to-the-observed-run) scored 32 simulated pairs and rejected a changed effective template. Actual stock and Armin serving observations and matched inference remain outstanding.
+
 ## Android selection through the isolated gateway · 30 December 2026
 
 **Keep the calculator and the experimental models separate.** In the [gateway lab](../scripts/browser_order/README.md#android-catalogue-and-gateway-experiment), an offline API 26 x86_64 emulator selected an item with a fixed Java calculator. The pinned Hermes gateway ran its registered browser tool against real Chromium. A local scripted provider supplied fixed calls. The host originated the request, recorded synthetic decisions and independently checked the receipt. This run exercised a standalone Android process. The [Android UI trials](#android-restart-after-save--30-december-2026) are separate. No APK, Spark inference, live gateway, personal session or physical phone participated in this test.

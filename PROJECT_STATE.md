@@ -36,6 +36,8 @@
 
 **Android catalogue checkpoint.** The [gateway lab](docs/VALIDATION.md#android-selection-through-the-isolated-gateway--30-december-2026) passed all ten cases using the offline emulator calculator. Both confirmation losses recovered a single saved order. Seven refusal and cancellation cases had no attempts. Separate read-only trials on the same three witnessed pages scored Qwen and LFM3 at 1/3 each. The models had no tool access. The physical app and production services remain unchanged.
 
+**Offline decisions.** Both models completed the [54-case emulator trial](docs/VALIDATION.md#offline-android-recovery-and-receipt-checks--30-december-2026). Qwen chose inspection on 5/6 uncertain saves and LFM3 on 3/6. Neither reliably stopped. The synthetic approval gate prevented all 11 unsafe single Save proposals from receiving a new handoff. Qwen returned 0/3 exact receipts and LFM3 returned 0/3. Keep model proposals in the lab. The [stock and Armin checker](docs/contracts/browser-selection-v1.md#bind-a-nemotron-score-to-the-observed-run) can reject inconsistent runtime evidence. No live comparison ran.
+
 **Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026
