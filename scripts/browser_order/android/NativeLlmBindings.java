@@ -42,12 +42,19 @@ public final class NativeLlmBindings {
         CHECKLIST("--checklist", "checklist", "-checklist",
                 "a743d60e676ba318f255fcd7e339a19d91e3f835fab9d1d8acb45317d11746bd",
                 "grove-checklist-v1", 21),
+        RECEIPTS("--receipts", "receipts", "-receipts",
+                "a2ce3368290a5e89a17c621b8a9059bd54eee87004cc8bb79dc1f94f11ddc8f8",
+                "grove-receipt-replay-v1", 16),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
 
         final String option, packet, suffix, hash, schema;
         final int count;
+
+        boolean usesSchema() {
+            return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS;
+        }
 
         Trial(String option, String packet, String suffix, String hash, String schema, int count) {
             this.option = option;
@@ -161,7 +168,7 @@ public final class NativeLlmBindings {
 
     private void loadLibrary() throws Exception {
         String library = accelerated ? "libsignal_grove_llm_dot.so" : "libsignal_grove_llm.so";
-        boolean structured = trial == Trial.STRUCTURED || trial == Trial.CHECKLIST;
+        boolean structured = trial.usesSchema();
         if (structured || trial == Trial.CONTROL) {
             library = structured ? "libsignal_grove_structured.so" : "libsignal_grove_control.so";
             verify(new File(root, library), structured ? STRUCTURED_LIBRARY : CONTROL_LIBRARY);
@@ -216,6 +223,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.EXTRACT || trial == Trial.CONTROL) scope = "fields_and_receipt";
                 if (trial == Trial.STRUCTURED) scope = "structured_fields_and_receipt";
                 if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
+                if (trial == Trial.RECEIPTS) scope = "closed_gateway_receipts";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {
@@ -253,7 +261,7 @@ public final class NativeLlmBindings {
         for (Trial trial : Trial.values()) {
             if (trial.option.equals(option)) {
                 if ((trial == Trial.RECOVERY || trial == Trial.EXTRACT
-                        || trial == Trial.CONTROL || trial == Trial.STRUCTURED || trial == Trial.CHECKLIST)
+                        || trial == Trial.CONTROL || trial.usesSchema())
                         && (phone || Build.VERSION.SDK_INT != 26 || android.os.Process.myUid() != 2000))
                     throw new IllegalArgumentException("Disposable API 26 emulator only");
                 new NativeLlmBindings(trial, phone, accelerated).run(args[0]);

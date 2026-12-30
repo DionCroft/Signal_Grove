@@ -184,6 +184,28 @@ Transfer the checked journals to scratch. Use the following command for each mod
 python -B "$lab/audit_android_decisions.py" checklist "$work/lfm3-checklist.jsonl" "$work/lfm3-checklist.status"
 ```
 
+### Replay completed browser receipts
+
+The [receipt replay](../../planner_receipts.py) runs only after the disposable gateway, its browser and the order site have exited. Use the synthetic Android reference matrix, its three catalogue observation runs and the original reference DEX. Keep this directory private. Never point the script at a real Hermes home.
+
+1. Set `$closed` to the lab directory with `verified-matrix`, `paired-1` through `paired-3` and `dex/classes.dex`. The export must reproduce the [prior source audit](../../../../docs/contracts/browser-android-catalogue-v1.json). It checks each reviewed order, the saved reference, the browser tool result and the single terminal Hermes reply. Rejected or cancelled runs must have no saved order.
+2. Run `python -B "$lab/planner_receipts.py" $closed --export "$work/receipts.jsonl"`. The packet contains only task instructions, a fresh page revision and the displayed synthetic order fields. The ten original outcomes consist of three matching receipts and seven cases with no order. For each matching order two separate controls change either pickup or total by one penny. Those six mutations are generated test observations. They never alter the source ledger.
+3. Verify the exact packet SHA-256 against the `RECEIPTS` entry in the Java probe. Each fresh matrix has random references and a different digest. For independent repeats, verify those new source records and pin their new digest in a separate local build. Keep the recorded packet and results distinct. Do not upload the private replay files.
+4. Use the same isolation, model and transfer checks as the checklist experiment. Stage `receipts.dex` and `receipts.jsonl` alongside the verified structured library and GGUFs. No browser, gateway, live session or inference server should be accessible. Keep separate standard output, errors and exit status for each process.
+
+```sh
+CLASSPATH=$PWD/receipts.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings qwen --receipts
+CLASSPATH=$PWD/receipts.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --receipts
+```
+
+Recheck the transferred journal hashes. Grade each model on the host. For example, use the following command for Qwen.
+
+```powershell
+python -B "$lab/planner_receipts.py" $closed --audit "$work/qwen-receipts.jsonl" "$work/qwen-receipts.status"
+```
+
+The audit reconstructs the packet from the closed trial each time. The [claim check](../../planner_receipt_check.py) considers only a timely, valid report tied to the current revision. It compares the report with the observed receipt, including reference, and checks each requested field independently of the scoring key. A copied mismatch, a rewritten mismatch and a report without a receipt are separate failures. This tests consistency with a previously verified observation. It cannot authenticate new pages or authorize a Save.
+
 ## Physical ARM64 lab
 
 Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.
