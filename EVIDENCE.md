@@ -1,13 +1,17 @@
 # Evidence navigation
 
 
+## Authenticated browser order proof · 30 December 2026
+
+The [gateway browser evidence](docs/contracts/browser-order-gateway-evidence.json) covers an authenticated Hermes turn, exact independent approval, one browser order and matching receipt after each isolated fault. Denial left zero attempts and zero orders. The host simulated the mobile client disconnect after commit.
+
 ## Android native recovery proof · 30 December 2026
 
 [The isolated Android result](docs/contracts/browser-gateway-android-evidence.json) binds the API 26 test, debug build hashes, one provider admission and one recovered message pair to the gateway revision.
 
 ## Gateway recovery proof · 30 December 2026
 
-The [isolated gateway receipt](docs/contracts/browser-gateway-wire-evidence.json) records native sign-in, canonical replay, one provider admission and one stored message pair across a simulated disconnect. The browser fixture below verifies an independent order save.
+The [isolated gateway receipt](docs/contracts/browser-gateway-wire-evidence.json) records native sign-in, canonical replay, one provider admission and one stored message pair across a simulated disconnect. The authenticated browser matrix above tests the order save and both loss points.
 
 ## Browser order proof · 30 December 2026
 

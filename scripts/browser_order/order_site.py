@@ -55,14 +55,15 @@ class Review:
 
 
 class OrderSite:
-    def __init__(self, db_path, seed, *, now=time, lose_confirmation=False):
+    def __init__(self, db_path, seed, *, now=time, lose_confirmation=False,
+                 profile="browser-lab", session_id=None):
         self.db_path = Path(db_path).resolve()
         self.seed = seed
         self.now = now
         self.lose_confirmation = lose_confirmation
         self.run_id = uuid4().hex
-        self.session_id = uuid4().hex
-        self.profile = "browser-lab"
+        self.session_id = session_id if session_id is not None else uuid4().hex
+        self.profile = profile
         self.prefix = f"/lab/{self.run_id}"
         self.catalogue = catalogue(seed)
         self.db_path.touch(exist_ok=False)

@@ -8,7 +8,9 @@
 
 **Android connection proof.** [API 26 instrumentation](docs/VALIDATION.md#android-gateway-recovery--30-december-2026) verified the native callback, exact session and durable replay checkpoint across a reviewed reopen. One user message, one reply and the original receipt were recovered. The API 37 emulator's install path remains open.
 
-**Next action.** Connect the isolated gateway test turn to the disposable order browser. Carry a versioned observation with the run ID, page revision and ordered gateway events from tool execution into the app's activity presentation. Exercise the browser and phone acknowledgement failures independently.
+**Gateway browser proof.** The [authenticated order matrix](docs/VALIDATION.md#authenticated-browser-orders--30-december-2026) verified a single approved save, denial, a dropped browser confirmation and a simulated client disconnect after commit. The authenticated session replayed the real browser tool events and recovered the original receipt. A separate observer matched the receipt fields and the final reply. A deterministic test provider supplied the tool calls.
+
+**Next action.** Carry confirmed page observations into Android over the isolated session. Show the exact review, attach one authenticated decision, and check pause, stop and recovery after an actual app disconnect. The Android text connection proof above is the transport baseline.
 
 ## Private messaging · 16 December 2026
 

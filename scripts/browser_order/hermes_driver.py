@@ -37,6 +37,25 @@ print("save clicked")
 """
 
 
+def browser_scripts(url):
+    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/[0-9a-f]{32}", url):
+        raise RuntimeError("Expected the disposable order fixture URL")
+
+    open_script = f"new_tab({url!r})\n"
+    open_script += 'if not wait_for_element("[data-item]", timeout=8):\n    raise RuntimeError("Catalogue did not load")\n'
+    receipt_url = url + "/receipt"
+    return {
+        "review": open_script + REVIEW,
+        "save": SAVE,
+        "readback": f"new_tab({receipt_url!r})\n"
+                    'if not wait_for_element("[data-reference]", timeout=8):\n'
+                    '    raise RuntimeError("Saved order did not load")\n'
+                    'reference, total = js("""[document.querySelector("[data-reference]").textContent, '
+                    'Number(document.querySelector("[data-total-pence]").dataset.totalPence)]""")\n'
+                    'print(f"order_receipt: {reference} {total}")',
+    }
+
+
 def main():
     # The parent supplies a newly created home and CDP endpoint. Keep failures loud
     # if this entry point is launched from an ordinary Hermes environment.
@@ -45,23 +64,8 @@ def main():
         raise RuntimeError("Use the isolated browser order runner")
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", os.environ["BU_CDP_URL"]):
         raise RuntimeError("Expected an isolated loopback browser endpoint")
-    url = sys.argv[1]
-    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+/lab/[0-9a-f]{32}", url):
-        raise RuntimeError("Expected the disposable order fixture URL")
-
     from tools.browser_use_cli import registry, stop_harness_daemons
-
-    open_script = f"new_tab({url!r})\n"
-    open_script += 'if not wait_for_element("[data-item]", timeout=8):\n    raise RuntimeError("Catalogue did not load")\n'
-    receipt_url = url + "/receipt"
-    scripts = {
-        "review": open_script + REVIEW,
-        "save": SAVE,
-        "readback": f"new_tab({receipt_url!r})\n"
-                    'if not wait_for_element("[data-reference]", timeout=8):\n'
-                    '    raise RuntimeError("Saved order did not load")\n'
-                    'print("receipt visible")',
-    }
+    scripts = browser_scripts(sys.argv[1])
     try:
         for line in sys.stdin:
             action = line.strip()

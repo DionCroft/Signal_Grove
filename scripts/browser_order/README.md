@@ -14,6 +14,16 @@ Run the host-side probe with Python from the same locked Hermes environment used
 
 The probe prints a compact evidence report and saves it in the scratch directory. Its synthetic dialogue tests the connection independently of the Chromium order scenarios below.
 
+## Test an order through the authenticated gateway
+
+Use the same pinned Hermes checkout as the host probe and make Playwright 1.58.0 available to its Python environment. Use a fresh E: scratch path and pass the matching Chromium headless executable.
+
+    & $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $orderScratch
+
+The isolated gateway uses a deterministic inference peer that requests only the fixed browser tool scripts. The test independently observes the real review page before granting or denying Save. The ledger and a fresh receipt page establish the effect. On approval, the final response reports the reference and total from the tool's readback. The verifier compares both against its own browser observation.
+
+The command runs Allow once, Deny, browser confirmation loss and a simulated client disconnect after Save. Pass a repeated --case flag for a subset or --seed to change the catalogue. The client disconnect closes a host test socket after commit and before the final reply. A new ticket resumes from the last confirmed sequence, with the original admission and without sending another prompt. Use the Android fixture below for the separate application transport check.
+
 ## Verify the Android client
 
 Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the opt-in test from the [Android fixture directory](android/BrowserGatewayWireTest.kt) into app/src/androidTest/java/org/hermesmobile/app/ in that snapshot. Build and install the debug APK and test companion. On Windows the fixture expects the disposable emulator on console port 5590 with a separate ADB server on port 5038.
@@ -42,6 +52,6 @@ To exercise the actual Hermes tool, point the same command at Python from the of
 python -B scripts/browser_order/run_browser.py --scratch $scratch --chromium $chromium --hermes-python $hermesPython
 ```
 
-Each command defaults to three catalogue seeds and all locally supported cases. Use repeated --seed or --case flags to run a subset. A run prints one JSON object per case. Pass --case browser_confirmation_lost_after_commit to run just the browser response fault. Phone acknowledgement loss requires the later Android/gateway fixture.
+Each command defaults to three catalogue seeds and all locally supported cases. Use repeated --seed or --case flags to run a subset. A run prints one JSON object per case. Pass --case browser_confirmation_lost_after_commit to run just the browser response fault. The gateway command above can simulate a socket disconnect. A lost phone acknowledgement still needs the Android browser-order fixture.
 
 The Hermes track dispatches the upstream browser_exec tool with fixed source for the lab scenario, a fresh Hermes home and an isolated Chromium debugging endpoint. The temporary Hermes tool policy permits those fixed scripts. The test controller still requires the exact form approval. Use these scripts only for this trusted deterministic test. An untrusted model running browser_exec executes general Python and would need an OS-level execution boundary before a model trial. The runner does not use a live gateway, a model service, a phone or production account data.

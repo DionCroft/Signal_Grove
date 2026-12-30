@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 from secrets import token_hex, token_urlsafe
 import signal
 import socket
@@ -111,7 +112,7 @@ def gateway_environment(scratch, home, url, password):
 
 
 @contextmanager
-def gateway(source, scratch, peer):
+def gateway(source, scratch, peer, *, browser_endpoint=None):
     home = scratch / "hermes-home"
     home.mkdir()
     password = token_urlsafe(24)
@@ -131,8 +132,14 @@ def gateway(source, scratch, peer):
         "display": {"busy_input_mode": "queue"},
         "security": {"allow_lazy_installs": False},
     }
-    (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     env = gateway_environment(scratch, home, model_url, password)
+    if browser_endpoint is not None:
+        require(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", browser_endpoint),
+                "lab browser endpoint must use loopback")
+        config.update(browser={"cloud_provider": "local", "allow_private_urls": True},
+                      approvals={"mode": "off"}, platform_toolsets={"cli": ["browser", "terminal"]})
+        env.update(BU_CDP_URL=browser_endpoint, BH_UPDATE_CHECK="0", ANONYMIZED_TELEMETRY="false")
+    (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
     with (scratch / "gateway.log").open("wb") as log:
         with subprocess.Popen([sys.executable, "-B", "-m", "gateway.run"], cwd=source, env=env,
@@ -424,6 +431,15 @@ def prove_android(origin, authorization, password, peer, adb, serial, scratch):
     }
 
 
+def require_pinned_source(source, scratch):
+    if os.name == "nt" and any(item.drive.upper() != "E:" for item in (source, scratch)):
+        raise ValueError("Windows source and scratch must use E:")
+    revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    require(revision == PIN, "unexpected Hermes source")
+    require(not subprocess.check_output(["git", "-C", str(source), "status", "--porcelain"], text=True).strip(),
+            "Hermes source is dirty")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hermes-source", required=True, type=Path)
@@ -432,12 +448,7 @@ def main():
     parser.add_argument("--android-serial", default="emulator-5590")
     args = parser.parse_args()
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
-    if os.name == "nt" and any(item.drive.upper() != "E:" for item in (source, scratch)):
-        parser.error("Windows source and scratch must use E:")
-    revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    require(revision == PIN, "unexpected Hermes source")
-    require(not subprocess.check_output(["git", "-C", str(source), "status", "--porcelain"], text=True).strip(),
-            "Hermes source is dirty")
+    require_pinned_source(source, scratch)
     scratch.mkdir(parents=True, exist_ok=False)
     with provider() as peer:
         with gateway(source, scratch, peer) as (origin, public_origin, password):

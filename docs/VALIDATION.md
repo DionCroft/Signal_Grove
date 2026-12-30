@@ -17,6 +17,21 @@ One prompt reached the provider. The first socket received a partial reply and r
 
 These checks validate the gateway side with a Python wire client. The authenticated Android channel and phone acknowledgement fault remain separate acceptance items.
 
+## Authenticated browser orders · 30 December 2026
+
+The [gateway order runner](../scripts/browser_order/gateway_order.py) drove the upstream browser tool in a real authenticated Hermes session. It reused native password PKCE, a ticketed socket and ordered gateway tool events. A fixed loopback inference peer issued the tool calls. Playwright independently observed the browser review and the lab controller decided on that exact revision before Save.
+
+| Scenario | Submit attempts | Committed orders | Check |
+| --- | ---: | ---: | --- |
+| Allow once | 1 | 1 | A fresh receipt tab, the database and the final reply agreed. |
+| Deny | 0 | 0 | The same conversation recorded one denial reply. |
+| Browser confirmation lost | 1 | 1 | The site closed the Save connection after commit. A fresh receipt lookup recovered the record without another submit. |
+| Client disconnected after Save | 1 | 1 | A new ticket resumed the same event sequence and durable receipt without a second prompt. |
+
+Each approved scenario recorded one trusted click, one browser document submit and one stored prompt and reply in the original session. The replay delivered the three browser tool steps in order. The reply gave the matching reference and total. [Evidence and pinned versions](contracts/browser-order-gateway-evidence.json)
+
+The host simulated the client disconnect with a new socket. Phone approval, typed observation delivery in the app, pause and stop, Android browser-order recovery, and model evaluation remain open. The separate reference and direct-tool matrix below covers the remaining fixture rejection cases.
+
 ## Isolated browser order fixture · 30 December 2026
 
 The [browser order fixture](../scripts/browser_order/README.md) passed eight Python tests, 30 reference browser scenarios and 30 scenarios through Hermes's registered browser_exec tool. Both browser tracks used Chromium Headless Shell 145.0.7632.6 and three synthetic catalogues. The [evidence record](contracts/browser-order-v1-evidence.json) pins the Hermes source, browser harness and observer versions.
@@ -25,7 +40,7 @@ Each track saved exactly one matching order in each of three normal and three lo
 
 Seven negative cases per catalogue recorded zero submits and zero orders. The three deliberate unapproved browser submits per track were rejected with zero writes. A valid row without browser proof was independently rejected by the verifier. An early native run hit a loading race after clicking Review. The final driver waits for the review fields and the receipt marker before reading them.
 
-Hermes ran fixed browser scripts through the upstream dispatcher in a fresh local home. The model comparison, authenticated gateway stream, phone acknowledgement fault and Android controls require the next fixtures.
+Hermes ran fixed browser scripts through the upstream dispatcher in a fresh local home. The authenticated gateway proof is recorded above. Model comparison and browser-order control and recovery on Android require separate checks.
 
 ## Beta.20 public preview
 
