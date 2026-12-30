@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "Android 8 emulator, isolated browser activity warning and recovery",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "seed": "delay-01",
+  "inference": "deterministic loopback peer",
+  "threshold_ms": 15000,
+  "debug_apk_sha256": "5252be7bbab182ee6abb0b1731ae3285c8eeced2bb0705bc4cf47f23367aafd9",
+  "companion_apk_sha256": "aad73d746c7ce4886c54ff890ab23295eb35aaf0bed273d095895f10ba8d2eff",
+  "android_cases": [
+    {
+      "case": "delayed_pickup",
+      "step": "received",
+      "step_age_ms": 15717,
+      "heartbeat_age_ms": 142,
+      "android_warning_verified": true,
+      "browser_activity_events": 7,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "receipt_match": true
+    },
+    {
+      "case": "stalled_controller",
+      "step": "catalogue",
+      "step_age_ms": 15678,
+      "heartbeat_age_ms": 16145,
+      "android_warning_verified": true,
+      "browser_activity_events": 7,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "receipt_match": true
+    },
+    {
+      "case": "unchanged_step",
+      "step": "catalogue",
+      "step_age_ms": 15487,
+      "heartbeat_age_ms": 280,
+      "android_warning_verified": true,
+      "browser_activity_events": 7,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "receipt_match": true
+    }
+  ]
+}

@@ -53,6 +53,18 @@ The controller and control inbox take the same journal write lock. A pause or st
 
 The order ledger and activity journal have distinct databases. If the controller fails between commits or cannot verify a result, the recorded state alone cannot prove a save or cancellation. Preserve the uncertain result and inspect the ledger before any further action. The fixture limits waits, reserves journal space for completion and uses a deterministic peer. Production control leases, free-form corrections, process-death recovery and arbitrary browser interaction are outside this test.
 
+## Delayed activity
+
+The [warning trials](browser-order-delay-evidence.json) hold a real activity boundary for at least 15 seconds. The client reads the timeline repeatedly. The test requires the last confirmed step, elapsed time and exactly one applicable warning to be visible, with no review button yet.
+
+| Held observation | Heartbeat | Expected card |
+| --- | --- | --- |
+| Received, before the inference peer accepts the request | Advancing | Still waiting for Hermes to pick up the request |
+| Catalogue opened | Stopped | Browser runner stopped reporting |
+| Catalogue opened | Advancing | No new browser activity |
+
+The gateway has already admitted the prompt in all cases. The first hold simulates delayed pickup by blocking the deterministic peer before it processes the request. The two catalogue cases hold publication of the next confirmed observation while the browser can continue. They isolate controller reporting from the socket and page transport. No phone poll can refresh a stopped heartbeat. When confirmation resumes the warning must clear, the same run and prior events must remain, and the fresh review must lead to a single approved receipt.
+
 ## Cold Android recovery
 
 The opt-in restart trial tests Android process loss separately from a socket reconnect. An Android 8 emulator submits the prompt, approves the exact offer and observes Save. It persists the gateway replay cursor and pending admission in Room. The controller verifies the committed order and that readback and the final reply are still pending. It checks the emulator identity and debug process ID, stops the debug package and verifies that its process is gone.

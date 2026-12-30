@@ -48,6 +48,10 @@ Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the o
 
 The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. Use the order runner for the separate Android UI and post-commit checks.
 
+## Exercise the activity warnings
+
+Run each case with a fresh directory using the Android review command above. Select `--case delayed_pickup`, `--case stalled_controller` or `--case unchanged_step`. The fixture waits for the Android card to show the appropriate warning before resuming. Each trial spends at least 15 seconds at the held boundary. The controller compares server timestamps and verifies the heartbeat independently of the Android assertion.
+
 ## Recover after the Android process ends
 
 Run only on the disposable API 26 emulator with the current opt-in companion. This flag stops the debug app process at a verified Save checkpoint. It leaves the emulator, site and gateway running.

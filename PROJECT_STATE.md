@@ -18,7 +18,9 @@
 
 **Android restart.** [Five cold recovery trials](docs/VALIDATION.md#android-restart-after-save--30-december-2026) matched the original conversation, admission, run and checkpoint after terminating the debug process. Each order had one submission and one reply.
 
-**Next action.** Exercise delayed pickup and a stopped controller heartbeat through the emulator card. Verify distinct warnings, preserved last activity and recovery to a single verified order without a second prompt. Keep the production app, gateway and models unchanged.
+**Activity delays.** [Android 8 card tests](docs/VALIDATION.md#browser-activity-delays--30-december-2026) distinguished delayed pickup, a stopped heartbeat and a live controller with no new observation. Each retained the prior step and recovered the original order.
+
+**Next action.** Add a bounded correction while paused, then require a fresh native review and a new one-use decision. Prove the previous offer cannot save the corrected order. Keep arbitrary input, production services and model settings outside the fixture.
 
 ## Private messaging · 16 December 2026
 

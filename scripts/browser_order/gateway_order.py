@@ -30,7 +30,8 @@ from verify_order import require, verify
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
 REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision", "revoked")
 CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save")
-CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES
+DELAY_CASES = ("delayed_pickup", "stalled_controller", "unchanged_step")
+CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES + DELAY_CASES
 PLUGIN = "plugin.signal-grove-browser-lab."
 TIMELINE = PLUGIN + "timeline"
 DENIED = "Synthetic browser order denied."
@@ -43,6 +44,8 @@ class Scenario:
         self.prompt = prompt
         self.requests = 0
         self.rejections = 0
+        self.accept_request = Event()
+        self.accept_request.set()
         self.gateway_started = Event()
         self.review_step = "review"
         self.review_arrived = Event()
@@ -55,6 +58,7 @@ class Scenario:
         self.final_reply = DENIED
 
     def release(self):
+        self.accept_request.set()
         self.allowed = False
         self.review_step = None
         self.decided.set()
@@ -71,6 +75,11 @@ class BrowserProvider(Provider):
         length = int(self.headers.get("Content-Length", "0"))
         if not 0 < length <= 8 * 1024 * 1024:
             self.send_error(400)
+            return
+        # Simulate delayed pickup before the pinned gateway reaches its inference peer.
+        if not case.accept_request.wait(40):
+            case.rejections += 1
+            self.send_error(408)
             return
         body = json.loads(self.rfile.read(length))
         messages = body.get("messages", [])
@@ -283,14 +292,15 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
             work = launch(stack, test, arguments, report)
             stopped = False
 
-            def observe(expected, *, prefix=False):
+            def observe(expected, *, prefix=False, pulse=True):
                 deadline = monotonic() + 35
                 while monotonic() < deadline:
                     actual = device("shell", "run-as", app, "cat", marker, check=False)
                     if actual == expected or prefix and actual.startswith(expected):
                         return actual.removeprefix(expected)
                     require(work.poll() is None, "Android browser activity test exited early. Inspect its log.")
-                    activity.pulse()
+                    if pulse:
+                        activity.pulse()
                     context.pages[0].wait_for_timeout(100)
                 raise TimeoutError("Android browser activity marker timed out.")
 
@@ -419,6 +429,30 @@ def refresh_order(context, site, scenario, activity, channel, epoch, baseline, r
     return observation, expected, offer
 
 
+def observe_delay(channel, site, activity, android_observe, case):
+    """Keep the gateway available. Only the test controller can advance the activity journal."""
+    activity.pulse()
+    before = read_timeline(channel, site.session_id, site.run_id)
+    boundary = "received" if case == "delayed_pickup" else "catalogue"
+    require(before["events"][-1]["kind"] == boundary, "unexpected delay injection point")
+    stale = case == "stalled_controller"
+    android_observe("browser_delay_observed", pulse=not stale)
+    after = read_timeline(channel, site.session_id, site.run_id)
+    require(before["events"] == after["events"] and before["run_id"] == after["run_id"] == site.run_id,
+            "browser activity changed before the Android warning")
+    duration = after["server_ms"] - after["events"][-1]["at_ms"]
+    age = after["server_ms"] - after["heartbeat_ms"]
+    require(duration >= 15_000 and rows(site) == (0, 0), "warning was early or the browser submitted")
+    if stale:
+        require(before["heartbeat_ms"] == after["heartbeat_ms"] and age >= 15_000,
+                "the stopped controller reported a heartbeat")
+    else:
+        require(before["heartbeat_ms"] < after["heartbeat_ms"] and age < 15_000,
+                "the live controller stopped reporting")
+    activity.pulse()
+    return dict(step=boundary, step_age_ms=duration, heartbeat_age_ms=age, android_warning_verified=True)
+
+
 class HeldConfirmation:
     """Stop with a committed POST whose browser response is still pending."""
     def __init__(self):
@@ -439,6 +473,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
     cancel = case == "cancel_before_save"
     allow = case not in ("deny", "cancel_before_save", *REVIEW_REFUSALS)
     stop_in_flight = case == "stop_during_save"
+    delay_proof = None
+    if case == "delayed_pickup":
+        scenario.accept_request.clear()
     with ExitStack() as stack:
         original = stack.enter_context(signed_socket(origin, authorization))
         channel = Channel(original)
@@ -465,7 +502,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             android_observe, android_settled, stop_client = stack.enter_context(
                 android(sid, context, activity, choice=choice, prompt=scenario.prompt, case=case,
                         restart=android_restart))
-            admission = android_observe("browser_prompt_admitted ", prefix=True)
+            admission = android_observe("browser_prompt_admitted ", prefix=True, pulse=False)
             require(8 <= len(admission) <= 256 and re.fullmatch(r"[A-Za-z0-9_-]+", admission),
                     "Android did not report a valid native admission")
         else:
@@ -473,11 +510,17 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             admission = queued["admission_id"]
             require(queued["status"] in ("queued", "started"), "order prompt was not admitted")
         activity.start(site.run_id, sid)
+        activity.pulse()
+        if case == "delayed_pickup":
+            delay_proof = observe_delay(channel, site, activity, android_observe, case)
+            require(not scenario.gateway_started.is_set() and not observe.responses,
+                    "browser activity began before simulated pickup")
+            scenario.accept_request.set()
         gateway_seen = False
         catalogue_seen = False
 
         def observe_progress():
-            nonlocal gateway_seen, catalogue_seen
+            nonlocal gateway_seen, catalogue_seen, delay_proof
             if not scenario.gateway_started.is_set():
                 return
             activity.pulse()
@@ -490,6 +533,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                                and event["payload"].get("tool_id") == "call_lab_review")
                 activity.record("catalogue", gateway_sequence=started["seq"])
                 catalogue_seen = True
+                if case in ("stalled_controller", "unchanged_step"):
+                    delay_proof = observe_delay(channel, site, activity, android_observe, case)
 
         pump(context, scenario.review_arrived, scenario, "review", observe_progress)
         observe_progress()
@@ -665,6 +710,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         saved_transcript(channel, scenario, sid, admission)
         require(scenario.requests == len(review_steps) + (3 if allow else 1) and scenario.rejections == 0,
                 "unexpected inference continuation or duplicate prompt")
+        if case in DELAY_CASES:
+            require(delay_proof is not None, "no confirmed Android warning")
+            result["delay"] = delay_proof
         return dict(result, seed=seed, gateway_revision=PIN,
                     confirmed_review_version=observation["version"],
                     confirmed_review_revision=observation["page_revision"],
@@ -704,9 +752,11 @@ def main():
     args = parser.parse_args()
     if args.android_process_restart and (not args.android_review or args.case != ["phone_ack_lost_after_commit"]):
         parser.error("Process restart requires --android-review --case phone_ack_lost_after_commit")
+    if not args.android_review and any(case in DELAY_CASES for case in args.case or []):
+        parser.error("Delay cases require the Android activity card and --android-review")
     if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
-                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", *CONTROL_CASES)):
-        parser.error("Choose one Android control, denial or phone disconnect case with --android-adb")
+                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", *CONTROL_CASES, *DELAY_CASES)):
+        parser.error("Choose one Android control, delay, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()

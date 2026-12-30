@@ -305,7 +305,12 @@ class BrowserGatewayDecisionTest {
         val scenario = checkNotNull(args.getString("labCase"))
         val restart = (args.getString("labRestart") ?: "false").toBooleanStrict()
         require(!restart || scenario == "phone_ack_lost_after_commit")
-        require(scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
+        val warnings = mapOf(
+            "delayed_pickup" to "Still waiting for Hermes to pick up the request",
+            "stalled_controller" to "Browser runner stopped reporting",
+            "unchanged_step" to "No new browser activity"
+        )
+        require(scenario in warnings || scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
             "pause_resume", "stop_during_save"))
         require((scenario == "deny") == (choice == BrowserReviewChoice.Deny))
         val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
@@ -379,7 +384,63 @@ class BrowserGatewayDecisionTest {
                             assertTrue(viewer.controlBrowser(snapshot, selected, unlocked))
                         }
 
+                        fun checkWarnings(expected: String? = null) {
+                            compose.waitForIdle()
+                            for (text in warnings.values + "Browser activity connection lost") {
+                                val node = compose.onNodeWithText(text, substring = true)
+                                if (text == expected) node.assertIsDisplayed() else node.assertDoesNotExist()
+                            }
+                        }
+                        val held = if (scenario in warnings) {
+                            val pickup = scenario == "delayed_pickup"
+                            val stalled = scenario == "stalled_controller"
+                            val first = awaitStep(if (pickup) BrowserStep.Received else BrowserStep.Catalogue)
+                            val confirmedAt = checkNotNull(first.latest).atMs
+                            val label = if (pickup) "Request received" else "Opened the supply catalogue"
+                            compose.onNodeWithText(label, substring = true).assertIsDisplayed()
+                            compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                            checkWarnings()
+                            var current = first
+                            // Keep reading the real journal. Phone polling must never refresh the controller's pulse.
+                            withTimeout(25_000) {
+                                do {
+                                    delay(450)
+                                    val update = checkNotNull(viewer.readBrowserTimeline(current))
+                                    assertEquals(first.runId, update.runId)
+                                    assertEquals(first.events, update.events)
+                                    if (stalled) assertEquals(first.heartbeatMs, update.heartbeatMs)
+                                    current = update
+                                    last = update
+                                    compose.runOnIdle {
+                                        displayed = ObservedBrowserTimeline(owner, update, SystemClock.elapsedRealtime())
+                                    }
+                                } while (current.serverMs - confirmedAt < 15_000 ||
+                                    (stalled && current.serverMs - checkNotNull(current.heartbeatMs) < 15_000))
+                            }
+                            val pulse = checkNotNull(current.heartbeatMs)
+                            if (stalled) {
+                                assertTrue(current.serverMs - pulse >= 15_000)
+                            } else {
+                                assertTrue(pulse > (first.heartbeatMs ?: first.serverMs))
+                                assertTrue(current.serverMs - pulse < 15_000)
+                            }
+                            checkWarnings(warnings.getValue(scenario))
+                            compose.onNodeWithText(label, substring = true).assertIsDisplayed()
+                            compose.onNodeWithText("Last confirmed", substring = true).assertIsDisplayed()
+                            compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                            marker.writeText("browser_delay_observed")
+                            current
+                        } else null
+
                         val original = awaitStep(BrowserStep.Review)
+                        if (held != null) {
+                            assertEquals(held.runId, original.runId)
+                            assertEquals(held.events, original.events.take(held.sequence))
+                            assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted,
+                                BrowserStep.Catalogue, BrowserStep.Review), original.events.map { it.step })
+                            compose.onNodeWithText("Order ready for review", substring = true).assertIsDisplayed()
+                            checkWarnings()
+                        }
                         val originalOffer = checkNotNull(offer)
                         if (scenario == "pause_resume") {
                             tapControl(BrowserControl.Pause)
@@ -457,6 +518,7 @@ class BrowserGatewayDecisionTest {
                                     BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 "stop_during_save" -> listOf(BrowserStep.Saving, BrowserStep.Reconciling,
                                     BrowserStep.Saved, BrowserStep.Verified)
+                                in warnings -> listOf(BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
                                 else -> error("Unknown scenario")
                             }
                             assertEquals(expected, result.events.drop(original.sequence).map { it.step })

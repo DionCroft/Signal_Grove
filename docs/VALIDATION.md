@@ -1,6 +1,20 @@
 # Current development validation — audit follow-up
 
 
+## Browser activity delays · 30 December 2026
+
+The [Android 8 card tests](contracts/browser-order-delay-evidence.json) used the normal 15-second warning threshold in the debug build. All three passed with real elapsed time and a live authenticated gateway connection. These are the server ages when the controller received confirmation that Android had displayed the warning. They include polling and assertion time.
+
+| Held condition | Last confirmed step age | Heartbeat age |
+| --- | ---: | ---: |
+| Delayed pickup | 15,717 ms | 142 ms |
+| Controller stopped reporting | 15,678 ms | 16,145 ms |
+| Unchanged page step with live heartbeat | 15,487 ms | 280 ms |
+
+Android retained the last confirmed step and showed the expected warning alone. On recovery the warning cleared and the new review belonged to the same run. Each case produced a single approval, Save activation, submission, order and reply. The independent verifier matched the receipt to a fresh browser read. The debug app hash matched the earlier control and process restart tests.
+
+The [faults](contracts/browser-order-activity-v1.md#delayed-activity) delayed the synthetic inference peer or controller reporting. They exercise the observable symptoms without inducing a production gateway outage. The first trial found that polling for admission could consume a pulse before the journal existed. The corrected harness starts the heartbeat after registering the run. No hardware or model measurements are implied.
+
 ## Android restart after Save · 30 December 2026
 
 All [five process restart trials](contracts/browser-order-restart-evidence.json) passed on the API 26 emulator. Each began with a fresh synthetic conversation and a different catalogue. The host observed one approved browser submission and committed order before deliberately terminating the debug process. It confirmed that process was gone before allowing the final readback. The separate process recovered the original Room checkpoint and pending admission, opened the same chat, matched the replayed message to the terminal receipt and displayed the verified order. The independent ledger still contained exactly one submission and one order. Each conversation contained one prompt and one reply.
