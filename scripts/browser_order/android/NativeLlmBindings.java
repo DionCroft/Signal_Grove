@@ -150,6 +150,26 @@ public final class NativeLlmBindings {
         System.load(new File(root, library).getAbsolutePath());
     }
 
+    // One reconstructed, digest-checked question on the API 26 emulator. No journal or app access.
+    static JSONObject observe(String name, JSONObject probe) throws Exception {
+        if (!name.equals("lfm3") && !name.equals("qwen")) throw new IllegalArgumentException("Unknown model");
+        NativeLlmBindings local = new NativeLlmBindings(Trial.CHOICES, false, false);
+        File model = new File(local.root, name + ".gguf");
+        verify(model, name.equals("qwen") ? QWEN : LFM3);
+        verify(new File(local.root, "libsignal_grove_llm.so"),
+                "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9");
+        local.loadLibrary();
+        long engine = local.create(local.root.getAbsolutePath());
+        if (engine == 0) throw new IllegalStateException("No engine");
+        try {
+            if (local.load(engine, model.getAbsolutePath(), 4096, 4, 1L) != 0)
+                throw new IllegalStateException("Model load failed");
+            return local.answer(engine, probe, 1);
+        } finally {
+            local.dispose(engine);
+        }
+    }
+
     private void run(String name) throws Exception {
         File model = new File(root, name + ".gguf");
         File packet = new File(root, trial.packet + ".jsonl");
