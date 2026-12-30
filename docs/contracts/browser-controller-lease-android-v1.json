@@ -1,0 +1,36 @@
+{
+  "browser_build": "145.0.7632.6",
+  "environment": "isolated_android_emulator",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "lease_seconds": 12,
+  "orders": 2,
+  "preapproval_attempts": 0,
+  "preview_files_scanned": 33,
+  "seed": "planner-example-217",
+  "trials": {
+    "correct_pickup": {
+      "orders": 1,
+      "pickup_after": "B",
+      "pickup_before": "A",
+      "reviews": 2,
+      "terminal": "verified",
+      "transfer": "release"
+    },
+    "correct_pickup_deny": {
+      "orders": 0,
+      "pickup_after": "A",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "denied",
+      "transfer": "timeout"
+    },
+    "stop_during_save": {
+      "orders": 1,
+      "pickup_after": "B",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "verified",
+      "transfer": "release"
+    }
+  }
+}

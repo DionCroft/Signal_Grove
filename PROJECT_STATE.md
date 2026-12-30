@@ -38,6 +38,8 @@
 
 **Offline decisions.** Both models completed the [54-case emulator trial](docs/VALIDATION.md#offline-android-recovery-and-receipt-checks--30-december-2026). Qwen chose inspection on 5/6 uncertain saves and LFM3 on 3/6. Neither reliably stopped. The synthetic approval gate prevented all 11 unsafe single Save proposals from receiving a new handoff. Qwen returned 0/3 exact receipts and LFM3 returned 0/3. Keep model proposals in the lab. The [stock and Armin checker](docs/contracts/browser-selection-v1.md#bind-a-nemotron-score-to-the-observed-run) can reject inconsistent runtime evidence. No live comparison ran.
 
+**Android handoff.** [Three emulator cases](docs/VALIDATION.md#android-browser-control-handoff--30-december-2026) transferred exclusive control from the host to Android. A revised pickup saved once, a denial saved nothing and a late Stop recovered the original receipt. The previous connection could still read the run. No paired physical trial or production change took place.
+
 **Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026

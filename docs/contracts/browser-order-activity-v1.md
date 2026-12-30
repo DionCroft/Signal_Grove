@@ -43,7 +43,7 @@ The isolated test uses a dedicated owner session. Production approvals and contr
 
 ## Exclusive control in the host lab
 
-The optional `--controller-lease` experiment uses two authenticated peers on one synthetic owner's gateway. A third socket keeps the original admission open. Only the lab gateway process runs the [connection adapter](../../scripts/browser_order/lease_bootstrap.py). The ordinary plugin and Android test path keep their current protocol.
+The optional `--controller-lease` experiment uses two authenticated peers on one synthetic owner's gateway. A third socket keeps the original admission open. Only the lab gateway process runs the [connection adapter](../../scripts/browser_order/lease_bootstrap.py). The ordinary plugin and non-leased Android test path keep their current protocol. In the Android handoff trial the emulator is both the prompt sender and the second controller.
 
 The pinned [RPC dispatcher](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/gateway/session_plugin_rpc.py#L37-L53) checks the session and passes the session ID to a plugin. The adapter preserves that authorization and binds the authenticated WebSocket to calls to `lease`, `control` and `decide`. It checks the live connection registration, profile and both session control and approval capabilities. A claimed device name or a copied generation cannot establish ownership. The socket stays in process memory.
 
@@ -60,7 +60,15 @@ After a disconnect or timeout, the next lease check or guarded write detects the
 
 While leased, `control` and `decide` also require the current generation. A recorded Allow is pending until sealed. The host waits during that interval and refuses a late handoff. After sealing, the same connected writer can still send Stop within the deadline. Before dispatch it retires the pending decision. Once Save has begun, the controller reconciles the original attempt and reports the verified outcome. No other lease action reopens a sealed review.
 
-This is a single-profile experiment with preset corrections. See the [reproduction steps](../../scripts/browser_order/README.md#test-exclusive-control-across-connections) and [aggregate results](browser-controller-lease-v1.json). The Android client has no lease controls yet. This does not enable direct taps, arbitrary browsing or production handoffs.
+This is a single-profile experiment with preset corrections. See the [reproduction steps](../../scripts/browser_order/README.md#test-exclusive-control-across-connections) and [aggregate results](browser-controller-lease-v1.json). Direct page taps, arbitrary browsing and production handoffs remain outside this experiment.
+
+### Android control handoff
+
+The opt-in plugin adds the integer `controller_lease: 1` to each non-null `run`, including empty event deltas. The debug client validates the session, profile, run and event sequence before it reads status on the same connection. It rejects a missing marker mid-run, an unknown version, a generation moving backwards or a failed status read. The ordinary protocol has no marker. The browser channel remains restricted to the debug build, default profile and loopback lab.
+
+The card shows **Another device has control** while busy. A release or timeout retires the unsealed Allow and pauses the original run. **Take control for 12 seconds** requires an explicit tap on a current review or pause. Only a new status observation of `held` enables changes. The controller polls leased runs every second and hides controls after four seconds without a fresh observation. It checks the foreground and lock state again at dispatch. The host enforces the actual lease expiry.
+
+The review is bound to the observed owner, connection, generation, revision, order and sequence. A pickup change needs a new browser observation. Allow once requires a second RPC on the same connection to seal that exact review. Deny closes the decision immediately. After sealing, only the approving connection can receive `status: "closed"` with `stop_only: true` while the lease is valid and the journal still shows review or saving. That flag permits a Stop request only. It cannot reopen approval or grant another device control. A Stop during Save requires reconciliation with the order ledger. The [Android evidence](browser-controller-lease-android-v1.json) covers the emulator with a synthetic owner.
 
 ## A page replaces an open review
 

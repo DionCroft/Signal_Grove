@@ -1,6 +1,22 @@
 # Current development validation — audit follow-up
 
 
+## Android browser control handoff · 30 December 2026
+
+**Three isolated transfers passed on an Android 8 emulator.** Each test sent one prompt from Android. A host connection took the first review and recorded an unsealed Allow. Android showed the busy notice and no review or control actions. Release or timeout retired the first decision and paused the run. A tap on **Take control for 12 seconds** and a fresh status read established ownership. The former controller could follow events but could no longer resume the run. Hermes produced a second review on the same run before Android made a new decision.
+
+| First controller | Android action on the fresh review | Result | Submissions | Orders |
+| --- | --- | --- | ---: | ---: |
+| Released | Changed pickup A to B and approved | Saved order and receipt matched | 1 | 1 |
+| Timed out | Changed pickup B to A and denied | Declined, no receipt | 0 | 0 |
+| Released | Kept pickup B, approved and requested Stop after commit | Recovered the original saved order | 1 | 1 |
+
+The last case held back the site's confirmation. The gateway rejected Stop from the former controller. Only the approving socket received Stop access. Android waited for reconciliation and showed the saved result. Each run produced one reply. The [read-only audit](../scripts/browser_order/audit_controller_lease.py) checked the two observed reviews per run, generation changes, decision, approval seal, receipt and order tables, event history and instrumentation result. It found zero preapproval submissions and no PNG signatures in 33 checked files. Refused calls and UI interactions rely on assertions in the [runner](../scripts/browser_order/lease_trial.py) and [Android fixture](../scripts/browser_order/android/BrowserGatewayWireTest.kt). See the [aggregate record](contracts/browser-controller-lease-android-v1.json) and [reproduction steps](../scripts/browser_order/README.md#transfer-control-to-the-android-emulator).
+
+**Build and regression checks.** The debug app and test APK assembled from [the tested source](https://github.com/DionCroft/Signal_Grove/commit/a0a396d61abd44aa1322050bf93fa0346cca9dd0) with the optional instrumentation fixture and limited native build parallelism in the scratch copy. All 1,703 JVM tests and 412 Python tests passed. Debug lint completed with 58 warnings and one hint, none in the changed files. The five host handoffs reproduced the [previous aggregate](contracts/browser-controller-lease-v1.json). The non-leased emulator checks covered pickup correction, a quantity change while reviewing, Stop after commit and a lost client acknowledgement. Repeating the last two cases on the final debug build produced one admission, submission, order and matching receipt per run.
+
+**Scope.** Instrumentation exercised the Compose card and repository against the pinned gateway with a synthetic account, loopback adapter and scripted browser actions. JVM tests covered the viewer controller separately. The lab did not use remote inference, deploy to the Pi or change the public APK. Physical transfer, simultaneous loss of all connections and long-running ownership remain open.
+
 ## Exclusive browser control across connections · 30 December 2026
 
 **Five isolated handoffs passed.** Two authenticated host peers shared one synthetic owner account. A separate socket kept the original prompt admission open. Each new controller had to resume the paused run, get a second browser review and make a fresh decision. A pending Allow from the old connection never carried over. Both peers recovered the same event history.
@@ -17,7 +33,7 @@ The [runner](../scripts/browser_order/lease_trial.py) tried the viewer's command
 
 The [lease experiment](../scripts/browser_order/README.md#test-exclusive-control-across-connections) used a process-local adapter with the pinned upstream checkout left clean. Disconnect and expiry are recognized on the next lease check or guarded write. The 12-second limit is a test setting. The writer can still request Stop within that period after finalizing an approval. A late Stop cannot undo a committed order.
 
-Three separate checks without the adapter covered Stop before and during Save and loss of the client acknowledgement. The ledger showed one order in each committed run and none for cancellation. The final Python suites passed 352 planner and controller checks, 9 demo audits, 21 decision inbox tests, 14 order tests and 14 preview inbox tests. Tests with simulated sockets also covered concurrent claims, a late worker after plugin replacement, exact expiry and a race between approval and release. The lab used fixed browser programs and no remote inference. Android handoff controls, two physical devices, loss of every connection and a live deployment remain untested.
+Three separate checks without the adapter covered Stop before and during Save and loss of the client acknowledgement. The ledger showed one order in each committed run and none for cancellation. The final Python suites passed 352 planner and controller checks, 9 demo audits, 21 decision inbox tests, 14 order tests and 14 preview inbox tests. Tests with simulated sockets also covered concurrent claims, a late worker after plugin replacement, exact expiry and a race between approval and release. The lab used fixed browser programs and no remote inference. The later Android handoff tests above extend this host-only result. Two physical devices, loss of every connection and a live deployment remain untested.
 
 ## Android form decisions through the isolated gateway · 30 December 2026
 

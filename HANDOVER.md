@@ -5,7 +5,7 @@
 
 The [disposable site](scripts/browser_order/README.md) can stage, approve, save and verify one synthetic order. Reference and Hermes browser tool runs recovered the original receipt after the response was dropped. See the [test boundary](docs/VALIDATION.md#isolated-browser-order-fixture--30-december-2026).
 
-Start the next stage with a synthetic Webapp identity and one canonical chat on an isolated gateway. Verify native sign-in, exact session and replay during a browser step. Once that passes, use the same fixture for the separately injected phone acknowledgement loss. Keep the official client as the baseline for ordinary chat.
+The synthetic sign-in, same-session replay, lost confirmation and [Android handoff](docs/VALIDATION.md#android-browser-control-handoff--30-december-2026) checks have passed. Pause here for review. Use the [isolated reproduction steps](scripts/browser_order/README.md#transfer-control-to-the-android-emulator) for repeat runs. Physical transfer, losing all connections and matched model comparisons are separate work. Keep model proposals disconnected from execution and get separate authorization before any live trial.
 
 ## Browser milestone · 29 December 2026
 

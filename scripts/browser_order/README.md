@@ -165,7 +165,24 @@ if ($LASTEXITCODE) { throw "Handoff evidence did not reconcile" }
 
 The [trial](lease_trial.py) checks concurrent viewer and controller calls with two authenticated sockets sharing one synthetic login. It leaves the admission connection open. The new writer must get a second observed review after transfer. The five cases cover disconnection, explicit release with pickup correction, timeout followed by denial, Stop before dispatch and Stop after commit with the confirmation held. Each fixture gets a new loopback gateway, an in-memory connection adapter and a private browser. The pinned Hermes source stays unchanged.
 
-The [audit](audit_controller_lease.py) checks the writer generation, both observed reviews, final decision or its removal, controller events, preview handling and saved rows. It relies on the runner for the outcomes of the refused socket calls. Keep this mode separate from Android and model tests.
+The [audit](audit_controller_lease.py) checks the writer generation, both observed reviews, final decision or its removal, controller events, preview handling and saved rows. It relies on the runner for the outcomes of the refused socket calls. Keep the host suite and the following Android suite in separate output directories.
+
+### Transfer control to the Android emulator
+
+Use the [opt-in instrumentation fixture](android/BrowserGatewayWireTest.kt) and the dedicated debug emulator on port 5590 with ADB port 5038 as described below. Start with a fresh directory on the build drive. The loopback gateway, browser and scripted inference peer run on the host. The emulator signs in as the same synthetic owner, sends the single prompt and starts as a viewer. Only the disposable controller owns the initial pending Allow. Do not combine this mode with USB, model selection or process restart.
+
+```powershell
+$androidLease = Join-Path $scratch "android-lease"
+foreach ($case in "correct_pickup", "correct_pickup_deny", "stop_during_save") {
+    $trial = Join-Path $androidLease $case
+    & $hermesPython -B scripts/browser_order/gateway_order.py --controller-lease --android-review --android-adb $adb --case $case --hermes-source $hermesSource --chromium $chromium --seed planner-example-217 --scratch $trial
+    if ($LASTEXITCODE) { throw "Android handoff failed for $case" }
+}
+& $hermesPython -B scripts/browser_order/audit_controller_lease.py --android $androidLease
+if ($LASTEXITCODE) { throw "Android handoff evidence did not reconcile" }
+```
+
+After release or expiry the Android test taps **Take control for 12 seconds**. It checks the new controller status on the same socket, resumes the paused run and reviews the refreshed order. The first case changes A to B and approves once. The second changes B to A and denies. The third delays the HTTP confirmation after the order commits. The previous writer cannot stop it. Android can request Stop and receives the original verified result. The independent audit checks the instrumentation result, review revisions, decision, journal and order ledger. Keep run folders private.
 
 ## Test Pause, Resume and Stop
 

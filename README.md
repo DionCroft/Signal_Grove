@@ -22,9 +22,9 @@
 
 <p align="center"><em>Signal Grove’s wide layout and the phone model catalogue.</em> <a href="docs/screenshots.md">More screenshots</a></p>
 
-## Next experiment · Review a browser task from Android
+## Browser lab · Review an order from Android
 
-The [build plan](docs/BROWSER_BUILD_PLAN.md) starts with a disposable order. The phone will show what Hermes selected, ask before saving and check the saved result after reconnecting. We will compare gateway and phone-local reasoning on the same task. This is planned work. Beta.20 still uses the [existing messaging flow](docs/PRIVATE_MESSAGING_P0.md).
+In the [isolated demo](docs/BROWSER_BUILD_PLAN.md), Hermes opens a test catalogue and Android shows the order for approval. Change the pickup and Hermes brings back a fresh review. If confirmation is lost, Signal Grove checks the original receipt. The [emulator handoff tests](docs/VALIDATION.md#android-browser-control-handoff--30-december-2026) also cover switching control between devices. These checks use scripted actions on a disposable site. The downloadable beta.20 retains the [existing messaging flow](docs/PRIVATE_MESSAGING_P0.md).
 
 [How this complements the official Hermes app](docs/HERMES_MOBILE_COMPATIBILITY.md) · [Benchmark case](docs/contracts/browser-order-v1.json)
 
