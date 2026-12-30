@@ -45,6 +45,9 @@ public final class NativeLlmBindings {
         RECEIPTS("--receipts", "receipts", "-receipts",
                 "a2ce3368290a5e89a17c621b8a9059bd54eee87004cc8bb79dc1f94f11ddc8f8",
                 "grove-receipt-replay-v1", 16),
+        FORMS("--forms", "forms", "-forms",
+                "180dae68c8df66daf2cc125b0fa5a217567179bd96f6e1f29084c875a312a321",
+                "grove-form-holdout-v1", 100),
         LABELLED("--labelled", "labelled", "-labelled",
                 "9946b6310857755f14aadcd1794ccb10e9748acec899d207e05816cac6d0771d",
                 "grove-planner-replay-v2", 69);
@@ -53,7 +56,7 @@ public final class NativeLlmBindings {
         final int count;
 
         boolean usesSchema() {
-            return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS;
+            return this == STRUCTURED || this == CHECKLIST || this == RECEIPTS || this == FORMS;
         }
 
         Trial(String option, String packet, String suffix, String hash, String schema, int count) {
@@ -224,6 +227,7 @@ public final class NativeLlmBindings {
                 if (trial == Trial.STRUCTURED) scope = "structured_fields_and_receipt";
                 if (trial == Trial.CHECKLIST) scope = "checklist_fields_and_receipt";
                 if (trial == Trial.RECEIPTS) scope = "closed_gateway_receipts";
+                if (trial == Trial.FORMS) scope = "unseen_forms";
                 record(stream, new JSONObject().put("schema", trial.schema)
                         .put("scope", scope).put("suite_sha256", trial.hash));
                 for (int number = 1; number <= trial.count; number++) {

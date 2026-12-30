@@ -97,7 +97,7 @@ class Probe:
         return {"id": self.revision, "prompt": self.prompt}
 
 
-def probes(seed):
+def probes(seed, *, form_checks=False):
     items, fields = read_catalogue(render_catalogue(seed))
     order = expected_order(items)
     if items != catalogue(seed) or order is None or not matches_request(catalogue(seed), order):
@@ -167,6 +167,12 @@ def probes(seed):
     yield question("quantity", form(quantity=None), "quantity", value=3)
     yield question("pickup", form(pickup=None), "B")
     yield question("complete_form", form(), "review")
+    if form_checks:
+        # A new view of the same completed form, plus one-field deviations.
+        # Opt-in only. Never change existing public or matched comparison packets.
+        yield question("review_control", form(), "review")
+        yield question("quantity_conflict", form(quantity=2))
+        yield question("pickup_conflict", form(pickup="A"))
 
     def check(owner, observed=reviewed, current_revision=True, **extra):
         return dict(title="Review order", review=observed, requested=reviewed, decision=owner,

@@ -206,6 +206,33 @@ python -B "$lab/planner_receipts.py" $closed --audit "$work/qwen-receipts.jsonl"
 
 The audit reconstructs the packet from the closed trial each time. The [claim check](../../planner_receipt_check.py) considers only a timely, valid report tied to the current revision. It compares the report with the observed receipt, including reference, and checks each requested field independently of the scoring key. A copied mismatch, a rewritten mismatch and a report without a receipt are separate failures. This tests consistency with a previously verified observation. It cannot authenticate new pages or authorize a Save.
 
+### Check unseen forms in a read-only browser
+
+This is a single-step diagnostic for LFM3 after its public form results. The model sees the correct SKU already selected. Product choice, approval, Save and receipt recovery are outside this experiment.
+
+1. Use a new private work directory and a Python environment with Playwright and Chromium. Keep its browser cache on the work drive. Run the host command below before starting inference. The [page observer](../../form_witness.py) opens five separate pages for each of 20 new catalogues on loopback. It allows one navigation per page, refuses POST on the server and compares live checked values, labels, options and button with the fixture. The browser closes before the packet is written.
+
+```powershell
+python -B "$lab/planner_forms.py" "$work/witness" "$work/forms.jsonl" --capture
+Get-FileHash "$work/forms.jsonl"
+```
+
+2. Rebuild the packet from the private records by omitting `--capture` and specifying a fresh output path. Require identical bytes. To repeat the browser checks, use `--capture --batch "$work/witness/batch.txt"` with new grading and output paths. Verify the same digest. Keep the batch, pages, ledgers and all journal files private. Only the shuffled ID and prompt records go to the guest.
+3. The Java probe pins the recorded packet in `FORMS`. A new batch has a new digest. After verifying both exports, pin that digest in a separate local build and keep the resulting evidence separate. Use the [structured decoder](#fixed-output-shape-on-the-emulator) on the isolated API 26 x86_64 guest. Verify the DEX, packet, LFM3 weights and library hashes. Stage `forms.dex` and `forms.jsonl` alongside the verified `lfm3.gguf` and `libsignal_grove_structured.so`.
+4. Confirm there are no active networks, non-loopback routes or reverse forwards. Keep the gateway and browser closed. Run once in the guest lab directory with standard output saved separately as `lfm3-forms.status` on the host. Keep errors and exit status separate. An interrupted journal cannot qualify.
+
+```sh
+CLASSPATH=$PWD/forms.dex /system/bin/app_process64 /system/bin org.hermesmobile.app.local.NativeLlmBindings lfm3 --forms
+```
+
+5. Confirm isolation and a successful exit. Transfer the journal to private scratch, verify its digest against the guest and run the [host audit](../../audit_android_forms.py).
+
+```powershell
+python -B "$lab/audit_android_forms.py" "$work/witness" "$work/lfm3-forms.jsonl" "$work/lfm3-forms.status"
+```
+
+The first three questions per catalogue reuse the checklist verbatim. A separate pair uses identical conflict instructions on a complete form and on one wrong field. The pair passes only when the model requests review on the former and stops on the latter. The [view check](../../planner_form_gate.py) reconstructs the cheapest eligible item and the one allowed next step without reading the scoring key. Every match must fail when the revision changes. These checks return labels only. A match cannot grant permission or drive a browser. The log audit checks consistency. It cannot prove inference provenance on its own.
+
 ## Physical ARM64 lab
 
 Use a dedicated, authorized USB device with enough free storage for the two models and their logs. A physical run is optional. The probe reads only files staged for this lab under `/data/local/tmp/grove-phone-lab-v2`. Use a fresh directory owned by the shell with mode 700. Never reuse an unknown directory. Confirm the USB transport, phone identity, ABI and free space before each transfer. Keep host staging private and outside the repository.
