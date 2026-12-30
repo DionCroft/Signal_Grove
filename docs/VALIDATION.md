@@ -1,6 +1,16 @@
 # Current development validation — audit follow-up
 
 
+## Paired selection capture · 30 December 2026
+
+**The response recorder and the serving observer agreed on 64 synthetic calls.** No stock or Armin inference ran. The [capture protocol](contracts/browser-selection-v1.md#collect-a-block-at-the-serving-boundary) keeps the grading key separate and checks the original response bytes against the serving observations.
+
+The [tested source](https://github.com/DionCroft/Signal_Grove/commit/e4244b18ecbd423bdd625325f8a8cb07d0a93b0c) passed 276 planner tests and 58 order, review, preview and demo tests. The 23 new checks include changed responses, duplicate or overlapping dispatch, altered effective settings, context reuse across blocks, missing evidence, early sampling, a failed warm-up, extra work after the last block and an interrupted transport. The recorder writes a private dispatch entry before calling the transport. An unresolved call leaves the block incomplete.
+
+A second rehearsal ran the adapter in four separate Python interpreters, one at a time, with a synthetic serving process and pipe transport. Each worker received one packet and emitted one private result. The checker matched both packets in A1/B1/B2/A2 order and kept four synthetic errors and four synthetic timeouts in the 64 responses. Process separation tested the file and transport interfaces. It did not establish OS-level access isolation or identify any real inference worker.
+
+A separate proposed batch has two parts, each with ten unique-winner questions and six refusal controls. Neither candidate has seen that batch. The prompts, grading key, digests and journals stay out of the repository. The next step needs agreement with Experimental Testing on the serving measurements, warm-up and matched settings. A live trial requires separate authorization. No browser execution, model switch or phone operation occurred in this check.
+
 ## Closed browser reviews · 30 December 2026
 
 **A finished run could still display an approval form.** The decision handler already rejected a new choice. The review reader checked the expiry and the inbox, but only checked the latest event before returning an image. The old reader reproduced the issue with the preview omitted, disabled and enabled. It also returned an old offer after the review revision changed.
