@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "Isolated order review, Chromium PNG and Android 8 emulator",
+  "inference": "deterministic loopback peer",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "debug_apk_sha256": "58f3f883941c74b3b0f22207e721bad85c8967fa5eed847d24d7b6ce7df8fbef",
+  "companion_apk_sha256": "85ddaa4bff75a6c34554ff580372d1e89e5305f45801c1bf6130a561e852a3b1",
+  "host_seed": "still-03",
+  "android_seed": "hidden-06",
+  "android_restart_seed": "still-04",
+  "total_checked_crops": 28,
+  "review_dimensions": [
+    480,
+    192
+  ],
+  "max_bytes": 24576,
+  "raw_or_base64_png_signature_matches": 0,
+  "scanned_files": 249,
+  "pixel_checks": {
+    "rejected_changes": [
+      "cover",
+      "label",
+      "amount",
+      "hidden",
+      "one_pixel",
+      "duplicate",
+      "fractional"
+    ],
+    "restored_after_each": true,
+    "stale_withheld": true,
+    "outside_unchanged": true,
+    "submissions": 0,
+    "orders": 0
+  },
+  "host_passes": [
+    "preview_withheld",
+    "early_pickup_allow",
+    "correct_pickup",
+    "correct_pickup_deny",
+    "pause_resume",
+    "changed_review",
+    "cancel_before_save",
+    "deny",
+    "allow_once",
+    "phone_ack_lost_after_commit",
+    "browser_confirmation_lost_after_commit",
+    "stop_during_save",
+    "wrong_profile",
+    "stale_revision",
+    "expired",
+    "revoked"
+  ],
+  "android_passes": [
+    "cancel_before_save",
+    "correct_pickup",
+    "correct_pickup_deny",
+    "pause_resume",
+    "phone_ack_lost_after_commit",
+    "preview_withheld",
+    "stop_during_save"
+  ],
+  "cold_restart": {
+    "android_process_restart_verified": true,
+    "submissions": 1,
+    "committed_records": 1,
+    "prompt_count": 1,
+    "reply_count": 1,
+    "receipt_match": true
+  },
+  "standalone": {
+    "native_browser_exec": {
+      "seeds": [
+        "sample-01"
+      ],
+      "cases": [
+        "allow_once",
+        "browser_confirmation_lost_after_commit",
+        "deny"
+      ],
+      "passed": 3,
+      "lost_confirmation_checks": 1
+    },
+    "reference_executor": {
+      "seeds": [
+        "sample-01",
+        "hidden-02",
+        "hidden-03"
+      ],
+      "cases": [
+        "allow_once",
+        "browser_confirmation_lost_after_commit",
+        "deny",
+        "expired",
+        "changed_review",
+        "wrong_profile",
+        "cancel_before_save",
+        "revoked",
+        "stale_revision",
+        "unapproved_request_rejected_by_site"
+      ],
+      "passed": 30,
+      "lost_confirmation_checks": 3
+    }
+  },
+  "audit": {
+    "trials": 24,
+    "checked_crops": 28,
+    "scanned_files": 249,
+    "png_signature_matches": 0,
+    "orders": 11
+  },
+  "fixture_commit": "c0a5f69500523a00a730adf8d7a8b4125bc379d5",
+  "automated_tests": {
+    "python": 42,
+    "jvm": 1688,
+    "lint_warnings": 58,
+    "lint_hints": 1
+  }
+}

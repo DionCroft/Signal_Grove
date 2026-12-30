@@ -375,7 +375,11 @@ internal class CanonicalViewerController(
                 throw error
             } finally {
                 val attachedHere = connection === link
-                if (attachedHere) connection = null
+                if (attachedHere) {
+                    connection = null
+                    // Discard the live offer and its image before socket cleanup can block or fail.
+                    disconnectBrowser(id, null)
+                }
                 try {
                     link?.close()
                 } finally {
@@ -390,6 +394,13 @@ internal class CanonicalViewerController(
             }
         }
     }
+    private fun disconnectBrowser(id: Long, expected: CanonicalViewerLink?) {
+        state.update {
+            if (id != generation || connection !== expected) it
+            else it.copy(browserTimeline = it.browserTimeline?.copy(connected = false), browserReview = null)
+        }
+    }
+
     private suspend fun followBrowserTimeline(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
         val owner = link.attachment.snapshot.owner
         var last: BrowserTimeline? = null
@@ -399,12 +410,8 @@ internal class CanonicalViewerController(
                 link.readBrowserTimeline(last)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: CanonicalNotSupported) {
-                return
             } catch (_: Exception) {
-                if (current(id, access) && connection === link) {
-                    state.update { it.copy(browserTimeline = it.browserTimeline?.copy(connected = false), browserReview = null) }
-                }
+                disconnectBrowser(id, link)
                 return
             }
             requireCurrent(id, access)
@@ -1050,7 +1057,9 @@ internal class CanonicalViewerController(
                 repository.changeWorkspace(review,access.api,access.tokens)
                 requireCurrent(id,access)
                 // The old attachment is now stale. A fresh one needs a new explicit review.
-                generation++;task?.cancel();task=null;connection?.close();connection=null;acceptedContext=null
+                generation++
+                disconnectBrowser(generation, connection)
+                task?.cancel();task=null;connection?.close();connection=null;acceptedContext=null
                 stopScheduledInbox()
                 state.value=CanonicalViewerState(workspaceNotice=Words.WorkspaceAcknowledged)
             } catch(e:CancellationException) {throw e}
@@ -1079,6 +1088,7 @@ internal class CanonicalViewerController(
 
     private fun close(retainActivity: Boolean) {
         generation++
+        disconnectBrowser(generation, connection)
         continuing = false
         approvalNotice = null
         sharedChat.close(retainActivity)

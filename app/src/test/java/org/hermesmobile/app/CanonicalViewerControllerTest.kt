@@ -248,6 +248,39 @@ class CanonicalViewerControllerTest {
         return observation
     }
 
+    @Test fun socketFailureDropsTheBrowserOfferBeforeCloseEvenIfCloseThrows() = runTest {
+        exercise {
+            opened()
+            val owner = repo.link.attachment.snapshot.owner
+            val order = BrowserOrder("B2", 3, "B", 615)
+            val event = BrowserObservation(4, 1000, BrowserStep.Review, order, 1, 8)
+            val timeline = BrowserTimeline("c".repeat(32), 1010, 1005, listOf(event))
+            val body = buildJsonObject { put("run_id", timeline.runId); put("revision", 1) }
+            val offer = BrowserReview(owner, "d".repeat(32), order, "http://127.0.0.1/save", body, 35000, 4, null)
+            viewer.state.value = viewer.state.value.copy(
+                browserTimeline = ObservedBrowserTimeline(owner, timeline, 200), browserReview = offer,
+                browserDecisionId = offer.id, browserDecision = BrowserDecisionFeedback.Unknown
+            )
+            fun assertDisconnected() {
+                val state = viewer.state.value
+                assertNull(state.browserReview)
+                assertEquals(false, state.browserTimeline?.connected)
+                assertSame(timeline, state.browserTimeline?.timeline)
+                assertEquals(offer.id, state.browserDecisionId)
+                assertEquals(BrowserDecisionFeedback.Unknown, state.browserDecision)
+            }
+            repo.link.onClose = {
+                assertDisconnected()
+                throw IOException("Socket failed during cleanup")
+            }
+            repo.link.events.close()
+            tests.runCurrent()
+            assertEquals(1, repo.link.closes)
+            assertEquals(CanonicalViewerPhase.Held, viewer.state.value.phase)
+            assertDisconnected()
+        }
+    }
+
     @Test fun browserStopChecksTheExactBoundaryAndUnlockAgainWhenTheSocketIsReady() = runTest {
         exercise {
             opened()

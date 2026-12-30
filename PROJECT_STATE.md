@@ -22,7 +22,9 @@
 
 **Pickup corrections.** [The authenticated fixture and Android 8 emulator](docs/VALIDATION.md#browser-pickup-corrections--30-december-2026) reopened a fresh review after a change of pickup. An approved A to B correction saved once. B to A followed by Deny saved nothing. The original offer and an early Allow on the wrong pickup could not release Save.
 
-**Next action.** Prototype a redacted still of the disposable review page alongside the accessible order fields. Bind it to the observed run, page revision and viewer. Suppress it when those change or the view closes. Prove redaction in the lab before considering model or live trials.
+**Review still.** [The isolated demo](docs/VALIDATION.md#browser-review-still--30-december-2026) displays a real Chromium crop inside the secure Android review dialog. The seven pixel changes all suppressed the image. The emulator showed a distinct image after correction and kept the typed order available when a label covered the page. The gateway and emulator retained one submission and one receipt in each lost-confirmation trial.
+
+**Next action.** Review the deterministic browser demo. Before model execution, agree the exact observation and action format with Experimental Testing and prove a separate disposable executor boundary. Keep native tool use, constrained planning, recovery, human assistance and swarm results separate. No model trials, live changes or release are authorized by this checkpoint.
 
 ## Private messaging · 16 December 2026
 

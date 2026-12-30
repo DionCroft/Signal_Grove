@@ -13,15 +13,19 @@ internal class BrowserReview(
     val order: BrowserOrder,
     val destination: String,
     internal val body: JsonObject,
-    private val deadline: Long
+    private val deadline: Long,
+    val sequence: Int,
+    val preview: BrowserReviewPreview?
 ) {
     fun fresh(elapsed: Long) = elapsed in 0 until deadline
+    fun remainingMs(elapsed: Long) = if (fresh(elapsed)) deadline - elapsed else 0L
     fun matches(current: CanonicalFeedOwner, timeline: BrowserTimeline): Boolean {
         val event = timeline.latest?.takeIf { it.step == BrowserStep.Review } ?: return false
-        return owner == current && order == event.order && body["run_id"] == JsonPrimitive(timeline.runId) &&
+        return owner == current && sequence == event.sequence && order == event.order &&
+            body["run_id"] == JsonPrimitive(timeline.runId) &&
             body["revision"] == JsonPrimitive(checkNotNull(event.revision))
     }
-    fun same(other: BrowserReview?) = other != null && owner == other.owner && body == other.body
+    fun same(other: BrowserReview?) = other != null && owner == other.owner && sequence == other.sequence && body == other.body
     override fun toString() = "BrowserReview(redacted)"
 }
 
@@ -37,10 +41,11 @@ internal object BrowserReviewProtocol {
         put("profile", owner.target.profile)
         put("run_id", timeline.runId)
         put("revision", checkNotNull(review?.revision))
+        put("preview", true)
     }
 
     fun read(result: JsonObject, owner: CanonicalFeedOwner, timeline: BrowserTimeline, elapsed: Long): BrowserReview? {
-        require(result.keys == setOf("version", "server_ms", "review") && result["version"] == JsonPrimitive(1))
+        require(result.keys - "preview" == setOf("version", "server_ms", "review") && result["version"] == JsonPrimitive(1))
         val raw = result["review"]
         if (raw == JsonNull) return null
         val row = raw as? JsonObject ?: error("Invalid browser review")
@@ -61,7 +66,8 @@ internal object BrowserReviewProtocol {
         val remaining = CanonicalFeedEvent.number(row, "expires_ms") - CanonicalFeedEvent.number(result, "server_ms")
         if (remaining <= 0) return null
         require(remaining <= MaxLifetime && elapsed in 0 until (Long.MAX_VALUE - remaining))
-        return BrowserReview(owner, id, order, destination, row, elapsed + remaining)
+        val preview = BrowserReviewPreview.read(result["preview"], row, event.sequence)
+        return BrowserReview(owner, id, order, destination, row, elapsed + remaining, event.sequence, preview)
     }
 
     fun decide(review: BrowserReview, choice: BrowserReviewChoice) = buildJsonObject {

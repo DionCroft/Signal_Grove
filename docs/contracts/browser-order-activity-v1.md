@@ -36,6 +36,25 @@ Call `plugin.signal-grove-browser-lab.decide` with the same session and profile,
 
 The isolated test uses a dedicated owner session. Production approvals and controller leases require their own verification.
 
+## Review still
+
+The debug client adds `preview: true` to the review RPC. Use the matching lab plugin. A caller omitting this flag receives the original typed response. An opted-in response adds a nullable `preview` alongside `review`. The decision always echoes only the original typed offer.
+
+| Preview field | Required value |
+| --- | --- |
+| `version`, `mime`, `width`, `height` | 1, image/png, 480, 192 |
+| `session_id`, `profile`, `run_id`, `review_id`, `revision` | Exactly the offer in this viewer on this connection |
+| `sequence` | Journal sequence of the current review event |
+| `sha256`, `data` | Lowercase digest and standard Base64 of the PNG, up to 24,576 decoded bytes |
+
+**What the user sees.** Open the order review to see the typed item, quantity, pickup, total and destination. Only that secure dialog may display a still. A different session, changed review, disconnected viewer, expired offer or closed dialog removes the image. A malformed image leaves the typed fields available. A correction must obtain a new observation and a new decision. A still cannot trigger browser actions.
+
+**What crosses the wire.** The controller captures the Chromium element containing the four reviewed values. It renders a second, offline comparison page from fixed markup and narrowly validated values. It releases the original crop only if the two PNGs are byte-identical and the document and pending site review still match. The comparison rendering is never a substitute for a missing capture. Altered text, obscured content and even a single extra pixel suppress the still. Browser chrome, links, form fields and the Save control lie outside the region. The [pixel checks](../../scripts/browser_order/test_review_preview.py) require the clean crop to return after each change is undone.
+
+**Lifetime.** The controller publishes a bounded shared-memory buffer before the offer becomes visible. The plugin checks the session, offer, order, cursor, choice and expiry, validates the image and rechecks expiry before returning it. The controller clears the buffer after a decision, withdrawal, pause or stop and on run exit. A new client may request the same pending review. Historical events contain typed fields only. The Android viewer retains the compressed still in memory while the offer is active, and dropping the attachment clears the offer even if socket cleanup fails. Closing the dialog removes its decoded image from composition.
+
+This check assumes a trusted, fixed lab executor and the known order layout. It provides no general-purpose redaction for arbitrary websites or isolation against another process with the same privileges. Do not expose this fixture or use a model to run arbitrary browser code.
+
 ## Control a confirmed step
 
 Use the authenticated [plugin RPC channel](https://hermesagent.com/docs/developer-guide/plugins) on the same chat. The lab method `plugin.signal-grove-browser-lab.control` requires `session_id`, `profile`, `run_id`, `sequence` and `command`. Only a pickup correction also requires `revision`. Extra fields are refused. Use the last observed journal sequence. Android rechecks the attachment, foreground, screen unlock and selected conversation inside the serialized socket request. Only the debug loopback lab enables the card.

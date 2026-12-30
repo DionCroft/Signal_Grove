@@ -1,7 +1,9 @@
 package org.hermesmobile.app.ui
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.format.DateUtils
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -16,7 +19,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.hermesmobile.app.data.*
 
 internal data class ObservedBrowserTimeline(
@@ -72,6 +77,7 @@ private enum class BrowserWords(
     Recorded("Decision recorded. Waiting for the browser result.", "已记录决定，等待浏览器结果。", "Yǐ jìlù juédìng, děngdài liúlǎnqì jiéguǒ."),
     Refused("The review is no longer available.", "此审核已不可用。", "Cǐ shěnhé yǐ bù kěyòng."),
     Unknown("Decision status is unknown. Check the browser result before trying again.", "决定状态未知。请先查看浏览器结果。", "Juédìng zhuàngtài wèizhī. Qǐng xiān chákàn liúlǎnqì jiéguǒ."),
+    Preview("Order page preview", "订单页面预览", "Dìngdān yèmiàn yùlǎn"),
     SaveReview("Save this order once?", "仅保存此订单一次？", "Jǐn bǎocún cǐ dìngdān yí cì?"),
     Fields("Item {sku} · Qty {quantity} · Pickup {pickup} · £{total}",
         "商品 {sku} · 数量 {quantity} · 取货点 {pickup} · £{total}",
@@ -107,10 +113,11 @@ internal fun BrowserActivityCard(
     val timeline = observation.timeline
     val last = timeline.latest ?: return
     var clock by remember(observation.owner, timeline.runId) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(observation.readAt, online, last.step.finished) {
+    LaunchedEffect(observation.readAt, online, last.step.finished, review) {
         clock = SystemClock.elapsedRealtime()
         while (online && !last.step.finished) {
-            delay(1_000)
+            val remaining = review?.remainingMs(clock)?.takeIf { it > 0 } ?: 1_000L
+            delay(minOf(remaining, 1_000L))
             clock = SystemClock.elapsedRealtime()
         }
     }
@@ -120,7 +127,9 @@ internal fun BrowserActivityCard(
         online && observation.connected && decide != null && controlFeedback == null &&
             it.matches(observation.owner, timeline) && it.fresh(clock)
     }
-    var showReview by remember(offer?.id) { mutableStateOf(false) }
+    var showReview by remember(offer?.owner, offer?.body, offer?.sequence, offer?.preview?.sha256) {
+        mutableStateOf(false)
+    }
     val warning = when (progress) {
         BrowserProgress.WaitingForGateway -> BrowserWords.Waiting
         BrowserProgress.WorkerStalled -> BrowserWords.Stalled
@@ -249,6 +258,17 @@ private fun browserOrderLabel(order: BrowserOrder): String {
         .replace("{pickup}", order.pickup).replace("{total}", total)
 }
 
+internal fun decodeBrowserReviewPreview(preview: BrowserReviewPreview): Bitmap? = try {
+    preview.decode { bytes ->
+        decodeCanonicalRaster(bytes, "image/png")?.takeIf {
+            it.width == preview.width && it.height == preview.height
+        }
+    }
+} catch (_: RuntimeException) {
+    // Native decoding may reject a damaged stream. The exact typed fields remain authoritative.
+    null
+}
+
 @Composable
 private fun BrowserReviewDialog(
     review: BrowserReview,
@@ -262,7 +282,19 @@ private fun BrowserReviewDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(browserOrderLabel(review.order))
                 Text(review.destination, style = MaterialTheme.typography.bodySmall)
-                TextButton(close) { Text(label(Words.Cancel)) }
+                review.preview?.let { preview ->
+                    key(review.owner, preview.reviewId, preview.sequence, preview.sha256) {
+                        val bitmap by produceState<Bitmap?>(null) {
+                            value = withContext(Dispatchers.Default) { decodeBrowserReviewPreview(preview) }
+                        }
+                        bitmap?.let {
+                            Image(it.asImageBitmap(), label(BrowserWords.Preview),
+                                Modifier.fillMaxWidth().aspectRatio(preview.width.toFloat() / preview.height)
+                                    .testTag("browser-review-preview"))
+                        }
+                    }
+                }
+                TextButton(close, Modifier.testTag("browser-review-cancel")) { Text(label(Words.Cancel)) }
             }
         },
         confirmButton = {

@@ -1,6 +1,23 @@
 # Current development validation — audit follow-up
 
 
+## Browser review still · 30 December 2026
+
+The [isolated demo evidence](contracts/browser-order-preview-evidence.json) covers 16 authenticated host trials, seven Android 8 emulator trials and a separate Android process restart. Each used a fresh conversation, disposable site and real Chromium browser tool on the isolated gateway. A deterministic peer requested fixed actions. The [matching fixture](https://github.com/DionCroft/Signal_Grove/commit/c0a5f69500523a00a730adf8d7a8b4125bc379d5) tested the following behavior.
+
+| Check | Verified result |
+| --- | --- |
+| Actual page image | 28 crops matched the reference rendering byte for byte and arrived intact over the authenticated review RPC. A request after each decision or control returned no image for the retired offer. |
+| Redaction | An overlay, renamed label, different displayed amount, hidden pickup, single added pixel, duplicate sheet and fractional crop all suppressed the image. Undoing each change restored the same clean image. Unrelated content outside the region had no effect. |
+| Android review | The secure dialog displayed the decoded 480 × 192 crop and matching typed fields. Correcting the pickup changed both the image bytes and decoded pixels. A late old offer, simulated card disconnect and changed chat owner removed the dialog. Closing it sent no decision. |
+| Text-only fallback | A covering label left the machine-readable values unchanged. Both clients received the typed review without the image and denied it. There were no submissions. |
+| Recovery | Browser response loss, phone socket loss and Android process death were separate trials. Each recovered the original order and reply with one submission. The restart trial used a fresh synthetic sign-in. |
+| Decision safety | No submissions followed denial, cancellation before Save, wrong profile, stale revision, changed order, expiry, revocation or premature approval of the wrong pickup. Stop after commit reconciled the original receipt. |
+
+The [post-run audit](../scripts/browser_order/README.md#audit-completed-preview-trials) found no raw PNG or standard Base64 PNG signatures in 249 selected records and logs across the 24 trials. This check excludes browser profiles, rotated logs, database sidecars and Android storage. It cannot establish the absence of all other encodings or temporary copies. No page image appears in the published evidence.
+
+The standalone reference executor passed 30 cases. The registered Hermes tool passed three additional cases. All 42 Python tests and 1,688 JVM tests passed. Gradle assembled the debug app and opt-in companion. Lint reported zero errors, 58 warnings and 1 hint. The [review protocol](contracts/browser-order-activity-v1.md#review-still) applies to the fixed disposable sheet and the matching debug build. These tests used the app's real networking, repository and review components in instrumentation. They do not establish launcher-to-chat navigation, arbitrary-site redaction, physical-device behavior or model autonomy.
+
 ## Browser pickup corrections · 30 December 2026
 
 All [15 host and six Android 8 emulator trials](contracts/browser-order-correction-evidence.json) passed on the isolated Hermes gateway with the registered browser tool, a deterministic inference peer and disposable Chromium. A separate read-only check matched the activity journal to each site's ledger. Each trial stored one prompt, one terminal reply and a receipt for the original admission. The host and Android used different seeded catalogues.
