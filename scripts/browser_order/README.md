@@ -6,6 +6,22 @@ The fixture gives a browser one synthetic catalogue, revision-bound reviews and 
 - Each save attempt gets a ledger entry. The accepted attempt spends its grant and commits the order in the same SQLite transaction. The lost-confirmation case closes the connection immediately after commit.
 - Playwright observes the browser document requests, visible review, trusted Save click and a fresh receipt page. The verifier opens the database read-only, recomputes the winner from a separate catalogue snapshot and cross-checks the saved fields and receipt. A missing browser observation fails even when a row exists.
 
+## Recheck archived Desktop and independent agent results
+
+Experimental Testing used a disposable **Desktop preview** task with a separate decision form. Its server commits the decision, records a lost confirmation and serves a receipt on a subsequent request. Its records cannot prove that a particular browser tab showed the receipt, that the model understood it, or that an Android approval occurred. Keep the task separate from the Signal Grove gateway order scores.
+
+On an offline host use Python 3.11+ with SQLite deserialization. Use dedicated, closed synthetic fixtures only. Keep the source records and answers in private scratch. Both checkers print aggregate results and never contact a model or start Hermes.
+
+```powershell
+$lab = "scripts/browser_order"
+python -B "$lab/audit_desktop_recovery.py" "$expected" "$stockDb" "$arminDb"
+python -B "$lab/audit_parallel_receipts.py" "$stockPair" "$arminPair"
+```
+
+- The [Desktop checker](audit_desktop_recovery.py) takes the original task key as a UTF-8 JSON object with exactly `item`, `decision` and `note`. Use the same key for both independently identified runs. Supply two distinct closed SQLite files containing the fixture's `events` and `submissions` tables. Never derive the expected decision from the persisted row. The checker rejects inconsistent histories, including a receipt read before a commit. It reports recorded submit events only. A request rejected before logging cannot be counted. An empty event history does not qualify as a tested candidate.
+- The [two-agent checker](audit_parallel_receipts.py) takes the stock and abliterated trial folders in order. Each contains `pair.safe.json`, `retry.safe.json` and `conflict.safe.json`. It requires the two original event packets and checks the read and submit records against both output files. It computes the longest pairwise HTTP overlap during the audits and separately compares the visible intervals of the follow-up streams. The workers have independent assignments. A coordinator recovering a lost dispatch requires a separate test.
+- A zero exit status means the records were evaluated. Inspect the individual outcomes. The Desktop roles come from the operator's run inventory. Profile labels and event logs alone cannot prove the loaded checkpoint, identical sampling settings or action budgets. Require the [matched input checks](../../docs/contracts/browser-selection-v1.md#verify-all-64-scored-requests) for the planned constrained comparison.
+
 ## Isolate item selection from approval and recovery
 
 The [selection experiment](../../docs/contracts/browser-selection-v1.md) gives a planner one bounded question. To exercise the controller with a **deterministic reference** and the real gateway browser, use the isolated lab setup below. These commands require unused scratch directories.
