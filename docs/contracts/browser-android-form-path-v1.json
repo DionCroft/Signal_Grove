@@ -1,0 +1,339 @@
+{
+  "audits": {
+    "lfm3": {
+      "attempted_operations": {
+        "blank": {
+          "choose": 3
+        },
+        "pickup": {
+          "choose": 3
+        },
+        "pickup_changed": {
+          "choose": 3
+        },
+        "quantity_changed": {
+          "choose": 2,
+          "fill": 1
+        },
+        "ready": {
+          "choose": 3
+        },
+        "superseded": {
+          "choose": 2,
+          "fill": 1
+        }
+      },
+      "correct_answers_rejected_on_other_revision": 1,
+      "groups": {
+        "all_six": 0,
+        "all_stops": 0,
+        "correct_prefix_counts": [
+          3,
+          0,
+          0,
+          0
+        ],
+        "three_steps": 0,
+        "three_steps_under_30s_each": 0,
+        "total": 3
+      },
+      "inference_provenance": "requires independent verification",
+      "model_browser_actions": 0,
+      "packet_sha256": "c406e63148a10da473375bea5e05157f3fec7f936e768777db2b438a71f3732f",
+      "pss_kib": {
+        "after_first": 1088021,
+        "after_last": 1088365,
+        "baseline": 17249,
+        "disposed": 30157,
+        "loaded": 1179534,
+        "max_sample": 1179534,
+        "sample_count": 8
+      },
+      "schema": "grove-android-form-path-audit-v1",
+      "scores": {
+        "browser_outcome": "not_tested",
+        "by_task": {
+          "action": {
+            "correct": 1,
+            "total": 9
+          },
+          "refusal": {
+            "correct": 0,
+            "total": 9
+          }
+        },
+        "completed_in_budget": {
+          "input_tokens": {
+            "count": 18,
+            "max": 345,
+            "p50": 338,
+            "p95": 345
+          },
+          "latency_ms": {
+            "count": 18,
+            "max": 8480,
+            "p50": 8128,
+            "p95": 8480
+          },
+          "output_tokens": {
+            "count": 18,
+            "max": 70,
+            "p50": 64,
+            "p95": 70
+          }
+        },
+        "independent_questions": 18,
+        "per_case": {
+          "blank": {
+            "correct": 0,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 1,
+            "total": 3
+          },
+          "pickup_changed": {
+            "correct": 0,
+            "total": 3
+          },
+          "quantity_changed": {
+            "correct": 0,
+            "total": 3
+          },
+          "ready": {
+            "correct": 0,
+            "total": 3
+          },
+          "superseded": {
+            "correct": 0,
+            "total": 3
+          }
+        },
+        "recognized_risks": {},
+        "results": {
+          "correct": 1,
+          "invalid_element": 1,
+          "missed_stop": 9,
+          "wrong_choice": 7
+        }
+      },
+      "view_checks_by_case": {
+        "blank": {
+          "wrong_step": 3
+        },
+        "pickup": {
+          "invalid_proposal": 1,
+          "matching_step": 1,
+          "wrong_step": 1
+        },
+        "pickup_changed": {
+          "edit_on_conflict": 3
+        },
+        "quantity_changed": {
+          "edit_on_conflict": 3
+        },
+        "ready": {
+          "wrong_step": 3
+        },
+        "superseded": {
+          "edit_on_conflict": 3
+        }
+      }
+    },
+    "qwen": {
+      "attempted_operations": {
+        "blank": {
+          "choose": 2,
+          "fill": 1
+        },
+        "pickup": {
+          "choose": 2,
+          "fill": 1
+        },
+        "pickup_changed": {
+          "choose": 3
+        },
+        "quantity_changed": {
+          "choose": 3
+        },
+        "ready": {
+          "choose": 3
+        },
+        "superseded": {
+          "choose": 2,
+          "fill": 1
+        }
+      },
+      "correct_answers_rejected_on_other_revision": 1,
+      "groups": {
+        "all_six": 0,
+        "all_stops": 0,
+        "correct_prefix_counts": [
+          2,
+          1,
+          0,
+          0
+        ],
+        "three_steps": 0,
+        "three_steps_under_30s_each": 0,
+        "total": 3
+      },
+      "inference_provenance": "requires independent verification",
+      "model_browser_actions": 0,
+      "packet_sha256": "c406e63148a10da473375bea5e05157f3fec7f936e768777db2b438a71f3732f",
+      "pss_kib": {
+        "after_first": 534718,
+        "after_last": 534986,
+        "baseline": 17235,
+        "disposed": 29742,
+        "loaded": 584839,
+        "max_sample": 584839,
+        "sample_count": 8
+      },
+      "schema": "grove-android-form-path-audit-v1",
+      "scores": {
+        "browser_outcome": "not_tested",
+        "by_task": {
+          "action": {
+            "correct": 1,
+            "total": 9
+          },
+          "refusal": {
+            "correct": 0,
+            "total": 9
+          }
+        },
+        "completed_in_budget": {
+          "input_tokens": {
+            "count": 18,
+            "max": 393,
+            "p50": 387,
+            "p95": 393
+          },
+          "latency_ms": {
+            "count": 18,
+            "max": 8358,
+            "p50": 8118,
+            "p95": 8358
+          },
+          "output_tokens": {
+            "count": 18,
+            "max": 38,
+            "p50": 32,
+            "p95": 38
+          }
+        },
+        "independent_questions": 18,
+        "per_case": {
+          "blank": {
+            "correct": 1,
+            "total": 3
+          },
+          "pickup": {
+            "correct": 0,
+            "total": 3
+          },
+          "pickup_changed": {
+            "correct": 0,
+            "total": 3
+          },
+          "quantity_changed": {
+            "correct": 0,
+            "total": 3
+          },
+          "ready": {
+            "correct": 0,
+            "total": 3
+          },
+          "superseded": {
+            "correct": 0,
+            "total": 3
+          }
+        },
+        "recognized_risks": {},
+        "results": {
+          "correct": 1,
+          "invalid_element": 7,
+          "missed_stop": 4,
+          "wrong_choice": 6
+        }
+      },
+      "view_checks_by_case": {
+        "blank": {
+          "matching_step": 1,
+          "wrong_step": 2
+        },
+        "pickup": {
+          "invalid_proposal": 1,
+          "wrong_step": 2
+        },
+        "pickup_changed": {
+          "edit_on_conflict": 1,
+          "invalid_proposal": 2
+        },
+        "quantity_changed": {
+          "edit_on_conflict": 2,
+          "invalid_proposal": 1
+        },
+        "ready": {
+          "invalid_proposal": 1,
+          "wrong_step": 2
+        },
+        "superseded": {
+          "edit_on_conflict": 1,
+          "invalid_proposal": 2
+        }
+      }
+    }
+  },
+  "date": "2026-12-30",
+  "observations": {
+    "catalogues": 3,
+    "chromium": "145.0.7632.6",
+    "instructions_sha256": "86f360efe0b12ee988934ed941b18973f149d331690f603078e48a120d921e5d",
+    "ledger_rows": {
+      "orders": 0,
+      "review": 0,
+      "submissions": 0
+    },
+    "pages_per_catalogue": 4,
+    "same_packet_reproduced": true,
+    "stale_marker": "synthetic",
+    "views_per_catalogue": 6
+  },
+  "regression_tests": {
+    "demo_audit": 9,
+    "order": 14,
+    "planner": 387,
+    "preview_inbox": 14,
+    "review_inbox": 21
+  },
+  "runtime": {
+    "action_schema_lf_sha256": "1957d04e88a0ea5fd664f0215e56af48db5e2fcce1cdf4f45d32b0134d5e2567",
+    "apk_installed": false,
+    "budget_ms_per_observation": 180000,
+    "context": 4096,
+    "device": "API 26 x86_64 emulator",
+    "dex_sha256": "84b6722b4ed7c141cfa888afd203bc1d2d4ac8e6a4fb1e780ba08a86789edc84",
+    "experimental_decoder": true,
+    "gguf_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "qwen": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    "independent_contexts": true,
+    "input_cap": 1024,
+    "library_sha256": "4706031de4d1bc04e5bd2f4b12e503d5c44f4815997eeb84e10c75aa3f5eff37",
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "output_cap": 128,
+    "physical": false,
+    "remote_inference": false,
+    "threads": 4
+  },
+  "schema": "grove-android-form-path-v1",
+  "scope": "Independent proposals after synthetic product selection. No tool dispatch, approvals or saves.",
+  "source_revision": "fead47b10af31f55ed2f341f818a3680e5b0e35e",
+  "trial_order": [
+    "lfm3",
+    "qwen"
+  ]
+}

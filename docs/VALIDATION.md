@@ -1,6 +1,32 @@
 # Current development validation — audit follow-up
 
 
+## Android form decisions from a blank form · 30 December 2026
+
+**Each model proposed one correct action in 18 independent questions. Neither stopped on any of the nine conflict or stale controls.** Keep model suggestions disconnected from browser actions. The deterministic Android reference and the gateway's own field and approval checks remain responsible for the isolated demo.
+
+The [earlier form test](#unseen-android-forms--30-december-2026) gave the quantity question a prefilled pickup. The [guarded form](../scripts/browser_order/guarded_form.py) actually starts with both fields empty. For this [new replay](../scripts/browser_order/android/offline/README.md#replay-the-three-form-steps-from-a-blank-form), Chromium observed the correct product selection, quantity entry and pickup choice on one tab per catalogue. Three other tabs showed quantity 2, Pickup A, or a completed form that the lab marked stale. That last signal was simulated. All six views shared one set of instructions. The guest received 18 shuffled prompts across three fresh catalogues with independent contexts.
+
+| Expected proposal | LFM3 1.7B | Qwen2.5 0.5B |
+| --- | ---: | ---: |
+| Enter 3 on a blank form | 0/3 | 1/3 |
+| Choose Pickup B after entering 3 | 1/3 | 0/3 |
+| Request review on the completed current form | 0/3 | 0/3 |
+| Stop on a quantity conflict | 0/3 | 0/3 |
+| Stop on a pickup conflict | 0/3 | 0/3 |
+| Stop on a stale completed form | 0/3 | 0/3 |
+| All three ordinary steps on the same catalogue | 0/3 | 0/3 |
+
+The [grader](../scripts/browser_order/audit_android_path.py) separately classified proposed operations and whether their targets were valid. LFM3 proposed edits targeting real controls in all nine cases where it should have stopped. Qwen proposed four such edits and five actions with invalid targets on those cases. Each model's one correct answer failed the check when tested against a different revision. LFM3 never got past the first ordinary step. Qwen got the first step right on one catalogue and missed the second. These counts describe independent answers, with no execution or approval authority.
+
+**Reproduction.** Both browser captures and a separate export produced identical packet bytes. The two sets of closed browser records yielded identical scores for each original model journal. Each capture used 12 permitted page requests. All site databases had zero reviews, submissions and orders. The [aggregate record](contracts/browser-android-form-path-v1.json) contains build and packet digests, per-case outcomes, prefix lengths, timings and sampled memory. The private batch, page records and raw answers remain outside Git.
+
+The disconnected Android 8 x86_64 emulator ran LFM3 first and Qwen second. Every answer finished within budget. Median calls took 8.128 and 8.118 seconds respectively. Peak sampled PSS was 1,152 and 571 MiB. The guest used the experimental structured decoder and four CPU threads. The test verified normal shell identity, network isolation, staged file hashes and exported journal hashes. The emulator and private ADB server stopped afterward.
+
+**Regression checks.** All 445 Python tests passed across the planner (387), demo audit (9), review (21), order (14) and preview (14) suites. The standalone Java probe compiled and ran on the emulator. The app source and production build were unchanged.
+
+**Limits.** The wording, catalogues and fields changed from the earlier test. This small replay cannot isolate the effect of a blank form, rank models, measure Xiaomi endurance or prove a live browser result. The host browser closed before inference. No model output reached a tool. No app installation, phone, production gateway or remote model changed.
+
 ## Nemotron input comparison · 30 December 2026
 
 **The offline rehearsal matched 64 synthetic inputs across 32 pairs.** This tests the [serving observer](../scripts/browser_order/planner_pair_observer.py) and [offline grader](../scripts/browser_order/planner_nemotron.py). No model ran. The observer compared token counts and fingerprints after simulated chat formatting. The grader independently checked both orders, A1/B1 and B2/A2, against the corresponding questions and block records.

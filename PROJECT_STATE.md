@@ -42,6 +42,8 @@
 
 **Complete viewer loss.** The [independent audit](docs/VALIDATION.md#browser-recovery-after-all-viewers-disconnect--30-december-2026) verified the original admission and one reply per run. A pending Allow did not survive disconnect. The receipt tool ran with zero viewers after Save, including when the emulator process had stopped. The gateway stayed up throughout.
 
+**Blank form replay.** [Both local models](docs/VALIDATION.md#android-form-decisions-from-a-blank-form--30-december-2026) scored 1/18 on the actual first form state, subsequent steps and refusal controls. Neither correctly stopped on any conflict or stale view. Leave both disconnected from browser execution. Keep the deterministic Android step planner for the lab.
+
 **Matched model comparison.** The [synthetic rehearsal](docs/VALIDATION.md#nemotron-input-comparison--30-december-2026) checked 32 pairs of rendered inputs. A changed token order stops the comparison. Confirm that the isolated worker can observe actual inputs before requesting a trial.
 
 **Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
