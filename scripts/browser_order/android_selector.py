@@ -1,4 +1,4 @@
-"""Offline API 26 lab. One observed catalogue, no browser commands or review authority."""
+"""Offline API 26 selectors. Only the deterministic reference can propose form steps."""
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +13,7 @@ from planner_suite import compact
 
 
 DEX = "/data/local/tmp/grove-selection/controller.dex"
+FORM_DEX = "/data/local/tmp/grove-selection/steps.dex"
 MODELS = ("qwen", "lfm3")
 
 
@@ -63,8 +64,11 @@ class AndroidSelector:
     mode: str
     adb: Path
     dex_sha256: str
+    steps: bool = False
 
     def __post_init__(self):
+        if type(self.steps) is not bool or (self.steps and self.mode != "reference"):
+            raise ValueError("form requires the deterministic selector")
         if self.mode not in ("reference", *MODELS) or not re.fullmatch("[a-f0-9]{64}", self.dex_sha256):
             raise ValueError("unexpected lab configuration")
 
@@ -72,7 +76,10 @@ class AndroidSelector:
     def shadow(self):
         return self.mode in MODELS
 
-    def _exchange(self, probe):
+    def _launch(self, data, *, form=False):
+        if form and (not self.steps or self.shadow):
+            raise ValueError("form proposals disabled")
+        dex = FORM_DEX if self.steps else DEX
         start = monotonic()
         deadline = start + (240 if self.shadow else 30)
         base = [str(self.adb), "-H", "127.0.0.1", "-P", "5072", "-s", "emulator-5578"]
@@ -96,7 +103,7 @@ class AndroidSelector:
                     or text("shell", "getprop", "ro.product.cpu.abi") != "x86_64"
                     or text("shell", "getprop", "ro.build.version.sdk") != "26"
                     or text("reverse", "--list")
-                    or text("shell", "sha256sum", DEX).split() != [self.dex_sha256, DEX]):
+                    or text("shell", "sha256sum", dex).split() != [self.dex_sha256, dex]):
                 raise ValueError("unexpected selector guest or build")
             for setting, expected in (("wifi_on", "0"), ("mobile_data", "0"), ("airplane_mode_on", "1")):
                 if text("shell", "settings", "get", "global", setting) != expected:
@@ -108,12 +115,26 @@ class AndroidSelector:
                 check_routes(text("shell", "ip", family, "route", "show", "table", "all"))
 
         check()
-        payload = read("shell", "-T", "CLASSPATH=" + DEX, "/system/bin/app_process64", "/system/bin",
-                       "org.hermesmobile.app.local.AndroidCatalogue", self.mode, data=packet(probe), timeout=210)
+        entry = (["org.hermesmobile.app.local.FormPlanner"] if form
+                 else ["org.hermesmobile.app.local.AndroidCatalogue", self.mode])
+        payload = read("shell", "-T", "CLASSPATH=" + dex, "/system/bin/app_process64", "/system/bin",
+                       *entry, data=data, timeout=210)
         check()
+        return payload, int((monotonic() - start) * 1000)
+
+    def form(self, offer):
+        if not self.steps or self.shadow:
+            raise ValueError("form proposals disabled")
+        payload, _ = self._launch(offer.packet(), form=True)
+        if len(payload) > 1024 or not payload.isascii():
+            raise ValueError("unexpected form reply")
+        return payload.decode("ascii")
+
+    def _exchange(self, probe):
+        payload, elapsed = self._launch(packet(probe))
         proposal, metrics = decode(probe, self.mode, payload)
         return proposal, dict(metrics, mode=self.mode, dex_sha256=self.dex_sha256, offline_checks=2,
-                              elapsed_ms=int((monotonic() - start) * 1000))
+                              elapsed_ms=elapsed)
 
     def reference(self, probe):
         if self.shadow:

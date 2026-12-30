@@ -30,12 +30,16 @@ from review_preview import capture_review
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
 )
+from form_witness import _read as read_form
+from guarded_form import FormGate
+from guarded_scripts import script as form_script
 from hermes_driver import browser_scripts
 from order_site import OrderSite, SPEC_PATH
 from run_browser import Observations, displayed_order, external_browser, locate_page
 from verify_order import matches_request, require, verify, verify_correction, verify_replacement
 
 
+FORM_STEPS = ("item", "quantity", "pickup", "review")
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
 CHANGED_CASES = ("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
 REVIEW_REFUSALS = (*CHANGED_CASES, "expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
@@ -55,6 +59,9 @@ class Scenario:
         self.guest = guest
         self.shadow = guest is not None and guest.shadow
         self.selector = selector or guest is not None
+        self.stepped = getattr(guest, "steps", False)
+        self.form_arrived = {name: Event() for name in FORM_STEPS[:-1]}
+        self.form_ready = {name: Event() for name in FORM_STEPS[:-1]}
         self.catalogue_target = None
         self.catalogue_arrived = Event()
         self.selection_ready = Event()
@@ -81,6 +88,8 @@ class Scenario:
 
     def release(self):
         self.closed.set()
+        for ready in self.form_ready.values():
+            ready.set()
         self.selection_ready.set()
         self.accept_request.set()
         self.allowed = False
@@ -128,7 +137,14 @@ class BrowserProvider(Provider):
                     result = None
                 else:
                     require(case.selection_ready.wait(40), "no verified selection")
-                    result = "review"
+                    result = "item" if case.stepped else "review"
+            elif case.stepped and 2 <= number <= len(FORM_STEPS):
+                previous = FORM_STEPS[number - 2]
+                response = self._verify_result(messages, previous)
+                require(response["output"].strip() == previous + " visible", "unexpected form result")
+                case.form_arrived[previous].set()
+                require(case.form_ready[previous].wait(40), "no verified form proposal")
+                result = FORM_STEPS[number - 1]
             elif case.shadow:
                 raise AssertionError("unexpected continuation after catalogue")
             elif case.review_step:
@@ -685,6 +701,46 @@ def shadow_counts(site, observe, responses):
             and not observe.submits and len(responses) == 1, "observation affected the site")
 
 
+def android_proposal(context, observe, method, observation):
+    # Keep Playwright routing and the host heartbeat moving during guest checks.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(method, observation)
+        while not pending.done():
+            observe()
+            context.pages[0].wait_for_timeout(50)
+        return pending.result()
+
+
+def guarded_steps(context, scenario, site, observe, responses, prior, items, index,
+                  prefix, replay, progress):
+    """Release exactly one immutable program per verified Android reference decision."""
+    response, = responses
+    page = response.frame.page
+    gate = FormGate(items, index)
+    markup = page.evaluate("window.__groveSeen")
+
+    def witness(expected):
+        shadow_counts(site, observe, responses)
+        require(fresh_navigation(response, site.url, prior), "form moved")
+        check_target(context, page, scenario.catalogue_target)
+        return read_form(page, site.url, markup, expected)
+
+    witness(dict(sku=None, quantity=None, pickup=None))
+    scenario.scripts["item"] = form_script("item", index)
+    scenario.selection_ready.set()
+    for previous in FORM_STEPS[:-1]:
+        pump(context, scenario.form_arrived[previous], scenario, previous, progress)
+        prefix.append(previous)
+        tool_steps(replay()["events"], prefix)
+        expected = gate.expected()
+        offer = gate.issue(witness(expected))
+        raw = android_proposal(context, progress, scenario.guest.form, offer)
+        step = gate.accept(offer, raw, witness(expected))
+        require(not scenario.closed.is_set() and not scenario.rejections, "form handoff closed")
+        scenario.scripts[step] = form_script(step, index)
+        scenario.form_ready[previous].set()
+
+
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
               android_review=False, android_restart=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
@@ -804,20 +860,19 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                             deterministic_provider_requests=scenario.requests, review_count=0,
                             submit_attempts=0, committed_records=0, shadow=metrics)
             if scenario.guest:
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    pending = executor.submit(scenario.guest.reference, probe)
-                    while not pending.done():
-                        observe_progress()
-                        context.pages[0].wait_for_timeout(50)
-                    raw, selector_stats = pending.result()
+                raw, selector_stats = android_proposal(context, observe_progress, scenario.guest.reference, probe)
             else:
                 raw = reference_choice(probe.prompt)
             current, layout = witnessed_page(context, response, scenario, prior_pages)
             index = resolve(current, layout, nonce, raw)
             require(len(catalogue_responses) == 1 and site.current_review() is None
                     and not observe.submits and rows(site) == (0, 0), "effect before selection")
-            scenario.scripts["review"] = review_script(index)
-            scenario.selection_ready.set()
+            if scenario.stepped:
+                guarded_steps(context, scenario, site, observe, catalogue_responses, prior_pages, current, index,
+                              tool_prefix, lambda: get_replay(channel, sid, epoch, baseline), observe_progress)
+            else:
+                scenario.scripts["review"] = review_script(index)
+                scenario.selection_ready.set()
         pump(context, scenario.review_arrived, scenario, "review", observe_progress)
         observe_progress()
         window = get_replay(channel, sid, epoch, baseline)
@@ -1073,6 +1128,11 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                                       selected_row=index, verified_selection=True, proposals=1)
             if scenario.guest:
                 result["selector"].update(source="android_reference", **selector_stats)
+                if scenario.stepped:
+                    metrics = result["selector"]
+                    metrics["catalogue_elapsed_ms"] = metrics.pop("elapsed_ms")
+                    metrics.update(source="android_step_reference", proposals=len(FORM_STEPS),
+                                   offline_checks=2 * len(FORM_STEPS), verified_steps=list(FORM_STEPS))
         result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else count - int(changed),
                                  overlay_withheld=case == "preview_withheld", released=True)
         return dict(result, seed=seed, gateway_revision=PIN,
@@ -1109,8 +1169,8 @@ def main():
     parser.add_argument("--seed", default="sample-01")
     parser.add_argument("--reference-selector", action="store_true",
                         help="Split catalogue and review with an isolated deterministic choice, host controls only")
-    parser.add_argument("--android-selector", choices=("reference", "models"),
-                        help="Lab emulator calculator, or catalogue-only model observation")
+    parser.add_argument("--android-selector", choices=("reference", "steps", "models"),
+                        help="Lab calculator, stepwise calculator, or catalogue-only model observation")
     parser.add_argument("--selector-adb", type=Path)
     parser.add_argument("--selector-dex", type=Path)
     parser.add_argument("--android-adb", type=Path)
@@ -1136,10 +1196,10 @@ def main():
         adb = args.selector_adb.resolve()
         digest = sha256(args.selector_dex.read_bytes()).hexdigest()
         guest = (CatalogueObservers(adb, digest) if args.android_selector == "models"
-                 else AndroidSelector("reference", adb, digest))
+                 else AndroidSelector("reference", adb, digest, steps=args.android_selector == "steps"))
     elif args.selector_adb or args.selector_dex:
         parser.error("Missing --android-selector")
-    if args.reference_selector or args.android_selector == "reference":
+    if args.reference_selector or args.android_selector in ("reference", "steps"):
         supported = {item["case"] for item in json.loads(SPEC_PATH.read_bytes())["outcomes"]}
         if args.android_adb or args.android_review or any(c not in supported for c in args.case or []):
             parser.error("Reference selector requires the host order matrix")
