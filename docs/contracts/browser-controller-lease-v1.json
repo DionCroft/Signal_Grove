@@ -1,0 +1,52 @@
+{
+  "browser_build": "145.0.7632.6",
+  "environment": "isolated_host_sockets_with_scoped_adapter",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "lease_seconds": 12,
+  "orders": 3,
+  "preapproval_attempts": 0,
+  "preview_files_scanned": 50,
+  "seed": "planner-example-217",
+  "trials": {
+    "cancel_before_save": {
+      "orders": 0,
+      "pickup_after": "B",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "cancelled",
+      "transfer": "release"
+    },
+    "correct_pickup": {
+      "orders": 1,
+      "pickup_after": "B",
+      "pickup_before": "A",
+      "reviews": 2,
+      "terminal": "verified",
+      "transfer": "release"
+    },
+    "correct_pickup_deny": {
+      "orders": 0,
+      "pickup_after": "A",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "denied",
+      "transfer": "timeout"
+    },
+    "pause_resume": {
+      "orders": 1,
+      "pickup_after": "B",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "verified",
+      "transfer": "disconnect"
+    },
+    "stop_during_save": {
+      "orders": 1,
+      "pickup_after": "B",
+      "pickup_before": "B",
+      "reviews": 2,
+      "terminal": "verified",
+      "transfer": "release"
+    }
+  }
+}

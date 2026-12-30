@@ -151,6 +151,22 @@ $controlArgs = foreach ($case in $controls) { "--case"; $case }
 
 The host-only refusal results include `refusal_replay`. Repeating a recorded choice can acknowledge it without reopening the review. The second invocation checks ordinary approval, the two separate confirmation losses, cancellation, a replaced order and a fresh review after Pause.
 
+## Test exclusive control across connections
+
+Run the [exclusive control experiment](../../docs/contracts/browser-order-activity-v1.md#exclusive-control-in-the-host-lab) with the pinned checkout and host dependencies above. Choose a fresh scratch directory. Keep the resulting databases and logs private.
+
+```powershell
+$leaseScratch = Join-Path $scratch "lease"
+& $hermesPython -B scripts/browser_order/gateway_order.py --controller-lease --hermes-source $hermesSource --chromium $chromium --seed planner-example-217 --scratch $leaseScratch
+if ($LASTEXITCODE) { throw "Lease trials incomplete" }
+& $hermesPython -B scripts/browser_order/audit_controller_lease.py $leaseScratch
+if ($LASTEXITCODE) { throw "Handoff evidence did not reconcile" }
+```
+
+The [trial](lease_trial.py) checks concurrent viewer and controller calls with two authenticated sockets sharing one synthetic login. It leaves the admission connection open. The new writer must get a second observed review after transfer. The five cases cover disconnection, explicit release with pickup correction, timeout followed by denial, Stop before dispatch and Stop after commit with the confirmation held. Each fixture gets a new loopback gateway, an in-memory connection adapter and a private browser. The pinned Hermes source stays unchanged.
+
+The [audit](audit_controller_lease.py) checks the writer generation, both observed reviews, final decision or its removal, controller events, preview handling and saved rows. It relies on the runner for the outcomes of the refused socket calls. Keep this mode separate from Android and model tests.
+
 ## Test Pause, Resume and Stop
 
 Each of these cases also works with the authenticated host client when you omit both Android options. Use a fresh directory for each command.

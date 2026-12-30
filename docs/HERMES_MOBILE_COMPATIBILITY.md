@@ -33,6 +33,10 @@ Use the official [Android](https://play.google.com/store/apps/details?id=ai.nous
 | [Agent Screen](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/apps/docs/content/en/user-guide/features/bot-screen.md) | Evaluate upstream's Linux screen and shared browser handoff separately in isolation. Verify host version, placement, viewer permission, exclusive control and revocation before considering Android. The first milestone can use bounded screenshots and a structured view. No raw desktop stream or control port is needed. |
 | Signal Grove today | Reviewed links open externally. The Android app currently has no embedded Hermes viewport. A phone WebView would have separate session state. Do not recreate or sign into a second copy of the page to show progress. |
 
+## Browser controller compatibility
+
+In the pinned [session plugin dispatcher](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/gateway/session_plugin_rpc.py#L37-L53), a plugin handler receives a session ID after authorization. Two authenticated clients viewing the same conversation share that ID. The [disposable adapter](../scripts/browser_order/lease_bootstrap.py) additionally checks the actual registered socket when a peer asks to control the order. The [host experiment](contracts/browser-controller-lease-v1.json) establishes this behavior only with that adapter. Standard mobile pairing, a client label and session history alone establish no exclusive controller. Keep a phone read-only for this feature until a compatible server advertises it and the client can handle loss and renewal.
+
 ## Reuse and ownership
 
 - **Keep** the Kotlin/Compose app, original updater and local data migration. Reuse `network/NativeLogin.kt`, `ManagementClient.kt`, `CanonicalGatewayChannel.kt`, `SharedChatProtocol.kt` and `data/CanonicalSessions.kt` behind explicit capability checks. Keep the activity timeline, drafts, approval review, offline GGUF runtime and local histories. Preserve the classic API as a compatibility route. Do not silently send a failed live turn into a new API conversation.

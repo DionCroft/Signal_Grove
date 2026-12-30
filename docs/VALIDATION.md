@@ -1,6 +1,24 @@
 # Current development validation — audit follow-up
 
 
+## Exclusive browser control across connections · 30 December 2026
+
+**Five isolated handoffs passed.** Two authenticated host peers shared one synthetic owner account. A separate socket kept the original prompt admission open. Each new controller had to resume the paused run, get a second browser review and make a fresh decision. A pending Allow from the old connection never carried over. Both peers recovered the same event history.
+
+| Test | Result after transfer | Submissions | Orders |
+| --- | --- | ---: | ---: |
+| First controller disconnected | New review of Pickup B approved | 1 | 1 |
+| Controller released the run | Pickup A changed to B and approved | 1 | 1 |
+| Controller timed out | Pickup B changed to A and denied | 0 | 0 |
+| Stop before dispatch | Cancelled, independent receipt check returned 404 | 0 | 0 |
+| Stop after commit with browser confirmation held | Reconciled the one original receipt | 1 | 1 |
+
+The [runner](../scripts/browser_order/lease_trial.py) tried the viewer's commands while the writer was active, including attempts using the right generation. The [read-only audit](../scripts/browser_order/audit_controller_lease.py) checked recorded outcomes, both reviews, the final controller generation and the order ledger. It relies on the runner's assertions for refused calls. There were zero submissions before approval, ten checked review crops and no PNG signatures in 50 scanned lab files. The [public results](contracts/browser-controller-lease-v1.json) contain aggregate counts and build identifiers.
+
+The [lease experiment](../scripts/browser_order/README.md#test-exclusive-control-across-connections) used a process-local adapter with the pinned upstream checkout left clean. Disconnect and expiry are recognized on the next lease check or guarded write. The 12-second limit is a test setting. The writer can still request Stop within that period after finalizing an approval. A late Stop cannot undo a committed order.
+
+Three separate checks without the adapter covered Stop before and during Save and loss of the client acknowledgement. The ledger showed one order in each committed run and none for cancellation. The final Python suites passed 352 planner and controller checks, 9 demo audits, 21 decision inbox tests, 14 order tests and 14 preview inbox tests. Tests with simulated sockets also covered concurrent claims, a late worker after plugin replacement, exact expiry and a race between approval and release. The lab used fixed browser programs and no remote inference. Android handoff controls, two physical devices, loss of every connection and a live deployment remain untested.
+
 ## Android form decisions through the isolated gateway · 30 December 2026
 
 **All ten order cases passed.** A disconnected Android 8 x86_64 emulator proposed the item and three form steps. The host ran the pinned Hermes gateway, loopback fixture and Chromium. A synthetic owner made the approval decisions over the authenticated channel. This experiment used a deterministic calculator with remote inference disabled. No model had browser access.

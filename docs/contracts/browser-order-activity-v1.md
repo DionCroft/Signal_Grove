@@ -41,6 +41,27 @@ A reconnecting client with an old form gets `changed` for either choice when no 
 
 The isolated test uses a dedicated owner session. Production approvals and controller leases require their own verification.
 
+## Exclusive control in the host lab
+
+The optional `--controller-lease` experiment uses two authenticated peers on one synthetic owner's gateway. A third socket keeps the original admission open. Only the lab gateway process runs the [connection adapter](../../scripts/browser_order/lease_bootstrap.py). The ordinary plugin and Android test path keep their current protocol.
+
+The pinned [RPC dispatcher](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/gateway/session_plugin_rpc.py#L37-L53) checks the session and passes the session ID to a plugin. The adapter preserves that authorization and binds the authenticated WebSocket to calls to `lease`, `control` and `decide`. It checks the live connection registration, profile and both session control and approval capabilities. A claimed device name or a copied generation cannot establish ownership. The socket stays in process memory.
+
+All `plugin.signal-grove-browser-lab.lease` operations include `session_id`, `profile`, `run_id` and `operation`. Every operation except `status` also requires the current timeline `sequence` and integer `generation`. The synthetic trial uses a 12-second lease measured against the host monotonic clock.
+
+| Operation | Effect |
+| --- | --- |
+| `status` | Returns the generation and one of `available`, `held`, `busy` or `closed`. |
+| `acquire` | Claims an available review or paused run and advances the generation. Repeating the claim never extends the deadline. |
+| `release` | Retires an unsealed review and any pending Allow, pauses if needed and advances the generation. A denial remains final. |
+| `seal` | Requires the exact `review_id`, a recorded Allow once and the same active controller. Closes the decision to reassignment. The site grant still needs independent verification. |
+
+After a disconnect or timeout, the next lease check or guarded write detects the loss. Timeline reads alone do not trigger cleanup. A newly acquired controller must resume the paused run, wait for the actual replacement review and decide again. A reload fences older plugin workers. A bare write to this journal through the ordinary decision inbox fails closed.
+
+While leased, `control` and `decide` also require the current generation. A recorded Allow is pending until sealed. The host waits during that interval and refuses a late handoff. After sealing, the same connected writer can still send Stop within the deadline. Before dispatch it retires the pending decision. Once Save has begun, the controller reconciles the original attempt and reports the verified outcome. No other lease action reopens a sealed review.
+
+This is a single-profile experiment with preset corrections. See the [reproduction steps](../../scripts/browser_order/README.md#test-exclusive-control-across-connections) and [aggregate results](browser-controller-lease-v1.json). The Android client has no lease controls yet. This does not enable direct taps, arbitrary browsing or production handoffs.
+
 ## A page replaces an open review
 
 The controller can report `review → review_changed` only while the original review is current. The new document must have a different action, a higher revision and a later completed browser tool call. Its run, session, profile and Save destination must still match. The controller checks the visible order against the form and catalogue, cancels the replacement at the site, releases the original image and removes the outstanding decision, including any unconsumed Allow. The journal stores the new observation without creating an offer for it. The original action is already invalid at the site. A late decision returns `changed`. A Stop or an earlier Save handoff has its own reconciliation path.
