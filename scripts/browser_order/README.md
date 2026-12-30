@@ -10,7 +10,10 @@ The fixture gives a browser one synthetic catalogue, revision-bound reviews and 
 
 The [one-step planner contract](../../docs/contracts/browser-planner-v1.md) explains the public questions, private holdout generation and separate grading of actions, refusals, recovery choices and receipt reports. The controls run with the standard library and have no connection to a browser, model or gateway.
 
+Version 1 remains the default. The [labelled v2 format](../../docs/contracts/browser-planner-v2.md) separates current values, available controls, owner decisions and receipt fields. It also supports comparing both formats on one candidate with the same hidden catalogues.
+
     python -B scripts/browser_order/planner_lab.py controls
+    python -B scripts/browser_order/planner_lab.py controls --format v2
     python -B -m unittest discover -s scripts/browser_order -p "test_planner*.py"
 
 ## Test the Hermes gateway connection

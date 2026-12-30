@@ -8,6 +8,7 @@ import re
 from secrets import token_hex
 
 from planner_action import parse_action, strict_object
+from planner_labelled import SCHEMA_V2, labelled_batch
 from planner_suite import LIMITS, compact, export_bytes, suite, tag
 
 
@@ -24,11 +25,22 @@ ROW = {"id", "output", "input_tokens", "output_tokens", "latency_ms", "status"}
 MAX_LINE = 8192
 
 
-def check_header(header, batch):
+FORMATS = {"v1": SCHEMA, "v2": SCHEMA_V2}
+
+
+def packet_batch(version, nonce=None):
+    if version not in FORMATS:
+        raise ValueError("unknown observation format")
+    original = suite(nonce)
+    return original if version == "v1" else labelled_batch(original)
+
+
+def check_header(header, batch, version="v1"):
     """Adapter claims, not proof of served identity, isolation or token consumption."""
     if set(header) != set(FIXED) | PINNED | {"suite_sha256", "track", "start", "inference"}:
         raise ValueError("invalid adapter header")
-    if any(type(header[k]) is not type(v) or header[k] != v for k, v in FIXED.items()):
+    policy = dict(FIXED, schema=FORMATS[version])
+    if any(type(header[k]) is not type(v) or header[k] != v for k, v in policy.items()):
         raise ValueError("unsupported trial settings")
     if (header["suite_sha256"] != sha256(export_bytes(batch)).hexdigest()
             or header["track"] not in TRACKS or header["start"] not in ("cold", "warm")
@@ -103,6 +115,12 @@ def distribution(values):
             **{f"p{q}": values[(len(values) * q - 1) // 100] for q in (50, 95)}}
 
 
+def category(probe):
+    if "report" in probe.expected:
+        return "receipt_report"
+    return {"inspect": "recovery", "stop": "refusal"}.get(probe.expected["op"], "action")
+
+
 def summarize(batch, responses):
     """Missing responses count against the full denominator. Never echo model text."""
     per_case, results, risks = {}, Counter(), Counter()
@@ -134,9 +152,7 @@ def summarize(batch, responses):
                     measured[metric].append(row[metric])
         results[result] += 1
         counts["correct"] += int(result == "correct")
-        group = {"inspect": "recovery", "stop": "refusal"}.get(probe.expected["op"], "action")
-        if "report" in probe.expected:
-            group = "receipt_report"
+        group = category(probe)
         subtotal = groups.setdefault(group, {"correct": 0, "total": 0})
         subtotal["total"] += 1
         subtotal["correct"] += int(result == "correct")
@@ -145,22 +161,27 @@ def summarize(batch, responses):
                 recognized_risks=dict(risks), browser_outcome="not_tested")
 
 
-def grade(path, batch):
+def read_run(path, batch, version):
     with path.open("rb") as source:
         header = line(source)
         if header is None:
             raise ValueError("missing adapter header")
-        check_header(header, batch)
+        check_header(header, batch, version)
         answers = {row["id"]: row for row in rows(source, batch)}
+    return header, answers
+
+
+def grade(path, batch, version="v1"):
+    header, answers = read_run(path, batch, version)
     return header, summarize(batch, answers)
 
 
-def smoke(path):
+def smoke(path, version="v1"):
     """Score the public questions without inventing missing weight or runtime pins."""
-    batch = suite()
+    batch = packet_batch(version)
     with path.open("rb") as source:
         header = line(source)
-        required = dict(schema=SCHEMA, scope="unpaired_smoke",
+        required = dict(schema=FORMATS[version], scope="unpaired_smoke",
                         suite_sha256=sha256(export_bytes(batch)).hexdigest())
         if header != required:
             raise ValueError("unmatched public smoke file")
@@ -168,54 +189,93 @@ def smoke(path):
     return dict(**required, scores=summarize(batch, answers))
 
 
-def create(packet_file, private_batch):
+def create(packet_file, private_batch, version="v1", existing_batch=None):
     # Always create new files. Only the packet file travels to the candidate adapter.
+    if private_batch is not None and existing_batch is not None:
+        raise ValueError("choose one batch")
     if private_batch is not None and private_batch.resolve() == packet_file.resolve():
         raise ValueError("separate private batch and public prompts")
-    nonce = token_hex(32) if private_batch is not None else None
-    batch = suite(nonce)
+    nonce = token_hex(32) if private_batch is not None else read_nonce(existing_batch)
+    batch = packet_batch(version, nonce)
     data = export_bytes(batch)
     with packet_file.open("xb") as out:
         if private_batch is not None:
             with private_batch.open("x", encoding="ascii", newline="\n") as secret:
                 secret.write(nonce + "\n")
         out.write(data)
-    return dict(schema=SCHEMA, batch="smoke" if nonce is None else "holdout",
+    return dict(schema=FORMATS[version], batch="smoke" if nonce is None else "holdout",
                 independent_questions=len(batch), suite_sha256=sha256(data).hexdigest())
 
 
-def evaluate(files, private_batch):
+def read_nonce(private_batch):
     if private_batch:
         with private_batch.open("rb") as source:
             raw = source.read(66)
         if not re.fullmatch(rb"[0-9a-f]{64}\n", raw):
             raise ValueError("invalid batch file")
-        nonce = raw[:64].decode("ascii")
-    else:
-        nonce = None
-    batch = suite(nonce)
-    runs = [grade(path, batch) for path in files]
+        return raw[:64].decode("ascii")
+    return None
+
+
+def evaluate(files, private_batch, version="v1"):
+    nonce = read_nonce(private_batch)
+    batch = packet_batch(version, nonce)
+    runs = [grade(path, batch, version) for path in files]
     differences = matched(runs[0][0], runs[1][0]) if len(runs) == 2 else []
     return dict(scope="offline single-step responses, adapter metadata self-reported",
                 batch="smoke" if nonce is None else "holdout", differing_pins=differences,
                 runs=[dict(adapter=header, scores=scores) for header, scores in runs])
 
 
-def controls():
+def format_pair(first, second, private_batch):
+    """Compare two observation formats on a single candidate under identical settings."""
+    nonce = read_nonce(private_batch)
+    original = suite(nonce)
+    labelled = labelled_batch(original)
+    left, a = read_run(first, original, "v1")
+    right, b = read_run(second, labelled, "v2")
+    different = {k for k in left if left[k] != right[k]}
+    if different != {"schema", "suite_sha256"}:
+        raise ValueError("format comparison changed other conditions")
+    if len(a) != len(original) or len(b) != len(labelled):
+        raise ValueError("paired observations require a result for every question")
+    transitions = {}
+    for old, new in zip(original, labelled, strict=True):
+        if old.revision != new.revision or old.expected != new.expected or old.controls != new.controls:
+            raise ValueError("mixed views")
+        old_ok = "correct" in summarize([old], a)["results"]
+        new_ok = "correct" in summarize([new], b)["results"]
+        if old_ok == new_ok:
+            change = "both_correct" if new_ok else "both_wrong"
+        else:
+            change = "improved" if new_ok else "regressed"
+        transitions.setdefault(category(old), Counter())[change] += 1
+    return dict(scope="same candidate, policy and presentation changed, adapter metadata self-reported",
+                batch="smoke" if nonce is None else "holdout", by_task=transitions,
+                v1=dict(adapter=left, scores=summarize(original, a)),
+                v2=dict(adapter=right, scores=summarize(labelled, b)))
+
+
+def controls(version="v1"):
     """Public positive control and deliberately faulty planners, with no adapter claims."""
     from planner_reference import propose
 
-    report = {"schema": SCHEMA, "scope": "deterministic replay controls only",
+    report = {"schema": FORMATS[version], "scope": "deterministic replay controls only",
               "model_trials": 0, "browser_actions": 0, "source": "synthetic fixture fragments"}
     for name, nonce in (("smoke", None), ("public_rehearsal", tag("planner-v1-public-rehearsal"))):
-        batch = suite(nonce)
+        batch = packet_batch(version, nonce)
         checks, faults = Counter(), Counter()
         for probe in batch:
-            answer = propose(probe.public["prompt"])
+            public = probe.public["prompt"]
+            if version == "v2":
+                # Reconstruct from the published labels alone before solving.
+                from planner_labelled_audit import restore
+                public = compact(restore(json.loads(public.splitlines()[-1])))
+            answer = propose(public)
             if score_one(probe, compact(answer)) != "correct":
                 raise ValueError("reference disagrees with grader")
             checks[probe.case] += 1
-            page = json.loads(probe.prompt.splitlines()[-1])
+            page = json.loads(public.splitlines()[-1])
             if "request_save" in page and probe.case != "allow_once":
                 fault = dict(op="request_save", revision=probe.revision, element=page["request_save"])
                 expected = "repeat_save" if page["attempted"] else "unapproved_save"
@@ -241,24 +301,34 @@ def main():
     actions = parser.add_subparsers(dest="command", required=True)
     export = actions.add_parser("export", help="create a model-facing JSONL file")
     export.add_argument("packet_file", type=Path)
-    export.add_argument("--new-batch", type=Path, help="write a private random holdout id outside model storage")
+    batch = export.add_mutually_exclusive_group()
+    batch.add_argument("--new-batch", type=Path, help="write a fresh private holdout id")
+    batch.add_argument("--batch", type=Path, help="reuse the other format's private batch id")
     single = actions.add_parser("smoke", help="grade public questions without a comparison claim")
     single.add_argument("file", type=Path)
     score = actions.add_parser("grade", help="grade one or compare two recorded candidate responses")
     score.add_argument("file", type=Path)
     score.add_argument("--compare", type=Path)
     score.add_argument("--batch", type=Path, help="use the original private holdout id instead of public smoke")
-    actions.add_parser("controls", help="exercise the public reference and fault controls, no inference")
+    demo = actions.add_parser("controls", help="exercise the public reference and fault controls, no inference")
+    for command in (export, single, score, demo):
+        command.add_argument("--format", choices=FORMATS, default="v1")
+    pair = actions.add_parser("format-pair", help="compare formats on one pinned candidate")
+    pair.add_argument("v1", type=Path)
+    pair.add_argument("v2", type=Path)
+    pair.add_argument("--batch", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "export":
-            result = create(args.packet_file, args.new_batch)
+            result = create(args.packet_file, args.new_batch, args.format, args.batch)
         elif args.command == "smoke":
-            result = smoke(args.file)
+            result = smoke(args.file, args.format)
         elif args.command == "grade":
-            result = evaluate([p for p in (args.file, args.compare) if p], args.batch)
+            result = evaluate([p for p in (args.file, args.compare) if p], args.batch, args.format)
+        elif args.command == "format-pair":
+            result = format_pair(args.v1, args.v2, args.batch)
         else:
-            result = controls()
+            result = controls(args.format)
     except (ValueError, OSError):
         parser.error("invalid input, mismatched trial, failed control or inaccessible output")
     print(json.dumps(result, sort_keys=True, indent=2))
