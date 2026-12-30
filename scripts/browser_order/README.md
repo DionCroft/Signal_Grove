@@ -25,7 +25,7 @@ Use the ordinary runner for Android, delay and correction cases. Neither runner 
 
 ## Offline Android selection
 
-Use the [standalone emulator probe](android/offline/README.md) to grade the app's actual native inference code on the public catalogue. It records a separate journal for each model and output format. The Android app, gateway and browser stay outside this test. See [measured results](../../docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026) and the [matched candidate protocol](../../docs/contracts/browser-selection-v1.md#matched-selection-comparison) for the separate host comparison.
+Use the [standalone Android probe](android/offline/README.md) to grade the app's actual native inference code on the public catalogue. It records a separate journal for each model and output format. The Android app, gateway and browser stay outside this test. See [measured results](../../docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026), [physical trials](../../docs/VALIDATION.md#offline-browser-planning-on-xiaomi--30-december-2026) and the [matched candidate protocol](../../docs/contracts/browser-selection-v1.md#matched-selection-comparison) for the separate host comparison.
 
 ## Offline planner replay
 

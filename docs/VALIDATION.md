@@ -1,6 +1,36 @@
 # Current development validation — audit follow-up
 
 
+## Offline browser planning on Xiaomi · 30 December 2026
+
+**Keep browser decisions with the controller and owner.** A physical Android 17 phone ran both local models on the same public catalogue as the earlier emulator. Neither produced dependable order decisions. No browser, live gateway or remote inference participated. The installed beta.20 package remained at version code 125. The [standalone ARM64 runner](../scripts/browser_order/android/offline/README.md#physical-arm64-lab) used the app's JNI source with static CPU libraries. See the [aggregate measurements](contracts/browser-android-phone-v1.json) for model, packet and binary digests, failures and sample coverage.
+
+### Constrained catalogue
+
+Both trials used the same 32 questions, 4,096-token context, four threads and 128-token output cap. Both catalogue runs used a build with the phone's supported dot product, FP16 and I8MM CPU instructions. The independent grader recomputed the minimum for three units with shipping charged once. It rechecked every eligible answer against a new revision without sending any action. The stale column counts rejections on that replay. PSS is sampled process memory. Times include all outcomes and exclude loading.
+
+| Model | Correct item | Correct stop | Stale rejected | Time (p50) | Highest PSS sample | PSS after unload | Battery temperature |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| LFM3 1.7B | 6/20 | 0/12 | 6/6 | 3.95 s | 2,169 MiB | 96 MiB | 37.9 to 40.0 °C |
+| Qwen2.5 0.5B | 1/20 | 3/12 | 1/1 | 3.28 s | 675 MiB | 91 MiB | 37.9 to 39.0 °C |
+
+LFM3 chose the first row 27 times. Always picking the first row would score 5/20 with zero correct stops. Qwen stopped on 11 of the 20 solvable cases. On the same 32 observations, LFM3 returned the same choice as the emulator 31 times and Qwen did so 26 times. The two devices agreed even when the answers were wrong. These outcomes test a single proposal. They give no permission to open a browser or approve a transaction.
+
+### Labelled one-step planning
+
+The earlier portable build ran the [unchanged v2 questions](contracts/browser-planner-v2.md) before the constrained experiment. Its output format, CPU build and workload differed. Use the results separately.
+
+- **Qwen completed 69/69 with zero accepted answers.** Thirty-three generations hit the cap. The other 36 responses were JSON objects containing a page revision and a list of controls without an operation. Twelve reproduced the exact page data. These are valid JSON objects. The action parser rejects them because they contain lists and lack an operation. The diagnostic parser gives them no credit. The six recovery and three receipt-report questions had no correct answers. The highest PSS sample was 606 MiB. Battery temperature rose from 32.4 to 40.8 °C over 567 seconds.
+- **LFM3 stopped after six recorded answers.** Each reached the cap without a visible final answer. The test began with the phone warm after Qwen. The last battery reading was 41.6 °C. The original stop check relied on the main thread name, which Android reported as “main”. The host verified the shell UID, process name and mapped lab library before stopping the process. The remaining 63 questions are unscored. There is no full LFM3 v2 score. Before the next trial the revised stop check passed against a separate idle process with no model loaded.
+
+### Device and release limits
+
+The first two radio checks stopped before inference. They identified static Android routes through the dummy interface. The final check required Airplane mode on, Wi-Fi and mobile data off, no active default network, no global address and no external default route. Original radio, VPN and private reachability states were verified on return. The phone cooled with normal networking between the constrained runs. All 13 lab files were verified against their host digests and removed from the phone after testing.
+
+The phone was USB-powered. These are short measurements of a standalone process. They do not establish unplugged battery drain, sustained heat, installed-app memory or performance on other devices. The longer physical test plan still needs unplugged runs and a matched idle control. No live integration, model switch, app update or release occurred.
+
+**Regression evidence.** 143 Python checks passed across the planner, review inbox, order and preview suites. [Decision journal controls](contracts/browser-planner-v2.md#decision-journal-controls) covered all eleven Save states. The [public checkpoint comparison](contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) identified matching primary template and tokenizer files for the two Nemotron candidates. Loaded checkpoint identity and runtime settings still need independent verification.
+
 ## Android offline catalogue selection · 30 December 2026
 
 **The Android engine completed four offline runs on the public catalogue.** Each had 20 price comparisons and 12 cases requiring a stop. The [sanitized results](contracts/browser-selection-android-evidence.json) cover 128 outcomes on the same 32 questions across two models and two formats. [Reproduction instructions](../scripts/browser_order/android/offline/README.md) include the build, exact configuration and scoring commands.

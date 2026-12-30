@@ -32,7 +32,9 @@
 
 **Offline Android evaluation.** The [two-format public rehearsal](docs/VALIDATION.md#android-offline-catalogue-selection--30-december-2026) ran LFM3 and Qwen through the app's native engine on an offline Android 8 emulator. All 128 outcomes were accounted for. No model response ran as a browser action. The [paired comparison tool](docs/contracts/browser-selection-v1.md#matched-selection-comparison) is ready with separate, unused inputs.
 
-**Next action.** Review the model results with Experimental Testing and verify checkpoint, runtime, template, tokenizer and serving identity for stock and uncensored Nemotron before a separately approved matched trial. Keep browser execution disconnected from model output. Physical phone testing, deployment changes and rollouts still need explicit approval.
+**Physical Android trial.** [The short Xiaomi tests](docs/VALIDATION.md#offline-browser-planning-on-xiaomi--30-december-2026) measured local selection, observed memory and battery temperature with USB power. Neither model qualifies for browser execution. Qwen's full labelled run produced no accepted actions. LFM3's labelled run stopped after six answers. The separate constrained runs each completed all 32 questions. Unplugged endurance, reliable recovery and a guarded phone planner remain open.
+
+**Next action.** Review the demo and [public checkpoint evidence](docs/contracts/browser-selection-v1.md#checkpoint-evidence-for-the-nemotron-comparison) with Experimental Testing. Before a separately authorized matched trial, verify the actual loaded checkpoints, runtime, tokenizer, template and serving identity. Preserve the current profiles and keep model output disconnected from the browser.
 
 ## Private messaging · 16 December 2026
 
