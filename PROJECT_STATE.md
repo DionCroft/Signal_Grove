@@ -16,7 +16,9 @@
 
 **Browser controls.** [Twelve gateway and five Android emulator trials](docs/VALIDATION.md#browser-pause-and-stop--30-december-2026) verified new authority after Resume, zero submissions on cancellation and one original receipt when Stop arrived during Save. All activity used disposable sessions and a deterministic provider.
 
-**Next action.** Terminate the isolated Android client process after a committed order and before its final acknowledgement. Reopen from persisted state, verify the same conversation, admission and order, and prove no new submission. Keep the production app, gateway and models unchanged.
+**Android restart.** [Five cold recovery trials](docs/VALIDATION.md#android-restart-after-save--30-december-2026) matched the original conversation, admission, run and checkpoint after terminating the debug process. Each order had one submission and one reply.
+
+**Next action.** Exercise delayed pickup and a stopped controller heartbeat through the emulator card. Verify distinct warnings, preserved last activity and recovery to a single verified order without a second prompt. Keep the production app, gateway and models unchanged.
 
 ## Private messaging · 16 December 2026
 

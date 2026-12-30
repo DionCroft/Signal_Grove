@@ -53,6 +53,12 @@ The controller and control inbox take the same journal write lock. A pause or st
 
 The order ledger and activity journal have distinct databases. If the controller fails between commits or cannot verify a result, the recorded state alone cannot prove a save or cancellation. Preserve the uncertain result and inspect the ledger before any further action. The fixture limits waits, reserves journal space for completion and uses a deterministic peer. Production control leases, free-form corrections, process-death recovery and arbitrary browser interaction are outside this test.
 
+## Cold Android recovery
+
+The opt-in restart trial tests Android process loss separately from a socket reconnect. An Android 8 emulator submits the prompt, approves the exact offer and observes Save. It persists the gateway replay cursor and pending admission in Room. The controller verifies the committed order and that readback and the final reply are still pending. It checks the emulator identity and debug process ID, stops the debug package and verifies that its process is gone.
+
+Hermes completes a fresh receipt readback while the app is absent. A separate instrumentation process receives just the synthetic lab login, conversation address and isolated database name. It signs in again, takes a reviewed attachment from the stored cursor and reads the timeline from zero. It must match the terminal receipt to the stored admission and replayed message, verify the card and clear the pending state. Only the host compares both processes' observed identifiers. The second process has no test prompt, approval, prior order, run ID or checkpoint supplied as input. [Reproduction steps](../../scripts/browser_order/README.md#recover-after-the-android-process-ends)
+
 ## Validate with Android
 
 Copy the opt-in `BrowserGatewayWireTest.kt` fixture into the debug snapshot's Android test tree, assemble both APKs and install them on the dedicated emulator. Run the gateway order command using a new scratch directory and `--case phone_ack_lost_after_commit --android-adb $adb`.

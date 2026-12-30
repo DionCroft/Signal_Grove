@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "Android 8 emulator, disposable authenticated Hermes and Chromium",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "inference": "deterministic loopback peer",
+  "test": "phone_ack_lost_after_commit",
+  "fault": "Stop the Android debug process after commit and before readback",
+  "recovery": "Fresh process and sign-in. Load Room checkpoint and pending admission. Read server timeline from zero.",
+  "debug_apk_sha256": "5252be7bbab182ee6abb0b1731ae3285c8eeced2bb0705bc4cf47f23367aafd9",
+  "companion_apk_sha256": "9d44acd7c1c721090f20eb3e37ed6b859805eb416f82876460e6cb0cf34a531c",
+  "cold_recovery": [
+    {
+      "seed": "restart-01",
+      "android_process_restart_verified": true,
+      "original_admission_recovered": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "receipt_match": true,
+      "browser_activity_events": 7
+    },
+    {
+      "seed": "restart-02",
+      "android_process_restart_verified": true,
+      "original_admission_recovered": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "receipt_match": true,
+      "browser_activity_events": 7
+    },
+    {
+      "seed": "restart-03",
+      "android_process_restart_verified": true,
+      "original_admission_recovered": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "receipt_match": true,
+      "browser_activity_events": 7
+    },
+    {
+      "seed": "restart-04",
+      "android_process_restart_verified": true,
+      "original_admission_recovered": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "receipt_match": true,
+      "browser_activity_events": 7
+    },
+    {
+      "seed": "restart-05",
+      "android_process_restart_verified": true,
+      "original_admission_recovered": true,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "receipt_match": true,
+      "browser_activity_events": 7
+    }
+  ],
+  "android_regressions": [
+    "stop_during_save",
+    "phone_ack_lost_after_commit",
+    "deny"
+  ],
+  "host_regressions": [
+    "phone_ack_lost_after_commit",
+    "browser_confirmation_lost_after_commit"
+  ]
+}

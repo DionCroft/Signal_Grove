@@ -48,6 +48,14 @@ Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the o
 
 The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. Use the order runner for the separate Android UI and post-commit checks.
 
+## Recover after the Android process ends
+
+Run only on the disposable API 26 emulator with the current opt-in companion. This flag stops the debug app process at a verified Save checkpoint. It leaves the emulator, site and gateway running.
+
+    & $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $newFolder --seed restart-01 --android-adb $adb --android-review --case phone_ack_lost_after_commit --android-process-restart
+
+The first instrumentation is expected to end abruptly. The host checks its checkpoint, app process ID and termination, then releases the held readback. The second instrumentation must pass and match the prior admission, run and replay cursor. The runner writes evidence only after both the independent ledger check and the client recovery checks pass. Use a fresh directory for each seed.
+
 ## Run it
 
 From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and the variable $scratch pointing to an existing directory on E:.

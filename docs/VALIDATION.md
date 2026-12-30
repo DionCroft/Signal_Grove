@@ -1,6 +1,14 @@
 # Current development validation — audit follow-up
 
 
+## Android restart after Save · 30 December 2026
+
+All [five process restart trials](contracts/browser-order-restart-evidence.json) passed on the API 26 emulator. Each began with a fresh synthetic conversation and a different catalogue. The host observed one approved browser submission and committed order before deliberately terminating the debug process. It confirmed that process was gone before allowing the final readback. The separate process recovered the original Room checkpoint and pending admission, opened the same chat, matched the replayed message to the terminal receipt and displayed the verified order. The independent ledger still contained exactly one submission and one order. Each conversation contained one prompt and one reply.
+
+The same debug app also passed a socket-only reconnect, Stop during Save and Deny with the updated companion. Separate host trials passed a dropped browser confirmation and a lost client acknowledgement. Debug assembly, test assembly, lint and the JVM task passed, with the unchanged JVM results reused by Gradle. The debug app hash matched the previous control run.
+
+The [restart procedure](contracts/browser-order-activity-v1.md#cold-android-recovery) uses a new synthetic sign-in and a fresh reviewed attachment. It does not test silent login recovery, reopening from the launcher, loss of the gateway process, the physical phone or a model-selected action.
+
 ## Browser pause and stop · 30 December 2026
 
 The [control evidence](contracts/browser-order-control-evidence.json) covers 12 authenticated host trials and five Android 8 emulator trials. Each used its own disposable Hermes home, order ledger, Chromium profile and conversation. The deterministic provider requested the registered browser tool. The Android instrumentation used the real activity card, native sign-in, session repository and gateway transport. Each trial produced one stored prompt, one reply and a terminal receipt for that same admission.

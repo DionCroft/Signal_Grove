@@ -246,7 +246,7 @@ def saved_transcript(channel, scenario, sid, admission):
 
 
 @contextmanager
-def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None, case=None):
+def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None, case=None, restart=False):
     base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
 
     def device(*args, check=True):
@@ -262,14 +262,27 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
     test = "BrowserGatewayDecisionTest" if choice else "BrowserGatewayActivityTest"
     arguments = ["-e", "labBase", origin + "/", "-e", "labSession", sid,
                  "-e", "labNonce", nonce, "-e", "labPassword", password]
+    recovery_arguments = arguments.copy()
+    if restart:
+        require(case == "phone_ack_lost_after_commit" and choice == "allow_once",
+                "restart requires the approved Android disconnect case")
+        arguments += ["-e", "labRestart", "true"]
     if choice:
         # The synthetic prompt travels via a shell-independent marker in the test bundle.
         from base64 import b64encode
         arguments += ["-e", "labCase", case, "-e", "labChoice", choice, "-e", "labPrompt64", b64encode(prompt.encode()).decode()]
-    command = [*base, "shell", "am", "instrument", "-w", "-e", "class",
-               "org.hermesmobile.app." + test, *arguments, app + ".test/androidx.test.runner.AndroidJUnitRunner"]
+
+    def launch(stack, test_name, extras, output):
+        command = [*base, "shell", "am", "instrument", "-w", "-e", "class",
+                   "org.hermesmobile.app." + test_name, *extras, app + ".test/androidx.test.runner.AndroidJUnitRunner"]
+        log = stack.enter_context(output.open("wb"))
+        return stack.enter_context(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT))
+
     try:
-        with report.open("wb") as log, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as work:
+        with ExitStack() as stack:
+            work = launch(stack, test, arguments, report)
+            stopped = False
+
             def observe(expected, *, prefix=False):
                 deadline = monotonic() + 35
                 while monotonic() < deadline:
@@ -281,11 +294,36 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                     context.pages[0].wait_for_timeout(100)
                 raise TimeoutError("Android browser activity marker timed out.")
 
+            def stop_client(pid):
+                nonlocal stopped
+                require(restart and not stopped and work.poll() is None, "unexpected instrumentation state")
+                require(device("shell", "getprop", "ro.kernel.qemu") == "1" and
+                        device("shell", "getprop", "ro.build.version.sdk") == "26",
+                        "cold recovery is limited to the Android 8 lab emulator")
+                require(pid.isdecimal() and device("shell", "pidof", app) == pid,
+                        "the checkpoint did not come from this debug process")
+                device("shell", "am", "force-stop", app)
+                work.wait(timeout=12)
+                check = subprocess.run([*base, "shell", "pidof", app], capture_output=True, timeout=8)
+                require(check.returncode == 1 and not check.stdout.strip() and not check.stderr.strip(),
+                        "could not confirm debug process termination")
+                require("OK (1 test)" not in report.read_text(encoding="utf8", errors="replace"),
+                        "test ended normally before process termination")
+                stopped = True
+
             def signal(suffix="settled"):
-                device("shell", "run-as", app, "touch", marker + "-" + suffix)
+                nonlocal work, report
+                if restart:
+                    require(stopped and suffix == "settled" and work.poll() is not None,
+                            "cannot reopen before process termination and receipt recovery")
+                    report = scratch / "android-browser-restart.log"
+                    # No prompt, decision, admission, run or checkpoint is passed to the new process.
+                    work = launch(stack, "BrowserGatewayRestartTest", recovery_arguments, report)
+                else:
+                    device("shell", "run-as", app, "touch", marker + "-" + suffix)
 
             try:
-                yield observe, signal
+                yield observe, signal, stop_client
                 require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
                 detail = report.read_text(encoding="utf8", errors="replace")
                 require("OK (1 test)" in detail and "FAILURES" not in detail, "Android did not verify the activity card")
@@ -394,7 +432,8 @@ class HeldConfirmation:
             self.timed_out.set()
 
 
-def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None, android_review=False):
+def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None,
+              android_review=False, android_restart=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     cancel = case == "cancel_before_save"
@@ -423,8 +462,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             # The UI owns the only submitting socket. The host just reads events and receipts.
             original.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
-            android_observe, android_settled = stack.enter_context(
-                android(sid, context, activity, choice=choice, prompt=scenario.prompt, case=case))
+            android_observe, android_settled, stop_client = stack.enter_context(
+                android(sid, context, activity, choice=choice, prompt=scenario.prompt, case=case,
+                        restart=android_restart))
             admission = android_observe("browser_prompt_admitted ", prefix=True)
             require(8 <= len(admission) <= 256 and re.fullmatch(r"[A-Za-z0-9_-]+", admission),
                     "Android did not report a valid native admission")
@@ -543,13 +583,25 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 require(not any(event["type"] == "message.complete" for event in drop["events"]),
                         "the final reply had already arrived")
                 last_confirmed = drop["last_sequence"]
-                if android_review:
+                if android_restart:
+                    ready = android_observe("browser_restart_ready ", prefix=True).split()
+                    require(len(ready) == 4 and ready[1:3] == [admission, site.run_id],
+                            "app checkpoint belongs to another run")
+                    pid, _, _, cursor = ready
+                    checkpoint = get_replay(channel, sid, epoch, baseline)
+                    require(saved["seq"] <= int(cursor) <= checkpoint["last_sequence"] and
+                            not any(row["type"] == "message.complete" for row in checkpoint["events"]),
+                            "app checkpoint was outside the pre-reply Save boundary")
+                    stop_client(pid)
+                    require(rows(site) == (1, 1) and not scenario.readback_allowed.is_set(),
+                            "unexpected effect before cold recovery")
+                elif android_review:
                     android_observe("browser_socket_closed")
                 else:
                     original.close()
                     channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
                     if android:
-                        android_observe, _ = stack.enter_context(android(sid, context, activity))
+                        android_observe, _, _ = stack.enter_context(android(sid, context, activity))
                         android_observe("browser_saved_observed")
             else:
                 last_confirmed = baseline
@@ -593,9 +645,17 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                 "authenticated replay changed or repeated browser activity")
         scenario.verified.set()
         end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
+        if android_restart:
+            saved_transcript(channel, scenario, sid, admission)
         if android_review:
             android_settled()
-        if android_observe:
+        if android_restart:
+            restored = android_observe("browser_restarted ", prefix=True).split()
+            require(len(restored) == 4 and restored[0].isdecimal() and restored[0] != pid
+                    and restored[1:] == ready[1:], "new process did not recover the original checkpoint")
+            require(rows(site) == (1, 1) and len(observe.saves) == len(observe.submits) == 1,
+                    "reopening the app repeated the approved effect")
+        elif android_observe:
             android_observe("browser_verified")
         full = get_replay(channel, sid, epoch, baseline)
         steps = tool_steps(full["events"], review_steps + (["save", "readback"] if allow else []))
@@ -620,7 +680,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     review_count=len(review_steps), stop_before_confirmation=stop_in_flight and held.committed.is_set(),
                     observed_control_tail=[item["kind"] for item in tail["events"]], observed_save_count=len(observe.saves),
                     observed_browser_submission_count=len(observe.submits),
-                    android_disconnected_after_save=android_review and client_loss)
+                    android_disconnected_after_save=android_review and client_loss,
+                    android_process_restart_verified=android_restart)
 
 
 def rows(site):
@@ -638,7 +699,11 @@ def main():
     parser.add_argument("--seed", default="sample-01")
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
+    parser.add_argument("--android-process-restart", action="store_true",
+                        help="Force-stop only the API 26 lab debug app after Save and recover in a new process")
     args = parser.parse_args()
+    if args.android_process_restart and (not args.android_review or args.case != ["phone_ack_lost_after_commit"]):
+        parser.error("Process restart requires --android-review --case phone_ack_lost_after_commit")
     if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
                                 args.case[0] not in ("phone_ack_lost_after_commit", "deny", *CONTROL_CASES)):
         parser.error("Choose one Android control, denial or phone disconnect case with --android-adb")
@@ -662,7 +727,7 @@ def main():
                         authorization = sign_in(origin, public_origin, password)
                         android = partial(android_viewer, args.android_adb.resolve(), origin, password, folder) if args.android_adb else None
                         evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case,
-                                             activity, android, args.android_review)
+                                             activity, android, args.android_review, args.android_process_restart)
                         evidence["browser_build"] = browser.version
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)

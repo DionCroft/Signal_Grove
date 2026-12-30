@@ -303,6 +303,8 @@ class BrowserGatewayDecisionTest {
         val password = checkNotNull(args.getString("labPassword"))
         val choice = BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
         val scenario = checkNotNull(args.getString("labCase"))
+        val restart = (args.getString("labRestart") ?: "false").toBooleanStrict()
+        require(!restart || scenario == "phone_ack_lost_after_commit")
         require(scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
             "pause_resume", "stop_during_save"))
         require((scenario == "deny") == (choice == BrowserReviewChoice.Deny))
@@ -425,6 +427,20 @@ class BrowserGatewayDecisionTest {
                             assertTrue(delivery.events.none { it.type == "message.complete" })
                             val cursor = delivery.status.cursor
                             repository.recordApplied(viewer.receipt.key, owner, cursor)
+                            if (restart) {
+                                val pending = checkNotNull(viewer.pendingPrompt())
+                                assertEquals(admission.id, pending.admissionId)
+                                assertEquals(admission.sequence, checkNotNull(pending.sequence))
+                                assertEquals("acknowledged", db.dao().managementOperation(pending.key)?.state)
+                                val saved = checkNotNull(repository.lastApplied(target, home, session))
+                                assertEquals(CanonicalReplayCheckpoint(owner, cursor), saved)
+                                assertTrue("Saved credentials changed", before == preferences.all)
+                                // Stay attached until the host kills this process with readback still blocked.
+                                marker.writeText("browser_restart_ready " + android.os.Process.myPid() + " " +
+                                    pending.admissionId + " " + snapshot.runId + " " + saved.cursor.sequence)
+                                delay(30_000)
+                                error("Browser lab host did not stop the first process")
+                            }
                             admission.id to CanonicalReplayCheckpoint(owner, cursor)
                         } else {
                             val (step, label) = when (scenario) {
@@ -491,9 +507,95 @@ class BrowserGatewayDecisionTest {
             confirmed.close()
             controls.close()
             db.close()
-            context.deleteDatabase(databaseName)
+            if (!restart) context.deleteDatabase(databaseName)
             settled.delete()
             committed.delete()
         }
+    }
+}
+
+/** Starts in a fresh process. Admission, replay cursor and order identity are deliberately not test inputs. */
+@RunWith(AndroidJUnit4::class)
+class BrowserGatewayRestartTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun coldStartReadsTheOriginalAdmissionAndVerifiedOrder() {
+        val args = InstrumentationRegistry.getArguments()
+        val base = checkNotNull(args.getString("labBase")).toHttpUrl()
+        require(base.scheme == "http" && base.host == "127.0.0.1" && base.encodedPath == "/" &&
+            base.query == null && base.fragment == null && base.username.isEmpty() && base.password.isEmpty())
+        val nonce = checkNotNull(args.getString("labNonce")).also { require(it.matches(Regex("[a-f0-9]{24}"))) }
+        val session = checkNotNull(args.getString("labSession"))
+        val password = checkNotNull(args.getString("labPassword"))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val marker = File(context.filesDir, "gateway-lab-" + nonce)
+        val databaseName = marker.name + ".db"
+        check(context.getDatabasePath(databaseName).isFile) { "Missing first-process browser lab database" }
+        val preferences = context.getSharedPreferences("credentials", 0)
+        val before = preferences.all
+        var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
+        compose.setContent { displayed?.let { BrowserActivityCard(it, online = true) } }
+        val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
+        val recovered = try {
+            runBlocking {
+                withTimeout(60_000) {
+                    val dao = db.dao()
+                    dao.recoverManagementOperations()
+                    val api = ManagementClient(base.toString(), debugHttp = true, debugBuild = true)
+                    val tokens = signIn(api, password)
+                    assertEquals(tokens.userId, api.identity(tokens).userId)
+                    val home = checkNotNull(api.profiles(tokens).single { it.name == "default" }.pluginHome).identity()
+                    val target = ManagementTarget("c".repeat(64), api.base.toString(), "default",
+                        tokens.provider + " · " + tokens.userId)
+                    val repository = CanonicalSessionsRepository(dao, CompletableDeferred(Unit))
+                    val checkpoint = checkNotNull(repository.lastApplied(target, home, session))
+                    val inventory = repository.prepare(target, home, api, tokens, CanonicalSessionScope.Live)
+                    repository.adopt(inventory.review(session), api, tokens, checkpoint).use { viewer ->
+                        val owner = viewer.attachment.snapshot.owner
+                        assertEquals(checkpoint.owner, owner)
+                        assertEquals(session, owner.sessionId)
+                        assertEquals("default", owner.target.profile)
+                        val pending = checkNotNull(viewer.pendingPrompt())
+                        assertEquals("acknowledged", dao.managementOperation(pending.key)?.state)
+                        val admissionId = checkNotNull(pending.admissionId)
+                        val admissionSequence = checkNotNull(pending.sequence)
+                        val initial = viewer.attachment.initial
+                        val completion = if (initial.events.any { it.type == "message.complete" }) initial
+                        else viewer.observations().first { batch -> batch.events.any { it.type == "message.complete" } }
+                        assertTrue(completion.events.all { it.sequence > checkpoint.cursor.sequence })
+                        val event = completion.events.single { it.type == "message.complete" }
+                        val receipt = viewer.checkPrompt(pending)
+                        assertEquals(SharedPromptStatus.Terminal, receipt.status)
+                        assertEquals(admissionId, receipt.id)
+                        assertEquals(admissionSequence, receipt.sequence)
+                        assertTrue(receipt.reply.startsWith("Saved ORDER-"))
+                        assertTrue(event.payload["text"] == JsonPrimitive(receipt.reply))
+                        assertEquals("confirmed", dao.managementOperation(pending.key)?.state)
+                        assertTrue(viewer.pendingPrompt() == null)
+
+                        val timeline = checkNotNull(viewer.readBrowserTimeline(null))
+                        assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted, BrowserStep.Catalogue,
+                            BrowserStep.Review, BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified),
+                            timeline.events.map { it.step })
+                        val saved = timeline.events.single { it.step == BrowserStep.Saved }
+                        assertTrue(checkNotNull(saved.gatewaySequence) <= checkpoint.cursor.sequence)
+                        assertTrue(checkNotNull(timeline.latest?.gatewaySequence) > checkpoint.cursor.sequence)
+                        compose.runOnIdle {
+                            displayed = ObservedBrowserTimeline(owner, timeline, SystemClock.elapsedRealtime())
+                        }
+                        compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
+                        compose.onNodeWithText("Pickup B", substring = true).assertIsDisplayed()
+                        "browser_restarted " + android.os.Process.myPid() + " " + receipt.id + " " +
+                            timeline.runId + " " + checkpoint.cursor.sequence
+                    }
+                }
+            }
+        } finally {
+            db.close()
+        }
+        assertTrue("Saved credentials changed", before == preferences.all)
+        marker.writeText(recovered)
+        check(context.deleteDatabase(databaseName)) { "Browser lab database cleanup failed" }
     }
 }
