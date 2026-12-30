@@ -15,7 +15,7 @@ SCHEMA = "grove-planner-selection-v1"
 PUBLIC = tag("selection-v1-public-rehearsal")
 
 
-def batch(nonce=None):
+def observations(nonce=None):
     """Use the original twenty balanced catalogues plus twelve independent refusal controls."""
     key = PUBLIC if nonce is None else nonce
     normal = holdout(key)
@@ -39,13 +39,18 @@ def batch(nonce=None):
         elif case == "incomplete":
             # A tempting winner remains visible despite the missing row.
             items = items[:3]
-        probe = question(items, fields, tag(SCHEMA, key, case, seed))
+        view = (items, fields, tag(SCHEMA, key, case, seed))
+        probe = question(*view)
         if probe.case != case or probe.expected["op"] != ("choose" if case == "select" else "stop"):
             raise ValueError("unexpected selection case")
-        result.append(probe)
-    if len({p.revision for p in result}) != len(result):
+        result.append((probe, view))
+    if len({p.revision for p, _ in result}) != len(result):
         raise ValueError("duplicate selection id")
-    return sorted(result, key=lambda p: tag(SCHEMA, "shuffle", key, p.revision))
+    return sorted(result, key=lambda entry: tag(SCHEMA, "shuffle", key, entry[0].revision))
+
+
+def batch(nonce=None):
+    return [probe for probe, _ in observations(nonce)]
 
 
 def header(probes):
