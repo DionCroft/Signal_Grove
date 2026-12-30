@@ -129,7 +129,8 @@ internal data class CanonicalViewerState(
     val transcript: CanonicalTranscriptRead = CanonicalTranscriptRead(),
     val scheduledInbox: CanonicalScheduledInboxRead? = null,
     val projectFiles: CanonicalProjectFiles? = null, val projectReading: Boolean = false,
-    val verifiedWorkspace: VerifiedWorkerWorkspace? = null
+    val verifiedWorkspace: VerifiedWorkerWorkspace? = null,
+    val browserTimeline: ObservedBrowserTimeline? = null
 ) {
     val busy get()=phase in setOf(CanonicalViewerPhase.Loading,CanonicalViewerPhase.Opening)
     override fun toString()="CanonicalViewerState("+phase+")"
@@ -359,6 +360,9 @@ internal class CanonicalViewerController(
                             if (continuing && approvalNotice == null) sharedChat.refreshActivityAfterHeartbeat()
                         }
                     }
+                    if (continuing && notice == null && attached.browserTimelineAvailable) {
+                        launch { followBrowserTimeline(id, access, attached) }
+                    }
                     attached.observations().collect {delivery->apply(id,access,attached,delivery)}
                     throw GatewayUnavailable()
                 }
@@ -382,6 +386,34 @@ internal class CanonicalViewerController(
             }
         }
     }
+    private suspend fun followBrowserTimeline(id: Long, access: CanonicalViewerAccess, link: CanonicalViewerLink) {
+        val owner = link.attachment.snapshot.owner
+        var last: BrowserTimeline? = null
+        while (current(id, access) && connection === link) {
+            val timeline = try {
+                link.readBrowserTimeline(last)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: CanonicalNotSupported) {
+                return
+            } catch (_: Exception) {
+                if (current(id, access) && connection === link) {
+                    state.update { it.copy(browserTimeline = it.browserTimeline?.copy(connected = false)) }
+                }
+                return
+            }
+            requireCurrent(id, access)
+            if (connection !== link) return
+            if (timeline != null) {
+                last = timeline
+                val observed = ObservedBrowserTimeline(owner, timeline, android.os.SystemClock.elapsedRealtime())
+                state.update { it.copy(browserTimeline = observed) }
+                if (timeline.latest?.step?.finished == true) return
+            }
+            delay(2_000)
+        }
+    }
+
     private suspend fun beat(link:CanonicalViewerLink) {
         if(withTimeoutOrNull(heartbeatDeadline) {link.heartbeat();true}!=true) throw GatewayUnavailable()
     }
@@ -404,8 +436,8 @@ internal class CanonicalViewerController(
         val activities=delivery.events.map(::activity)
         require(delivery.events.size.toLong()<=Long.MAX_VALUE-before.observed)
         // "Applied" means committed to this viewer's projection, not merely queued by the socket.
-        state.value=before.copy(cursor=delivery.status.cursor,observed=before.observed+activities.size,
-            activities=(before.activities+activities).takeLast(40))
+        state.update { it.copy(cursor=delivery.status.cursor, observed=before.observed+activities.size,
+            activities=(before.activities+activities).takeLast(40)) }
         withContext(NonCancellable) {repository.recordApplied(link.receipt.key,link.attachment.snapshot.owner,delivery.status.cursor)}
         requireCurrent(id,access)
         state.update { it.copy(lastSyncedAt = now()) }

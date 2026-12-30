@@ -7,7 +7,7 @@ One [opt-in instrumented Android test](../scripts/browser_order/android/BrowserG
 
 A preliminary test tried to reopen while the turn was settling. Signal Grove refused the changed review. The final fixture waits for the original receipt to settle before taking a fresh review. Exact automatic reconnect remains capability-dependent. The tested reattachment used a fresh review. The API 37 emulator failed installation in its storage-statistics service and remains unverified for this fixture.
 
-The Android snapshot passed 1,668 unit tests, debug lint, the debug application build and the instrumentation build. The final companion was rebuilt with the corrected fixture. The test used a synthetic text turn and an opt-in runner. Browser observations, in-app control and dropped acknowledgement after a browser save remain future checks.
+The Android snapshot passed 1,668 unit tests, debug lint, the debug application build and the instrumentation build. The final companion was rebuilt with the corrected fixture. The test used a synthetic text turn and an opt-in runner. This text probe was recorded before the browser activity test below. Android-originated browser control and acknowledgement loss still need their own check.
 
 ## Isolated Hermes gateway wire · 30 December 2026
 
@@ -16,6 +16,14 @@ The [host probe](../scripts/browser_order/gateway_wire.py) started the real upst
 One prompt reached the provider. The first socket received a partial reply and recorded its replay cursor before closing. A new ticketed socket resumed the original session and received six newer events in order. The final transcript held one user prompt and one assistant reply. The receipt matched the original admission. The runtime did not advertise the optional exact-reconnect extension. [Evidence record](contracts/browser-gateway-wire-evidence.json)
 
 These checks validate the gateway side with a Python wire client. The authenticated Android channel and phone acknowledgement fault remain separate acceptance items.
+
+## Browser activity in Android · 30 December 2026
+
+The isolated Hermes plugin delivered the [browser timeline](contracts/browser-order-activity-v1.md) over the authenticated session. All four order cases preserved their submit and commit counts with the timeline enabled. The Android reader accepted ordered observations and verified the typed order against the original review. Unit tests exercised the wrong-session, duplicate and unknown-field refusals, and distinguished delayed gateway pickup from a stale heartbeat.
+
+The [opt-in Android 8 test](../scripts/browser_order/android/BrowserGatewayWireTest.kt) opened the same order session after the host socket closed at the save boundary. It displayed the committed save, then the verified result from the next journal event. The independent verifier recorded one submit, one committed order and one matching reply. The test attached an Android observer. In this scenario the controller approved the order and the host originated the prompt.
+
+The debug app and instrumentation companion built. Debug lint passed with zero errors. The run passed 1,671 Android JVM tests and eight fixture tests. [Scenario evidence](contracts/browser-order-activity-evidence.json)
 
 ## Authenticated browser orders · 30 December 2026
 
@@ -30,7 +38,7 @@ The [gateway order runner](../scripts/browser_order/gateway_order.py) drove the 
 
 Each approved scenario recorded one trusted click, one browser document submit and one stored prompt and reply in the original session. The replay delivered the three browser tool steps in order. The reply gave the matching reference and total. [Evidence and pinned versions](contracts/browser-order-gateway-evidence.json)
 
-The host simulated the client disconnect with a new socket. Phone approval, typed observation delivery in the app, pause and stop, Android browser-order recovery, and model evaluation remain open. The separate reference and direct-tool matrix below covers the remaining fixture rejection cases.
+This host matrix simulated the client disconnect with a new socket. The Android observer is covered above. Phone approval, pause and stop, Android-originated browser recovery, and model evaluation remain open. The separate reference and direct-tool matrix below covers the remaining fixture rejection cases.
 
 ## Isolated browser order fixture · 30 December 2026
 

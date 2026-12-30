@@ -1,0 +1,142 @@
+package org.hermesmobile.app.data
+
+import kotlinx.serialization.json.*
+
+internal enum class BrowserStep(val wire: String) {
+    Received("received"), GatewayStarted("gateway_started"), Catalogue("catalogue"),
+    Review("review"), Saved("saved"), Verified("verified"), Denied("denied");
+    val finished get() = this == Verified || this == Denied
+}
+
+internal data class BrowserOrder(val sku: String, val quantity: Int, val pickup: String, val totalPence: Int) {
+    override fun toString() = "BrowserOrder(redacted)"
+}
+
+internal data class BrowserObservation(
+    val sequence: Int, val atMs: Long, val step: BrowserStep, val order: BrowserOrder?,
+    val revision: Int?, val gatewaySequence: Long?
+) {
+    override fun toString() = "BrowserObservation($step)"
+}
+
+internal enum class BrowserProgress { Active, WaitingForGateway, WorkerStalled, NoNewStep, Disconnected, Finished }
+
+internal data class BrowserTimeline(
+    val runId: String, val serverMs: Long, val heartbeatMs: Long?, val events: List<BrowserObservation>
+) {
+    val sequence get() = events.lastOrNull()?.sequence ?: 0
+    val latest get() = events.lastOrNull()
+
+    fun progress(connected: Boolean, sinceReadMs: Long): BrowserProgress {
+        val event = latest ?: return BrowserProgress.Active
+        if (event.step.finished) return BrowserProgress.Finished
+        if (!connected) return BrowserProgress.Disconnected
+        val age = ageMs(event.atMs, sinceReadMs)
+        if (event.step == BrowserStep.Received) {
+            return if (age >= StaleAfterMs) BrowserProgress.WaitingForGateway else BrowserProgress.Active
+        }
+        if (heartbeatMs == null || ageMs(heartbeatMs, sinceReadMs) >= StaleAfterMs) return BrowserProgress.WorkerStalled
+        return if (age >= StaleAfterMs && event.step != BrowserStep.Review) BrowserProgress.NoNewStep
+        else BrowserProgress.Active
+    }
+
+    fun ageMs(atMs: Long, sinceReadMs: Long): Long = (serverMs - atMs).coerceAtLeast(0) +
+        sinceReadMs.coerceIn(0, 24 * 60 * 60 * 1000L)
+
+    override fun toString() = "BrowserTimeline(redacted)"
+
+    companion object { private const val StaleAfterMs = 15_000L }
+}
+
+/** Only typed fixture facts can reach the card. Tool output and page text are never interpreted. */
+internal object BrowserTimelineProtocol {
+    const val Method = "plugin.signal-grove-browser-lab.timeline"
+    const val HostCapability = "plugin-rpc-v1"
+    private val RunId = Regex("[a-f0-9]{32}")
+    private val Sku = Regex("[A-Za-z0-9_-]{1,24}")
+    private const val MaxEvents = 32
+
+    fun request(owner: CanonicalFeedOwner, previous: BrowserTimeline?) = buildJsonObject {
+        put("session_id", owner.sessionId)
+        put("profile", owner.target.profile)
+        put("run_id", previous?.runId?.let(::JsonPrimitive) ?: JsonNull)
+        put("after", previous?.sequence ?: 0)
+    }
+
+    fun read(result: JsonObject, owner: CanonicalFeedOwner, previous: BrowserTimeline?): BrowserTimeline? {
+        require(result.keys == setOf("version", "session_id", "run"))
+        require(result["version"] == JsonPrimitive(1) && result["session_id"] == JsonPrimitive(owner.sessionId))
+        val raw = result["run"]
+        if (raw == JsonNull) {
+            require(previous == null)
+            return null
+        }
+        val run = raw as? JsonObject ?: error("Invalid browser timeline")
+        require(run.keys == setOf("run_id", "profile", "server_ms", "heartbeat_ms", "latest_sequence", "events"))
+        require(run["profile"] == JsonPrimitive(owner.target.profile))
+        val id = CanonicalFeedEvent.text(run, "run_id", 32).also { require(RunId.matches(it)) }
+        val checked = previous?.also { require(it.runId == id) }
+        val now = number(run, "server_ms", Long.MAX_VALUE)
+        val beat = run["heartbeat_ms"].takeUnless { it == JsonNull }?.let { number(run, "heartbeat_ms", now) }
+        val end = number(run, "latest_sequence", MaxEvents.toLong()).toInt()
+        val after = checked?.sequence ?: 0
+        val delta = run["events"] as? JsonArray ?: error("Invalid browser timeline")
+        require(end >= after && delta.size == end - after)
+        val events = checked?.events.orEmpty().toMutableList()
+        for (item in delta) {
+            val row = item as? JsonObject ?: error("Invalid browser observation")
+            val event = observation(row, now)
+            require(event.sequence == events.size + 1)
+            require(canFollow(events.lastOrNull(), event))
+            if (event.step == BrowserStep.Verified) {
+                require(event.order == events.single { it.step == BrowserStep.Review }.order)
+            }
+            events.add(event)
+        }
+        return BrowserTimeline(id, now, beat, events.toList())
+    }
+
+    private fun observation(row: JsonObject, now: Long): BrowserObservation {
+        val step = BrowserStep.entries.single { row["kind"] == JsonPrimitive(it.wire) }
+        val order = step == BrowserStep.Review || step == BrowserStep.Verified
+        val revision = step == BrowserStep.Review
+        val canonical = step in setOf(BrowserStep.Catalogue, BrowserStep.Review, BrowserStep.Saved, BrowserStep.Verified)
+        val expected = buildSet {
+            addAll(listOf("sequence", "at_ms", "kind"))
+            if (order) add("order")
+            if (revision) add("revision")
+            if (canonical) add("gateway_sequence")
+        }
+        require(row.keys == expected)
+        return BrowserObservation(
+            number(row, "sequence", MaxEvents.toLong()).toInt(), number(row, "at_ms", now), step,
+            if (order) fields(row["order"] as? JsonObject ?: error("Invalid browser review")) else null,
+            if (revision) number(row, "revision", Int.MAX_VALUE.toLong()).toInt().also { require(it > 0) } else null,
+            if (canonical) number(row, "gateway_sequence", Long.MAX_VALUE).also { require(it > 0) } else null
+        )
+    }
+
+    private fun canFollow(last: BrowserObservation?, next: BrowserObservation): Boolean =
+        (last == null || next.atMs >= last.atMs) && when (last?.step) {
+            null -> next.step == BrowserStep.Received
+            BrowserStep.Received -> next.step == BrowserStep.GatewayStarted
+            BrowserStep.GatewayStarted -> next.step == BrowserStep.Catalogue
+            BrowserStep.Catalogue -> next.step == BrowserStep.Review && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
+            BrowserStep.Review -> next.step == BrowserStep.Denied ||
+                next.step == BrowserStep.Saved && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
+            BrowserStep.Saved -> next.step == BrowserStep.Verified && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
+            BrowserStep.Verified, BrowserStep.Denied -> false
+        }
+
+    private fun fields(row: JsonObject): BrowserOrder {
+        require(row.keys == setOf("sku", "quantity", "pickup", "currency", "total_pence"))
+        require(row["currency"] == JsonPrimitive("GBP"))
+        val sku = CanonicalFeedEvent.text(row, "sku", 24).also { require(Sku.matches(it)) }
+        val pickup = CanonicalFeedEvent.text(row, "pickup", 1).also { require(it in setOf("A", "B")) }
+        val quantity = number(row, "quantity", 99).toInt().also { require(it > 0) }
+        return BrowserOrder(sku, quantity, pickup, number(row, "total_pence", 1_000_000).toInt())
+    }
+
+    private fun number(row: JsonObject, name: String, max: Long): Long =
+        CanonicalFeedEvent.number(row, name).also { require(it <= max) }
+}

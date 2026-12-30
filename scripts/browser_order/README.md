@@ -24,6 +24,8 @@ The isolated gateway uses a deterministic inference peer that requests only the 
 
 The command runs Allow once, Deny, browser confirmation loss and a simulated client disconnect after Save. Pass a repeated --case flag for a subset or --seed to change the catalogue. The client disconnect closes a host test socket after commit and before the final reply. A new ticket resumes from the last confirmed sequence, with the original admission and without sending another prompt. Use the Android fixture below for the separate application transport check.
 
+The [browser activity contract](../../docs/contracts/browser-order-activity-v1.md) documents the authenticated timeline and its Android observer. Use the opt-in companion and add the Android ADB option to the client disconnect case to display the original browser run in the debug app.
+
 ## Verify the Android client
 
 Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the opt-in test from the [Android fixture directory](android/BrowserGatewayWireTest.kt) into app/src/androidTest/java/org/hermesmobile/app/ in that snapshot. Build and install the debug APK and test companion. On Windows the fixture expects the disposable emulator on console port 5590 with a separate ADB server on port 5038.

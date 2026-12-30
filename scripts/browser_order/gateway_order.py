@@ -2,16 +2,21 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
+from functools import partial
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+from secrets import token_hex
 import sqlite3
+import subprocess
 from threading import Event, Thread
 from time import monotonic
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from browser_activity import BrowserActivity
 from gateway_wire import (
     Channel, MODEL, PIN, PROFILE, Provider, gateway, require_pinned_source, sign_in, signed_socket,
 )
@@ -23,6 +28,7 @@ from verify_order import require, verify
 
 CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit",
          "phone_ack_lost_after_commit")
+TIMELINE = "plugin.signal-grove-browser-lab.timeline"
 DENIED = "Synthetic browser order denied."
 
 
@@ -33,6 +39,7 @@ class Scenario:
         self.prompt = prompt
         self.requests = 0
         self.rejections = 0
+        self.gateway_started = Event()
         self.review_arrived = Event()
         self.decided = Event()
         self.save_arrived = Event()
@@ -70,6 +77,7 @@ class BrowserProvider(Provider):
             case.requests += 1
             if number == 0:
                 require(bool(case.scripts), "browser was not attached to this run")
+                case.gateway_started.set()
                 result = "review"
             elif number == 1:
                 self._verify_result(messages, "review")
@@ -150,9 +158,10 @@ def inference_peer(scenario):
         thread.join()
 
 
-def pump(context, ready, scenario, label):
+def pump(context, ready, scenario, label, observe):
     deadline = monotonic() + 42
     while not ready.is_set():
+        observe()
         require(scenario.rejections == 0, f"provider stopped while waiting for {label}")
         require(monotonic() < deadline, f"timed out waiting for {label}")
         # Playwright decides each browser request, including those made by Hermes.
@@ -222,7 +231,58 @@ def saved_transcript(channel, scenario, sid, admission):
             "original admission did not reach its durable receipt")
 
 
-def run_order(context, origin, authorization, scenario, scratch, seed, case):
+
+@contextmanager
+def android_viewer(adb, origin, password, scratch, sid, context, activity):
+    base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
+
+    def device(*args, check=True):
+        return subprocess.run([*base, *args], text=True, capture_output=True, timeout=8, check=check).stdout.strip()
+
+    require(device("shell", "getprop", "ro.kernel.qemu") == "1", "use the dedicated emulator")
+    mapping = f"tcp:{urlsplit(origin).port}"
+    device("reverse", mapping, mapping)
+    nonce = token_hex(12)
+    app = "org.hermesmobile.app.debug"
+    marker = "files/gateway-lab-" + nonce
+    report = scratch / "android-browser-activity.log"
+    command = [*base, "shell", "am", "instrument", "-w", "-e", "class",
+               "org.hermesmobile.app.BrowserGatewayActivityTest",
+               "-e", "labBase", origin + "/", "-e", "labSession", sid,
+               "-e", "labNonce", nonce, "-e", "labPassword", password,
+               app + ".test/androidx.test.runner.AndroidJUnitRunner"]
+    try:
+        with report.open("wb") as log, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as work:
+            def observe(expected):
+                deadline = monotonic() + 35
+                while monotonic() < deadline:
+                    if device("shell", "run-as", app, "cat", marker, check=False) == expected:
+                        return
+                    require(work.poll() is None, "Android browser activity test exited early. Inspect its log.")
+                    activity.pulse()
+                    context.pages[0].wait_for_timeout(100)
+                raise TimeoutError("Android browser activity marker timed out.")
+
+            try:
+                yield observe
+                require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
+                detail = report.read_text(encoding="utf8", errors="replace")
+                require("OK (1 test)" in detail and "FAILURES" not in detail, "Android did not verify the activity card")
+            finally:
+                if work.poll() is None:
+                    work.terminate()
+                    work.wait(timeout=6)
+    finally:
+        device("reverse", "--remove", mapping)
+
+
+def read_timeline(channel, sid, run_id=None, after=0):
+    report = channel.call(TIMELINE, session_id=sid, profile=PROFILE, run_id=run_id, after=after)
+    require(report["version"] == 1 and report["session_id"] == sid, "browser timeline crossed sessions")
+    return report["run"]
+
+
+def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
     allow = case != "deny"
@@ -241,13 +301,39 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case):
         queued = channel.call("prompt.submit", session_id=sid, input_id="browser-order-once", text=scenario.prompt)
         admission = queued["admission_id"]
         require(queued["status"] in ("queued", "started"), "order prompt was not admitted")
+        activity.start(site.run_id, sid)
+        gateway_seen = False
+        catalogue_seen = False
 
-        pump(context, scenario.review_arrived, scenario, "review")
+        def observe_progress():
+            nonlocal gateway_seen, catalogue_seen
+            if not scenario.gateway_started.is_set():
+                return
+            activity.pulse()
+            if not gateway_seen:
+                activity.record("gateway_started")
+                gateway_seen = True
+            if not catalogue_seen and (site.url, 200) in observe.responses:
+                started = next(event for event in get_replay(channel, sid, epoch, baseline)["events"]
+                               if event["type"] == "tool.start"
+                               and event["payload"].get("tool_id") == "call_lab_review")
+                activity.record("catalogue", gateway_sequence=started["seq"])
+                catalogue_seen = True
+
+        pump(context, scenario.review_arrived, scenario, "review", observe_progress)
+        observe_progress()
         window = get_replay(channel, sid, epoch, baseline)
         review_tool = tool_steps(window["events"], ("review",))[-1]
         page = locate_page(context, site.url + "/review")
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
+        activity.record("review", gateway_sequence=review_tool["seq"],
+                        revision=observation["page_revision"], order=observation["order"])
+        first_timeline = read_timeline(channel, sid)
+        require(first_timeline["run_id"] == site.run_id and first_timeline["heartbeat_ms"] is not None
+                and [row["kind"] for row in first_timeline["events"]] ==
+                ["received", "gateway_started", "catalogue", "review"],
+                "authenticated timeline did not contain the witnessed review")
 
         # Review is an observed boundary. The controller is the only caller that can grant Save.
         pre_decision = rows(site)
@@ -256,9 +342,13 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case):
                             profile=PROFILE, session_id=sid), "exact review grant failed")
         scenario.allowed = allow
         scenario.decided.set()
+        android_observe = None
         if allow:
-            pump(context, scenario.save_arrived, scenario, "save")
-            require(rows(site) == (1, 1), "site did not record one approved save")
+            pump(context, scenario.save_arrived, scenario, "save", activity.pulse)
+            require(rows(site) == (1, 1) and len(observe.saves) == 1,
+                    "site did not record one approved browser save")
+            saved = tool_steps(get_replay(channel, sid, epoch, baseline)["events"], ("review", "save"))[-1]
+            activity.record("saved", gateway_sequence=saved["seq"])
             if client_loss:
                 drop = get_replay(channel, sid, epoch, baseline)
                 tool_steps(drop["events"], ("review", "save"))
@@ -267,12 +357,15 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case):
                 last_confirmed = drop["last_sequence"]
                 original.close()
                 channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
+                if android:
+                    android_observe = stack.enter_context(android(sid, context, activity))
+                    android_observe("browser_saved_observed")
             else:
                 last_confirmed = baseline
             # Count an independent browser readback only when the Hermes step opened a new tab.
             before = {candidate for candidate in context.pages if candidate.url == site.url + "/receipt"}
             scenario.readback_allowed.set()
-            pump(context, scenario.readback_arrived, scenario, "fresh receipt")
+            pump(context, scenario.readback_arrived, scenario, "fresh receipt", activity.pulse)
             receipt = locate_page(context, site.url + "/receipt")
             require(receipt not in before, "readback reused the save response document")
             require((receipt.url, 200) in observe.responses, "receipt GET did not reach the site")
@@ -288,7 +381,21 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case):
                         destination=site.url + "/save", catalogue=catalogue, case=case,
                         expected_submits=int(allow), expected_writes=int(allow),
                         browser=observe.report(fresh))
+        if allow:
+            verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
+                                  ("review", "save", "readback"))[-1]
+            activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1])
+        else:
+            activity.record("denied")
+        tail = read_timeline(channel, sid, site.run_id, first_timeline["latest_sequence"])
+        expected_tail = ["saved", "verified"] if allow else ["denied"]
+        require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
+                and [row["sequence"] for row in tail["events"]] ==
+                list(range(first_timeline["latest_sequence"] + 1, tail["latest_sequence"] + 1)),
+                "authenticated replay changed or repeated browser activity")
         scenario.verified.set()
+        if android_observe:
+            android_observe("browser_verified")
         end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
         full = get_replay(channel, sid, epoch, baseline)
         steps = tool_steps(full["events"], ("review", "save", "readback") if allow else ("review",))
@@ -305,7 +412,9 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case):
                     canonical_browser_events=len(steps), client_disconnect_simulated=client_loss,
                     order_attempts_before_decision=pre_decision[1], original_admission_recovered=True,
                     prompt_count=1, reply_count=1, reply_matches_receipt=allow,
-                    deterministic_provider_requests=scenario.requests)
+                    deterministic_provider_requests=scenario.requests,
+                    browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
+                    android_activity_verified=android_observe is not None)
 
 
 def rows(site):
@@ -321,7 +430,10 @@ def main():
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--seed", default="sample-01")
+    parser.add_argument("--android-adb", type=Path)
     args = parser.parse_args()
+    if args.android_adb and args.case != ["phone_ack_lost_after_commit"]:
+        parser.error("Run Android observation with --case phone_ack_lost_after_commit")
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()
     require_pinned_source(source, scratch)
     scratch.mkdir(parents=True, exist_ok=False)
@@ -331,12 +443,15 @@ def main():
             folder = scratch / f"{index + 1}-{case}"
             folder.mkdir()
             scenario = Scenario(prompt)
+            activity = BrowserActivity(folder / "browser-activity.sqlite")
             with external_browser(playwright, args.chromium.resolve(), folder) as (browser, endpoint):
                 context, = browser.contexts
                 with inference_peer(scenario) as peer:
-                    with gateway(source, folder, peer, browser_endpoint=endpoint) as (origin, public_origin, password):
+                    with gateway(source, folder, peer, browser_endpoint=endpoint,
+                                 browser_activity=activity.path) as (origin, public_origin, password):
                         authorization = sign_in(origin, public_origin, password)
-                        evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case)
+                        android = partial(android_viewer, args.android_adb.resolve(), origin, password, folder) if args.android_adb else None
+                        evidence = run_order(context, origin, authorization, scenario, folder, args.seed, case, activity, android)
                         evidence["browser_build"] = browser.version
             (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
             print(json.dumps(evidence), flush=True)

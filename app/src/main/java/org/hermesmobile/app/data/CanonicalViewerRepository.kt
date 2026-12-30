@@ -23,6 +23,8 @@ internal interface CanonicalViewerLink:Closeable {
     suspend fun readLatestWaitingActivity(): SharedAdmissionReference? = throw CanonicalNotSupported()
     suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long): SharedAdmissionActivity =
         throw CanonicalNotSupported()
+    val browserTimelineAvailable: Boolean get() = false
+    suspend fun readBrowserTimeline(previous: BrowserTimeline?): BrowserTimeline? = throw CanonicalNotSupported()
     val projectActionsAvailable: Boolean get() = false
     suspend fun currentProjectAction(binding: ProjectActionBinding): ProjectActionReview? = throw CanonicalNotSupported()
     suspend fun decideProjectAction(

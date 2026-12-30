@@ -58,6 +58,9 @@ internal class CanonicalSessionConnection(
     override suspend fun readLatestWaitingActivity() = withVerifiedScope { channel.readLatestWaitingActivity(it) }
     override suspend fun readAdmissionActivity(admission: SharedAdmissionReference, after: Long) =
         withVerifiedScope { channel.readAdmissionActivity(it, admission, after) }
+    override val browserTimelineAvailable get() = sharedChatAvailable && channel.browserTimelineAvailable
+    override suspend fun readBrowserTimeline(previous: BrowserTimeline?) =
+        withVerifiedScope { channel.readBrowserTimeline(it, previous) }
     override val projectActionsAvailable get() = sharedChatAvailable && channel.projectActionsAvailable
     override suspend fun currentProjectAction(binding: ProjectActionBinding) =
         withVerifiedScope { channel.currentProjectAction(it, binding) }

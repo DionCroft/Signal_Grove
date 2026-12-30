@@ -10,7 +10,9 @@
 
 **Gateway browser proof.** The [authenticated order matrix](docs/VALIDATION.md#authenticated-browser-orders--30-december-2026) verified a single approved save, denial, a dropped browser confirmation and a simulated client disconnect after commit. The authenticated session replayed the real browser tool events and recovered the original receipt. A separate observer matched the receipt fields and the final reply. A deterministic test provider supplied the tool calls.
 
-**Next action.** Carry confirmed page observations into Android over the isolated session. Show the exact review, attach one authenticated decision, and check pause, stop and recovery after an actual app disconnect. The Android text connection proof above is the transport baseline.
+**Browser activity.** The [loopback plugin and debug app](docs/contracts/browser-order-activity-v1.md) share a replayable timeline with verified browser facts, a separate heartbeat and typed order fields. The isolated gateway passed the four original order scenarios with the timeline enabled.
+
+**Next action.** Connect a reviewed Android Allow once or Deny decision to the exact fixture revision. Add pause and stop at confirmed boundaries, then start the order on Android and drop the app connection after the save commit.
 
 ## Private messaging · 16 December 2026
 

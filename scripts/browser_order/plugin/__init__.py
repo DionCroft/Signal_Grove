@@ -1,0 +1,47 @@
+"""The isolated controller writes; the gateway plugin can only read that run's timeline."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+
+
+def register(ctx):
+    configured = os.environ.get("SIGNAL_GROVE_BROWSER_LAB_DB")
+    if not configured:
+        return
+    database = Path(configured).resolve(strict=True)
+    home = Path(os.environ["HERMES_HOME"]).resolve(strict=True)
+    if home.name != "hermes-home" or database != home.parent / "browser-activity.sqlite":
+        raise ValueError("Expected a disposable browser activity database")
+
+    def timeline(params, *, session_id):
+        if (set(params) != {"session_id", "profile", "run_id", "after"}
+                or not session_id or params["profile"] != "default"
+                or type(params["after"]) is not int or not 0 <= params["after"] <= 32
+                or (params["run_id"] is not None and not isinstance(params["run_id"], str))):
+            raise ValueError("Invalid browser timeline request")
+
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+            # One read transaction so the pulse and returned events share the same view.
+            connection.execute("BEGIN")
+            run = connection.execute(
+                "SELECT run_id, heartbeat_ms FROM run WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            if run is None:
+                return {"version": 1, "session_id": session_id, "run": None}
+            run_id, heartbeat_ms = run
+            after = params["after"] if params["run_id"] == run_id else 0
+            latest, = connection.execute("SELECT count(*) FROM event").fetchone()
+            if after > latest:
+                raise ValueError("Invalid browser timeline cursor")
+            events = [json.loads(body) for body, in connection.execute(
+                "SELECT body FROM event WHERE sequence > ? ORDER BY sequence", (after,)
+            )]
+        return {"version": 1, "session_id": session_id, "run": {
+            "run_id": run_id, "profile": "default", "server_ms": time.time_ns() // 1_000_000,
+            "heartbeat_ms": heartbeat_ms, "latest_sequence": latest, "events": events,
+        }}
+
+    ctx.register_rpc("timeline", timeline)

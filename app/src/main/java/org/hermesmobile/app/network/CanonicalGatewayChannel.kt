@@ -13,9 +13,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.hermesmobile.app.BuildConfig
 import org.hermesmobile.app.data.*
 import kotlinx.serialization.json.*
 import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.ByteString
 import org.hermesmobile.app.data.ManagementTarget
 import org.hermesmobile.app.data.PluginHome
@@ -349,7 +351,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         require(method in setOf("session.create", "session.list", "session.stats", "session.transcript", "session.delivery.read", "session.resume",
             CanonicalSessionProtocol.ExactReconnectProbe, CanonicalSessionProtocol.ExactReconnectMethod, "session.events.since", "gateway.ping", "session.mutate", "projects.list", "projects.get", "projects.project_sessions", CronExecutionHistory.Method, CronExecutionOutput.Method,
             CronTimingProtocol.Prepare, CronTimingProtocol.Review, CronTimingProtocol.Apply,
-            CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read,
+            CronTimingProtocol.Observe, AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read, BrowserTimelineProtocol.Method,
             ) || method in CanonicalCompletionMedia.RangeMethods ||
             method in CronRunOnceProtocol.methods || method in CronProjectProtocol.methods || sharedMethod)
         val request: Pending
@@ -366,7 +368,7 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
             }
             request = Pending((++nextId).toString(), method, CompletableDeferred(),
                 method == "session.mutate" && params["operation"] == JsonPrimitive("workspace"),
-                method == AttachedWorkerProtocol.Describe || method == AttachedWorkerProtocol.Read,
+                method in setOf(AttachedWorkerProtocol.Describe, AttachedWorkerProtocol.Read, BrowserTimelineProtocol.Method),
                 sharedMethod || sharedReplay, method == "session.transcript",
                 method in CanonicalCompletionMedia.RangeMethods || method == CanonicalReplyVoiceProtocol.Read)
             pending = request
@@ -989,6 +991,21 @@ internal class CanonicalGatewayChannel private constructor() : Closeable {
         val result = call(method, params, sharedReplay = method == "session.events.since")
         if (binding !== current) throw CanonicalScopeChanged()
         return result
+    }
+
+    internal val browserTimelineAvailable get() = BuildConfig.DEBUG && verified?.let {
+        val url = it.target.url.toHttpUrlOrNull()
+        url?.scheme == "http" && url.host == "127.0.0.1" && it.target.profile == "default" &&
+            BrowserTimelineProtocol.HostCapability in it.capabilities
+    } == true
+
+    internal suspend fun readBrowserTimeline(
+        expected: CanonicalSessionSnapshot, previous: BrowserTimeline?
+    ): BrowserTimeline? {
+        if (!browserTimelineAvailable) throw CanonicalNotSupported()
+        val owner = expected.owner
+        val result = sharedCall(expected, BrowserTimelineProtocol.Method, BrowserTimelineProtocol.request(owner, previous))
+        return BrowserTimelineProtocol.read(result, owner, previous)
     }
 
     internal val replyVoiceAvailable get() = verified?.let {

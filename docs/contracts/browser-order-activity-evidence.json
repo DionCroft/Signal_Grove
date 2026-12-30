@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "disposable native gateway and Chromium with deterministic tool calls and lab controller approval",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "host_scenario_seed": "hidden-02",
+  "host_activity_replay": [
+    {
+      "case": "allow_once",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "browser_activity_events": 6
+    },
+    {
+      "case": "deny",
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "browser_activity_events": 5
+    },
+    {
+      "case": "browser_confirmation_lost_after_commit",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "browser_activity_events": 6
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "browser_activity_events": 6
+    }
+  ],
+  "site_tests_passed": 8,
+  "android_unit_tests": 1671,
+  "debug_lint_errors": 0,
+  "android_scope": "debug app on a disposable Android 8 emulator",
+  "android_browser_activity": {
+    "api": 26,
+    "debug_app_built": true,
+    "test_companion_built": true,
+    "instrumented_card_displayed": true,
+    "debug_apk_sha256": "756aec45ada8922f509f00f730d5917fdcdc450d77cb535b93ea8393590977ee",
+    "companion_apk_sha256": "aea60f3abe27c7d1dceb4f416a6c00aecc529277149da9f31be14714bdfd0849",
+    "attached_after_host_socket_disconnected": true,
+    "user_prompt_count": 1,
+    "saved_reply_count": 1,
+    "submit_attempts": 1,
+    "committed_records": 1,
+    "ordered_browser_events": 6
+  }
+}

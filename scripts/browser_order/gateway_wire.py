@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from secrets import token_hex, token_urlsafe
 import signal
+from shutil import copytree
 import socket
 import subprocess
 import sys
@@ -112,7 +113,7 @@ def gateway_environment(scratch, home, url, password):
 
 
 @contextmanager
-def gateway(source, scratch, peer, *, browser_endpoint=None):
+def gateway(source, scratch, peer, *, browser_endpoint=None, browser_activity=None):
     home = scratch / "hermes-home"
     home.mkdir()
     password = token_urlsafe(24)
@@ -139,6 +140,13 @@ def gateway(source, scratch, peer, *, browser_endpoint=None):
         config.update(browser={"cloud_provider": "local", "allow_private_urls": True},
                       approvals={"mode": "off"}, platform_toolsets={"cli": ["browser", "terminal"]})
         env.update(BU_CDP_URL=browser_endpoint, BH_UPDATE_CHECK="0", ANONYMIZED_TELEMETRY="false")
+    if browser_activity is not None:
+        require(browser_endpoint is not None and browser_activity == scratch / "browser-activity.sqlite",
+                "browser activity requires the isolated fixture directory")
+        name = "signal-grove-browser-lab"
+        copytree(Path(__file__).with_name("plugin"), home / "plugins" / name)
+        config["plugins"] = {"enabled": [name]}
+        env["SIGNAL_GROVE_BROWSER_LAB_DB"] = str(browser_activity)
     (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
     with (scratch / "gateway.log").open("wb") as log:

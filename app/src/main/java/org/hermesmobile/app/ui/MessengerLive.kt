@@ -197,6 +197,12 @@ internal fun ColumnScope.MessengerSharedThread(
                 }
             }
         }
+        val browser = viewer.browserTimeline
+        if (!read.older && browser != null && browser.owner == viewer.workspaceSnapshot?.owner &&
+            browser.owner.target == selected.target && browser.owner.homeId == selected.home &&
+            browser.owner.sessionId == selected.sessionId) {
+            BrowserActivityCard(browser, online = started && network.online && following)
+        }
         if (following && !read.older && live.activity?.completedReply == true) MessengerReplyVoice(controller)
         if (!following) viewer.workspaceNotice?.let { ThreadNotice(label(it)) }
         if (viewer.busy || read.reading || viewer.workspaceChanging) LinearProgressIndicator(Modifier.fillMaxWidth())
