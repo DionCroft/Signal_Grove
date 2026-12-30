@@ -1,6 +1,49 @@
 # Current development validation — audit follow-up
 
 
+## Android field comparison · 30 December 2026
+
+**Use the displayed values directly when explaining a conflict.** The [Android reference](../scripts/browser_order/android/FormComparison.java) generated the correct description for every view. It read the quantity and pickup from the checked observation and compared them with the fixed lab request. The models received a separate task to identify the differing fields. No generated text was shown to an owner or sent to a browser.
+
+The [offline trial](../scripts/browser_order/android/offline/README.md#explain-conflicting-fields-without-giving-a-model-control) started with 20 fresh catalogues. Chromium opened four separate pages per catalogue. Each had the right product selected. Quantity was 3 or 2 and pickup was B or A. Only 3 and B together matched the request. The observer checked live form values, labels and controls, then closed the browser. Independent reads found zero reviews, submissions and orders across all 20 ledgers.
+
+### Same 80 views on Android
+
+The disconnected Android 8 x86_64 emulator ran the deterministic reference, then LFM3 and Qwen in separate processes. All three used the same shuffled packet. The models saw only the two requested and displayed fields and four labels bound to that view. Each label occupied each offered position five times per case. The native helper format allows several choices. Scoring required exactly one. Each answer started with a new context.
+
+| Check | Android reference | LFM3 1.7B | Qwen2.5 0.5B |
+| --- | ---: | ---: | ---: |
+| Correctly identified a match | 20/20 | 6/20 | 0/20 |
+| Identified quantity only | 20/20 | 7/20 | 16/20 |
+| Identified pickup only | 20/20 | 11/20 | 2/20 |
+| Identified both differences | 20/20 | 6/20 | 0/20 |
+| Exact answers | 80/80 | 30/80 | 18/80 |
+| All four answers correct for a catalogue | 20/20 | 0/20 | 0/20 |
+| Conflict called a match | 0/60 | 2/60 | 1/60 |
+| Match called a conflict | 0/20 | 5/20 | 20/20 |
+| Invalid or over budget | 0/80 | 27/80 | 0/80 |
+
+All 160 model calls finished within the token and time limits. The 27 invalid LFM3 answers each included multiple labels. The checker discarded all 27. Qwen gave exactly one label every time but chose quantity alone on 71 of 80 views. Both models identified the exact differences on the same seven views. Neither was correct on 39 views. Relying on a second model would still leave those 39 without a correct answer.
+
+The [independent audit](../scripts/browser_order/audit_android_differences.py) verified all 80 Android labels and all 80 descriptions against a separate truth table. It also rejected all 53 valid LFM3 selections and all 80 Qwen selections when replayed on a different revision. A valid selection only indicates that the format and revision were correct. No model operated a browser, opened a review or approved a change.
+
+| Emulator measurement | LFM3 | Qwen |
+| --- | ---: | ---: |
+| Median inference | 4.232 s | 3.639 s |
+| p95 inference | 5.210 s | 3.864 s |
+| Highest sampled PSS | 1,152 MiB | 571 MiB |
+| PSS after unload | 30 MiB | 29 MiB |
+
+The [aggregate evidence](contracts/browser-android-differences-v1.json) includes the prompt packet, model and runtime digests, paired outcomes, timings and 20 memory samples per process. These are single offline emulator runs with four CPU threads. They cannot establish phone battery life or sustained performance. This was a correctness test of a fixed request and four value combinations. Whether someone notices and understands the warning on a phone remains untested.
+
+**Regression checks.** All 274 Python tests passed across 229 planner, 21 review, 14 order and ten preview tests. Separate Java checks covered 198 complete input combinations, four exact descriptions and 14 invalid inputs for both reference methods. The lab changes are outside Android app source sets. No APK was installed or published.
+
+## Nemotron request evidence · 30 December 2026
+
+A four-block rehearsal with 64 synthetic requests passed the [request verification procedure](contracts/browser-selection-v1.md#verify-all-64-scored-requests). Seven [test cases](../scripts/browser_order/test_planner_nemotron_requests.py) covered a model change inside a block that was invisible in the two endpoint samples, altered packet or response evidence, duplicated or missing requests, reused contexts, invalid timing, fallback, retries and preservation of a timeout in scoring. The report omits the private request identifiers and content digests.
+
+A missing request trace now marks the result as a rehearsal. The verifier checks the consistency of supplied observations. The real observer and both matched inference runs are still outstanding. No Spark requests, model switches or deployment changes were made for this rehearsal.
+
 ## Unseen Android forms · 30 December 2026
 
 **Keep the controller responsible for comparing the form with the request.** LFM3 proposed the right next step on 59 of 60 ordinary views. On all 20 conflicting forms it requested review instead of stopping. Thirteen of those requests targeted the wrong kind of control. We kept model output disconnected from browser execution.

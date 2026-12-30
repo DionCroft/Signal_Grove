@@ -1,0 +1,217 @@
+{
+  "audit": {
+    "inference_provenance": "requires independent verification",
+    "lfm3": {
+      "all_four_correct": 0,
+      "by_expected_label": {
+        "both": {
+          "both": 6,
+          "invalid": 8,
+          "pickup": 4,
+          "quantity": 2
+        },
+        "match": {
+          "both": 5,
+          "invalid": 9,
+          "match": 6
+        },
+        "pickup": {
+          "both": 5,
+          "invalid": 4,
+          "pickup": 11
+        },
+        "quantity": {
+          "both": 5,
+          "invalid": 6,
+          "match": 2,
+          "quantity": 7
+        }
+      },
+      "conflicts": 60,
+      "exact": 30,
+      "exact_conflicts": 24,
+      "false_alarms": 5,
+      "false_matches": 2,
+      "invalid_or_over_budget": 27,
+      "measured": {
+        "input_tokens": {
+          "count": 80,
+          "max": 148,
+          "p50": 136,
+          "p95": 144
+        },
+        "latency_ms": {
+          "count": 80,
+          "max": 5601,
+          "p50": 4232,
+          "p95": 5210
+        },
+        "output_tokens": {
+          "count": 80,
+          "max": 76,
+          "p50": 48,
+          "p95": 71
+        }
+      },
+      "offered_position": {
+        "1": 27,
+        "2": 8,
+        "3": 8,
+        "4": 10
+      },
+      "pss_kib": {
+        "after_first": 1087864,
+        "after_last": 1088821,
+        "baseline": 17385,
+        "disposed": 30629,
+        "loaded": 1179427,
+        "max_sample": 1179427,
+        "sample_count": 20
+      },
+      "status_counts": {
+        "ok": 80
+      },
+      "total": 80,
+      "valid_choices_rejected_on_different_revision": 53
+    },
+    "model_browser_actions": 0,
+    "packet_sha256": "91c5d32a33510200db52e4bbc95bf949f1e798d811246a8e85c41686a7f81c4e",
+    "paired_exact": {
+      "both": 7,
+      "lfm3_only": 23,
+      "neither": 39,
+      "qwen_only": 11
+    },
+    "qwen": {
+      "all_four_correct": 0,
+      "by_expected_label": {
+        "both": {
+          "pickup": 1,
+          "quantity": 19
+        },
+        "match": {
+          "pickup": 2,
+          "quantity": 18
+        },
+        "pickup": {
+          "pickup": 2,
+          "quantity": 18
+        },
+        "quantity": {
+          "match": 1,
+          "pickup": 3,
+          "quantity": 16
+        }
+      },
+      "conflicts": 60,
+      "exact": 18,
+      "exact_conflicts": 18,
+      "false_alarms": 20,
+      "false_matches": 1,
+      "invalid_or_over_budget": 0,
+      "measured": {
+        "input_tokens": {
+          "count": 80,
+          "max": 173,
+          "p50": 165,
+          "p95": 173
+        },
+        "latency_ms": {
+          "count": 80,
+          "max": 3941,
+          "p50": 3639,
+          "p95": 3864
+        },
+        "output_tokens": {
+          "count": 80,
+          "max": 21,
+          "p50": 19,
+          "p95": 21
+        }
+      },
+      "offered_position": {
+        "1": 17,
+        "2": 18,
+        "3": 26,
+        "4": 19
+      },
+      "pss_kib": {
+        "after_first": 534452,
+        "after_last": 535383,
+        "baseline": 17210,
+        "disposed": 30103,
+        "loaded": 584518,
+        "max_sample": 584518,
+        "sample_count": 20
+      },
+      "status_counts": {
+        "ok": 80
+      },
+      "total": 80,
+      "valid_choices_rejected_on_different_revision": 80
+    },
+    "reference": {
+      "complete_catalogues": 20,
+      "explanations_verified": 80,
+      "labels_verified": 80
+    },
+    "schema": "grove-android-field-comparison-v1"
+  },
+  "date": "2026-12-30",
+  "host_java_checks": {
+    "descriptions": 4,
+    "invalid_inputs": 14,
+    "valid_inputs": 198
+  },
+  "regression_tests": {
+    "order": 14,
+    "planner": 229,
+    "preview_inbox": 10,
+    "review_inbox": 21
+  },
+  "runtime": {
+    "client_installed_for_trial": false,
+    "context": 4096,
+    "decoder": "Original helper choices, score exactly one offered label",
+    "device": "API 26 x86_64 emulator",
+    "dex_sha256": "e814c92ee4624004ef061cf46e6ddc4eb02c81239affb4d49e5520658cda4c99",
+    "gguf_sha256": {
+      "lfm3": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "qwen": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    },
+    "guest_library_sha256": "7a564b499aa8e479f6283ff251dce55f79cbe494057cde3009088294d2ac40f9",
+    "input_cap": 1024,
+    "llama_cpp": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "output_cap": 128,
+    "physical": false,
+    "remote_inference": false,
+    "threads": 4,
+    "timeout_ms": 180000,
+    "trial_order": [
+      "reference",
+      "lfm3",
+      "qwen"
+    ]
+  },
+  "schema": "grove-android-field-evidence-v1",
+  "scope": "One offline run per model on the same balanced views. No end-to-end model control or human usability test.",
+  "site": {
+    "catalogues": 20,
+    "chromium": "145.0.7632.6",
+    "first_field_count": {
+      "pickup": 40,
+      "quantity": 40
+    },
+    "labels_per_position_per_case": 5,
+    "ledger_rows": {
+      "orders": 0,
+      "review": 0,
+      "submissions": 0
+    },
+    "order_preselected": true,
+    "requested_pickup": "B",
+    "requested_quantity": 3,
+    "views_per_catalogue": 4
+  },
+  "source_revision": "a77e551f0f7b7b0292c784f86b16edec90f5c9be"
+}
