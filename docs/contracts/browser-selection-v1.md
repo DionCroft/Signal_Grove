@@ -32,3 +32,28 @@ python -B -m unittest discover -s scripts/browser_order -p "test_planner*.py"
 Each input line holds `id` and `prompt`. Send only the prompt in an independent context. Use the exact header emitted by export as the first UTF-8 response line. Append records in packet order with the same `id` and the fields `output`, `status`, `input_tokens`, `output_tokens` and `latency_ms`. Use a string for the raw output, integer counts and one of `ok`, `error`, `timeout` or `over_budget`. Keep response files private. No retries or truncation. The grader reports omissions, invalid choices and timeouts separately. Successful rows must fit 1,024 input tokens, 128 output tokens and 180 seconds.
 
 Each packet has 20 unique-winner cases, five per winning row position, and four controls each for tied totals, insufficient stock and missing rows. Both field layouts and price shortcuts are represented. The grader rejects mismatched packet headers, duplicated or reordered rows and unknown IDs. It reports aggregates and leaves the browser outcome untested. The packet binding establishes which questions were graded. A model comparison still requires matching inference settings and independent model, tokenizer, template and runtime evidence. No live trial is implied by these commands.
+
+## Matched selection comparison
+
+Use `planner_selection_pair.py` for the planned stock and uncensored Nemotron test. The command prepares data or checks completed records. It never calls a model or changes a deployment. Obtain approval for a live trial separately. Keep each adapter isolated from grading files and from the other candidate's answers.
+
+```powershell
+$pair = "scripts/browser_order/planner_selection_pair.py"
+python -B $pair prepare "$scratch/packets" --new-batch "$grading/batch.txt"
+python -B $pair compare "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl" --batch "$grading/batch.txt"
+```
+
+The first command writes two new prompt files in a new directory and keeps the private batch ID outside it. Keep the packet digests with the run record. Each model sees 32 independent questions in total. Each part has ten unique winners distributed across all four row positions and two of each refusal. Send only the prompt field, with no earlier turns, system hints, examples, retries or fallback. Both models receive the same prompt bytes for each pair.
+
+| Sequence | Candidate | Packet |
+| ---: | --- | --- |
+| 1 | A, standard | part-1.jsonl |
+| 2 | B, uncensored | part-1.jsonl |
+| 3 | B, uncensored | part-2.jsonl |
+| 4 | A, standard | part-2.jsonl |
+
+Keep one model active. Use the same documented warm-up before each block, including block three. Capture the actual order and identity outside the adapter. Use one monotonic host clock across all four blocks. Never change a profile to satisfy this protocol without approval. If the environment cannot meet the requirements, publish separate descriptive results.
+
+Each response file starts with one [v1 adapter header](browser-planner-v1.md#score-a-run) using schema `grove-selection-pair-v1`, track `bounded_gateway_planner`, inference `lab_host`, start `warm` and the exact packet's SHA-256. Include integer `sequence`, `started_ns` and `finished_ns` around the scored requests, excluding warm-up. Record latency in whole milliseconds rounded down. Follow the header with exactly 16 ordered response records, including explicit timeouts and failures. The public rehearsal headers are ineligible.
+
+Only the weight and served-identity pins may differ between A and B. Check the source of each pin independently. Reject overlapping or implausibly short windows, changed identities, different input counts on two successful calls and missing observations. The grader reports the cases each candidate solved alone, both solved or both missed. It also separates which model ran first. The report cannot establish actual provenance, independent contexts, successful browser actions, native tool use or recovery. Preserve those separate checks.

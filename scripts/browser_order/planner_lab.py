@@ -36,10 +36,14 @@ def packet_batch(version, nonce=None):
 
 
 def check_header(header, batch, version="v1"):
-    """Adapter claims, not proof of served identity, isolation or token consumption."""
+    check_policy(header, batch, FORMATS[version])
+
+
+def check_policy(header, batch, schema):
+    """Validate adapter claims. Identity and token usage require independent evidence."""
     if set(header) != set(FIXED) | PINNED | {"suite_sha256", "track", "start", "inference"}:
         raise ValueError("invalid adapter header")
-    policy = dict(FIXED, schema=FORMATS[version])
+    policy = dict(FIXED, schema=schema)
     if any(type(header[k]) is not type(v) or header[k] != v for k, v in policy.items()):
         raise ValueError("unsupported trial settings")
     if (header["suite_sha256"] != sha256(export_bytes(batch)).hexdigest()
