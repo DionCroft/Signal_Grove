@@ -49,13 +49,18 @@ def open_catalogue(url):
     return open_script
 
 
-def browser_scripts(url, *, pickup="B"):
+def browser_scripts(url, *, pickup="B", quantity=3):
+    if type(quantity) is not int or quantity not in (2, 3):
+        raise ValueError("Expected the fixed lab quantity or its conflicting control")
     if type(pickup) is not str or pickup not in ("A", "B"):
         raise ValueError("Unknown lab pickup")
     literal = "'A'" if pickup == "A" else "'B'"
+    form = FORM.replace("__PICKUP__", literal)
+    if quantity == 2:
+        form = form.replace("fill_input('#quantity', '3')", "fill_input('#quantity', '2')")
     receipt_url = url + "/receipt"
     return {
-        "review": open_catalogue(url) + REVIEW + FORM.replace("__PICKUP__", literal),
+        "review": open_catalogue(url) + REVIEW + form,
         "save": SAVE,
         "readback": f"new_tab({receipt_url!r})\n"
                     'if not wait_for_element("[data-reference]", timeout=8):\n'

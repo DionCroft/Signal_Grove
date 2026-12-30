@@ -32,11 +32,12 @@ from gateway_wire import (
 from hermes_driver import browser_scripts
 from order_site import OrderSite, SPEC_PATH
 from run_browser import Observations, displayed_order, external_browser, locate_page
-from verify_order import matches_request, require, verify, verify_correction
+from verify_order import matches_request, require, verify, verify_correction, verify_replacement
 
 
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
-REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
+CHANGED_CASES = ("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
+REVIEW_REFUSALS = (*CHANGED_CASES, "expired", "changed_review", "wrong_profile", "stale_revision", "revoked",
                    "early_pickup_allow")
 CORRECTION_CASES = ("correct_pickup", "correct_pickup_deny")
 CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save", *CORRECTION_CASES)
@@ -479,13 +480,12 @@ def publish_review(activity, channel, site, page, observation, expected, *, with
     return offer
 
 
-def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous,
-                  catalogue, correction):
-    """A resume uses a second native tool result. It never reuses the prior grant."""
+def fresh_review(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous,
+                 *, pickup, quantity=3):
+    """Observe a second real browser document before deciding whether it may be offered."""
     before = set(context.pages)
     name = f"refresh_{len(review_steps)}"
-    pickup = correction["pickup"] if correction else previous.pickup
-    scenario.scripts[name] = browser_scripts(site.url, pickup=pickup)["review"]
+    scenario.scripts[name] = browser_scripts(site.url, pickup=pickup, quantity=quantity)["review"]
     scenario.review_step = name
     scenario.review_arrived.clear()
     scenario.decided.set()
@@ -498,6 +498,45 @@ def refresh_order(context, site, scenario, activity, channel, epoch, baseline, r
     observation, expected = review_observation(site, page, tool)
     require(expected.revision > previous.revision and expected.action_id != previous.action_id,
             "resume reused the prior site revision")
+    return page, observation, expected
+
+
+def observe_replacement(context, site, scenario, activity, channel, epoch, baseline, review_steps,
+                        original, offer, case, android_observe):
+    """Replace a form while a decision is pending or the phone has its review open."""
+    scope = dict(session_id=site.session_id, profile=site.profile)
+    stale = dict(**scope, review=offer, choice="allow_once")
+    if android_observe:
+        android_observe("browser_change_ready")
+        require(activity.decision(offer) is None, "unexpected phone decision")
+    else:
+        require(channel.call(PLUGIN + "decide", **stale)["status"] == "recorded",
+                "missing pending grant for the replacement race")
+    pickup = "A" if case == "observed_pickup_change" else original.pickup
+    quantity = 2 if case == "observed_quantity_change" else original.quantity
+    _, observation, revised = fresh_review(
+        context, site, scenario, activity, channel, epoch, baseline, review_steps, original,
+        pickup=pickup, quantity=quantity)
+    require((revised.sku, revised.pickup, revised.quantity) == (original.sku, pickup, quantity),
+            "the second document did not show the intended replacement")
+    require(activity.invalidate_review(offer, original, revised, observation["order"],
+                                       gateway_sequence=observation["sequence"], site=site),
+            "changed review was not closed")
+    require(activity.decision(offer) is None and activity.take_decision(offer, original, site) == "refused",
+            "a stale decision survived the replacement")
+    for revision in (original.revision, revised.revision):
+        visible = channel.call(PLUGIN + "review", **scope, run_id=site.run_id, revision=revision, preview=True)
+        require(visible["review"] is None and visible["preview"] is None, "a replaced review was still available")
+    require(channel.call(PLUGIN + "decide", **stale)["status"] == "changed", "stale decision accepted")
+    return observation, revised
+
+
+def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous,
+                  catalogue, correction):
+    """A resume uses a second native tool result. It never reuses the prior grant."""
+    pickup = correction["pickup"] if correction else previous.pickup
+    page, observation, expected = fresh_review(
+        context, site, scenario, activity, channel, epoch, baseline, review_steps, previous, pickup=pickup)
     if correction:
         verify_correction(catalogue=catalogue, after=observation["order"], **correction)
     offer = publish_review(activity, channel, site, page, observation, expected)
@@ -595,6 +634,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
               android_review=False, android_restart=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
+    changed = case in CHANGED_CASES
     cancel = case == "cancel_before_save"
     deny = case in ("deny", "correct_pickup_deny", "preview_withheld")
     require(scenario.shadow == (case == "catalogue_only"), "wrong Android trial role")
@@ -645,7 +685,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             original.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
             android_observe, android_settled, stop_client = stack.enter_context(
-                android(sid, context, activity, choice=choice, prompt=scenario.prompt, case=case,
+                android(sid, context, activity, choice="observe" if changed else choice,
+                        prompt=scenario.prompt, case=case,
                         restart=android_restart))
             admission = android_observe("browser_prompt_admitted ", prefix=True, pulse=False)
             require(8 <= len(admission) <= 256 and re.fullmatch(r"[A-Za-z0-9_-]+", admission),
@@ -745,7 +786,14 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         # Review is an observed boundary. The controller is the only caller that can grant Save.
         pre_decision = rows(site)
         require(pre_decision == (0, 0) and not observe.submits, "browser submitted before review")
-        if case in ("changed_review", "stale_revision"):
+        if changed:
+            require(matches_request(catalogue, observe.review), "original form differed from the request")
+            observation, revised = observe_replacement(
+                context, site, scenario, activity, channel, epoch, baseline, review_steps,
+                expected_review, offer, case, android_observe)
+            observe.review = observation["order"]
+            scenario.final_reply = "Order review replaced. Nothing was saved."
+        elif case in ("changed_review", "stale_revision"):
             activity.discard_preview()
             pickup = "A" if case == "changed_review" else expected_review.pickup
             revised = site.stage(expected_review.sku, expected_review.quantity, pickup)
@@ -758,7 +806,10 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             send_control(channel, site, "stop" if cancel else "pause")
         while True:
             step = activity.step()
-            if step in ("paused", "resuming", "stopping"):
+            if changed:
+                require(step == "review_changed", "replacement did not terminate the review")
+                decision = "refused"
+            elif step in ("paused", "resuming", "stopping"):
                 decision = step
             else:
                 decision = recorded_decision(context, channel, activity, site, offer, expected_review,
@@ -814,7 +865,8 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             require(decision == choice, "exact review grant failed")
         scenario.allowed = decision == "allow_once"
         scenario.review_step = None
-        scenario.decided.set()
+        if not changed:
+            scenario.decided.set()
         if allow:
             if stop_in_flight:
                 pump(context, held.committed, scenario, "held browser confirmation", activity.pulse)
@@ -890,10 +942,18 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         else:
             probe = context.new_page()
             require(probe.goto(site.url + "/receipt").status == 404, "independent receipt check found a save")
-            activity.record("cancelled" if cancel else "denied")
+            if changed:
+                require(verify_replacement(site.db_path, site.run_id, expected_review, revised),
+                        "replacement ledger mismatch")
+                if android_review:
+                    android_observe("browser_socket_closed")
+            else:
+                activity.record("cancelled" if cancel else "denied")
         tail = read_timeline(channel, sid, site.run_id, 4)
         expected_tail = ["saving", "saved", "verified"] if allow else ["denied"]
-        if cancel:
+        if changed:
+            expected_tail = ["review_changed"]
+        elif cancel:
             expected_tail = ["stopping", "cancelled"]
         elif case == "pause_resume" or case in CORRECTION_CASES:
             expected_tail = ["paused", "resuming", "review", *expected_tail]
@@ -908,6 +968,15 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     "correction changed in authenticated replay")
             result["correction"] = dict(assisted=True, initial_pickup=correction["before"]["pickup"],
                                         corrected_pickup=correction["pickup"], stale_offer_rejected=True)
+        if changed:
+            event, = tail["events"]
+            require(event["order"] == observation["order"] and event["revision"] == revised.revision
+                    and event["gateway_sequence"] == observation["sequence"],
+                    "changed order was not the latest browser observation")
+            result["replacement"] = dict(verified=True, stale_offer_rejected=True,
+                                         pending_allow_retired=not android_review,
+                                         android_disconnected_after_change=android_review)
+            scenario.decided.set()
         scenario.verified.set()
         end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
         if android_restart:
@@ -939,7 +1008,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                                       selected_row=index, verified_selection=True, proposals=1)
             if scenario.guest:
                 result["selector"].update(source="android_reference", **selector_stats)
-        result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else count,
+        result["preview"] = dict(crops_checked=0 if case == "preview_withheld" else count - int(changed),
                                  overlay_withheld=case == "preview_withheld", released=True)
         return dict(result, seed=seed, gateway_revision=PIN,
                     confirmed_review_version=observation["version"],
@@ -951,7 +1020,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     deterministic_provider_requests=scenario.requests,
                     browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
                     android_activity_verified=android_observe is not None, authenticated_review=True,
-                    android_prompt_and_decision=android_review and not cancel, android_prompt=android_review,
+                    android_prompt_and_decision=android_review and not (cancel or changed), android_prompt=android_review,
                     control_from_android=android_review and case in CONTROL_CASES,
                     review_count=count, stop_before_confirmation=stop_in_flight and held.committed.is_set(),
                     observed_control_tail=[item["kind"] for item in tail["events"]], observed_save_count=len(observe.saves),
@@ -1010,7 +1079,7 @@ def main():
         parser.error("Delay cases require the Android activity card and --android-review")
     if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
                                 args.case[0] not in ("phone_ack_lost_after_commit", "deny", "preview_withheld",
-                                                     *CONTROL_CASES, *DELAY_CASES)):
+                                                     *CONTROL_CASES, *DELAY_CASES, *CHANGED_CASES)):
         parser.error("Choose one Android control, delay, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")

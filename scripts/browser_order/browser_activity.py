@@ -94,6 +94,44 @@ class BrowserActivity:
             append(db, "review", gateway_sequence=gateway_sequence, revision=expected.revision, order=order)
         return offer
 
+    def invalidate_review(self, offer, previous, revised, order, *, gateway_sequence, site):
+        """Retire a replaced form without offering the replacement or carrying over a grant."""
+        identity = (site.run_id, site.profile, site.session_id, site.url + "/save")
+        if (site.profile != "default" or type(previous.revision) is not int
+                or not self.matches(previous, offer)
+                or any((r.run_id, r.profile, r.session_id, r.destination) != identity for r in (previous, revised))
+                or type(revised.revision) is not int or revised.revision <= previous.revision
+                or previous.action_id == revised.action_id or type(gateway_sequence) is not int):
+            return False
+        fields = ("sku", "quantity", "pickup", "currency", "total_pence")
+        if (canonical(order) != canonical({k: getattr(revised, k) for k in fields})
+                or type(revised.quantity) is not int or type(revised.total_pence) is not int
+                or revised.currency != "GBP" or revised.pickup not in ("A", "B")
+                or not any(i["sku"] == revised.sku and 1 <= revised.quantity <= min(i["stock"], 99)
+                           and revised.total_pence == revised.quantity * i["unit_pence"] + i["shipping_pence"]
+                           for i in site.catalogue)):
+            return False
+        with transaction(self.path, write=True) as db:
+            boundary = latest(db)
+            if (not boundary or boundary["kind"] != "review" or boundary["sequence"] >= 32
+                    or type(boundary["revision"]) is not int or boundary["revision"] != previous.revision
+                    or canonical(boundary["order"]) != canonical(offer["order"])
+                    or gateway_sequence <= boundary["gateway_sequence"]
+                    or db.execute("SELECT run_id, session_id FROM run LIMIT 2").fetchall()
+                    != [(site.run_id, site.session_id)]):
+                return False
+            row = db.execute("SELECT 1 FROM review WHERE run_id=? AND revision=? AND body=?",
+                             (site.run_id, previous.revision, canonical(offer))).fetchone()
+            # Site withdrawal precedes journal publication. If publishing fails, neither
+            # the old action nor this replacement can pass the site's one-use check.
+            if not row or not site.withdraw_pending(revised, "cancelled"):
+                return False
+            self.discard_preview()
+            db.execute("DELETE FROM review WHERE run_id=?", (site.run_id,))
+            append(db, "review_changed", revision=revised.revision, order=order,
+                   gateway_sequence=gateway_sequence)
+            return True
+
     def take_decision(self, offer, expected, site):
         return self.take_recorded_decision(self.path, offer, expected, site)
 

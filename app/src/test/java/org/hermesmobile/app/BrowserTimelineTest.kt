@@ -96,8 +96,7 @@ class BrowserTimelineTest {
         val resumed = checkNotNull(BrowserTimelineProtocol.read(
             timeline(6, record(5, "paused"), record(6, "resuming")), owner, reviewed()
         ))
-        val updated = order.replace("615", "620")
-        val refreshed = record(7, "review", ""","gateway_sequence":10,"revision":2,"order":$updated""")
+        val refreshed = record(7, "review", ""","gateway_sequence":10,"revision":2,"order":$order""")
         for (bad in listOf(refreshed.replace(":2,", ":1,"),
             refreshed.replace(":10,", ":8,"), record(7, "saving"))) {
             assertThrows(IllegalArgumentException::class.java) {
@@ -109,7 +108,7 @@ class BrowserTimelineTest {
         ))
         val saving = record(9, "reconciling")
         val saved = record(10, "saved", ""","gateway_sequence":11""")
-        val verified = record(11, "verified", ""","gateway_sequence":12,"order":$updated""")
+        val verified = record(11, "verified", ""","gateway_sequence":12,"order":$order""")
         assertThrows(IllegalArgumentException::class.java) {
             BrowserTimelineProtocol.read(timeline(9, record(9, "cancelled")), owner, dispatch)
         }
@@ -117,11 +116,11 @@ class BrowserTimelineTest {
             BrowserTimelineProtocol.read(timeline(10, saving, saved.replace(":11", ":10")), owner, dispatch)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            BrowserTimelineProtocol.read(timeline(11, saving, saved, verified.replace(updated, order)), owner, dispatch)
+            BrowserTimelineProtocol.read(timeline(11, saving, saved, verified.replace("615", "620")), owner, dispatch)
         }
         val end = checkNotNull(BrowserTimelineProtocol.read(timeline(11, saving, saved, verified), owner, dispatch))
         assertEquals(BrowserStep.Verified, end.latest?.step)
-        assertEquals(620, end.latest?.order?.totalPence)
+        assertEquals(615, end.latest?.order?.totalPence)
     }
 
     private fun pausedReview() =
@@ -130,6 +129,122 @@ class BrowserTimelineTest {
     private val changeToA = record(6, "resuming", ""","pickup":"A","revision":1""")
     private val corrected = order.replace("\"pickup\":\"B\"", "\"pickup\":\"A\"")
     private val refreshedA = record(7, "review", ""","gateway_sequence":10,"revision":2,"order":$corrected""")
+
+    private fun changed(sequence: Int = 5, observed: String = order, revision: Int = 2, gatewaySequence: Int = 9) =
+        record(sequence, "review_changed", ""","gateway_sequence":$gatewaySequence,"revision":$revision,"order":$observed""")
+
+    @Test
+    fun changedReviewReplaysAsTerminalWithTheOriginalReviewStillAvailable() {
+        val event = changed(observed = """{"sku":"N101","quantity":2,"pickup":"A","currency":"GBP","total_pence":480}""")
+        val preview = reviewed()
+        val end = checkNotNull(BrowserTimelineProtocol.read(timeline(5, event), owner, preview))
+        val replay = BrowserTimelineProtocol.read(timeline(5, received, gateway, catalogue, review, event), owner, null)
+        assertEquals(end, replay)
+        assertEquals(BrowserStep.ReviewChanged, end.latest?.step)
+        assertEquals(BrowserOrder("N101", 2, "A", 480), end.latest?.order)
+        assertEquals(2, end.latest?.revision)
+        assertEquals(9L, end.latest?.gatewaySequence)
+        assertEquals(preview.latest, end.lastReview)
+        assertEquals(JsonPrimitive(5), BrowserTimelineProtocol.request(owner, end)["after"])
+        assertEquals(end, BrowserTimelineProtocol.read(timeline(5), owner, end))
+        assertEquals(BrowserProgress.Finished, end.progress(false, 50_000))
+        assertFalse(end.latest.toString().contains("N101"))
+        for (command in BrowserControl.entries) {
+            assertFalse(end.permits(command))
+            assertThrows(IllegalArgumentException::class.java) { BrowserTimelineProtocol.control(owner, end, command) }
+        }
+        assertThrows(IllegalStateException::class.java) { BrowserReviewProtocol.query(owner, end) }
+    }
+
+    @Test
+    fun sameDisplayedOrderOnNewerRevisionIsStaleAndCannotContinue() {
+        val end = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(5, changed(revision = 4, gatewaySequence = 12), heartbeat = null), owner, reviewed()
+        ))
+        assertEquals(end.lastReview?.order, end.latest?.order)
+        assertEquals(1, end.lastReview?.revision)
+        assertEquals(4, end.latest?.revision)
+        assertEquals(BrowserProgress.Finished, end.progress(true, 0))
+        for (next in listOf(record(6, "paused"), record(6, "saving"), record(6, "stopping"),
+            record(6, "saved", ""","gateway_sequence":14"""), record(6, "denied"),
+            changed(6, revision = 5, gatewaySequence = 14))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(6, next), owner, end)
+            }
+        }
+    }
+
+    @Test
+    fun changedReviewRequiresAnImmediatelyPrecedingReview() {
+        val catalog = checkNotNull(BrowserTimelineProtocol.read(timeline(3, received, gateway, catalogue), owner, null))
+        val resumed = checkNotNull(BrowserTimelineProtocol.read(timeline(6, changeToA), owner, pausedReview()))
+        val saving = checkNotNull(BrowserTimelineProtocol.read(timeline(5, record(5, "saving")), owner, reviewed()))
+        for (before in listOf(catalog, pausedReview(), resumed, saving)) {
+            val sequence = before.sequence + 1
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(sequence, changed(sequence)), owner, before)
+            }
+        }
+    }
+
+    @Test
+    fun changedReviewRejectsStaleCursorsAndMalformedOrderFields() {
+        val before = reviewed()
+        val event = changed()
+        for (bad in listOf(
+            changed(revision = 1), changed(gatewaySequence = 8), changed(gatewaySequence = 7),
+            event.replace("1005", "1003"), event.replace("\"revision\":2,", ""),
+            event.replace("\"gateway_sequence\":9,", ""), event.replace(",\"order\":$order", ""),
+            event.replace("\"revision\":2", "\"revision\":\"2\""),
+            event.replace("\"revision\":2", "\"revision\":2,\"pickup\":\"A\""),
+            event.replace("B2", "not/an/id"), event.replace("\"B2\"", "2"),
+            event.replace("\"pickup\":\"B\"", "\"pickup\":\"C\""),
+            event.replace("GBP", "USD"), event.replace(":3,", ":0,"), event.replace(":3,", ":100,"),
+            event.replace(":3,", ":true,"), event.replace(":3,", ":3e0,"),
+            event.replace("615", "-1"), event.replace("615", "1000001"), event.replace("615", "\"615\""),
+            event.replace("615}", """615,"notes":"unexpected"}""")
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(5, bad), owner, before)
+            }
+        }
+    }
+
+    @Test
+    fun plainResumeCannotSilentlyReplaceAnyReviewedField() {
+        val paused = pausedReview()
+        val resume = record(6, "resuming")
+        val resumed = checkNotNull(BrowserTimelineProtocol.read(timeline(6, resume), owner, paused))
+        for (different in listOf(corrected, order.replace("615", "620"), order.replace("B2", "B3"),
+            order.replace(":3,", ":4,"))) {
+            val invalid = refreshedA.replace(corrected, different)
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(7, resume, invalid), owner, paused)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(7, invalid), owner, resumed)
+            }
+        }
+    }
+
+    @Test
+    fun changedReviewAfterCorrectionComparesAgainstMostRecentReview() {
+        val correctedTimeline = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(7, changeToA, refreshedA), owner, pausedReview()
+        ))
+        for (bad in listOf(changed(8, revision = 2, gatewaySequence = 11),
+            changed(8, revision = 3, gatewaySequence = 10))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(8, bad), owner, correctedTimeline)
+            }
+        }
+        val event = changed(8, revision = 3, gatewaySequence = 11)
+        val end = checkNotNull(BrowserTimelineProtocol.read(timeline(8, event), owner, correctedTimeline))
+        assertEquals(correctedTimeline.latest, end.lastReview)
+        assertEquals("A", end.lastReview?.order?.pickup)
+        assertEquals("B", end.latest?.order?.pickup)
+        assertTrue(end.latest?.step?.finished == true)
+    }
 
     @Test
     fun correctionBindsTheLastWitnessedRevisionAndOnlyTheOtherPickup() {

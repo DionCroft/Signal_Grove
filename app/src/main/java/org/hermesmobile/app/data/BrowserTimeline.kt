@@ -4,10 +4,10 @@ import kotlinx.serialization.json.*
 
 internal enum class BrowserStep(val wire: String) {
     Received("received"), GatewayStarted("gateway_started"), Catalogue("catalogue"),
-    Review("review"), Paused("paused"), Resuming("resuming"), Saving("saving"),
+    Review("review"), ReviewChanged("review_changed"), Paused("paused"), Resuming("resuming"), Saving("saving"),
     Stopping("stopping"), Reconciling("reconciling"), Cancelled("cancelled"),
     Saved("saved"), Verified("verified"), Denied("denied");
-    val finished get() = this == Verified || this == Denied || this == Cancelled
+    val finished get() = this == Verified || this == Denied || this == Cancelled || this == ReviewChanged
 }
 
 internal enum class BrowserControl(val wire: String, val pickup: String? = null) {
@@ -128,11 +128,13 @@ internal object BrowserTimelineProtocol {
                 val prior = events.last { it.step == BrowserStep.Review }
                 require(event.revision == prior.revision && event.pickup != prior.order?.pickup)
             }
-            if (event.step == BrowserStep.Review) {
+            if (event.step == BrowserStep.Review || event.step == BrowserStep.ReviewChanged) {
                 val prior = events.lastOrNull { it.step == BrowserStep.Review }
                 require(checkNotNull(event.revision) > (prior?.revision ?: 0))
-                events.last().pickup?.let { requested ->
-                    require(event.order == checkNotNull(prior?.order).copy(pickup = requested))
+                // A normal resume must preserve the whole order. Only an explicit correction may change pickup.
+                if (event.step == BrowserStep.Review && events.last().step == BrowserStep.Resuming) {
+                    val original = checkNotNull(prior?.order)
+                    require(event.order == original.copy(pickup = events.last().pickup ?: original.pickup))
                 }
             }
             if (event.step == BrowserStep.Verified) {
@@ -145,10 +147,11 @@ internal object BrowserTimelineProtocol {
 
     private fun observation(row: JsonObject, now: Long): BrowserObservation {
         val step = BrowserStep.entries.single { row["kind"] == JsonPrimitive(it.wire) }
-        val order = step == BrowserStep.Review || step == BrowserStep.Verified
+        val review = step == BrowserStep.Review || step == BrowserStep.ReviewChanged
+        val order = review || step == BrowserStep.Verified
         val corrected = step == BrowserStep.Resuming && "pickup" in row
-        val revision = step == BrowserStep.Review || corrected
-        val canonical = step in setOf(BrowserStep.Catalogue, BrowserStep.Review, BrowserStep.Saved, BrowserStep.Verified)
+        val revision = review || corrected
+        val canonical = order || step == BrowserStep.Catalogue || step == BrowserStep.Saved
         val expected = buildSet {
             addAll(listOf("sequence", "at_ms", "kind"))
             if (order) add("order")
@@ -172,15 +175,15 @@ internal object BrowserTimelineProtocol {
             BrowserStep.Received -> next.step == BrowserStep.GatewayStarted
             BrowserStep.GatewayStarted -> next.step == BrowserStep.Catalogue
             BrowserStep.Catalogue -> next.step == BrowserStep.Review
-            BrowserStep.Review -> next.step in setOf(BrowserStep.Paused, BrowserStep.Stopping,
-                BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Denied)
+            BrowserStep.Review -> next.step in setOf(BrowserStep.ReviewChanged, BrowserStep.Paused,
+                BrowserStep.Stopping, BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Denied)
             BrowserStep.Paused -> next.step == BrowserStep.Resuming || next.step == BrowserStep.Stopping
             BrowserStep.Resuming -> next.step == BrowserStep.Review || next.step == BrowserStep.Stopping
             BrowserStep.Stopping -> next.step == BrowserStep.Cancelled
             BrowserStep.Saving -> next.step == BrowserStep.Saved || next.step == BrowserStep.Reconciling
             BrowserStep.Reconciling -> next.step == BrowserStep.Saved
             BrowserStep.Saved -> next.step == BrowserStep.Verified
-            BrowserStep.Verified, BrowserStep.Denied, BrowserStep.Cancelled -> false
+            BrowserStep.Verified, BrowserStep.Denied, BrowserStep.Cancelled, BrowserStep.ReviewChanged -> false
         }
 
     internal fun fields(row: JsonObject): BrowserOrder {
@@ -196,5 +199,5 @@ internal object BrowserTimelineProtocol {
         CanonicalFeedEvent.text(row, "pickup", 1).also { require(it == "A" || it == "B") }
 
     private fun number(row: JsonObject, name: String, max: Long): Long =
-        CanonicalFeedEvent.number(row, name).also { require(it <= max) }
+        CanonicalFeedEvent.number(row, name).also { require(it <= max && row[name] == JsonPrimitive(it)) }
 }

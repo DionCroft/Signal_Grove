@@ -3,6 +3,7 @@ package org.hermesmobile.app.ui
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -12,10 +13,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -46,6 +50,22 @@ private enum class BrowserWords(
     Started("Hermes picked up the request", "Hermes 已接手请求", "Hermes yǐ jiēshǒu qǐngqiú"),
     Catalogue("Opened the supply catalogue", "已打开用品目录", "Yǐ dǎkāi yòngpǐn mùlù"),
     Review("Order ready for review", "订单待审核", "Dìngdān dài shěnhé"),
+    ReviewChanged("Order changed. Nothing was saved.", "订单已变更，未保存。", "Dìngdān yǐ biàngēng, wèi bǎocún."),
+    Compare("Compare details", "对比详情", "Duìbǐ xiángqíng"),
+    NoComparison("Order details unavailable.", "无法获取订单详情。", "Wúfǎ huòqǔ dìngdān xiángqíng."),
+    NewVersion("New order version. All values match.", "订单版本已更新，各项值均相同。", "Dìngdān bǎnběn yǐ gēngxīn, gè xiàng zhí jūn xiāngtóng."),
+    ChangedCount("{count} fields changed.", "有 {count} 项变更。", "Yǒu {count} xiàng biàngēng."),
+    SkuChange("SKU changed from {before} to {after}.", "商品编号从 {before} 改为 {after}。", "Shāngpǐn biānhào cóng {before} gǎi wéi {after}."),
+    QuantityChange("Quantity changed from {before} to {after}.", "数量从 {before} 改为 {after}。", "Shùliàng cóng {before} gǎi wéi {after}."),
+    PickupChange("Pickup changed from {before} to {after}.", "取货点从 {before} 改为 {after}。", "Qǔhuò diǎn cóng {before} gǎi wéi {after}."),
+    TotalChange("Total changed from {before} to {after}.", "总额从 {before} 改为 {after}。", "Zǒng'é cóng {before} gǎi wéi {after}."),
+    Sku("SKU", "商品编号", "Shāngpǐn biānhào"),
+    Quantity("Quantity", "数量", "Shùliàng"),
+    Pickup("Pickup", "取货点", "Qǔhuò diǎn"),
+    Total("Total", "总额", "Zǒng'é"),
+    Requested("Requested", "请求值", "Qǐngqiú zhí"),
+    Observed("Observed", "实际值", "Shíjì zhí"),
+    Changed("Changed", "已更改", "Yǐ gēnggǎi"),
     Paused("Browser paused", "浏览器已暂停", "Liúlǎnqì yǐ zàntíng"),
     Resuming("Refreshing the order for review", "正在刷新待审核的订单", "Zhèngzài shuāxīn dài shěnhé de dìngdān"),
     Saving("Saving the order", "正在保存订单", "Zhèngzài bǎocún dìngdān"),
@@ -89,6 +109,7 @@ private fun BrowserStep.words() = when (this) {
     BrowserStep.GatewayStarted -> BrowserWords.Started
     BrowserStep.Catalogue -> BrowserWords.Catalogue
     BrowserStep.Review -> BrowserWords.Review
+    BrowserStep.ReviewChanged -> BrowserWords.ReviewChanged
     BrowserStep.Paused -> BrowserWords.Paused
     BrowserStep.Resuming -> BrowserWords.Resuming
     BrowserStep.Saving -> BrowserWords.Saving
@@ -112,6 +133,13 @@ internal fun BrowserActivityCard(
 ) {
     val timeline = observation.timeline
     val last = timeline.latest ?: return
+    // A changed order ends this run. Remove the old dialog, preview and all decision handlers.
+    if (last.step == BrowserStep.ReviewChanged) {
+        key(observation.owner, timeline.runId, last.sequence, timeline.lastReview?.order, last.order) {
+            BrowserChangeCard(timeline.lastReview?.order, last.order)
+        }
+        return
+    }
     var clock by remember(observation.owner, timeline.runId) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(observation.readAt, online, last.step.finished, review) {
         clock = SystemClock.elapsedRealtime()
@@ -190,6 +218,118 @@ internal fun BrowserActivityCard(
     }
 }
 
+private class ComparedField(
+    val id: String, val name: BrowserWords, val delta: BrowserWords,
+    val requested: String, val observed: String
+) {
+    val changed = requested != observed
+}
+
+private fun BrowserOrder.price(): String =
+    (totalPence / 100).toString() + "." + (totalPence % 100).toString().padStart(2, '0')
+
+@Composable
+private fun BrowserChangeCard(requested: BrowserOrder?, observed: BrowserOrder?) {
+    val fields = remember(requested, observed) {
+        if (requested == null || observed == null) emptyList() else listOf(
+            ComparedField("sku", BrowserWords.Sku, BrowserWords.SkuChange,
+                requested.sku, observed.sku),
+            ComparedField("quantity", BrowserWords.Quantity, BrowserWords.QuantityChange,
+                requested.quantity.toString(), observed.quantity.toString()),
+            ComparedField("pickup", BrowserWords.Pickup, BrowserWords.PickupChange,
+                requested.pickup, observed.pickup),
+            ComparedField("total", BrowserWords.Total, BrowserWords.TotalChange,
+                "£" + requested.price(), "£" + observed.price())
+        ).sortedByDescending { it.changed }
+    }
+    val count = fields.count { it.changed }
+    val summary = when {
+        fields.isEmpty() -> label(BrowserWords.NoComparison)
+        count == 0 -> label(BrowserWords.NewVersion)
+        count == 1 -> {
+            val field = fields.first()
+            label(field.delta).replace("{before}", field.requested).replace("{after}", field.observed)
+        }
+        else -> label(BrowserWords.ChangedCount).replace("{count}", count.toString())
+    }
+    var expanded by remember { mutableStateOf(false) }
+    OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("browser-activity")) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(label(BrowserStep.ReviewChanged.words()), style = MaterialTheme.typography.titleSmall)
+                Text(summary, Modifier.testTag("browser-change-summary"), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (fields.isNotEmpty()) {
+                OutlinedButton({ expanded = true }, Modifier.heightIn(min = 48.dp).testTag("browser-change-details")) {
+                    Text(label(BrowserWords.Compare))
+                }
+            }
+        }
+    }
+    if (expanded) {
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            text = {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val sideBySide = maxWidth >= 220.dp * LocalDensity.current.fontScale
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(label(BrowserWords.ReviewChanged), Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(summary, style = MaterialTheme.typography.bodyMedium)
+                        fields.forEach { BrowserFieldComparison(it, sideBySide) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton({ expanded = false }, Modifier.heightIn(min = 48.dp).testTag("browser-change-close")) {
+                    Text(label(Words.Close))
+                }
+            },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+        )
+    }
+}
+
+@Composable
+private fun BrowserFieldComparison(field: ComparedField, sideBySide: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (field.changed) colors.primaryContainer else colors.surface,
+        contentColor = if (field.changed) colors.onPrimaryContainer else colors.onSurface,
+        border = if (field.changed) BorderStroke(2.dp, colors.onPrimaryContainer) else BorderStroke(1.dp, colors.outline)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
+                Text(label(field.name), style = MaterialTheme.typography.titleSmall)
+                if (field.changed) Text(label(BrowserWords.Changed), style = MaterialTheme.typography.labelMedium)
+            }
+            if (sideBySide) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ComparisonCell(field, true, Modifier.weight(1f))
+                    ComparisonCell(field, false, Modifier.weight(1f))
+                }
+            } else {
+                ComparisonCell(field, true, Modifier.fillMaxWidth())
+                ComparisonCell(field, false, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonCell(field: ComparedField, requested: Boolean, modifier: Modifier) {
+    val role = if (requested) "requested" else "observed"
+    Column(modifier) {
+        Text(label(if (requested) BrowserWords.Requested else BrowserWords.Observed),
+            style = MaterialTheme.typography.labelMedium)
+        Text(if (requested) field.requested else field.observed, Modifier.testTag("browser-change-$role-${field.id}"),
+            style = MaterialTheme.typography.bodyLarge, fontWeight = if (field.changed) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
 @Composable
 private fun PendingPickup(pickup: String) {
     Text(label(BrowserWords.PendingPickup).replace("{pickup}", pickup),
@@ -252,10 +392,8 @@ private fun BrowserControls(
 
 @Composable
 private fun browserOrderLabel(order: BrowserOrder): String {
-    val pence = (order.totalPence % 100).toString().padStart(2, '0')
-    val total = (order.totalPence / 100).toString() + "." + pence
     return label(BrowserWords.Fields).replace("{sku}", order.sku).replace("{quantity}", order.quantity.toString())
-        .replace("{pickup}", order.pickup).replace("{total}", total)
+        .replace("{pickup}", order.pickup).replace("{total}", order.price())
 }
 
 internal fun decodeBrowserReviewPreview(preview: BrowserReviewPreview): Bitmap? = try {

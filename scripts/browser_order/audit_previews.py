@@ -5,7 +5,47 @@ import json
 from pathlib import Path
 import sqlite3
 
-from verify_order import matches_request, require
+from verify_order import _same_order, matches_request, require
+
+
+CHANGES = ("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
+
+
+def check_replacement(db, identity, events, evidence):
+    require([e["kind"] for e in events] ==
+            ["received", "gateway_started", "catalogue", "review", "review_changed"],
+            "unexpected replacement history")
+    before, after = events[-2:]
+    for field in ("revision", "gateway_sequence"):
+        require(type(before[field]) is int and type(after[field]) is int and 0 < before[field] < after[field],
+                "replacement cursor did not advance")
+    require((after["revision"], after["gateway_sequence"]) ==
+            (evidence["confirmed_review_revision"], evidence["confirmed_review_sequence"]),
+            "different replacement observed")
+    android = evidence["android_prompt"]
+    require(type(android) is bool and evidence["android_activity_verified"] is android
+            and evidence["android_prompt_and_decision"] is False
+            and evidence["replacement"] == dict(verified=True, stale_offer_rejected=True,
+                                               pending_allow_retired=not android,
+                                               android_disconnected_after_change=android),
+            "replacement lacks the expected stale decision or reconnect evidence")
+    db.row_factory = sqlite3.Row
+    items = [dict(row) for row in db.execute("SELECT * FROM items")]
+    require(matches_request(items, before["order"]), "incorrect original order")
+    expected = before["order"].copy()
+    if evidence["case"] == "observed_pickup_change":
+        expected["pickup"] = "A"
+    elif evidence["case"] == "observed_quantity_change":
+        product, = [i for i in items if i["sku"] == expected["sku"]]
+        expected.update(quantity=2, total_pence=2 * product["unit_pence"] + product["shipping_pence"])
+    row, = db.execute("SELECT run_id,body,state,expires FROM review")
+    body = json.loads(row["body"])
+    require(row["run_id"] == identity[0] and row["state"] == "cancelled" and row["expires"] is None
+            and (body["run_id"], body["session_id"]) == identity and body["profile"] == "default"
+            and type(body["revision"]) is int and body["revision"] == after["revision"]
+            and _same_order(after["order"], expected)
+            and _same_order({key: body[key] for key in expected}, expected),
+            "changed order differs from the cancelled form")
 
 
 def scan(path):
@@ -38,10 +78,14 @@ def check(folder):
     with read("browser-activity.sqlite") as db:
         identity, = db.execute("SELECT run_id,session_id FROM run")
         events = [json.loads(raw) for raw, in db.execute("SELECT body FROM event ORDER BY sequence")]
+        if evidence["case"] in CHANGES:
+            require(db.execute("SELECT 1 FROM review LIMIT 1").fetchone() is None, "stale review retained")
     require([e["sequence"] for e in events] == list(range(1, evidence["browser_activity_events"] + 1)),
             "missing or repeated observation")
     reviews = [e for e in events if e["kind"] == "review"]
-    require(reviews and len(reviews) == evidence["review_count"], "missing review")
+    observed = len(reviews) + sum(e["kind"] == "review_changed" for e in events)
+    require(reviews and observed == evidence["review_count"] and
+            (observed > len(reviews)) == (evidence["case"] in CHANGES), "unexpected review count")
     withheld = evidence["case"] == "preview_withheld"
     count = 0 if withheld else len(reviews)
     require(evidence["preview"] == dict(crops_checked=count, overlay_withheld=withheld, released=True),
@@ -60,6 +104,9 @@ def check(folder):
         elif evidence["case"] in ("deny", "correct_pickup_deny", "preview_withheld", "early_pickup_allow",
                                   "expired", "wrong_profile", "changed_review", "revoked", "stale_revision"):
             expected = "denied"
+        elif evidence["case"] in CHANGES:
+            expected = "review_changed"
+            check_replacement(db, identity, events, evidence)
         else:
             require(evidence["case"] == "cancel_before_save", "unknown browser case")
             expected = "cancelled"

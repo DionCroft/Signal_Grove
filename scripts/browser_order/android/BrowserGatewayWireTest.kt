@@ -331,6 +331,64 @@ class BrowserGatewayDecisionTest {
         }
     }
 
+    private fun assertNoReviewActions() {
+        assertReviewClosed()
+        compose.onNodeWithTag("browser-review-cancel").assertDoesNotExist()
+        compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+        for (control in BrowserControl.entries) {
+            compose.onNodeWithTag("browser-control-" + control.wire).assertDoesNotExist()
+            control.pickup?.let { compose.onNodeWithTag("browser-pickup-" + it).assertDoesNotExist() }
+        }
+    }
+
+    private fun assertChangedDetails(timeline: BrowserTimeline, scenario: String) {
+        assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted, BrowserStep.Catalogue,
+            BrowserStep.Review, BrowserStep.ReviewChanged), timeline.events.map { it.step })
+        val prior = checkNotNull(timeline.lastReview)
+        val current = checkNotNull(timeline.latest)
+        assertTrue(checkNotNull(current.revision) > checkNotNull(prior.revision))
+        assertTrue(checkNotNull(current.gatewaySequence) > checkNotNull(prior.gatewaySequence))
+        assertTrue(current.step.finished && BrowserControl.entries.none { timeline.permits(it) })
+        val requested = checkNotNull(prior.order)
+        val observed = checkNotNull(current.order)
+        assertEquals(3, requested.quantity)
+        assertEquals("B", requested.pickup)
+        val summary = when (scenario) {
+            "observed_pickup_change" -> {
+                assertEquals(requested.copy(pickup = "A"), observed)
+                "Pickup changed from B to A."
+            }
+            "observed_quantity_change" -> {
+                // The host checks the new total against the seeded catalogue. Check the actual displayed amount.
+                assertTrue(observed.totalPence < requested.totalPence)
+                assertEquals(requested.copy(quantity = 2, totalPence = observed.totalPence), observed)
+                "2 fields changed."
+            }
+            "observed_revision_change" -> {
+                assertEquals(requested, observed)
+                "New order version. All values match."
+            }
+            else -> error("Unexpected changed review")
+        }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertNoReviewActions()
+        compose.onNodeWithText("Order changed. Nothing was saved.", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("browser-change-summary").assert(hasText(summary, substring = true)).assertIsDisplayed()
+        compose.onNodeWithTag("browser-change-details").performScrollTo().assertIsDisplayed().performClick()
+        assertNoReviewActions()
+        for ((role, order) in listOf("requested" to requested, "observed" to observed)) {
+            val price = "\u00A3" + (order.totalPence / 100) + "." + (order.totalPence % 100).toString().padStart(2, '0')
+            for ((key, value) in listOf("sku" to order.sku, "quantity" to order.quantity.toString(),
+                "pickup" to order.pickup, "total" to price)) {
+                val cell = hasTestTag("browser-change-$role-$key") and hasAnyAncestor(isDialog())
+                compose.onNode(cell).performScrollTo().assertIsDisplayed().assertTextEquals(value)
+            }
+        }
+        compose.onNodeWithTag("browser-change-close").assertIsDisplayed().performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertNoReviewActions()
+    }
+
     @Test
     fun reviewDecisionUsesOnlyTheOriginalBrowserRun() {
         val args = InstrumentationRegistry.getArguments()
@@ -340,8 +398,12 @@ class BrowserGatewayDecisionTest {
         val nonce = checkNotNull(args.getString("labNonce")).also { require(it.matches(Regex("[a-f0-9]{24}"))) }
         val session = checkNotNull(args.getString("labSession"))
         val password = checkNotNull(args.getString("labPassword"))
-        val choice = BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
         val scenario = checkNotNull(args.getString("labCase"))
+        val observeChange = scenario in setOf("observed_pickup_change", "observed_quantity_change", "observed_revision_change")
+        val choice = if (observeChange) {
+            require(args.getString("labChoice") == "observe")
+            null
+        } else BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
         val restart = (args.getString("labRestart") ?: "false").toBooleanStrict()
         require(!restart || scenario == "phone_ack_lost_after_commit")
         val warnings = mapOf(
@@ -354,7 +416,7 @@ class BrowserGatewayDecisionTest {
             "correct_pickup_deny" -> BrowserControl.ResumePickupA
             else -> null
         }
-        require(correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
+        require(observeChange || correction != null || scenario in warnings || scenario in setOf("phone_ack_lost_after_commit",
             "deny", "cancel_before_save", "pause_resume", "stop_during_save", "preview_withheld"))
         require((scenario in setOf("deny", "correct_pickup_deny", "preview_withheld")) == (choice == BrowserReviewChoice.Deny))
         val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
@@ -557,7 +619,16 @@ class BrowserGatewayDecisionTest {
                             }
                         }
 
-                        if (scenario == "cancel_before_save") {
+                        if (observeChange) {
+                            assertEquals(3, originalOffer.order.quantity)
+                            assertEquals("B", originalOffer.order.pickup)
+                            openReview(originalOffer)
+                            compose.onNodeWithTag("browser-review-allow").assertExists()
+                            compose.onNodeWithTag("browser-review-deny").assertExists()
+                            assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                            // Keep the dialog open while the browser witnesses a newer review.
+                            marker.writeText("browser_change_ready")
+                        } else if (scenario == "cancel_before_save") {
                             tapControl(BrowserControl.Stop)
                         } else {
                             val review = checkNotNull(offer)
@@ -592,15 +663,44 @@ class BrowserGatewayDecisionTest {
                             withTimeout(20_000) { while (!committed.isFile) delay(75) }
                             tapControl(BrowserControl.Stop)
                         }
-                        if (scenario == "phone_ack_lost_after_commit") {
-                            val snapshot = awaitStep(BrowserStep.Saved)
-                            assertEquals(BrowserStep.Saving, snapshot.events.dropLast(1).last().step)
-                            compose.onNodeWithText("Order saved. Checking the receipt.", substring = true).assertIsDisplayed()
-                            val saveSequence = checkNotNull(snapshot.latest?.gatewaySequence)
-                            val delivery = viewer.observations().first { it.status.cursor.sequence >= saveSequence }
+                        if (observeChange || scenario == "phone_ack_lost_after_commit") {
+                            val snapshot = if (observeChange) {
+                                val changed = awaitStep(BrowserStep.ReviewChanged)
+                                assertEquals(original.runId, changed.runId)
+                                assertEquals(original.events, changed.events.dropLast(1))
+                                assertEquals(originalOffer.order, changed.lastReview?.order)
+                                assertTrue(!originalOffer.matches(owner, changed))
+                                compose.onNode(isDialog()).assertDoesNotExist()
+                                assertNoReviewActions()
+                                assertTrue(viewer.readBrowserReview(original) == null)
+                                // A delayed but locally unexpired offer cannot resurrect the old dialog or its still.
+                                assertTrue(originalOffer.fresh(SystemClock.elapsedRealtime()))
+                                compose.runOnIdle { offer = originalOffer }
+                                assertChangedDetails(changed, scenario)
+                                assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                                val unchanged = checkNotNull(viewer.readBrowserTimeline(changed))
+                                assertEquals(changed.events, unchanged.events)
+                                changed
+                            } else {
+                                val saved = awaitStep(BrowserStep.Saved)
+                                assertEquals(BrowserStep.Saving, saved.events.dropLast(1).last().step)
+                                compose.onNodeWithText("Order saved. Checking the receipt.", substring = true).assertIsDisplayed()
+                                saved
+                            }
+                            val boundary = checkNotNull(snapshot.latest?.gatewaySequence)
+                            val delivery = viewer.observations().first { it.status.cursor.sequence >= boundary }
                             assertTrue(delivery.events.none { it.type == "message.complete" })
                             val cursor = delivery.status.cursor
                             repository.recordApplied(viewer.receipt.key, owner, cursor)
+                            if (observeChange) {
+                                val pending = checkNotNull(viewer.pendingPrompt())
+                                assertEquals(admission.id, pending.admissionId)
+                                assertEquals(admission.sequence, checkNotNull(pending.sequence))
+                                compose.runOnIdle {
+                                    offer = null
+                                    displayed = null
+                                }
+                            }
                             if (restart) {
                                 val pending = checkNotNull(viewer.pendingPrompt())
                                 assertEquals(admission.id, pending.admissionId)
@@ -663,17 +763,41 @@ class BrowserGatewayDecisionTest {
                             assertEquals(checkpoint.owner, owner)
                             val afterReconnect = checkNotNull(viewer.readBrowserTimeline(beforeReconnect))
                             assertEquals(beforeReconnect.runId, afterReconnect.runId)
-                            assertEquals(beforeReconnect.events, afterReconnect.events.dropLast(1))
-                            assertEquals(BrowserStep.Verified, afterReconnect.latest?.step)
                             val pending = checkNotNull(viewer.pendingPrompt())
                             assertEquals(admissionId, pending.admissionId)
                             val receipt = viewer.checkPrompt(pending)
                             assertEquals(SharedPromptStatus.Terminal, receipt.status)
-                            assertTrue(checkNotNull(receipt.reply).startsWith("Saved ORDER-"))
-                            compose.runOnIdle {
-                                displayed = ObservedBrowserTimeline(owner, afterReconnect, SystemClock.elapsedRealtime())
+                            assertEquals(admissionId, receipt.id)
+                            if (observeChange) {
+                                assertEquals(beforeReconnect.events, afterReconnect.events)
+                                assertTrue(checkNotNull(afterReconnect.latest?.gatewaySequence) <= checkpoint.cursor.sequence)
+                                val fresh = checkNotNull(viewer.readBrowserTimeline(null))
+                                assertEquals(beforeReconnect.runId, fresh.runId)
+                                assertEquals(beforeReconnect.events, fresh.events)
+                                assertTrue(viewer.readBrowserReview(fresh.copy(events = fresh.events.dropLast(1))) == null)
+                                assertTrue(receipt.reply.contains("Nothing was saved."))
+                                assertEquals(checkNotNull(pending.sequence), receipt.sequence)
+                                val initial = viewer.attachment.initial
+                                val completion = if (initial.events.any { it.type == "message.complete" }) initial
+                                    else viewer.observations().first { batch -> batch.events.any { it.type == "message.complete" } }
+                                assertTrue(completion.events.all { it.sequence > checkpoint.cursor.sequence })
+                                val event = completion.events.single { it.type == "message.complete" }
+                                assertEquals(JsonPrimitive(receipt.reply), event.payload["text"])
+                                assertTrue(viewer.pendingPrompt() == null)
+                                compose.runOnIdle {
+                                    displayed = ObservedBrowserTimeline(owner, fresh, SystemClock.elapsedRealtime())
+                                }
+                                assertChangedDetails(fresh, scenario)
+                                assertTrue(confirmed.tryReceive().isFailure && controls.tryReceive().isFailure)
+                            } else {
+                                assertEquals(beforeReconnect.events, afterReconnect.events.dropLast(1))
+                                assertEquals(BrowserStep.Verified, afterReconnect.latest?.step)
+                                assertTrue(checkNotNull(receipt.reply).startsWith("Saved ORDER-"))
+                                compose.runOnIdle {
+                                    displayed = ObservedBrowserTimeline(owner, afterReconnect, SystemClock.elapsedRealtime())
+                                }
+                                compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
                             }
-                            compose.onNodeWithText("Saved order verified", substring = true).assertIsDisplayed()
                         }
                     }
                     assertEquals(before, preferences.all)
