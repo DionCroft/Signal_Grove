@@ -194,6 +194,10 @@ The [public aggregate](browser-disconnect-v1.json) omits log lines, session iden
 
 The [physical USB fixture](../../scripts/browser_order/android/device/README.md) uses a separate test-only APK pair. It runs the same Android decision test in one foreground window. The host verifies the USB transport and packages before creating a temporary loopback mapping with no rebinding. A readiness marker permits opening the empty test window. Only the resumed activity may display the card. The marker never carries a grant, prompt or completion. Android uses the synthetic account and the same canonical gateway methods as the emulator. Only the order controller can release Save. The host records `physical_usb_lab` after the Android assertions and gateway checks finish. Instrumentation failure, a missing result or a lost mapping fails the trial.
 
+The [foreground rehearsal](../../scripts/browser_order/android/device/README.md#prepare-an-order-and-recover-the-receipt) runs that same pair on the dedicated API 26 emulator. The host pins the Android transport, checks the installed package hashes again before process changes and records the transport and both digests. The audit requires the operator to supply the matching pair and transport. This is a consistency check against the host records. It does not attest the hardware independently.
+
+In the combined foreground trial a process restart and a full viewer gap must occur together, only after the lost Android acknowledgement. The recovery process signals readiness separately before the host reopens the test window. Reopening conveys no approval. The fresh process must recover the original receipt using the saved checkpoint. The [eight-case record](browser-foreground-recovery-v1.json) covers the emulator.
+
 The following procedure is for the regular debug emulator.
 
 Copy the opt-in `BrowserGatewayWireTest.kt` fixture into the debug snapshot's Android test tree, assemble both APKs and install them on the dedicated emulator. Run the gateway order command using a new scratch directory and `--case phone_ack_lost_after_commit --android-adb $adb`.

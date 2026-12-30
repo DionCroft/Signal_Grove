@@ -1,0 +1,131 @@
+{
+  "source": "5b01486dab941735caa92ed9d0f3c1dcc3f8fefa",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "android_api": 26,
+  "foreground_lab": {
+    "transport": "emulator",
+    "app_sha256": "2fd6b4de84cbda6befe4e536310335b1bb20d56f73eb11a0f91f7d134e449105",
+    "test_sha256": "88bdef774389e079494c54d730d83014f885d827952eb8705dee9c17185f4313"
+  },
+  "physical_usb_lab": false,
+  "planner": "deterministic_android_reference",
+  "decision": "synthetic_lab",
+  "remote_inference": false,
+  "wrong_profile": "android_view_owner_switch_and_separate_host_request",
+  "completed_cases": 8,
+  "prompts": 8,
+  "terminal_replies": 8,
+  "totals": {
+    "proposals": 32,
+    "reviews": 9,
+    "browser_calls": 45,
+    "submit_attempts": 2,
+    "orders": 2,
+    "files_scanned": 89
+  },
+  "phone_ack_lost_after_commit": {
+    "exact_event_replay": true,
+    "readback_without_clients": true,
+    "original_receipt": true,
+    "same_epoch": true
+  },
+  "trials": [
+    {
+      "case": "browser_confirmation_lost_after_commit",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 1
+    },
+    {
+      "case": "cancel_before_save",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 0
+    },
+    {
+      "case": "correct_pickup_deny",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 6,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 2,
+      "submit_attempts": 0
+    },
+    {
+      "case": "deny",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 0
+    },
+    {
+      "case": "expired",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 0
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 7,
+      "orders": 1,
+      "restart": true,
+      "files_scanned": 12,
+      "reviews": 1,
+      "submit_attempts": 1
+    },
+    {
+      "case": "revoked",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 0
+    },
+    {
+      "case": "wrong_profile",
+      "seed": "sample-01",
+      "selected_row": 1,
+      "proposals": 4,
+      "browser_calls": 5,
+      "orders": 0,
+      "restart": false,
+      "files_scanned": 11,
+      "reviews": 1,
+      "submit_attempts": 0
+    }
+  ]
+}

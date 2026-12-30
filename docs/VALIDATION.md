@@ -1,6 +1,21 @@
 # Current development validation — audit follow-up
 
 
+## Android foreground recovery · 30 December 2026
+
+**Both lost confirmations recovered the original order.** On the Android 8 emulator, the [test-only APK pair](../scripts/browser_order/android/device/README.md#prepare-an-order-and-recover-the-receipt) ran eight isolated cases. Each began with one authenticated Android request and ended with one reply in that conversation. A fixed Android calculator proposed each of four form operations. The isolated Hermes gateway ran Chromium on the host. A deterministic local peer supplied the tool calls. No model or live service was involved.
+
+| Interruption or decision | Verified outcome |
+| --- | --- |
+| Android stopped after commit, before acknowledgement | All viewers disconnected. Hermes read the saved receipt on a fresh page during that gap. A new Android process recovered the same session and receipt with no second prompt, approval or submission. |
+| Browser lost confirmation after commit | Independent readback and the final reply matched the one stored order. |
+| Pickup changed, then denied | The revised pickup appeared in a second review. Neither version was submitted. |
+| Denied, cancelled before Save, expired, wrong profile or revoked | Each of the five cases had zero submissions and zero orders. The profile case used simulated viewer state and a separate host request. |
+
+The [public counts and APK hashes](contracts/browser-foreground-recovery-v1.json) come from the [tested source](https://github.com/DionCroft/Signal_Grove/commit/5b01486dab941735caa92ed9d0f3c1dcc3f8fefa). The independent audit reconciled 32 proposals, nine reviews, 45 browser calls and two orders. It rejected a USB label, a reversed APK pair and an omitted transport when checking the emulator records. Seven earlier debug-emulator results were unchanged.
+
+All 496 host checks passed. The debug build reused 1,719 passing JVM results with no skips. Debug lint reported zero errors, 58 warnings and one hint. Both temporary packages were removed and both pre-existing debug APKs matched their original hashes. The Xiaomi was unavailable for this combined run. Physical process loss, real account switching and model-driven execution remain unverified here.
+
 ## Android approval outcomes · 30 December 2026
 
 **Android now distinguishes an expired review, a profile mismatch, a revoked approval and an explicit denial.** The [activity card contract](contracts/browser-order-activity-v1.md#why-a-review-closed) keeps the reason with the original run. Switching to a different owner hides the old card, including its preview and controls.
