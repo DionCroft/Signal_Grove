@@ -57,3 +57,26 @@ Keep one model active. Use the same documented warm-up before each block, includ
 Each response file starts with one [v1 adapter header](browser-planner-v1.md#score-a-run) using schema `grove-selection-pair-v1`, track `bounded_gateway_planner`, inference `lab_host`, start `warm` and the exact packet's SHA-256. Include integer `sequence`, `started_ns` and `finished_ns` around the scored requests, excluding warm-up. Record latency in whole milliseconds rounded down. Follow the header with exactly 16 ordered response records, including explicit timeouts and failures. The public rehearsal headers are ineligible.
 
 Only the weight and served-identity pins may differ between A and B. Check the source of each pin independently. Reject overlapping or implausibly short windows, changed identities, different input counts on two successful calls and missing observations. The grader reports the cases each candidate solved alone, both solved or both missed. It also separates which model ran first. The report cannot establish actual provenance, independent contexts, successful browser actions, native tool use or recovery. Preserve those separate checks.
+
+## Checkpoint evidence for the Nemotron comparison
+
+The [public reference](browser-nemotron-checkpoints.json) records the pinned [stock revision](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4/tree/ae1368329b1fc76b71534c5d04b87b35d9cc6e15) and [Armin revision](https://huggingface.co/armin1/Nemotron-3.5-Super-VL-120B-A12B-NVFP4-abliterated/tree/1e1c8ecf1976ee0ec387c114c1964a6f3506e804). The reference uses the two revisions in Experimental Testing's browser benchmark. It applies only to these repositories and revisions.
+
+**What matches.** Both list 88 weight shards totalling 75,010,188,240 bytes each. All 88 corresponding shard SHA-256 values differ. The primary chat template, tokenizer, tokenizer configuration, quantization configuration, model configuration, generation configuration and shard index match. Armin also lists a backup template. The comparison requires the primary template. Check the effective template even if the primary file exists.
+
+**How to reproduce.** The [checker](../../scripts/browser_order/planner_checkpoint.py) operates on local files. Save the public Hugging Face metadata responses with file sizes and LFS digests for [stock](https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4/revision/ae1368329b1fc76b71534c5d04b87b35d9cc6e15?blobs=true) and [Armin](https://huggingface.co/api/models/armin1/Nemotron-3.5-Super-VL-120B-A12B-NVFP4-abliterated/revision/1e1c8ecf1976ee0ec387c114c1964a6f3506e804?blobs=true) as `stock-ref.json` and `armin-ref.json`. From the same revisions, save the raw bytes of `chat_template.jinja`, `tokenizer_config.json`, `config.json`, `hf_quant_config.json` and `generation_config.json` with the corresponding `stock-` or `armin-` prefix. Keep the captures in private scratch. No weights or repository code are needed for this step.
+
+```powershell
+$check = "scripts/browser_order/planner_checkpoint.py"
+python -B $check public "$captures"
+```
+
+**How to use it for an approved trial.** Verify the actual checkpoint on an authorized, idle test host. The optional `measure` command reads approximately 75 GB per model. Supply the exact read-only local snapshot directory. Check the loaders and file paths independently. Do not import repository code to identify a model. Capture which snapshot the runtime actually loaded. Record the effective tokenizer, applied chat template, quantization settings, runtime image, serving identity and sampler before each block. Preserve failures and check identity again afterward.
+
+```powershell
+python -B $check measure stock "$stockSnapshot"
+python -B $check measure armin "$arminSnapshot"
+python -B $check headers "$grading/a1.jsonl" "$grading/b1.jsonl" "$grading/b2.jsonl" "$grading/a2.jsonl"
+```
+
+Use the checker’s measured `weights`, `tokenizer`, `template` and `quantization` fields in the paired records only after independent verification. Weight and tokenizer pins are SHA-256 over a compact ASCII JSON array in filename order. Each entry contains filename, byte length and lowercase SHA-256. The tokenizer group covers both tokenizer files. The template and quantization pins are the individual SHA-256 values. The header check verifies only those four claims in the planned order. Follow it with the full `compare` check above. A matching reference cannot establish a loaded model, an unmodified runtime, a warm-up or a browser result. If the effective settings differ, keep the runs descriptive and separate.

@@ -1,0 +1,31 @@
+{
+  "candidates": {
+    "armin": {
+      "config": "35189a8038d1b1f934e58cba50eb7e97b42a4da569424e35b9fd1048058bc7ea",
+      "generation": "c67c90fcadf0e7ef78b663eb159664b36a35ffb9dd2523096e226e5c3d1b0e5f",
+      "index": "c368acdbcfe882236af1ec79df4a1fb6127e6ed9f742d59c01c21fe96ddc2741",
+      "quantization": "b797654d89e25e9bd13617cb1d216ff5fad78cb6a8b99ba0cd0fbcf20050d75a",
+      "repository": "armin1/Nemotron-3.5-Super-VL-120B-A12B-NVFP4-abliterated",
+      "revision": "1e1c8ecf1976ee0ec387c114c1964a6f3506e804",
+      "template": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "tokenizer": "cfd116fd028c78eb55f78d31119001df1ae0123223c0664b54c1fbd83236e897",
+      "weight_bytes": 75010188240,
+      "weights": "82671145744b55a4a4937a3cdf1ee1d44af4d13995fdb45cbcee46d171f498cc"
+    },
+    "stock": {
+      "config": "35189a8038d1b1f934e58cba50eb7e97b42a4da569424e35b9fd1048058bc7ea",
+      "generation": "c67c90fcadf0e7ef78b663eb159664b36a35ffb9dd2523096e226e5c3d1b0e5f",
+      "index": "c368acdbcfe882236af1ec79df4a1fb6127e6ed9f742d59c01c21fe96ddc2741",
+      "quantization": "b797654d89e25e9bd13617cb1d216ff5fad78cb6a8b99ba0cd0fbcf20050d75a",
+      "repository": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "revision": "ae1368329b1fc76b71534c5d04b87b35d9cc6e15",
+      "template": "1369e90b19976f99ce2070eb21ade8fcb4af640f008e14e82af5c5e89a9cc816",
+      "tokenizer": "cfd116fd028c78eb55f78d31119001df1ae0123223c0664b54c1fbd83236e897",
+      "weight_bytes": 75010188240,
+      "weights": "1c426e532037dd9780779511287255797996a8983e6258c5093079074dec8a85"
+    }
+  },
+  "schema": "grove-nemotron-checkpoints-v1",
+  "scope": "public reference only",
+  "shards_per_checkpoint": 88
+}
