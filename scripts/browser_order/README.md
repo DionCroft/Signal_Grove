@@ -158,6 +158,19 @@ Pass one or more completed scratch roots from the current gateway runner. Use ea
 
 The command checks the terminal step against the requested case, joins the ordered observations to the site's run and session, checks the submission count and verifies saved fields against the catalogue. It also checks for raw PNG and standard Base64 signatures in the order and activity databases, Hermes state database, session JSON, top-level fixture and Hermes logs, and evidence file. The output contains aggregate counts only. This scan excludes browser profiles, rotated logs, database sidecars and Android storage. It cannot detect every possible encoding. It supplements the live browser checks.
 
+### Reconcile the archived Xiaomi demo
+
+For the exact [USB demo pack](../../docs/contracts/browser-order-usb-evidence.json), collect the completed scratch roots into the PowerShell array `$completedRoots`. Each root contains one or more numbered case directories. Supply only the 14 USB cases, three host controls and emulator Deny. Exclude the two failed setup attempts. Use a private, quiescent copy of the original records. The public summary alone cannot reproduce this audit.
+
+```powershell
+& $hermesPython -B scripts/browser_order/test_demo_audit.py
+& $hermesPython -B scripts/browser_order/audit_demo.py @completedRoots
+```
+
+The second command runs the preview audit and checks each case against the published manifest. It reads the isolated Hermes session, activity and site databases in read-only mode. It checks the prompt, admission, tool calls and results, review fields, decision timing, site outcome and final reply. It treats stored tool arguments as data and prints only aggregate results. A partial pack, an unexpected tool call or a mismatched receipt fails the check.
+
+The check targets the recorded gateway schema and fixed browser actions. The live observer supplies the navigation, disconnect and Android warning evidence. A transcript alone cannot prove a fresh HTTP request, the sender of a refused request or what the screen displayed. Keep the original logs and databases private.
+
 ## Exercise the activity warnings
 
 Run each case with a fresh directory using the Android review command above. Select `--case delayed_pickup`, `--case stalled_controller` or `--case unchanged_step`. The fixture waits for the Android card to show the appropriate warning before resuming. Each trial spends at least 15 seconds at the held boundary. The controller compares server timestamps and verifies the heartbeat independently of the Android assertion.
