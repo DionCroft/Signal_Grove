@@ -53,6 +53,77 @@ class BrowserTimelineTest {
         assertEquals(BrowserProgress.Active, active.progress(true, 100))
     }
 
+    private fun reviewed() =
+        checkNotNull(BrowserTimelineProtocol.read(timeline(4, received, gateway, catalogue, review), owner, null))
+
+    @Test
+    fun controlsBindExactChatRunAndCursorAndOnlyValidCommandsAreAvailable() {
+        val current = reviewed()
+        val expected = Json.parseToJsonElement(
+            """{"session_id":"lab-session","profile":"default","run_id":"$runId","sequence":4,"command":"pause"}"""
+        )
+        assertEquals(expected, BrowserTimelineProtocol.control(owner, current, BrowserControl.Pause))
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.control(owner, current, BrowserControl.Resume)
+        }
+        assertEquals(listOf(BrowserStep.Review), BrowserStep.entries.filter { BrowserControl.Pause.available(it) })
+        assertEquals(listOf(BrowserStep.Paused), BrowserStep.entries.filter { BrowserControl.Resume.available(it) })
+        assertEquals(setOf(BrowserStep.Review, BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Saving),
+            BrowserStep.entries.filter { BrowserControl.Stop.available(it) }.toSet())
+    }
+
+    @Test
+    fun deliberatePauseWaitsForResumeAndStillDetectsStaleHeartbeat() {
+        val paused = checkNotNull(BrowserTimelineProtocol.read(timeline(5, record(5, "paused")), owner, reviewed()))
+        val waiting = paused.copy(serverMs = 50_000, heartbeatMs = 49_950)
+        assertEquals(BrowserProgress.Active, waiting.progress(true, 0))
+        assertEquals(BrowserProgress.WorkerStalled, waiting.progress(true, 15_000))
+        assertEquals(BrowserProgress.Disconnected, waiting.progress(false, 0))
+        val resumed = BrowserTimelineProtocol.control(owner, waiting, BrowserControl.Resume)
+        assertEquals(JsonPrimitive(5), resumed["sequence"])
+        assertEquals(JsonPrimitive("resume"), resumed["command"])
+        val stopped = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(7, record(6, "stopping"), record(7, "cancelled")), owner, paused
+        ))
+        assertEquals(BrowserProgress.Finished, stopped.progress(false, 0))
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(8, record(8, "resuming")), owner, stopped)
+        }
+    }
+
+    @Test
+    fun resumeRequiresFreshRevisionAndVerificationUsesTheLastReview() {
+        val resumed = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(6, record(5, "paused"), record(6, "resuming")), owner, reviewed()
+        ))
+        val updated = order.replace("615", "620")
+        val refreshed = record(7, "review", ""","gateway_sequence":10,"revision":2,"order":$updated""")
+        for (bad in listOf(refreshed.replace(":2,", ":1,"),
+            refreshed.replace(":10,", ":8,"), record(7, "saving"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                BrowserTimelineProtocol.read(timeline(7, bad), owner, resumed)
+            }
+        }
+        val dispatch = checkNotNull(BrowserTimelineProtocol.read(
+            timeline(8, refreshed, record(8, "saving")), owner, resumed
+        ))
+        val saving = record(9, "reconciling")
+        val saved = record(10, "saved", ""","gateway_sequence":11""")
+        val verified = record(11, "verified", ""","gateway_sequence":12,"order":$updated""")
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(9, record(9, "cancelled")), owner, dispatch)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(10, saving, saved.replace(":11", ":10")), owner, dispatch)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BrowserTimelineProtocol.read(timeline(11, saving, saved, verified.replace(updated, order)), owner, dispatch)
+        }
+        val end = checkNotNull(BrowserTimelineProtocol.read(timeline(11, saving, saved, verified), owner, dispatch))
+        assertEquals(BrowserStep.Verified, end.latest?.step)
+        assertEquals(620, end.latest?.order?.totalPence)
+    }
+
     @Test
     fun rejectsWrongSessionDuplicateAndUnreviewedFields() {
         assertThrows(IllegalArgumentException::class.java) {

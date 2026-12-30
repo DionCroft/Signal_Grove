@@ -4,8 +4,21 @@ import kotlinx.serialization.json.*
 
 internal enum class BrowserStep(val wire: String) {
     Received("received"), GatewayStarted("gateway_started"), Catalogue("catalogue"),
-    Review("review"), Saved("saved"), Verified("verified"), Denied("denied");
-    val finished get() = this == Verified || this == Denied
+    Review("review"), Paused("paused"), Resuming("resuming"), Saving("saving"),
+    Stopping("stopping"), Reconciling("reconciling"), Cancelled("cancelled"),
+    Saved("saved"), Verified("verified"), Denied("denied");
+    val finished get() = this == Verified || this == Denied || this == Cancelled
+}
+
+internal enum class BrowserControl(val wire: String) {
+    Pause("pause"), Resume("resume"), Stop("stop");
+
+    fun available(step: BrowserStep?) = when (this) {
+        Pause -> step == BrowserStep.Review
+        Resume -> step == BrowserStep.Paused
+        Stop -> step == BrowserStep.Review || step == BrowserStep.Paused ||
+            step == BrowserStep.Resuming || step == BrowserStep.Saving
+    }
 }
 
 internal data class BrowserOrder(val sku: String, val quantity: Int, val pickup: String, val totalPence: Int) {
@@ -36,7 +49,7 @@ internal data class BrowserTimeline(
             return if (age >= StaleAfterMs) BrowserProgress.WaitingForGateway else BrowserProgress.Active
         }
         if (heartbeatMs == null || ageMs(heartbeatMs, sinceReadMs) >= StaleAfterMs) return BrowserProgress.WorkerStalled
-        return if (age >= StaleAfterMs && event.step != BrowserStep.Review) BrowserProgress.NoNewStep
+        return if (age >= StaleAfterMs && event.step != BrowserStep.Review && event.step != BrowserStep.Paused) BrowserProgress.NoNewStep
         else BrowserProgress.Active
     }
 
@@ -51,10 +64,21 @@ internal data class BrowserTimeline(
 /** Only typed fixture facts can reach the card. Tool output and page text are never interpreted. */
 internal object BrowserTimelineProtocol {
     const val Method = "plugin.signal-grove-browser-lab.timeline"
+    const val Control = "plugin.signal-grove-browser-lab.control"
     const val HostCapability = "plugin-rpc-v1"
     private val RunId = Regex("[a-f0-9]{32}")
     private val Sku = Regex("[A-Za-z0-9_-]{1,24}")
     private const val MaxEvents = 32
+
+    fun control(owner: CanonicalFeedOwner, timeline: BrowserTimeline, command: BrowserControl) = buildJsonObject {
+        require(RunId.matches(timeline.runId) && timeline.sequence in 1..MaxEvents)
+        require(command.available(timeline.latest?.step))
+        put("session_id", owner.sessionId)
+        put("profile", owner.target.profile)
+        put("run_id", timeline.runId)
+        put("sequence", timeline.sequence)
+        put("command", command.wire)
+    }
 
     fun request(owner: CanonicalFeedOwner, previous: BrowserTimeline?) = buildJsonObject {
         put("session_id", owner.sessionId)
@@ -88,8 +112,16 @@ internal object BrowserTimelineProtocol {
             val event = observation(row, now)
             require(event.sequence == events.size + 1)
             require(canFollow(events.lastOrNull(), event))
+            // Control events have no gateway cursor. Compare across them, including after reconnect.
+            event.gatewaySequence?.let { sequence ->
+                require(sequence > (events.lastOrNull { it.gatewaySequence != null }?.gatewaySequence ?: 0L))
+            }
+            if (event.step == BrowserStep.Review) {
+                val prior = events.lastOrNull { it.step == BrowserStep.Review }
+                require(checkNotNull(event.revision) > (prior?.revision ?: 0))
+            }
             if (event.step == BrowserStep.Verified) {
-                require(event.order == events.single { it.step == BrowserStep.Review }.order)
+                require(event.order == events.last { it.step == BrowserStep.Review }.order)
             }
             events.add(event)
         }
@@ -121,11 +153,16 @@ internal object BrowserTimelineProtocol {
             null -> next.step == BrowserStep.Received
             BrowserStep.Received -> next.step == BrowserStep.GatewayStarted
             BrowserStep.GatewayStarted -> next.step == BrowserStep.Catalogue
-            BrowserStep.Catalogue -> next.step == BrowserStep.Review && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
-            BrowserStep.Review -> next.step == BrowserStep.Denied ||
-                next.step == BrowserStep.Saved && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
-            BrowserStep.Saved -> next.step == BrowserStep.Verified && checkNotNull(next.gatewaySequence) > checkNotNull(last.gatewaySequence)
-            BrowserStep.Verified, BrowserStep.Denied -> false
+            BrowserStep.Catalogue -> next.step == BrowserStep.Review
+            BrowserStep.Review -> next.step in setOf(BrowserStep.Paused, BrowserStep.Stopping,
+                BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Denied)
+            BrowserStep.Paused -> next.step == BrowserStep.Resuming || next.step == BrowserStep.Stopping
+            BrowserStep.Resuming -> next.step == BrowserStep.Review || next.step == BrowserStep.Stopping
+            BrowserStep.Stopping -> next.step == BrowserStep.Cancelled
+            BrowserStep.Saving -> next.step == BrowserStep.Saved || next.step == BrowserStep.Reconciling
+            BrowserStep.Reconciling -> next.step == BrowserStep.Saved
+            BrowserStep.Saved -> next.step == BrowserStep.Verified
+            BrowserStep.Verified, BrowserStep.Denied, BrowserStep.Cancelled -> false
         }
 
     internal fun fields(row: JsonObject): BrowserOrder {

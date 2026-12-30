@@ -1,6 +1,6 @@
 # Browser order activity v1
 
-The order fixture exposes a read-only timeline for its single synthetic run. Android reads it through the [Hermes plugin RPC contract](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/tui_gateway/contracts/canonical.py) on the verified chat socket. The lab installer enables the plugin only in the disposable gateway home. Android enables the reader in a debug build on the local loopback connection after Hermes advertises plugin RPC. The separate review methods below record one exact decision. The fixture controller owns browser execution and the save gate.
+The order fixture exposes a read-only timeline for its single synthetic run. Android reads it through the [Hermes plugin RPC contract](https://github.com/NousResearch/hermes-agent/blob/77f21ebb8e2760abbf0bde8f6ecbba5499aa883a/tui_gateway/contracts/canonical.py) on the verified chat socket. The lab installer enables the plugin only in the disposable gateway home. Android enables the reader in a debug build on the local loopback connection after Hermes advertises plugin RPC. The decision and control methods share a single ordered journal. The fixture controller owns browser execution and the save gate.
 
 ## Read and replay
 
@@ -14,6 +14,12 @@ A run contains the opaque `run_id`, `profile`, `server_ms`, `heartbeat_ms`, `lat
 | `gateway_started` | The pinned gateway reached the synthetic inference peer for this prompt. |
 | `catalogue` | The independent observer saw the catalogue load. The event carries the matching native tool start sequence. |
 | `review` | The observer matched the displayed fields to the current fixture review. The event carries the completed tool sequence, review revision and typed order. |
+| `paused` | The control transaction discarded the offer and any unconsumed Allow. |
+| `resuming` | The controller must obtain a fresh browser review and new decision. |
+| `saving` | The controller committed the handoff to the Save tool. A submit may be in flight. |
+| `stopping` | Stop won before the handoff. The controller still needs to check the result. |
+| `cancelled` | The controller closed the pending review. The observer saw zero clicks, submissions and rows, and a fresh receipt check returned 404. |
+| `reconciling` | Stop arrived after handoff. Check the original receipt without another Save. |
 | `saved` | The observer recorded one Save activation and the separate ledger recorded one submission and commit. The event carries the completed tool sequence. |
 | `verified` | The independent ledger verifier and a fresh browser receipt agreed. The event carries the tool sequence and verified typed order. |
 | `denied` | The fixture recorded the decline and the verifier found zero submits and writes. |
@@ -30,6 +36,23 @@ Call `plugin.signal-grove-browser-lab.decide` with the same session and profile,
 
 The isolated test uses a dedicated owner session. Production approvals and controller leases require their own verification.
 
+## Control a confirmed step
+
+Use the authenticated [plugin RPC channel](https://hermesagent.com/docs/developer-guide/plugins) on the same chat. The lab method `plugin.signal-grove-browser-lab.control` accepts exactly `session_id`, `profile`, `run_id`, `sequence` and `command`. Use the last observed journal sequence. Android rechecks the attachment, foreground, screen unlock and selected conversation inside the serialized socket request. Only the debug loopback lab enables the card.
+
+| Command | Current step | Next step |
+| --- | --- | --- |
+| pause | review | paused |
+| resume | paused | resuming |
+| stop | review, paused or resuming | stopping |
+| stop | saving | reconciling |
+
+A recorded response acknowledges the command. Read the subsequent events to establish the result. The next journal entry also serves as the command receipt. Identical delivery at the same cursor returns `recorded` without another transition. Different commands at a superseded cursor return `changed`. Malformed requests return `invalid`. Each response includes version 1. The client never resubmits automatically.
+
+The controller and control inbox take the same journal write lock. A pause or stop at review removes the current offer before the controller can spend it. A recorded denial cannot become a pause. Resume asks Hermes to open the catalogue again through a new browser tool call. The observer checks the new document, destination, action, increased revision and visible order. A new offer requires a new decision. The controller grants the exact site review and commits the saving step before releasing the Save tool. Stop after that boundary requires reconciliation. A stale cursor cannot stop a later review.
+
+The order ledger and activity journal have distinct databases. If the controller fails between commits or cannot verify a result, the recorded state alone cannot prove a save or cancellation. Preserve the uncertain result and inspect the ledger before any further action. The fixture limits waits, reserves journal space for completion and uses a deterministic peer. Production control leases, free-form corrections, process-death recovery and arbitrary browser interaction are outside this test.
+
 ## Validate with Android
 
 Copy the opt-in `BrowserGatewayWireTest.kt` fixture into the debug snapshot's Android test tree, assemble both APKs and install them on the dedicated emulator. Run the gateway order command using a new scratch directory and `--case phone_ack_lost_after_commit --android-adb $adb`.
@@ -37,3 +60,5 @@ Copy the opt-in `BrowserGatewayWireTest.kt` fixture into the debug snapshot's An
 The observer attaches from Android after the host socket closes at the recorded Save boundary. It checks the prior browser steps, then displays verification from the same run and successive journal event. The host checks the one saved order and original admission. The host test client supplies the decision in this observer scenario.
 
 Add --android-review to exercise the order from Android. Its instrumentation sends the prompt once and uses the real review dialog. In the saved-order case it drops the app socket after Save and before the final reply, then reopens the same session and recovers the original admission and verification event. Run once with --case phone_ack_lost_after_commit and separately with --case deny. The gateway runner also supports expired, changed_review and wrong_profile as separate host fault cases.
+
+For control checks, use `--android-review --android-adb $adb` with a fresh scratch directory for each individual case. Choose `--case pause_resume`, `--case cancel_before_save` or `--case stop_during_save`. The last case holds the site's HTTP confirmation after commit until the Android control reaches the gateway. A test-only synchronization marker controls the timing. The app still verifies the order through the authenticated gateway.

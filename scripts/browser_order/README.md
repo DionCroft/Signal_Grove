@@ -26,7 +26,19 @@ The command runs Allow once, Deny, browser confirmation loss and a simulated cli
 
 The [browser activity contract](../../docs/contracts/browser-order-activity-v1.md) documents the authenticated timeline and its Android observer. Use the opt-in companion and add the Android ADB option to the client disconnect case to display the original browser run in the debug app.
 
-Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host-side refusal cases expired, changed_review and wrong_profile use the same independent verifier.
+Use --android-review with the opt-in companion to originate the prompt from Android and make the decision from the same chat. Run the phone_ack_lost_after_commit and deny cases separately. The host refusal cases expired, changed_review, wrong_profile, stale_revision and revoked use the same independent verifier.
+
+## Test Pause, Resume and Stop
+
+Each of these cases also works with the authenticated host client when you omit both Android options. Use a fresh directory for each command.
+
+    & $hermesPython -B scripts/browser_order/gateway_order.py --hermes-source $hermesSource --chromium $chromium --scratch $newFolder --android-adb $adb --android-review --case pause_resume
+
+- `pause_resume` requires two real browser reviews on the same run, a new approval and one verified order. The prior offer must be unusable.
+- `cancel_before_save` stops on review and checks the order store, receipt page, click count and submission count. The host variant also injects a recorded Allow just before the controller would consume it.
+- `stop_during_save` delays the HTTP confirmation until Stop reaches the gateway. A fresh readback must match the single existing record. A Stop acknowledgement cannot establish that nothing was saved.
+
+The [control transitions](../../docs/contracts/browser-order-activity-v1.md#control-a-confirmed-step) describe the request cursor, journal and scope.
 
 ## Verify the Android client
 
@@ -34,14 +46,15 @@ Use an isolated Android 8 or later emulator and an E: build snapshot. Copy the o
 
     & $hermesPython -B scripts/browser_order/gateway_wire.py --hermes-source $hermesSource --scratch $wireScratch --android-adb $adb
 
-The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. The browser order UI and the fault after a save still need their own Android tests.
+The host opens the synthetic conversation and forwards the isolated gateway port over ADB. Android signs in using the app's native receiver, sends once and persists its checkpoint before closing the socket. The test controller waits for the original gateway receipt to settle. Android reopens Room, takes a fresh reviewed attachment from the saved cursor and checks the terminal event and admission. The host independently checks that the gateway stored one message pair. The test uses the app's networking and persistence code through instrumentation. Use the order runner for the separate Android UI and post-commit checks.
 
 ## Run it
 
-From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and an E: scratch path.
+From the repository root, run the standard-library tests with an existing scratch directory. Examples use PowerShell and the variable $scratch pointing to an existing directory on E:.
 
 ```powershell
-python -B scripts/browser_order/test_order.py E:/Temp/viper/sg-browser-order
+python -B scripts/browser_order/test_order.py $scratch
+python -B scripts/browser_order/test_review_inbox.py $scratch
 ```
 
 For browser tests, install Playwright 1.58.0 and its matching Chromium headless shell in a disposable environment. Point Playwright's browser cache and system temporary variables to scratch before installing. Pass the resulting browser executable to the runner.
@@ -56,6 +69,6 @@ To exercise the actual Hermes tool, point the same command at Python from the of
 python -B scripts/browser_order/run_browser.py --scratch $scratch --chromium $chromium --hermes-python $hermesPython
 ```
 
-Each command defaults to three catalogue seeds and all locally supported cases. Use repeated --seed or --case flags to run a subset. A run prints one JSON object per case. Pass --case browser_confirmation_lost_after_commit to run just the browser response fault. The gateway command above can simulate a socket disconnect. A lost phone acknowledgement still needs the Android browser-order fixture.
+Each command defaults to three catalogue seeds and all locally supported cases. Use repeated --seed or --case flags to run a subset. A run prints one JSON object per case. Pass --case browser_confirmation_lost_after_commit to run just the browser response fault. The gateway command above can simulate a socket disconnect. Use the Android browser order fixture above for the real application socket disconnect.
 
 The Hermes track dispatches the upstream browser_exec tool with fixed source for the lab scenario, a fresh Hermes home and an isolated Chromium debugging endpoint. The temporary Hermes tool policy permits those fixed scripts. The test controller still requires the exact form approval. Use these scripts only for this trusted deterministic test. An untrusted model running browser_exec executes general Python and would need an OS-level execution boundary before a model trial. The runner does not use a live gateway, a model service, a phone or production account data.

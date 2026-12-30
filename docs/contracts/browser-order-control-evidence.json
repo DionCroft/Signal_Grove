@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "recorded": "2026-12-30",
+  "scope": "isolated browser controls and recovery",
+  "gateway_revision": "77f21ebb8e2760abbf0bde8f6ecbba5499aa883a",
+  "browser_build": "145.0.7632.6",
+  "inference": "deterministic loopback provider",
+  "host_seed": "hidden-05",
+  "authenticated_host_cases": [
+    {
+      "case": "pause_resume",
+      "review_count": 2,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "paused",
+        "resuming",
+        "review",
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true
+    },
+    {
+      "case": "cancel_before_save",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "stopping",
+        "cancelled"
+      ]
+    },
+    {
+      "case": "stop_during_save",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "reconciling",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true,
+      "stop_before_confirmation": true
+    },
+    {
+      "case": "revoked",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    },
+    {
+      "case": "stale_revision",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    },
+    {
+      "case": "deny",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    },
+    {
+      "case": "allow_once",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true
+    },
+    {
+      "case": "browser_confirmation_lost_after_commit",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true
+    },
+    {
+      "case": "expired",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    },
+    {
+      "case": "changed_review",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    },
+    {
+      "case": "wrong_profile",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ]
+    }
+  ],
+  "android_api": 26,
+  "android_seed": "hidden-06",
+  "android_cases": [
+    {
+      "case": "pause_resume",
+      "review_count": 2,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "paused",
+        "resuming",
+        "review",
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true,
+      "control_from_android": true,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": false
+    },
+    {
+      "case": "stop_during_save",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "reconciling",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true,
+      "stop_before_confirmation": true,
+      "control_from_android": true,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": false
+    },
+    {
+      "case": "cancel_before_save",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "stopping",
+        "cancelled"
+      ],
+      "control_from_android": true,
+      "android_prompt_and_decision": false,
+      "android_disconnected_after_save": false
+    },
+    {
+      "case": "phone_ack_lost_after_commit",
+      "review_count": 1,
+      "observed_save_count": 1,
+      "submit_attempts": 1,
+      "committed_records": 1,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "saving",
+        "saved",
+        "verified"
+      ],
+      "receipt_match": true,
+      "browser_readback_match": true,
+      "reply_matches_receipt": true,
+      "control_from_android": false,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": true
+    },
+    {
+      "case": "deny",
+      "review_count": 1,
+      "observed_save_count": 0,
+      "submit_attempts": 0,
+      "committed_records": 0,
+      "prompt_count": 1,
+      "reply_count": 1,
+      "original_admission_recovered": true,
+      "observed_control_tail": [
+        "denied"
+      ],
+      "control_from_android": false,
+      "android_prompt_and_decision": true,
+      "android_disconnected_after_save": false
+    }
+  ],
+  "debug_jvm": {
+    "tests": 1679,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "python_fixture_tests": 20,
+  "additional_reference_cases": 10,
+  "reference_seed": "hidden-10",
+  "lint": {
+    "errors": 0,
+    "warnings": 58,
+    "hints": 1
+  },
+  "debug_apk_sha256": "5252be7bbab182ee6abb0b1731ae3285c8eeced2bb0705bc4cf47f23367aafd9",
+  "companion_apk_sha256": "6a63c8a727296e5d922ac3217379f84fcd5f6f4753d50c0d5f5c59699b2d4fd4"
+}

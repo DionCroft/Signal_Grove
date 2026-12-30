@@ -102,11 +102,18 @@ def external_browser(playwright, binary, scratch):
                               stdout=log, stderr=subprocess.STDOUT) as process:
             try:
                 deadline = monotonic() + 12
-                while not port_file.is_file() and process.poll() is None and monotonic() < deadline:
+                # Windows can expose the file name while Chromium still holds the write handle.
+                while process.poll() is None and monotonic() < deadline:
+                    try:
+                        lines = port_file.read_text(encoding="ascii").splitlines()
+                    except (FileNotFoundError, PermissionError):
+                        lines = []
+                    if len(lines) == 2 and lines[0].isdecimal() and lines[1].startswith("/devtools/browser/"):
+                        port, path = lines
+                        break
                     sleep(0.1)
-                require(port_file.is_file(), "Chromium did not publish a debugging port")
-                port, path = port_file.read_text().splitlines()
-                require(port.isdecimal() and path.startswith("/devtools/browser/"), "bad debugging endpoint")
+                else:
+                    raise RuntimeError("Chromium did not publish a complete debugging endpoint")
                 origin = f"http://127.0.0.1:{port}"
                 browser = playwright.chromium.connect_over_cdp("ws://127.0.0.1:" + port + path)
                 try:

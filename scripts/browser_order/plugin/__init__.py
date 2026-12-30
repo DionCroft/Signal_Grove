@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from .review_inbox import now_ms, submit, transaction
+from .review_inbox import control, now_ms, submit, transaction
 
 
 def register(ctx):
@@ -64,6 +64,10 @@ def register(ctx):
     def decide(params, *, session_id):
         return submit(database, session_id, params)
 
+    def change_step(params, *, session_id, **kwargs):
+        return control(database, session_id, params)
+
+    ctx.register_rpc("control", change_step)
     ctx.register_rpc("timeline", timeline)
     ctx.register_rpc("review", review)
     ctx.register_rpc("decide", decide)

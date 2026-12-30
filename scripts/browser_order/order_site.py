@@ -61,6 +61,7 @@ class OrderSite:
         self.seed = seed
         self.now = now
         self.lose_confirmation = lose_confirmation
+        self.before_confirmation = None
         self.run_id = uuid4().hex
         self.session_id = session_id if session_id is not None else uuid4().hex
         self.profile = profile
@@ -152,6 +153,14 @@ class OrderSite:
                                 (states[choice], expiry, self.run_id,
                                  json.dumps(asdict(review), sort_keys=True), allowed_source))
             return update.rowcount == 1
+
+    def withdraw_pending(self, review, state):
+        if state not in ("cancelled", "revoked"):
+            raise ValueError("Expected a terminal withdrawal")
+        with self.db(write=True) as db:
+            return db.execute("""UPDATE review SET state = ?
+                                 WHERE run_id = ? AND body = ? AND state = 'pending'""",
+                              (state, self.run_id, json.dumps(asdict(review), sort_keys=True))).rowcount == 1
 
     def _save(self, action_id, revision):
         with self.db(write=True) as db:
@@ -312,6 +321,8 @@ class OrderSite:
                 if outcome != "committed":
                     self._page(409, "Order not saved", f"<p>{escape(outcome)}</p>")
                     return
+                if site.before_confirmation:
+                    site.before_confirmation()
                 if site.lose_confirmation:
                     self.close_connection = True
                     self.connection.shutdown(socket.SHUT_RDWR)

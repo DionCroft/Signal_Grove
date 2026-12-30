@@ -1,11 +1,10 @@
 """Durable, bounded observations published by the disposable fixture controller."""
 from contextlib import closing, contextmanager
-import json
 import sqlite3
 import time
 from uuid import uuid4
 
-from plugin.review_inbox import canonical, now_ms
+from plugin.review_inbox import append, canonical, latest, now_ms, transaction
 
 
 class BrowserActivity:
@@ -31,27 +30,53 @@ class BrowserActivity:
             connection.execute("INSERT INTO run (run_id, session_id) VALUES (?, ?)", (run_id, session_id))
         self.record("received")
 
-    def record(self, kind, *, gateway_sequence=None, revision=None, order=None):
-        with self._write() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            sequence, = connection.execute("SELECT count(*) + 1 FROM event").fetchone()
-            event = {"sequence": sequence, "at_ms": time.time_ns() // 1_000_000, "kind": kind}
-            if gateway_sequence is not None:
-                event["gateway_sequence"] = gateway_sequence
-            if revision is not None:
-                event["revision"] = revision
-            if order is not None:
-                event["order"] = order
-            connection.execute("INSERT INTO event VALUES (?, ?)", (sequence, json.dumps(event)))
+    def record(self, kind, **fields):
+        with transaction(self.path, write=True) as db:
+            append(db, kind, **fields)
 
-    def offer_review(self, expected, order, *, lifetime_ms=35_000):
+    def step(self):
+        with transaction(self.path) as db:
+            return latest(db)["kind"]
+
+    def offer_review(self, expected, order, *, gateway_sequence, lifetime_ms=35_000):
         offer = {"id": uuid4().hex, "run_id": expected.run_id, "session_id": expected.session_id,
                  "profile": expected.profile, "revision": expected.revision, "operation": "save_order",
                  "destination": expected.destination, "order": order, "expires_ms": now_ms() + lifetime_ms}
-        with self._write() as db:
+        with transaction(self.path, write=True) as db:
+            if latest(db)["kind"] not in ("catalogue", "resuming"):
+                return None  # Stop won the race against the browser's fresh observation.
             db.execute("INSERT INTO review VALUES (?, ?, ?, ?, NULL, NULL)",
                        (expected.run_id, expected.revision, canonical(offer), offer["expires_ms"]))
+            append(db, "review", gateway_sequence=gateway_sequence, revision=expected.revision, order=order)
         return offer
+
+    def take_decision(self, offer, expected, site):
+        """Serialize the controller's handoff against controls on the observed review.
+
+        No browser command leaves until both the site grant and the journal commit.
+        A crash here never triggers a retry. Only a fresh read can establish the result.
+        """
+        with transaction(self.path, write=True) as db:
+            step = latest(db)["kind"]
+            if step != "review":
+                return step
+            row = db.execute("SELECT choice, received_ms FROM review WHERE body = ?", (canonical(offer),)).fetchone()
+            if not row or offer["revision"] != expected.revision or offer["run_id"] != expected.run_id:
+                return "refused"
+            remaining = (offer["expires_ms"] - now_ms()) / 1000
+            if remaining <= 0:
+                return "expired"
+            choice, received = row
+            if choice is None:
+                return "waiting"
+            if not 0 <= received < offer["expires_ms"]:
+                return "refused"
+            if not site.decide(expected, choice, profile=site.profile, session_id=site.session_id,
+                               ttl=remaining, deadline=offer["expires_ms"] / 1000):
+                return "refused"
+            if choice == "allow_once":
+                append(db, "saving")
+            return choice
 
     def decision(self, offer):
         with self._write() as db:

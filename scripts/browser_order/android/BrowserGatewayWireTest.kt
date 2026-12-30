@@ -32,6 +32,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.hermesmobile.app.data.BrowserControl
 import org.hermesmobile.app.data.BrowserStep
 import org.hermesmobile.app.data.BrowserReview
 import org.hermesmobile.app.data.BrowserReviewChoice
@@ -254,7 +255,8 @@ class BrowserGatewayActivityTest {
                         assertTrue(viewer.browserTimelineAvailable)
                         val opened = checkNotNull(viewer.readBrowserTimeline(null))
                         assertEquals(listOf(BrowserStep.Received, BrowserStep.GatewayStarted,
-                            BrowserStep.Catalogue, BrowserStep.Review, BrowserStep.Saved), opened.events.map { it.step })
+                            BrowserStep.Catalogue, BrowserStep.Review, BrowserStep.Saving, BrowserStep.Saved),
+                            opened.events.map { it.step })
                         val review = opened.events.single { it.step == BrowserStep.Review }
                         val order = checkNotNull(review.order)
                         assertEquals(3, order.quantity)
@@ -300,21 +302,31 @@ class BrowserGatewayDecisionTest {
         val session = checkNotNull(args.getString("labSession"))
         val password = checkNotNull(args.getString("labPassword"))
         val choice = BrowserReviewChoice.entries.single { it.wire == args.getString("labChoice") }
+        val scenario = checkNotNull(args.getString("labCase"))
+        require(scenario in setOf("phone_ack_lost_after_commit", "deny", "cancel_before_save",
+            "pause_resume", "stop_during_save"))
+        require((scenario == "deny") == (choice == BrowserReviewChoice.Deny))
         val prompt = Base64.decode(checkNotNull(args.getString("labPrompt64")), Base64.DEFAULT).toString(Charsets.UTF_8)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val marker = File(context.filesDir, "gateway-lab-" + nonce)
         val settled = File(context.filesDir, marker.name + "-settled")
+        val committed = File(context.filesDir, marker.name + "-committed")
         val databaseName = "gateway-lab-" + nonce + ".db"
         val preferences = context.getSharedPreferences("credentials", 0)
         val before = preferences.all
         val confirmed = Channel<Pair<BrowserReview, BrowserReviewChoice>>(1)
+        val controls = Channel<BrowserControl>(1)
         var displayed by mutableStateOf<ObservedBrowserTimeline?>(null)
         var offer by mutableStateOf<BrowserReview?>(null)
         compose.setContent {
-            displayed?.let { BrowserActivityCard(it, online = true, review = offer, decide = { review, answer ->
-                offer = null
-                check(confirmed.trySend(review to answer).isSuccess)
-            }) }
+            displayed?.let {
+                BrowserActivityCard(it, online = true, review = offer,
+                    decide = { review, answer ->
+                        offer = null
+                        check(confirmed.trySend(review to answer).isSuccess)
+                    },
+                    control = { command -> check(controls.trySend(command).isSuccess) })
+            }
         }
         val db = Room.databaseBuilder(context, HermesDatabase::class.java, databaseName).build()
         try {
@@ -332,42 +344,81 @@ class BrowserGatewayDecisionTest {
                     val (admissionId, checkpoint) = repository.adopt(inventory.review(session), api, tokens).use { viewer ->
                         val owner = viewer.attachment.snapshot.owner
                         assertEquals(session, owner.sessionId)
+                        assertEquals("default", owner.target.profile)
+                        assertTrue(viewer.browserTimelineAvailable)
                         val admission = checkNotNull(viewer.sendPrompt(prompt) {})
                         marker.writeText("browser_prompt_admitted " + admission.id)
-                        while (last?.latest?.step != BrowserStep.Review) {
-                            delay(150)
-                            last = viewer.readBrowserTimeline(last)
-                        }
-                        val reviewTimeline = checkNotNull(last)
-                        val review = checkNotNull(viewer.readBrowserReview(reviewTimeline))
-                        assertEquals(reviewTimeline.latest?.order, review.order)
-                        compose.runOnIdle {
-                            displayed = ObservedBrowserTimeline(owner, reviewTimeline, SystemClock.elapsedRealtime())
-                            offer = review
-                        }
-                        compose.onNodeWithTag("browser-review-open").performClick()
-                        compose.onNodeWithText(review.destination).assertIsDisplayed()
-                        val action = if (choice == BrowserReviewChoice.AllowOnce) "browser-review-allow" else "browser-review-deny"
-                        compose.onNodeWithTag(action).performClick()
-                        val (tapped, selected) = confirmed.receive()
-                        assertTrue(tapped.same(review))
-                        assertEquals(choice, selected)
                         val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
                         val unlocked = { keyguard != null && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked }
-                        assertTrue(viewer.decideBrowserReview(tapped, selected, unlocked))
-                        val nextStep = if (choice == BrowserReviewChoice.AllowOnce) BrowserStep.Saved else BrowserStep.Denied
-                        while (last?.latest?.step != nextStep) {
-                            delay(120)
-                            last = checkNotNull(viewer.readBrowserTimeline(last))
+                        suspend fun awaitStep(step: BrowserStep): BrowserTimeline {
+                            while (last?.latest?.step != step) {
+                                check(last?.latest?.step?.finished != true) { "Unexpected terminal step before " + step }
+                                delay(120)
+                                last = viewer.readBrowserTimeline(last)
+                            }
+                            val snapshot = checkNotNull(last)
+                            val pending = if (step == BrowserStep.Review) {
+                                checkNotNull(viewer.readBrowserReview(snapshot)).also {
+                                    assertEquals(owner, it.owner)
+                                    assertEquals(snapshot.latest?.order, it.order)
+                                }
+                            } else null
+                            compose.runOnIdle {
+                                displayed = ObservedBrowserTimeline(owner, snapshot, SystemClock.elapsedRealtime())
+                                offer = pending
+                            }
+                            return snapshot
                         }
-                        val snapshot = checkNotNull(last)
-                        compose.runOnIdle {
-                            displayed = ObservedBrowserTimeline(owner, snapshot, SystemClock.elapsedRealtime())
+                        suspend fun tapControl(command: BrowserControl) {
+                            val snapshot = checkNotNull(last)
+                            compose.onNodeWithTag("browser-control-" + command.wire).assertIsDisplayed().performClick()
+                            val selected = controls.receive()
+                            assertEquals(command, selected)
+                            assertTrue(viewer.controlBrowser(snapshot, selected, unlocked))
                         }
-                        if (nextStep == BrowserStep.Denied) {
-                            compose.onNodeWithText("Order declined", substring = true).assertIsDisplayed()
-                            admission.id to null
+
+                        val original = awaitStep(BrowserStep.Review)
+                        val originalOffer = checkNotNull(offer)
+                        if (scenario == "pause_resume") {
+                            tapControl(BrowserControl.Pause)
+                            awaitStep(BrowserStep.Paused)
+                            compose.onNodeWithText("Browser paused", substring = true).assertIsDisplayed()
+                            compose.onNodeWithTag("browser-review-open").assertDoesNotExist()
+                            assertTrue(viewer.readBrowserReview(original) == null)
+                            tapControl(BrowserControl.Resume)
+                            val renewed = awaitStep(BrowserStep.Review)
+                            assertEquals(original.runId, renewed.runId)
+                            assertEquals(listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review),
+                                renewed.events.drop(original.sequence).map { it.step })
+                            assertTrue(checkNotNull(renewed.latest?.revision) > checkNotNull(original.latest?.revision))
+                            assertTrue(originalOffer.id != checkNotNull(offer).id)
+                            assertTrue(viewer.readBrowserReview(original) == null)
+                        }
+
+                        if (scenario == "cancel_before_save") {
+                            tapControl(BrowserControl.Stop)
                         } else {
+                            val review = checkNotNull(offer)
+                            compose.onNodeWithTag("browser-review-open").performClick()
+                            compose.onNodeWithText(review.destination).assertIsDisplayed()
+                            val action = if (choice == BrowserReviewChoice.AllowOnce) "browser-review-allow" else "browser-review-deny"
+                            compose.onNodeWithTag(action).performClick()
+                            val (tapped, selected) = confirmed.receive()
+                            assertTrue(tapped.same(review))
+                            assertEquals(choice, selected)
+                            assertTrue(viewer.decideBrowserReview(tapped, selected, unlocked))
+                        }
+
+                        if (scenario == "stop_during_save") {
+                            awaitStep(BrowserStep.Saving)
+                            compose.onNodeWithText("Saving the order", substring = true).assertIsDisplayed()
+                            // Synchronize only the fault injection. The receipt still has to come from Hermes.
+                            withTimeout(20_000) { while (!committed.isFile) delay(75) }
+                            tapControl(BrowserControl.Stop)
+                        }
+                        if (scenario == "phone_ack_lost_after_commit") {
+                            val snapshot = awaitStep(BrowserStep.Saved)
+                            assertEquals(BrowserStep.Saving, snapshot.events.dropLast(1).last().step)
                             compose.onNodeWithText("Order saved. Checking the receipt.", substring = true).assertIsDisplayed()
                             val saveSequence = checkNotNull(snapshot.latest?.gatewaySequence)
                             val delivery = viewer.observations().first { it.status.cursor.sequence >= saveSequence }
@@ -375,6 +426,37 @@ class BrowserGatewayDecisionTest {
                             val cursor = delivery.status.cursor
                             repository.recordApplied(viewer.receipt.key, owner, cursor)
                             admission.id to CanonicalReplayCheckpoint(owner, cursor)
+                        } else {
+                            val (step, label) = when (scenario) {
+                                "deny" -> BrowserStep.Denied to "Order declined"
+                                "cancel_before_save" -> BrowserStep.Cancelled to "Order cancelled. Nothing was saved."
+                                else -> BrowserStep.Verified to "Saved order verified"
+                            }
+                            val result = awaitStep(step)
+                            assertEquals(original.runId, result.runId)
+                            val expected = when (scenario) {
+                                "deny" -> listOf(BrowserStep.Denied)
+                                "cancel_before_save" -> listOf(BrowserStep.Stopping, BrowserStep.Cancelled)
+                                "pause_resume" -> listOf(BrowserStep.Paused, BrowserStep.Resuming, BrowserStep.Review,
+                                    BrowserStep.Saving, BrowserStep.Saved, BrowserStep.Verified)
+                                "stop_during_save" -> listOf(BrowserStep.Saving, BrowserStep.Reconciling,
+                                    BrowserStep.Saved, BrowserStep.Verified)
+                                else -> error("Unknown scenario")
+                            }
+                            assertEquals(expected, result.events.drop(original.sequence).map { it.step })
+                            compose.onNodeWithText(label, substring = true).assertIsDisplayed()
+                            compose.onNodeWithTag("browser-control-stop").assertDoesNotExist()
+                            val pending = checkNotNull(viewer.pendingPrompt())
+                            assertEquals(admission.id, pending.admissionId)
+                            var receipt = viewer.checkPrompt(pending)
+                            while (receipt.status != SharedPromptStatus.Terminal) {
+                                delay(150)
+                                receipt = viewer.checkPrompt(pending)
+                            }
+                            assertEquals(admission.id, receipt.id)
+                            assertTrue(receipt.reply.isNotBlank())
+                            assertEquals(step == BrowserStep.Verified, receipt.reply.startsWith("Saved ORDER-"))
+                            admission.id to null
                         }
                     }
                     if (checkpoint != null) {
@@ -407,9 +489,11 @@ class BrowserGatewayDecisionTest {
             }
         } finally {
             confirmed.close()
+            controls.close()
             db.close()
             context.deleteDatabase(databaseName)
             settled.delete()
+            committed.delete()
         }
     }
 }

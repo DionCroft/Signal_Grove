@@ -133,7 +133,8 @@ internal data class CanonicalViewerState(
     val browserTimeline: ObservedBrowserTimeline? = null,
     val browserReview: BrowserReview? = null,
     val browserDecisionId: String? = null,
-    val browserDecision: BrowserDecisionFeedback? = null
+    val browserDecision: BrowserDecisionFeedback? = null,
+    val browserControlFeedback: BrowserDecisionFeedback? = null
 ) {
     val busy get()=phase in setOf(CanonicalViewerPhase.Loading,CanonicalViewerPhase.Opening)
     override fun toString()="CanonicalViewerState("+phase+")"
@@ -419,10 +420,47 @@ internal class CanonicalViewerController(
                 }
                 requireCurrent(id, access)
                 if (connection !== link) return
-                state.update { it.copy(browserTimeline = observed, browserReview = review) }
+                state.update {
+                    if (observed.sameBoundary(it.browserTimeline)) it.copy(browserTimeline = observed, browserReview = review)
+                    else it.copy(browserTimeline = observed, browserReview = review,
+                        browserDecisionId = null, browserDecision = null, browserControlFeedback = null)
+                }
                 if (timeline.latest?.step?.finished == true) return
             }
             delay(2_000)
+        }
+    }
+
+    fun controlBrowser(observed: ObservedBrowserTimeline, command: BrowserControl, foregroundUnlocked: () -> Boolean) {
+        val id = generation
+        val access = acceptedContext ?: return
+        val link = connection ?: return
+        val timeline = observed.timeline
+        fun permitted(): Boolean {
+            val view = state.value
+            return current(id, access) && connection === link && view.phase == CanonicalViewerPhase.Following &&
+                view.browserTimeline?.connected == true && observed.sameBoundary(view.browserTimeline) &&
+                observed.owner == link.attachment.snapshot.owner && foregroundUnlocked()
+        }
+        if (!observed.connected || !command.available(timeline.latest?.step) || !permitted()) return
+        val before = state.value
+        if (before.browserControlFeedback != null || !observed.sameBoundary(before.browserTimeline) ||
+            !state.compareAndSet(before, before.copy(browserControlFeedback = BrowserDecisionFeedback.Sending))) return
+        scope.launch {
+            val result = try {
+                if (link.controlBrowser(timeline, command, ::permitted)) BrowserDecisionFeedback.Recorded
+                else BrowserDecisionFeedback.Refused
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: CanonicalReviewChanged) {
+                BrowserDecisionFeedback.Refused
+            } catch (_: Exception) {
+                BrowserDecisionFeedback.Unknown
+            }
+            // Acknowledgement cannot establish cancellation. Only the next journal entry changes the step.
+            if (current(id, access) && connection === link) state.update {
+                if (observed.sameBoundary(it.browserTimeline)) it.copy(browserControlFeedback = result) else it
+            }
         }
     }
 
@@ -430,9 +468,13 @@ internal class CanonicalViewerController(
         val id = generation
         val access = acceptedContext ?: return
         val link = connection ?: return
-        fun permitted() = current(id, access) && connection === link &&
-            state.value.phase == CanonicalViewerPhase.Following &&
-            state.value.browserTimeline?.owner == review.owner && foregroundUnlocked()
+        fun permitted(): Boolean {
+            val view = state.value
+            val observed = view.browserTimeline ?: return false
+            return current(id, access) && connection === link && view.phase == CanonicalViewerPhase.Following &&
+                view.browserControlFeedback == null && observed.connected &&
+                review.matches(observed.owner, observed.timeline) && foregroundUnlocked()
+        }
 
         val before = state.value
         if (!permitted() || !review.same(before.browserReview) || before.browserDecisionId == review.id ||

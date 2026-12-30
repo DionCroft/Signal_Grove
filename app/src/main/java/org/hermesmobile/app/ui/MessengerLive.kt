@@ -206,15 +206,16 @@ internal fun ColumnScope.MessengerSharedThread(
             browser.owner.sessionId == selected.sessionId) {
             val context = LocalContext.current
             val lifecycle = LocalLifecycleOwner.current.lifecycle
+            val foregroundUnlocked = {
+                context.mayPresentPrivateNotification(lifecycle) &&
+                    management.sharedChatSelection(chat.scope, chat.remoteId) == selected
+            }
             BrowserActivityCard(browser, online = started && network.online && following,
                 review = viewer.browserReview?.takeUnless { it.id == viewer.browserDecisionId },
                 feedback = viewer.browserDecision,
-                decide = { review, choice ->
-                    controller.decideBrowserReview(review, choice) {
-                        context.mayPresentPrivateNotification(lifecycle) &&
-                            management.sharedChatSelection(chat.scope, chat.remoteId) == selected
-                    }
-                })
+                decide = { review, choice -> controller.decideBrowserReview(review, choice, foregroundUnlocked) },
+                control = { command -> controller.controlBrowser(browser, command, foregroundUnlocked) },
+                controlFeedback = viewer.browserControlFeedback)
         }
         if (following && !read.older && live.activity?.completedReply == true) MessengerReplyVoice(controller)
         if (!following) viewer.workspaceNotice?.let { ThreadNotice(label(it)) }

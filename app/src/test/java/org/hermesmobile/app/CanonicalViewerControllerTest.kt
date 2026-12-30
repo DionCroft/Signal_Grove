@@ -54,6 +54,11 @@ class CanonicalViewerControllerTest {
         var pending: SharedChatPending? = null
         var recover: suspend (SharedChatPending) -> SharedPromptReceipt? = { null }
         var readReceipt: suspend (SharedChatPending) -> SharedPromptReceipt = { error("Unexpected receipt read") }
+        var browserCommand: suspend (BrowserTimeline, BrowserControl, () -> Boolean) -> Boolean =
+            { _, _, _ -> error("Unexpected browser control") }
+        override suspend fun controlBrowser(
+            timeline: BrowserTimeline, command: BrowserControl, permitted: () -> Boolean
+        ) = browserCommand(timeline, command, permitted)
         var submissions = 0
         var beforeClaim: suspend () -> Unit = {}
         var submit: suspend (String) -> SharedPromptReceipt? = { error("Unexpected prompt submission") }
@@ -234,6 +239,64 @@ class CanonicalViewerControllerTest {
                 })
             })
         }, owner, CanonicalViewerFixtures.cursor, 65_536)
+
+    private fun Harness.savingOrder(): ObservedBrowserTimeline {
+        val event = BrowserObservation(5, 1000, BrowserStep.Saving, null, null, null)
+        val observation = ObservedBrowserTimeline(repo.link.attachment.snapshot.owner,
+            BrowserTimeline("c".repeat(32), 1010, 1005, listOf(event)), 200)
+        viewer.state.value = viewer.state.value.copy(browserTimeline = observation)
+        return observation
+    }
+
+    @Test fun browserStopChecksTheExactBoundaryAndUnlockAgainWhenTheSocketIsReady() = runTest {
+        exercise {
+            opened()
+            val observed = savingOrder()
+            var unlocked = false
+            var checks = 0
+            repo.link.browserCommand = { timeline, command, permitted ->
+                checks++
+                assertEquals(observed.timeline, timeline)
+                assertEquals(BrowserControl.Stop, command)
+                if (!permitted()) throw CanonicalReviewChanged()
+                true
+            }
+            viewer.controlBrowser(observed, BrowserControl.Stop) { unlocked }
+            viewer.controlBrowser(observed.copy(connected = false), BrowserControl.Stop) { true }
+            viewer.controlBrowser(observed.copy(owner = observed.owner.copy(sessionId = "another")), BrowserControl.Stop) { true }
+            viewer.controlBrowser(observed.copy(timeline = observed.timeline.copy(runId = "a".repeat(32))), BrowserControl.Stop) { true }
+            viewer.controlBrowser(observed, BrowserControl.Resume) { true }
+            assertNull(viewer.state.value.browserControlFeedback)
+            unlocked = true
+            viewer.controlBrowser(observed, BrowserControl.Stop) { unlocked }
+            assertEquals(BrowserDecisionFeedback.Sending, viewer.state.value.browserControlFeedback)
+            unlocked = false
+            tests.runCurrent()
+            assertEquals(1, checks)
+            assertEquals(BrowserDecisionFeedback.Refused, viewer.state.value.browserControlFeedback)
+        }
+    }
+
+    @Test fun browserStopNeverClaimsCancellationOrRepeatsWhenItsReplyIsLost() = runTest {
+        exercise {
+            opened()
+            val observed = savingOrder()
+            var issued = 0
+            repo.link.browserCommand = { _, _, permitted ->
+                assertTrue(permitted())
+                issued++
+                throw IOException("Confirmation lost")
+            }
+            repeat(2) { viewer.controlBrowser(observed, BrowserControl.Stop) { true } }
+            tests.runCurrent()
+            viewer.controlBrowser(observed, BrowserControl.Stop) { true }
+            tests.runCurrent()
+            assertEquals(1, issued)
+            assertEquals(BrowserDecisionFeedback.Unknown, viewer.state.value.browserControlFeedback)
+            assertEquals(BrowserStep.Saving, viewer.state.value.browserTimeline?.timeline?.latest?.step)
+            assertEquals(0, repo.link.submissions)
+        }
+    }
 
     @Test fun idleContinuationReadsSettledActivityOnReopenAndDrainsWithHeartbeat() = runTest {
         exercise {

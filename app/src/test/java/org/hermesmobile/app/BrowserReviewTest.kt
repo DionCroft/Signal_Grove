@@ -52,6 +52,16 @@ class BrowserReviewTest {
     }
 
     @Test
+    fun theSameOrderNeedsANewOfferWhenTheReviewChanges() {
+        val parsed = checkNotNull(BrowserReviewProtocol.read(reply(review), owner, timeline, 500))
+        assertTrue(parsed.matches(owner, timeline))
+        assertFalse(parsed.matches(owner.copy(sessionId = "other"), timeline))
+        assertFalse(parsed.matches(owner, timeline.copy(runId = "f".repeat(32))))
+        val refreshed = timeline.copy(events = listOf(timeline.events.single().copy(revision = 3)))
+        assertFalse(parsed.matches(owner, refreshed))
+    }
+
+    @Test
     fun refusesChangedRevisionOrderProfileAndDestination() {
         val incorrect = listOf(
             "revision" to JsonPrimitive(1), "profile" to JsonPrimitive("other"),

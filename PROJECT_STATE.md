@@ -14,7 +14,9 @@
 
 **Browser review.** The [Android review contract](docs/contracts/browser-order-activity-v1.md#review-and-decide) binds Allow once or Deny to an observed order revision, fields, destination and expiry. The Android-originated tests cover one approved save across reconnect and a separate denial with zero writes.
 
-**Next action.** Add pause, resume and stop at confirmed browser boundaries. Verify cancellation before Save, an in-flight stop with receipt reconciliation, and a resumed review with fresh authority before releasing the next action.
+**Browser controls.** [Twelve gateway and five Android emulator trials](docs/VALIDATION.md#browser-pause-and-stop--30-december-2026) verified new authority after Resume, zero submissions on cancellation and one original receipt when Stop arrived during Save. All activity used disposable sessions and a deterministic provider.
+
+**Next action.** Terminate the isolated Android client process after a committed order and before its final acknowledgement. Reopen from persisted state, verify the same conversation, admission and order, and prove no new submission. Keep the production app, gateway and models unchanged.
 
 ## Private messaging · 16 December 2026
 

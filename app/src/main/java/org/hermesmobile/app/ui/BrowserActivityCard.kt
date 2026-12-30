@@ -2,6 +2,7 @@ package org.hermesmobile.app.ui
 
 import android.os.SystemClock
 import android.text.format.DateUtils
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,9 @@ internal data class ObservedBrowserTimeline(
     val readAt: Long,
     val connected: Boolean = true
 ) {
+    fun sameBoundary(other: ObservedBrowserTimeline?) = other != null && owner == other.owner &&
+        timeline.runId == other.timeline.runId && timeline.latest == other.timeline.latest
+
     override fun toString() = "ObservedBrowserTimeline(redacted)"
 }
 
@@ -37,6 +41,20 @@ private enum class BrowserWords(
     Started("Hermes picked up the request", "Hermes 已接手请求", "Hermes yǐ jiēshǒu qǐngqiú"),
     Catalogue("Opened the supply catalogue", "已打开用品目录", "Yǐ dǎkāi yòngpǐn mùlù"),
     Review("Order ready for review", "订单待审核", "Dìngdān dài shěnhé"),
+    Paused("Browser paused", "浏览器已暂停", "Liúlǎnqì yǐ zàntíng"),
+    Resuming("Refreshing the order for review", "正在刷新待审核的订单", "Zhèngzài shuāxīn dài shěnhé de dìngdān"),
+    Saving("Saving the order", "正在保存订单", "Zhèngzài bǎocún dìngdān"),
+    Stopping("Stop requested. Checking the order.", "已请求停止。正在检查订单。", "Yǐ qǐngqiú tíngzhǐ. Zhèngzài jiǎnchá dìngdān."),
+    Reconciling("Stop requested during Save. Checking the receipt.", "保存期间已请求停止。正在核对凭据。", "Bǎocún qījiān yǐ qǐngqiú tíngzhǐ. Zhèngzài héduì píngjù."),
+    Cancelled("Order cancelled. Nothing was saved.", "订单已取消，未保存。", "Dìngdān yǐ qǔxiāo, wèi bǎocún."),
+    Pause("Pause", "暂停", "Zàntíng"),
+    Resume("Resume", "继续", "Jìxù"),
+    Stop("Stop", "停止", "Tíngzhǐ"),
+    CheckReceipt("Stopping now may still leave a saved order. Check the receipt.", "现在停止仍可能保存订单。请核对凭据。", "Xiànzài tíngzhǐ réng kěnéng bǎocún dìngdān. Qǐng héduì píngjù."),
+    ControlSending("Sending request…", "正在发送请求…", "Zhèngzài fāsòng qǐngqiú…"),
+    ControlPending("Request received. Waiting for browser confirmation.", "已收到请求。正在等待浏览器确认。", "Yǐ shōudào qǐngqiú. Zhèngzài děngdài liúlǎnqì quèrèn."),
+    ControlRefused("Request declined. Check the latest step.", "请求被拒绝。请查看最新步骤。", "Qǐngqiú bèi jùjué. Qǐng chákàn zuìxīn bùzhòu."),
+    ControlUnknown("Request status unknown. Check the latest step before trying again.", "请求状态未知。请先查看最新步骤。", "Qǐngqiú zhuàngtài wèizhī. Qǐng xiān chákàn zuìxīn bùzhòu."),
     Saved("Order saved. Checking the receipt.", "订单已保存，正在核对凭据。", "Dìngdān yǐ bǎocún, zhèngzài héduì píngjù."),
     Verified("Saved order verified", "已核实保存的订单", "Yǐ héshí bǎocún de dìngdān"),
     Denied("Order declined", "订单已拒绝", "Dìngdān yǐ jùjué"),
@@ -61,6 +79,12 @@ private fun BrowserStep.words() = when (this) {
     BrowserStep.GatewayStarted -> BrowserWords.Started
     BrowserStep.Catalogue -> BrowserWords.Catalogue
     BrowserStep.Review -> BrowserWords.Review
+    BrowserStep.Paused -> BrowserWords.Paused
+    BrowserStep.Resuming -> BrowserWords.Resuming
+    BrowserStep.Saving -> BrowserWords.Saving
+    BrowserStep.Stopping -> BrowserWords.Stopping
+    BrowserStep.Reconciling -> BrowserWords.Reconciling
+    BrowserStep.Cancelled -> BrowserWords.Cancelled
     BrowserStep.Saved -> BrowserWords.Saved
     BrowserStep.Verified -> BrowserWords.Verified
     BrowserStep.Denied -> BrowserWords.Denied
@@ -72,7 +96,9 @@ internal fun BrowserActivityCard(
     online: Boolean,
     review: BrowserReview? = null,
     feedback: BrowserDecisionFeedback? = null,
-    decide: ((BrowserReview, BrowserReviewChoice) -> Unit)? = null
+    decide: ((BrowserReview, BrowserReviewChoice) -> Unit)? = null,
+    control: ((BrowserControl) -> Unit)? = null,
+    controlFeedback: BrowserDecisionFeedback? = null
 ) {
     val timeline = observation.timeline
     val last = timeline.latest ?: return
@@ -87,8 +113,8 @@ internal fun BrowserActivityCard(
     val elapsed = clock - observation.readAt
     val progress = timeline.progress(online && observation.connected, elapsed)
     val offer = review?.takeIf {
-        online && observation.connected && decide != null && it.owner == observation.owner &&
-            it.order == last.order && last.step == BrowserStep.Review && it.fresh(clock)
+        online && observation.connected && decide != null && controlFeedback == null &&
+            it.matches(observation.owner, timeline) && it.fresh(clock)
     }
     var showReview by remember(offer?.id) { mutableStateOf(false) }
     val warning = when (progress) {
@@ -108,6 +134,14 @@ internal fun BrowserActivityCard(
                 TextButton({ showReview = true }, Modifier.testTag("browser-review-open")) {
                     Text(label(BrowserWords.Inspect))
                 }
+            } else if (controlFeedback != null && !last.step.finished) {
+                val words = when (controlFeedback) {
+                    BrowserDecisionFeedback.Sending -> BrowserWords.ControlSending
+                    BrowserDecisionFeedback.Recorded -> BrowserWords.ControlPending
+                    BrowserDecisionFeedback.Refused -> BrowserWords.ControlRefused
+                    BrowserDecisionFeedback.Unknown -> BrowserWords.ControlUnknown
+                }
+                Text(label(words), style = MaterialTheme.typography.bodySmall)
             } else if (feedback != null && last.step == BrowserStep.Review) {
                 val words = when (feedback) {
                     BrowserDecisionFeedback.Sending -> BrowserWords.Sending
@@ -116,6 +150,25 @@ internal fun BrowserActivityCard(
                     BrowserDecisionFeedback.Unknown -> BrowserWords.Unknown
                 }
                 Text(label(words), style = MaterialTheme.typography.bodySmall)
+            }
+            if (last.step == BrowserStep.Saving) {
+                Text(label(BrowserWords.CheckReceipt), style = MaterialTheme.typography.bodySmall)
+            }
+            if (control != null && online && observation.connected && controlFeedback == null &&
+                BrowserControl.Stop.available(last.step)) {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (command in BrowserControl.entries) {
+                        if (!command.available(last.step)) continue
+                        val words = when (command) {
+                            BrowserControl.Pause -> BrowserWords.Pause
+                            BrowserControl.Resume -> BrowserWords.Resume
+                            BrowserControl.Stop -> BrowserWords.Stop
+                        }
+                        TextButton({ control(command) }, Modifier.testTag("browser-control-" + command.wire)) {
+                            Text(label(words))
+                        }
+                    }
+                }
             }
             warning?.let { Text(label(it), style = MaterialTheme.typography.bodySmall) }
             if (!last.step.finished) {

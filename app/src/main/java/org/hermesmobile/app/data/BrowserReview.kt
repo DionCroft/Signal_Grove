@@ -16,6 +16,11 @@ internal class BrowserReview(
     private val deadline: Long
 ) {
     fun fresh(elapsed: Long) = elapsed in 0 until deadline
+    fun matches(current: CanonicalFeedOwner, timeline: BrowserTimeline): Boolean {
+        val event = timeline.latest?.takeIf { it.step == BrowserStep.Review } ?: return false
+        return owner == current && order == event.order && body["run_id"] == JsonPrimitive(timeline.runId) &&
+            body["revision"] == JsonPrimitive(checkNotNull(event.revision))
+    }
     fun same(other: BrowserReview?) = other != null && owner == other.owner && body == other.body
     override fun toString() = "BrowserReview(redacted)"
 }

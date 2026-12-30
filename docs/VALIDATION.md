@@ -1,6 +1,24 @@
 # Current development validation — audit follow-up
 
 
+## Browser pause and stop · 30 December 2026
+
+The [control evidence](contracts/browser-order-control-evidence.json) covers 12 authenticated host trials and five Android 8 emulator trials. Each used its own disposable Hermes home, order ledger, Chromium profile and conversation. The deterministic provider requested the registered browser tool. The Android instrumentation used the real activity card, native sign-in, session repository and gateway transport. Each trial produced one stored prompt, one reply and a terminal receipt for that same admission.
+
+| Android action | Independently verified outcome |
+| --- | --- |
+| Pause, Resume, Allow once | A new tab supplied revision 2 and a new action. The old offer failed. One click, one submission and one matching receipt followed the new approval. |
+| Stop at review | No clicks, submissions or orders. The review was closed and a fresh receipt request returned 404. |
+| Stop during Save | The site committed before the test enabled the Android tap and held the HTTP confirmation until Stop reached the journal. The next read recovered the one committed order. |
+| Disconnect after Save | A reviewed reattachment recovered the original receipt and timeline without another prompt or Save. |
+| Deny | Zero clicks, submissions and orders. |
+
+The host also tested a recorded Allow overtaken by Pause or Stop before dispatch. Expired, revoked, changed, stale and wrong-profile reviews had no submissions. A separate ten-case reference run included the unauthorized site control, with one refused attempt and no saved row.
+
+The build passed 1,679 JVM tests, 20 Python tests, debug assembly, companion assembly and debug lint with 58 warnings, one hint and zero errors. Early runs exposed a form field shadowing the DOM action property, a provider event that could release the refreshed review early and a Windows startup race while Chromium wrote its port file. The final runs use the resolved form attribute, an event consumed before the next tool and a bounded wait for the file. Both disconnect cases were repeated after restricting the exported activity list to event kinds.
+
+This exercise tests the review boundary and one in-flight effect. It does not establish a browser control lease, arbitrary page corrections, client process-death recovery, physical device performance or model reliability. No production service or release artifact was changed.
+
 ## Android gateway recovery · 30 December 2026
 
 One [opt-in instrumented Android test](../scripts/browser_order/android/BrowserGatewayWireTest.kt) passed on API 26. The app used its actual native callback receiver, management client, ticketed session transport and Room. It followed the reserved lab hostname's redirect with the original authorization parameters and opened the bound default-profile conversation. After one prompt and a partial event, the app saved its checkpoint and closed the connection and database. A fresh review and database instance recovered the terminal event from the saved cursor and verified the same terminal receipt. The isolated gateway recorded one provider admission and one stored user and assistant message. [Evidence and build identity](contracts/browser-gateway-android-evidence.json)
@@ -23,7 +41,7 @@ The debug app originated a prompt on Android 8 in an authenticated disposable He
 
 The signed host matrix also passed normal approval, lost browser confirmation and client loss. The expiry, changed revision and wrong-profile cases recorded zero submissions and orders. Inbox tests checked that a duplicate reads the original decision, that a conflicting choice cannot replace it and that the site keeps the original expiry. The controller validated the same review against the independent order store before releasing Save.
 
-Both debug APKs built. The run passed 1,673 Android JVM tests and 13 Python fixture tests, with zero debug lint errors. The emulator exercised the real review card and app socket through the opt-in instrumentation fixture. The gateway used a deterministic tool sequence. Pause, resume and stop at confirmed browser boundaries remain open. [Evidence](contracts/browser-order-review-evidence.json)
+Both debug APKs built. The run passed 1,673 Android JVM tests and 13 Python fixture tests, with zero debug lint errors. The emulator exercised the real review card and app socket through the opt-in instrumentation fixture. The gateway used a deterministic tool sequence. The later control checks are recorded above. [Evidence](contracts/browser-order-review-evidence.json)
 
 ## Browser activity in Android · 30 December 2026
 

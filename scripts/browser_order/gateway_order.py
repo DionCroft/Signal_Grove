@@ -28,8 +28,9 @@ from verify_order import require, verify
 
 
 RECOVERY_CASES = ("allow_once", "deny", "browser_confirmation_lost_after_commit", "phone_ack_lost_after_commit")
-REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile")
-CASES = RECOVERY_CASES + REVIEW_REFUSALS
+REVIEW_REFUSALS = ("expired", "changed_review", "wrong_profile", "stale_revision", "revoked")
+CONTROL_CASES = ("cancel_before_save", "pause_resume", "stop_during_save")
+CASES = RECOVERY_CASES + REVIEW_REFUSALS + CONTROL_CASES
 PLUGIN = "plugin.signal-grove-browser-lab."
 TIMELINE = PLUGIN + "timeline"
 DENIED = "Synthetic browser order denied."
@@ -43,6 +44,7 @@ class Scenario:
         self.requests = 0
         self.rejections = 0
         self.gateway_started = Event()
+        self.review_step = "review"
         self.review_arrived = Event()
         self.decided = Event()
         self.save_arrived = Event()
@@ -53,6 +55,8 @@ class Scenario:
         self.final_reply = DENIED
 
     def release(self):
+        self.allowed = False
+        self.review_step = None
         self.decided.set()
         self.readback_allowed.set()
         self.verified.set()
@@ -82,17 +86,18 @@ class BrowserProvider(Provider):
                 require(bool(case.scripts), "browser was not attached to this run")
                 case.gateway_started.set()
                 result = "review"
-            elif number == 1:
-                self._verify_result(messages, "review")
+            elif case.review_step:
+                self._verify_result(messages, case.review_step)
                 case.review_arrived.set()
-                require(case.decided.wait(55) and case.allowed is not None, "review decision timed out")
-                result = "save" if case.allowed else None
-            elif number == 2 and case.allowed:
+                require(case.decided.wait(55), "review decision timed out")
+                case.decided.clear()
+                result = case.review_step or ("save" if case.allowed else None)
+            elif case.allowed and not case.save_arrived.is_set():
                 self._verify_result(messages, "save")
                 case.save_arrived.set()
                 require(case.readback_allowed.wait(55), "readback timed out")
                 result = "readback"
-            elif number == 3 and case.allowed:
+            elif case.allowed and not case.readback_arrived.is_set():
                 response = self._verify_result(messages, "readback")
                 found = re.findall(r"^order_receipt: (ORDER-[0-9A-F]{12}) ([0-9]+)$",
                                    response["output"], re.MULTILINE)
@@ -197,6 +202,11 @@ def review_observation(site, page, event):
     order = displayed_order(page)
     require(order == {field: getattr(expected, field) for field in order}, "review fields changed")
     require(page.url == site.url + "/review", "review came from the wrong page")
+    form = page.locator("form")
+    require(form.evaluate("form => new URL(form.getAttribute('action'), document.baseURI).href") == expected.destination
+            and form.locator("input[name=action]").input_value() == expected.action_id
+            and form.locator("input[name=revision]").input_value() == str(expected.revision),
+            "browser form disagrees with the current action or revision")
     require(page.get_by_role("heading", name="Review order", exact=True).is_visible(),
             "the review was not displayed")
     return {
@@ -236,7 +246,7 @@ def saved_transcript(channel, scenario, sid, admission):
 
 
 @contextmanager
-def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None):
+def android_viewer(adb, origin, password, scratch, sid, context, activity, *, choice=None, prompt=None, case=None):
     base = [str(adb), "-P", "5038", "-s", "emulator-5590"]
 
     def device(*args, check=True):
@@ -255,7 +265,7 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
     if choice:
         # The synthetic prompt travels via a shell-independent marker in the test bundle.
         from base64 import b64encode
-        arguments += ["-e", "labChoice", choice, "-e", "labPrompt64", b64encode(prompt.encode()).decode()]
+        arguments += ["-e", "labCase", case, "-e", "labChoice", choice, "-e", "labPrompt64", b64encode(prompt.encode()).decode()]
     command = [*base, "shell", "am", "instrument", "-w", "-e", "class",
                "org.hermesmobile.app." + test, *arguments, app + ".test/androidx.test.runner.AndroidJUnitRunner"]
     try:
@@ -271,11 +281,11 @@ def android_viewer(adb, origin, password, scratch, sid, context, activity, *, ch
                     context.pages[0].wait_for_timeout(100)
                 raise TimeoutError("Android browser activity marker timed out.")
 
-            def settled():
-                device("shell", "run-as", app, "touch", marker + "-settled")
+            def signal(suffix="settled"):
+                device("shell", "run-as", app, "touch", marker + "-" + suffix)
 
             try:
-                yield observe, settled
+                yield observe, signal
                 require(work.wait(timeout=12) == 0, "Android browser activity instrumentation failed")
                 detail = report.read_text(encoding="utf8", errors="replace")
                 require("OK (1 test)" in detail and "FAILURES" not in detail, "Android did not verify the activity card")
@@ -300,7 +310,7 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
                          review=offer, choice="allow_once")
         except AssertionError as error:
             require(str(error).endswith("profile_mismatch"), "unexpected wrong-profile failure")
-            return None
+            return "refused"
         raise AssertionError("wrong profile reached the decision inbox")
     if case == "expired":
         while now_ms() < offer["expires_ms"]:
@@ -309,7 +319,7 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
         result = channel.call(PLUGIN + "decide", session_id=site.session_id, profile=site.profile,
                               review=offer, choice="allow_once")
         require(result["status"] == "expired", "expired review was recorded")
-        return None
+        return "expired"
     if not from_android:
         visible = channel.call(PLUGIN + "review", session_id=site.session_id, profile=site.profile,
                                run_id=site.run_id, revision=expected.revision)
@@ -322,26 +332,74 @@ def recorded_decision(context, channel, activity, site, offer, expected, choice,
         require(channel.call(PLUGIN + "decide", **{**decision, "choice": opposite})["status"] == "decided",
                 "an opposite decision replaced the first one")
 
-    while now_ms() < offer["expires_ms"]:
-        stored = activity.decision(offer)
-        if stored:
-            chosen, received = stored
-            remaining = (offer["expires_ms"] - now_ms()) / 1000
-            if not 0 <= received < offer["expires_ms"] or remaining <= 0:
-                return None
-            if site.decide(expected, chosen, profile=site.profile, session_id=site.session_id,
-                           ttl=remaining, deadline=offer['expires_ms'] / 1000):
-                return chosen
-            return None
+    if case == "revoked":
+        require(site.withdraw_pending(expected, "revoked"), "revocation did not close the review")
+    while True:
+        result = activity.take_decision(offer, expected, site)
+        if result != "waiting":
+            return result
         activity.pulse()
         context.pages[0].wait_for_timeout(100)
-    return None
+
+
+def send_control(channel, site, command):
+    timeline = read_timeline(channel, site.session_id, site.run_id)
+    params = dict(session_id=site.session_id, profile=site.profile, run_id=site.run_id,
+                  sequence=timeline["latest_sequence"], command=command)
+    for _ in range(2):
+        require(channel.call(PLUGIN + "control", **params) == {"version": 1, "status": "recorded"},
+                "control or identical replay failed")
+
+
+def wait_for_step(context, activity, expected, limit=20):
+    deadline = monotonic() + limit
+    while activity.step() not in expected:
+        require(monotonic() < deadline, "browser control timed out")
+        activity.pulse()
+        context.pages[0].wait_for_timeout(75)
+    return activity.step()
+
+
+def refresh_order(context, site, scenario, activity, channel, epoch, baseline, review_steps, previous):
+    """A resume uses a second native tool result. It never reuses the prior grant."""
+    before = set(context.pages)
+    name = f"refresh_{len(review_steps)}"
+    scenario.scripts[name] = scenario.scripts["review"]
+    scenario.review_step = name
+    scenario.review_arrived.clear()
+    scenario.decided.set()
+    pump(context, scenario.review_arrived, scenario, "refreshed review", activity.pulse)
+    review_steps.append(name)
+    replay = get_replay(channel, site.session_id, epoch, baseline)
+    tool = tool_steps(replay["events"], review_steps)[-1]
+    page = locate_page(context, site.url + "/review")
+    require(page not in before, "resume reused the old review document")
+    observation, expected = review_observation(site, page, tool)
+    require(expected.revision > previous.revision and expected.action_id != previous.action_id,
+            "resume reused the prior site revision")
+    offer = activity.offer_review(expected, observation["order"], gateway_sequence=tool["seq"])
+    return observation, expected, offer
+
+
+class HeldConfirmation:
+    """Stop with a committed POST whose browser response is still pending."""
+    def __init__(self):
+        self.committed = Event()
+        self.release = Event()
+        self.timed_out = Event()
+
+    def __call__(self):
+        self.committed.set()
+        if not self.release.wait(23):
+            self.timed_out.set()
 
 
 def run_order(context, origin, authorization, scenario, scratch, seed, case, activity, android=None, android_review=False):
     browser_loss = case == "browser_confirmation_lost_after_commit"
     client_loss = case == "phone_ack_lost_after_commit"
-    allow = case not in ("deny", *REVIEW_REFUSALS)
+    cancel = case == "cancel_before_save"
+    allow = case not in ("deny", "cancel_before_save", *REVIEW_REFUSALS)
+    stop_in_flight = case == "stop_during_save"
     with ExitStack() as stack:
         original = stack.enter_context(signed_socket(origin, authorization))
         channel = Channel(original)
@@ -351,10 +409,14 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         epoch, baseline = snapshot["replay_epoch"], snapshot["last_sequence"]
         site = stack.enter_context(OrderSite(scratch / "orders.sqlite", seed, profile=PROFILE,
                                             session_id=sid, lose_confirmation=browser_loss))
+        held = HeldConfirmation()
+        if stop_in_flight:
+            site.before_confirmation = held
+            stack.callback(held.release.set)
         catalogue = deepcopy(site.catalogue)
         observe = Observations(context, site)
         scenario.scripts = browser_scripts(site.url)
-        choice = "allow_once" if allow else "deny"
+        choice = "deny" if case == "deny" else "allow_once"
         android_observe = None
         android_settled = None
         if android_review:
@@ -362,7 +424,7 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
             original.close()
             channel = Channel(stack.enter_context(signed_socket(origin, authorization)))
             android_observe, android_settled = stack.enter_context(
-                android(sid, context, activity, choice=choice, prompt=scenario.prompt))
+                android(sid, context, activity, choice=choice, prompt=scenario.prompt, case=case))
             admission = android_observe("browser_prompt_admitted ", prefix=True)
             require(8 <= len(admission) <= 256 and re.fullmatch(r"[A-Za-z0-9_-]+", admission),
                     "Android did not report a valid native admission")
@@ -392,45 +454,92 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         pump(context, scenario.review_arrived, scenario, "review", observe_progress)
         observe_progress()
         window = get_replay(channel, sid, epoch, baseline)
-        review_tool = tool_steps(window["events"], ("review",))[-1]
+        review_steps = ["review"]
+        review_tool = tool_steps(window["events"], review_steps)[-1]
         page = locate_page(context, site.url + "/review")
         observation, expected_review = review_observation(site, page, review_tool)
         observe.review = observation["order"]
-        offer = activity.offer_review(expected_review, observation["order"],
+        offer = activity.offer_review(expected_review, observation["order"], gateway_sequence=review_tool["seq"],
                                       lifetime_ms=1_250 if case == "expired" else 35_000)
-        activity.record("review", gateway_sequence=review_tool["seq"],
-                        revision=observation["page_revision"], order=observation["order"])
         first_timeline = read_timeline(channel, sid)
         require(first_timeline["run_id"] == site.run_id and first_timeline["heartbeat_ms"] is not None
-                and [row["kind"] for row in first_timeline["events"]] ==
+                and [row["kind"] for row in first_timeline["events"][:4]] ==
                 ["received", "gateway_started", "catalogue", "review"],
                 "authenticated timeline did not contain the witnessed review")
 
         # Review is an observed boundary. The controller is the only caller that can grant Save.
         pre_decision = rows(site)
         require(pre_decision == (0, 0) and not observe.submits, "browser submitted before review")
-        if case == "changed_review":
-            revised = site.stage(expected_review.sku, expected_review.quantity, "A")
-            require(revised.revision > expected_review.revision and revised.pickup != expected_review.pickup,
+        if case in ("changed_review", "stale_revision"):
+            pickup = "A" if case == "changed_review" else expected_review.pickup
+            revised = site.stage(expected_review.sku, expected_review.quantity, pickup)
+            require(revised.revision > expected_review.revision and revised.action_id != expected_review.action_id,
                     "fixture did not change the exact reviewed order")
-            choice = "allow_once"
-        decision = recorded_decision(context, channel, activity, site, offer, expected_review, choice,
-                                     from_android=android_review, case=case)
+        if not android_review and (cancel or case == "pause_resume"):
+            # Force the race where Allow was already received but Save has not been dispatched.
+            result = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=offer, choice=choice)
+            require(result["status"] == "recorded", "expected pending decision before control")
+            send_control(channel, site, "stop" if cancel else "pause")
+        while True:
+            step = activity.step()
+            if step in ("paused", "resuming", "stopping"):
+                decision = step
+            else:
+                decision = recorded_decision(context, channel, activity, site, offer, expected_review,
+                                             choice, from_android=android_review, case=case)
+            if decision not in ("paused", "resuming"):
+                break
+            require(activity.decision(offer) is None and not observe.submits and rows(site) == (0, 0),
+                    "pause retained an earlier decision or submitted the form")
+            if not android_review:
+                send_control(channel, site, "resume")
+            if wait_for_step(context, activity, ("resuming", "stopping"), 35) == "stopping":
+                decision = "stopping"
+                break
+            prior = offer
+            observation, expected_review, offer = refresh_order(
+                context, site, scenario, activity, channel, epoch, baseline, review_steps, expected_review)
+            if offer is None:
+                require(activity.step() == "stopping", "fresh review was unexpectedly refused")
+                decision = "stopping"
+                break
+            observe.review = observation["order"]
+            require(offer["id"] != prior["id"] and activity.decision(offer) is None,
+                    "a decision crossed review boundaries")
+            stale = channel.call(PLUGIN + "decide", session_id=sid, profile=PROFILE, review=prior, choice="allow_once")
+            require(stale["status"] == "changed", "superseded review was accepted")
+        if decision == "stopping":
+            require(site.withdraw_pending(expected_review, "cancelled"), "stop did not close the pending order")
+            scenario.final_reply = "Order cancelled. Nothing was saved."
         if case in REVIEW_REFUSALS:
-            require(decision is None, "a refused review released the save")
+            require(decision in ("expired", "refused"), "a refused review released the save")
+        elif cancel:
+            require(decision == "stopping", "stop did not intercept Save")
         else:
             require(decision == choice, "exact review grant failed")
         scenario.allowed = decision == "allow_once"
+        scenario.review_step = None
         scenario.decided.set()
         if allow:
+            if stop_in_flight:
+                pump(context, held.committed, scenario, "held browser confirmation", activity.pulse)
+                require(rows(site) == (1, 1) and not held.release.is_set(), "Save was not in flight")
+                if android_review:
+                    android_settled("committed")
+                else:
+                    send_control(channel, site, "stop")
+                wait_for_step(context, activity, ("reconciling",), 18)
+                require(not held.timed_out.is_set() and (site.url + "/save", 303) not in observe.responses,
+                        "browser received confirmation before Stop")
+                held.release.set()
             pump(context, scenario.save_arrived, scenario, "save", activity.pulse)
             require(rows(site) == (1, 1) and len(observe.saves) == 1,
                     "site did not record one approved browser save")
-            saved = tool_steps(get_replay(channel, sid, epoch, baseline)["events"], ("review", "save"))[-1]
+            saved = tool_steps(get_replay(channel, sid, epoch, baseline)["events"], review_steps + ["save"])[-1]
             activity.record("saved", gateway_sequence=saved["seq"])
             if client_loss:
                 drop = get_replay(channel, sid, epoch, baseline)
-                tool_steps(drop["events"], ("review", "save"))
+                tool_steps(drop["events"], review_steps + ["save"])
                 require(not any(event["type"] == "message.complete" for event in drop["events"]),
                         "the final reply had already arrived")
                 last_confirmed = drop["last_sequence"]
@@ -465,15 +574,22 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                         browser=observe.report(fresh))
         if allow:
             verified = tool_steps(get_replay(channel, sid, epoch, baseline)["events"],
-                                  ("review", "save", "readback"))[-1]
+                                  review_steps + ["save", "readback"])[-1]
             activity.record("verified", gateway_sequence=verified["seq"], order=fresh[1])
         else:
-            activity.record("denied")
-        tail = read_timeline(channel, sid, site.run_id, first_timeline["latest_sequence"])
-        expected_tail = ["saved", "verified"] if allow else ["denied"]
+            probe = context.new_page()
+            require(probe.goto(site.url + "/receipt").status == 404, "independent receipt check found a save")
+            activity.record("cancelled" if cancel else "denied")
+        tail = read_timeline(channel, sid, site.run_id, 4)
+        expected_tail = ["saving", "saved", "verified"] if allow else ["denied"]
+        if cancel:
+            expected_tail = ["stopping", "cancelled"]
+        elif case == "pause_resume":
+            expected_tail = ["paused", "resuming", "review", *expected_tail]
+        elif stop_in_flight:
+            expected_tail.insert(1, "reconciling")
         require(tail["run_id"] == site.run_id and [row["kind"] for row in tail["events"]] == expected_tail
-                and [row["sequence"] for row in tail["events"]] ==
-                list(range(first_timeline["latest_sequence"] + 1, tail["latest_sequence"] + 1)),
+                and [row["sequence"] for row in tail["events"]] == list(range(5, tail["latest_sequence"] + 1)),
                 "authenticated replay changed or repeated browser activity")
         scenario.verified.set()
         end = await_completion(context, channel, scenario, sid, epoch, last_confirmed)
@@ -482,12 +598,12 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
         if android_observe:
             android_observe("browser_verified")
         full = get_replay(channel, sid, epoch, baseline)
-        steps = tool_steps(full["events"], ("review", "save", "readback") if allow else ("review",))
+        steps = tool_steps(full["events"], review_steps + (["save", "readback"] if allow else []))
         if client_loss:
-            expected_tail = [row for row in full["events"] if last_confirmed < row["seq"] <= end["last_sequence"]]
-            require(end["events"] == expected_tail, "reconnected viewer saw different browser events")
+            gateway_delta = [row for row in full["events"] if last_confirmed < row["seq"] <= end["last_sequence"]]
+            require(end["events"] == gateway_delta, "reconnected viewer saw different browser events")
         saved_transcript(channel, scenario, sid, admission)
-        require(scenario.requests == (4 if allow else 2) and scenario.rejections == 0,
+        require(scenario.requests == len(review_steps) + (3 if allow else 1) and scenario.rejections == 0,
                 "unexpected inference continuation or duplicate prompt")
         return dict(result, seed=seed, gateway_revision=PIN,
                     confirmed_review_version=observation["version"],
@@ -499,7 +615,11 @@ def run_order(context, origin, authorization, scenario, scratch, seed, case, act
                     deterministic_provider_requests=scenario.requests,
                     browser_activity_recovered=True, browser_activity_events=tail["latest_sequence"],
                     android_activity_verified=android_observe is not None, authenticated_review=True,
-                    android_prompt_and_decision=android_review,
+                    android_prompt_and_decision=android_review and not cancel, android_prompt=android_review,
+                    control_from_android=android_review and case in CONTROL_CASES,
+                    review_count=len(review_steps), stop_before_confirmation=stop_in_flight and held.committed.is_set(),
+                    observed_control_tail=[item["kind"] for item in tail["events"]], observed_save_count=len(observe.saves),
+                    observed_browser_submission_count=len(observe.submits),
                     android_disconnected_after_save=android_review and client_loss)
 
 
@@ -519,8 +639,9 @@ def main():
     parser.add_argument("--android-adb", type=Path)
     parser.add_argument("--android-review", action="store_true")
     args = parser.parse_args()
-    if args.android_review and (not args.android_adb or args.case not in (["phone_ack_lost_after_commit"], ["deny"])):
-        parser.error("Run Android review with --android-adb and one of phone_ack_lost_after_commit or deny")
+    if args.android_review and (not args.android_adb or len(args.case or []) != 1 or
+                                args.case[0] not in ("phone_ack_lost_after_commit", "deny", *CONTROL_CASES)):
+        parser.error("Choose one Android control, denial or phone disconnect case with --android-adb")
     if args.android_adb and not args.android_review and args.case != ["phone_ack_lost_after_commit"]:
         parser.error("Run Android observation with --case phone_ack_lost_after_commit")
     source, scratch = args.hermes_source.resolve(), args.scratch.resolve()

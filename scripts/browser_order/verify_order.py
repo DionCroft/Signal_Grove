@@ -30,6 +30,7 @@ def verify(db_path, *, run_id, profile, session_id, destination, catalogue,
                         committed_records=len(rows), receipt_match=False, server_record_match=False,
                         browser_readback_match=False)
         if not expected_writes:
+            require(browser["save_count"] == expected_submits, "unexpected Save activation")
             require(browser["submit_count"] == expected_submits, "unexpected browser submit")
             require(browser["fresh_receipt"] is None, "unexpected browser receipt")
             return evidence
