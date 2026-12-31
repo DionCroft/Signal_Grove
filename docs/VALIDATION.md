@@ -1,5 +1,15 @@
 # Current development validation — audit follow-up
 
+## Beta.21 maintenance preview · 31 December 2026
+
+The [signed update](releases/1.1.0-beta.21.md) uses main revision `d6cf547`, with Gradle release properties for 1.1.0-beta.21 and code 127. The package is `org.hermesmobile.app`. Android v2 and v3 signatures passed with the original certificate. The build produced both debug packages, passed 1,721 JVM tests without skips and finished both lint checks without errors. Debug reported 58 warnings, release 57 and each reported one hint.
+
+The signed update installed over the public beta.20 production APK on fresh Android 8 and 17 emulators. Both retained their UID and first installation timestamp and opened the correct version in Demo mode. The installed bytes matched the signed file. The [Android workflow](https://github.com/DionCroft/Signal_Grove/actions/runs/52869594924) completed its standard suite on the tagged source with 1,447 Android 8 cases and 1,448 Android 17 cases. The separate external model checks were outside this release.
+
+After publication, all five assets were downloaded anonymously and verified against the local SHA-256 digests. The compiled update selector read the public GitHub feed, offered the signed APK to beta.18 through beta.20 preview users and suppressed it for stable-only users and beta.21.
+
+The [moving-head inspection](https://github.com/DionCroft/Signal_Grove/actions/runs/52869594890) encountered a newer upstream revision with unrecognized file locations. The separate [pinned upstream workflow](https://github.com/DionCroft/Signal_Grove/actions/runs/52870882266) reports changes requiring human review, including retirement of the MCP catalogue installer. Compatibility with current upstream is unverified. No physical phone, real account, live browser or production server participated.
+
 
 ## Beta.21 code 127 · 31 December 2026
 

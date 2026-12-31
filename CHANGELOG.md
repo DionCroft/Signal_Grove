@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0-beta.21 · Maintenance preview
+
+- Added support for the new Hermes scheduling schema route under the same management address. Updated the production package to version code 127. Verified signed upgrades from beta.20 on Android 8 and 17 emulators.
+- Added lab-only browser activity, review and receipt handling to the shared source. Live browser control stays disabled in this release.
+- [Update instructions and upstream limitations](docs/releases/1.1.0-beta.21.md).
+
+## 1.1.0-beta.20 · Private messaging preview
+
+- Added conversation delivery checks, Android sharing and server-dependent attachment and inbox support. [Known limits and device checks](docs/releases/1.1.0-beta.20.md).
+
 ## 1.1.0-beta.19 · Integrated Messenger
 
 - Open Messenger from Home or Chat. Search, reconnect and check receipts in an existing Hermes conversation.

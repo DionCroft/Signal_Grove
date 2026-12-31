@@ -1,5 +1,11 @@
 # Signal Grove screenshots
 
+## Beta.21 on Android 17
+
+The signed production app opened in Demo mode after an in-place upgrade from beta.20.
+
+<img src="screenshots/beta21-home.png" width="340" alt="Signal Grove beta.21 home screen with the garden, New conversation and Messenger controls">
+
 ## Beta.16 branding
 
 The signed preview on a wide Android 17 emulator.

@@ -1,5 +1,7 @@
 # Version goals
 
+**Preview checkpoint.** [Beta.21](docs/releases/1.1.0-beta.21.md) updates the Android production package. Newer Hermes management interfaces still need review. [Browser control](docs/BROWSER_BUILD_PLAN.md) remains experimental. Physical testing is deferred.
+
 Versions are completed in order with one active version goal at a time. A goal requires implemented controls, relevant tests/build/lint, honest documentation and a reviewed public release. Unsupported backend features remain explicit. Server data, credentials and signing material never enter Git.
 
 | Version | Scope | Status |

@@ -1,5 +1,9 @@
 # Current feature and validation matrix
 
+## Beta.21 preview
+
+The [maintenance preview](releases/1.1.0-beta.21.md) preserves Messenger and local AI. The experimental browser controller requires the [isolated debug lab](BROWSER_BUILD_PLAN.md). No phone model is allowed to operate a browser in this release.
+
 ## Published beta.16 preview
 
 The wide rail displays the launcher logo. Settings → About & security

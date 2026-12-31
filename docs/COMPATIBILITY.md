@@ -1,5 +1,9 @@
 # Compatibility and protocol scope
 
+## Beta.21 on Android 8 and later
+
+Both signed emulator upgrades from beta.20 passed. This release does not extend the supported server range. The [upstream inspection](https://github.com/DionCroft/Signal_Grove/actions/runs/52870882266) found changes requiring human review. Signal Grove now supports both schema paths for scheduling. Newer Hermes versions retired MCP catalogue installation. Do not rely on the former installer. Check the capabilities of your own host. [Preview notes](releases/1.1.0-beta.21.md)
+
 ## Signal Grove beta.16 preview
 
 Android 8 and later can install the signed preview. The matching production

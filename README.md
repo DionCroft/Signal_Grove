@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.20/hermes-agent-mobile-1.1.0-beta.20.apk"><strong>Download beta.20 preview APK</strong></a>
+  <a href="https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.21/hermes-agent-mobile-1.1.0-beta.21.apk"><strong>Download beta.21 preview APK</strong></a>
   · <a href="https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0">Stable release</a>
   · <a href="docs/SETUP_GUIDE.md">Setup guide</a>
 </p>
@@ -24,7 +24,7 @@
 
 ## Browser lab · Review an order from Android
 
-In the [isolated demo](docs/BROWSER_BUILD_PLAN.md), Hermes opens a test catalogue and Android shows the order for approval. Change the pickup and Hermes brings back a fresh review. If confirmation is lost, Signal Grove checks the original receipt. The [emulator handoff tests](docs/VALIDATION.md#android-browser-control-handoff--30-december-2026) also cover switching control between devices. These checks use scripted actions on a disposable site. The downloadable beta.20 retains the [existing messaging flow](docs/PRIVATE_MESSAGING_P0.md).
+In the [isolated demo](docs/BROWSER_BUILD_PLAN.md), Hermes opens a test catalogue and Android shows the order for approval. Change the pickup and Hermes brings back a fresh review. If confirmation is lost, Signal Grove checks the original receipt. The [emulator handoff tests](docs/VALIDATION.md#android-browser-control-handoff--30-december-2026) also cover switching control between devices. These checks use scripted actions on a disposable site. The downloadable beta.21 retains the [existing messaging flow](docs/PRIVATE_MESSAGING_P0.md).
 
 [How this complements the official Hermes app](docs/HERMES_MOBILE_COMPATIBILITY.md) · [Benchmark case](docs/contracts/browser-order-v1.json)
 
@@ -34,7 +34,7 @@ Signal Grove runs on **Android 8.0 and later**. It is an independent community a
 
 | Channel | Version | Download |
 | --- | --- | --- |
-| **Preview** | **1.1.0-beta.20**, version code 125 | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.20/hermes-agent-mobile-1.1.0-beta.20.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.20) |
+| **Preview** | **1.1.0-beta.21**, version code 127, 114.5 MiB | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.1.0-beta.21/hermes-agent-mobile-1.1.0-beta.21.apk) · [Release notes and checksums](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.1.0-beta.21) |
 | **Stable** | **1.0.0** | [Production APK](https://github.com/DionCroft/Signal_Grove/releases/download/v1.0.0/hermes-agent-mobile-1.0.0.apk) · [Release notes and assets](https://github.com/DionCroft/Signal_Grove/releases/tag/v1.0.0) |
 
 For an in-place update, install the matching production APK over your existing production installation. Matching the package and signing key preserves its data. Preview builds with the updater can check **Settings → App updates**. Enable **Include preview releases** to find betas, review the download, and confirm the installation in Android. [Update and migration guide](docs/APP_UPDATES.md)
@@ -56,7 +56,11 @@ For an in-place update, install the matching production APK over your existing p
 
 Hermes controls depend on the connected runtime, authentication, and configured capabilities. Workspace browsing also needs an enrolled worker. The [compatibility guide](docs/COMPATIBILITY.md) and [feature matrix](docs/FEATURES.md) explain availability by area.
 
-## New in beta.20 · Private messaging preview
+## Beta.21 · Maintenance preview
+
+This [signed Android update](docs/releases/1.1.0-beta.21.md) was checked over beta.20 on Android 8 and Android 17 emulators. Messenger and offline AI retain the beta.20 workflow. The experimental browser controller remains confined to debug builds and an isolated gateway. Scheduled job review supports both the original and newer authenticated Hermes schema paths. The MCP catalogue is retired on newer hosts. [Compatibility notes](docs/COMPATIBILITY.md)
+
+## Beta.20 · Private messaging preview
 
 Open an existing conversation and choose **Continue in Hermes**. Review shared text or files before sending. After a disconnect, check delivery in the original conversation. The tested phone retained one prompt and reply after a cold restart. Sign-in on Xiaomi may need a floating window, and VPN recovery can require manual reconnection.
 
@@ -96,7 +100,11 @@ The LFM3 context limit is 4,096 tokens.
 · [Beta.17 release evidence](docs/releases/1.1.0-beta.17.md)
 · [Open acceptance work](https://github.com/DionCroft/Signal_Grove/blob/feat/offline-workspace/docs/GOAL.md#active-scope--27-november-2026)
 
-## Release verification
+## Beta.21 verification
+
+The [Android suite](https://github.com/DionCroft/Signal_Grove/actions/runs/52869594924) passed all 1,447 Android 8 cases and 1,448 Android 17 cases. All 1,721 local JVM tests passed. Both emulators upgraded from beta.20 with the original signing certificate. The [Hermes compatibility review](docs/contracts/2026-12-31-hermes-source-review.md) is still open.
+
+## Beta.17 release verification
 
 The beta.17 APK is **104.3 MB**. The build passed **1,279 JVM tests**,
 **1,281 Android 8 cases**, and **1,282 Android 17 cases**. The original-key
