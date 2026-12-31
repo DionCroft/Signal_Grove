@@ -35,6 +35,62 @@ class CronCreationTest {
         assertTrue(runCatching {CronCreateContract.parse(falseOnly)}.exceptionOrNull() is CronCreationUnsupported)
         assertTrue(runCatching {(contract.fields as MutableSet<String>).add("unexpected")}.isFailure)
     }
+    @Test fun schemaDiscoveryUsesOnlyTheSameManagementPrefixOnRouteAbsence() = runBlocking {
+        val shell = """<!doctype html><title>Hermes Agent - Dashboard</title><div id="root"></div>"""
+        for (legacy in listOf(
+            MockResponse().setResponseCode(404),
+            MockResponse().setResponseCode(405),
+            MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody(shell)
+        )) {
+            MockWebServer().use { server ->
+                val api = ManagementClient(server.url("private/base/").toString(), true, true)
+                val tokens = ManagementTokens("schema-fixture", "unused", "password", "fixture", 4102444800L)
+                server.enqueue(legacy)
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(schema().toString()))
+                val discovered = api.cronSchema(tokens)
+                assertEquals(schema(), discovered)
+                assertEquals(CronCreateContract.parse(schema()).signature, CronCreateContract.parse(discovered).signature)
+                assertEquals(2, server.requestCount)
+                for (suffix in listOf("openapi.json", "api/openapi.json")) {
+                    val get = server.takeRequest()
+                    assertEquals("GET", get.method)
+                    assertEquals("/private/base/$suffix", get.path)
+                    assertEquals("Bearer schema-fixture", get.getHeader("Authorization"))
+                }
+            }
+        }
+    }
+
+    @Test fun schemaDiscoveryRejectsAuthRedirectsBadBodiesAndRepeatedFallback() = runBlocking {
+        for (first in listOf(
+            MockResponse().setResponseCode(401), MockResponse().setResponseCode(403),
+            MockResponse().setResponseCode(429), MockResponse().setResponseCode(500),
+            MockResponse().setResponseCode(302).setHeader("Location", "/elsewhere"),
+            MockResponse().setHeader("Content-Type", "application/json").setBody("{bad"),
+            MockResponse().setHeader("Content-Type", "text/html").setBody("<html>Sign in</html>"),
+            MockResponse().setHeader("Content-Type", "text/html")
+                .setBody("""<title>Hermes Agent - Dashboard</title><div id="root"><form>Sign in</form></div>""")
+        )) {
+            MockWebServer().use { server ->
+                val api = ManagementClient(server.url("dashboard/").toString(), true, true)
+                val tokens = ManagementTokens("schema-fixture", "unused", "password", "fixture", 4102444800L)
+                server.enqueue(first)
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{}"))
+                assertTrue(runCatching { api.cronSchema(tokens) }.isFailure)
+                assertEquals(1, server.requestCount)
+            }
+        }
+        MockWebServer().use { server ->
+            val api = ManagementClient(server.url("dashboard/").toString(), true, true)
+            val tokens = ManagementTokens("schema-fixture", "unused", "password", "fixture", 4102444800L)
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(404)) }
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{}"))
+            val error = runCatching { api.cronSchema(tokens) }.exceptionOrNull()
+            assertEquals(404, (error as HermesHttpException).code)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
     @Test fun exactProfileQueryAndLiteralPausedBodyUseOnlyManagementAuthentication()=runBlocking {
         MockWebServer().use {server ->
             repeat(3) {server.enqueue(MockResponse().setHeader("Content-Type","application/json").setBody("{}"))}

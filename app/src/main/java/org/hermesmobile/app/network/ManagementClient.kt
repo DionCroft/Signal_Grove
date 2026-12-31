@@ -1,5 +1,7 @@
 package org.hermesmobile.app.network
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -77,7 +79,16 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
                         }
                         throw HermesHttpException.from(it)
                     }
-                    require(it.header("Content-Type").orEmpty().substringBefore(';').trim().equals("application/json",ignoreCase=true)) {"Management server returned a non-JSON response."}
+                    val type = it.header("Content-Type").orEmpty().substringBefore(';').trim()
+                    // The dashboard SPA can answer an unmounted legacy schema URL with its index.
+                    if (method == "GET" && path == "openapi.json" && it.code == 200 && type.equals("text/html", true)) {
+                        val page = it.peekBody(16_384).string()
+                        if ("<title>Hermes Agent - Dashboard</title>" in page &&
+                            "<div id=\"root\">" in page && !page.contains("<form", ignoreCase = true)) {
+                            throw DashboardShell()
+                        }
+                    }
+                    require(type.equals("application/json",ignoreCase=true)) {"Management server returned a non-JSON response."}
                     if(it.body.contentLength()>2_000_000) throw HermesResponseTooLargeException()
                     val source=it.body.source();val buffer=okio.Buffer()
                     while(buffer.size<=2_000_000 && source.read(buffer,8192)!=-1L) {}
@@ -240,7 +251,20 @@ class ManagementClient(url:String,debugHttp:Boolean,debugBuild:Boolean=false,loc
     suspend fun skills(tokens:ManagementTokens,profile:String):JsonArray {SkillProtocol.profile(profile);return element("api/skills",tokens.access,profile=profile).jsonArray}
     suspend fun skillContent(tokens:ManagementTokens,profile:String,name:String):JsonObject {SkillProtocol.profile(profile);require(SkillProtocol.name(name));return element("api/skills/content",tokens.access,profile=profile,query=mapOf("name" to name)).jsonObject}
     suspend fun skillControl(tokens:ManagementTokens,profile:String,request:SkillRequest):JsonObject {SkillProtocol.profile(profile);return json("api/skills/"+if(request.action==SkillAction.Toggle) "toggle" else "lock",tokens.access,request.body(profile),profile,method="PUT")}
-    suspend fun cronSchema(tokens:ManagementTokens)=json("openapi.json",tokens.access)
+    private class DashboardShell : IOException("The dashboard returned its application shell.")
+
+    suspend fun cronSchema(tokens: ManagementTokens): JsonObject {
+        try {
+            return json("openapi.json", tokens.access)
+        } catch (failure: HermesHttpException) {
+            if (failure.code != 404 && failure.code != 405) throw failure
+        } catch (_: DashboardShell) {
+            // A recognized dashboard shell is also evidence that this GET route moved.
+        }
+        currentCoroutineContext().ensureActive()
+        // Use the same base URL and management client. Never follow redirects or replay a write.
+        return json("api/openapi.json", tokens.access)
+    }
     suspend fun cronDeliveries(tokens:ManagementTokens,profile:String):JsonObject {require(profile.isNotBlank() && !profile.trim().equals("all",ignoreCase=true));return json("api/cron/delivery-targets",tokens.access,profile=profile)}
     suspend fun createCron(tokens:ManagementTokens,profile:String,request:CronCreation):JsonObject {require(profile.isNotBlank() && !profile.trim().equals("all",ignoreCase=true));return json("api/cron/jobs",tokens.access,request.body(),profile)}
     suspend fun cronJobs(tokens:ManagementTokens,profile:String):JsonArray {require(profile.isNotBlank() && !profile.trim().equals("all",ignoreCase=true));return element("api/cron/jobs",tokens.access,profile=profile).jsonArray}

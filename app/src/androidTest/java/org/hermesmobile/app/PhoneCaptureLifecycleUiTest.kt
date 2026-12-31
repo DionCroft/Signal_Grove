@@ -75,10 +75,26 @@ class PhoneCaptureLifecycleUiTest {
                     .singleOrNull()?.config?.getOrNull(SemanticsProperties.IndexForKey)
                 (keyIndex?.invoke(note.id) ?: -1) >= 0
             }
-            compose.onNodeWithTag("capture-list").performScrollToKey(note.id)
-            await(rowTag)
+            // The archive replaces the lazy-list rows. Position the note against the
+            // new viewport, after any late keyboard and inset changes have settled.
+            fun positionArchivedNote() {
+                closeDialogKeyboard()
+                var last: FocusedDialogViewport? = null
+                var since = SystemClock.uptimeMillis()
+                compose.waitUntil(8_000) {
+                    val current = focusedDialogViewport(requireKeyboard = false)
+                    if (current == null || current.keyboardVisible || current != last) {
+                        last = current
+                        since = SystemClock.uptimeMillis()
+                        false
+                    } else SystemClock.uptimeMillis() - since >= 250
+                }
+                list.performScrollToKey(note.id)
+                await(rowTag)
+                compose.onNodeWithTag(rowTag).performScrollTo()
+            }
+            positionArchivedNote()
             val archived = compose.onNodeWithTag(rowTag)
-            archived.performScrollTo()
             // The search keyboard can reappear as the archive list is remeasured.
             // A displayed sample alone can be transient. Require the entire target above
             // the real keyboard boundary and a settled viewport before the single click.
@@ -103,11 +119,20 @@ class PhoneCaptureLifecycleUiTest {
             }
             var previous: Frame? = null
             var stableAt = SystemClock.uptimeMillis()
-            val deadline = stableAt + 8_000
-            compose.waitUntil(8_000) {
+            // A late resize can hide the target after scroll-to-key. Reposition
+            // once if needed. Never repeat the action or accept a clipped row.
+            var repositioned = false
+            val deadline = stableAt + 16_000
+            compose.waitUntil(16_000) {
                 val current = observe()
                 val now = SystemClock.uptimeMillis()
-                if (current == null || current != previous) {
+                if (current == null && !repositioned) {
+                    repositioned = true
+                    positionArchivedNote()
+                    previous = null
+                    stableAt = SystemClock.uptimeMillis()
+                    false
+                } else if (current == null || current != previous) {
                     previous = current
                     stableAt = now
                     false

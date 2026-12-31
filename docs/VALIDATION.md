@@ -1,6 +1,14 @@
 # Current development validation — audit follow-up
 
 
+## Beta.21 code 127 · 31 December 2026
+
+[The first attempt and retry](https://github.com/DionCroft/Signal_Grove/actions/runs/52841856621) both timed out waiting for an archived capture to be fully visible on Android 8. The fixture now waits for the keyboard to close and the native viewport to stabilize before scrolling. It can reposition the row once after a late resize. It still requires full visibility and 250 ms of stable bounds, performs one click and verifies the saved edit, archive, return and deletion. All eight repetitions passed on the Android 8 emulator with its software keyboard.
+
+Code 127 adds the newer authenticated schema location to scheduled job discovery and keeps the older endpoint first. A release and debug build, test APK compilation, all 1,721 JVM tests (zero skipped) and both lint variants passed locally. Lint reported 58 debug warnings, 57 release warnings and one hint in each variant. Both new schema tests ran. No live gateway, real account or physical phone was used.
+
+All 145 local tests matching `test_hermes*.py` passed. The [upstream comparison](contracts/2026-12-31-hermes-source-review.md) read 270 sources per revision, including shared paths. It changed from a missing-source failure to an actionable review result. The November baseline remains in force pending human review of the handler changes. This entry records local results, not publication.
+
 ## Beta.21 signed candidate · 30 December 2026
 
 The build from [c07fc94](https://github.com/DionCroft/Signal_Grove/commit/c07fc9420b8a9ac1697853f46f2e3db3bf4f407e) used Gradle version overrides `1.1.0-beta.21` and `126`. The signed production APK is 120,018,968 bytes, SHA-256 `9759a1971936abd9710993dd69cd1bcb28fe7dfe4b9981a933157c4794579fdc`. Android verified the original certificate and v2 and v3 signatures. Both debug packages built. All 1,719 local JVM tests passed without skips. Both lint variants finished with zero errors and one hint each, with 58 debug and 57 release warnings.

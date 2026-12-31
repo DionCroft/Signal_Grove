@@ -26,11 +26,31 @@ import tempfile
 
 REPO = 'NousResearch/hermes-agent'
 # Only these complete trees were checked for the additional splits and catalog removal.
+# Auth package split, retired catalogue router and management app constructor.
+# Each pair binds the entire inspected MCP router and web bootstrap at that pin.
+POOL_SPLIT_PINS = {
+    'c4cdf6b0daeb7633e4b3145ebe3cba37b2d43aec': (
+        'edb6eb310424f19380d976dea0dcc21edf8e1436f0b56f96dbfa3d8086b17489',
+        'dbace25dc45859e8f95f9f58c734f8f2a5b84e9f5a8a5594c8b692f26c825fb2',
+    ),
+    'd8778557d325ba4ad5c7da02ec9717c7e7b72e66': (
+        'ce8e7559e29226d8e64cb48ae545a230ddc39ffac893008dcca9106b5d29030e',
+        'e00dca0a0dcaeb557279651d8327d914409fed801cf4fefc2504884a8bbf8d48',
+    ),
+    'cf3dc27398a3c817d745e10785bc3a8bbff9fe3b': (
+        'edb6eb310424f19380d976dea0dcc21edf8e1436f0b56f96dbfa3d8086b17489',
+        '7ddb30ef7c83557da5cfbad347144b21cda8257732115ffd7c3a16b726d2b2bc',
+    ),
+}
+POOL_SPLIT_DEPENDENCIES = {
+    f'credential_pool_{part}': f'agent/credential_pool/{part}.py'
+    for part in ('entries', 'logins', 'pool', 'providers', 'seeding')
+}
 CATALOG_RETIREMENT_PINS = frozenset({
     '0d1146454c1f98757ec420f14ab480c29dc8367e',
     'fa49b1d5b6d0339d12539b5d41043a5dc33df76d',
-})
-# Both pins have this identical router, including the empty GET and HTTP 410 POST.
+}) | frozenset(POOL_SPLIT_PINS)
+# Both earlier pins have this identical router, including the empty GET and HTTP 410 POST.
 RETIRED_CATALOG_ROUTER_SHA256 = '4b1c11e85376f05a66733235e6ad07dc9a1099a2d0d2bf9434600e1ffbd8f18c'
 SPLIT_MODULES = {
     'plugin_legacy': ('hermes_cli/left_core_migration.py', 'hermes_cli/left_core_migration/__init__.py'),
@@ -595,7 +615,7 @@ def resolve(ref: str) -> tuple[str, str]:
         raise ValueError('Invalid upstream commit identity')
     return ref, sha
 
-def extract(source: dict[str, str]) -> dict:
+def extract(source: dict[str, str], *, commit: str | None = None) -> dict:
     if not (SOURCES.keys() | EXTRA_SOURCES.keys()) <= source.keys():
         raise ValueError('Missing required contract source; manual inspection required')
     trees = {name: ast.parse(value) for name, value in source.items()}
@@ -641,7 +661,15 @@ def extract(source: dict[str, str]) -> dict:
                     if method in ('GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'WEBSOCKET') and isinstance(path, ast.Constant) and isinstance(path.value, str) and path.value.startswith('/'):
                         management_routes.add(f'{method} {MANAGEMENT_ROUTE_PREFIXES.get(name, "")}{path.value}')
     # FastAPI supplies this route implicitly; detect only a reviewed literal/default.
-    applications=[node for node in ast.walk(trees['web_bootstrap']) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='FastAPI']
+    constructor = 'FastAPI'
+    if commit in POOL_SPLIT_PINS:
+        # The exact bootstraps define a direct subclass whose only override
+        # supplies the schema version. Main explicitly moves the schema route.
+        if hashlib.sha256(source['web_bootstrap'].encode()).hexdigest() != POOL_SPLIT_PINS[commit][1]:
+            raise ValueError('Unreviewed management app constructor')
+        constructor = '_HermesApp'
+    applications = [node for node in ast.walk(trees['web_bootstrap']) if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name) and node.func.id == constructor]
     if len(applications)!=1:raise ValueError('Cannot identify the management OpenAPI route')
     configured=next((item for item in applications[0].keywords if item.arg=='openapi_url'),None)
     openapi='/openapi.json' if configured is None else ast.literal_eval(configured.value)
@@ -716,6 +744,11 @@ def contract_source_paths(commit: str) -> dict[str, str]:
         if SPLIT_DEPENDENCIES.keys() & paths.keys():
             raise ValueError('Duplicate source key for reviewed split')
         paths.update(SPLIT_DEPENDENCIES)
+    if commit in POOL_SPLIT_PINS and 'credential_pool' in paths:
+        if paths['credential_pool'] != 'agent/credential_pool.py' or POOL_SPLIT_DEPENDENCIES.keys() & paths.keys():
+            raise ValueError('Unexpected credential pool source layout')
+        paths['credential_pool'] = 'agent/credential_pool/__init__.py'
+        paths.update(POOL_SPLIT_DEPENDENCIES)
     if commit in CATALOG_RETIREMENT_PINS and 'mcp_catalog' in paths:
         if paths.get('mcp') != 'hermes_cli/web_routers/mcp.py' or paths['mcp_catalog'] != 'hermes_cli/mcp_catalog.py':
             raise ValueError('Unexpected MCP catalog source path')
@@ -801,14 +834,15 @@ def removed_catalog_evidence(contract: dict, absences: list, commit: str) -> dic
     missing = {'source': 'mcp_catalog', 'path': 'hermes_cli/mcp_catalog.py', 'commit': commit}
     routes = {'GET /api/mcp/catalog', 'POST /api/mcp/catalog/install'}
     handlers = {'mcp:list_removed_catalog', 'mcp:install_removed_catalog_entry'}
+    digest = POOL_SPLIT_PINS[commit][0] if commit in POOL_SPLIT_PINS else RETIRED_CATALOG_ROUTER_SHA256
     if (commit not in CATALOG_RETIREMENT_PINS or absences != [missing]
             or contract['source_hashes'].get('mcp_catalog') != hashlib.sha256(b'').hexdigest()
-            or contract['source_hashes'].get('mcp') != RETIRED_CATALOG_ROUTER_SHA256
+            or contract['source_hashes'].get('mcp') != digest
             or not routes.issubset(contract['management_routes'])
             or not handlers.issubset(contract['handlers'])):
         raise ValueError('Unverified MCP catalog removal')
     return {'module': missing['path'], 'list_behavior': 'empty', 'install_http_status': 410,
-            'router_sha256': RETIRED_CATALOG_ROUTER_SHA256}
+            'router_sha256': digest}
 
 
 def snapshot(ref: str, source_cache: Path | None = None) -> dict:
@@ -850,11 +884,14 @@ def snapshot(ref: str, source_cache: Path | None = None) -> dict:
             raise original from exc
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         sources = dict(pool.map(download, paths.items()))
-    result={'requested_ref':ref,'resolved_ref':resolved,'commit':sha,'contract':extract(sources),'reviewed_source_absences':sorted(absences,key=lambda entry:entry['source'])}
+    contract = extract(sources, commit=sha) if 'web_bootstrap' in sources and sha in POOL_SPLIT_PINS else extract(sources)
+    result={'requested_ref':ref,'resolved_ref':resolved,'commit':sha,'contract':contract,'reviewed_source_absences':sorted(absences,key=lambda entry:entry['source'])}
     if sha in CATALOG_RETIREMENT_PINS and 'mcp_catalog' in paths:
         result['removed_mcp_catalog'] = removed_catalog_evidence(result['contract'], absences, sha)
     if SPLIT_DEPENDENCIES.keys() <= paths.keys():
         result['watched_split_dependencies'] = dict(SPLIT_DEPENDENCIES)
+    if POOL_SPLIT_DEPENDENCIES.keys() <= paths.keys():
+        result.setdefault('watched_split_dependencies', {}).update(POOL_SPLIT_DEPENDENCIES)
     original_paths = SOURCES | EXTRA_SOURCES
     relocations = [
         dict(source=name, original_path=original_paths[name], path=path, commit=sha)
@@ -995,6 +1032,71 @@ def baseline_source_guard_failures(baseline: dict, current: dict, applied_varian
     return failures
 
 
+# A separate interpretation of observed path and schema changes. Never use this
+# to accept handler or source drift, or to change the review exit status.
+STABLE_112 = 'd8778557d325ba4ad5c7da02ec9717c7e7b72e66'
+POOL_ENTRIES_DIGESTS = {
+    STABLE_112: '493c6d66820c900762f27daf2ba6b9bfcf8f499802fd119445dec0ab8444aa68',
+    'cf3dc27398a3c817d745e10785bc3a8bbff9fe3b': '0a27f08e18e6f6af6510497cdfe558aeef9a1225b851383a1ddef2e0319a27de',
+    'c4cdf6b0daeb7633e4b3145ebe3cba37b2d43aec': 'e238aa25571753deb851b42dc8ee94b19dd0c8837f5e8fc78cb5c14ed60f0dc8',
+}
+POOL_FIELD_NAMES = ('provider', 'id', 'label', 'auth_type', 'priority', 'source',
+                    'access_token', 'refresh_token', 'last_status', 'request_count')
+
+
+def inspected_management_delta(old: dict, new: dict, commit: str) -> dict:
+    """Explain the two observed layouts without equating handlers or granting access."""
+    stable = commit == STABLE_112
+    router, bootstrap = POOL_SPLIT_PINS[commit]
+    sources = {
+        'web_bootstrap': bootstrap, 'mcp': router,
+        'credential_pool': '6a6d82d43f6d2ea935562b777c35df3503d6db8519b3a14bd97458b90c19f0e8',
+        'credential_pool_entries': POOL_ENTRIES_DIGESTS[commit],
+        'kanban_api': ('3e478dc886c2cff0dd72fd7ed288339c3488d1d1123670be7d07e2ff23f0485d' if stable else
+                       '1b596f7571c3ee8d6db2bcc70064bcc196290375a36c64fd474ff77bb291a83f'),
+        'models': ('7e46530032474d6bce5b5d843d465c7f1f66f05503c376af9cedf99d7c13e57a' if stable else
+                   '844ac4c69b7c1a41425da918f8ae4dc7f2af857174f290b19cbc9e317f244af7'),
+    }
+    if any(new['source_hashes'].get(k) != v for k, v in sources.items()):
+        raise ValueError('Unreviewed management source context')
+    routes = set(new['management_routes'])
+    schema = 'GET /openapi.json' if stable else 'GET /api/openapi.json'
+    if routes & {'GET /openapi.json', 'GET /api/openapi.json'} != {schema}:
+        raise ValueError('Unexpected management schema location')
+    conversions = {}
+    for method, tail in (('POST', '/auth'), ('POST', '/test'), ('PUT', '/enabled'),
+                         ('PUT', '/tools'), ('DELETE', '')):
+        legacy = method + ' /api/mcp/servers/{name}' + tail
+        current = legacy.replace('{name}', '{name:path}')
+        converter = not stable or tail == '/auth'
+        if routes & {legacy, current} != {current if converter else legacy}:
+            raise ValueError('Unexpected MCP server path')
+        if converter:
+            conversions[legacy] = current
+    fields = new['request_fields']
+    if (any(name.startswith('models:MCPCatalogInstall.') for name in fields)
+            or 'POST /api/mcp/servers' not in routes):
+        raise ValueError('Unexpected MCP installation surface')
+    if (fields.get('kanban_api:CommentBody.author') != '61bc67e4543e86e3be840cd4f0f7071011ef2f1a9178a2de9ed0a1ae3a9007b2'
+            or new['handlers'].get('kanban_api:_dashboard_author') != '49d00f38b0f7f323852f3e4afa82c53bb1ba9d85a41c4e39005133b83505da92'
+            or new['handlers'].get('kanban_api:add_comment') != '12baf50ff9ac6eba662d7f17bc1a0f0f10afdbffafea85d5a986653e81e0030b'):
+        raise ValueError('Unverified comment attribution')
+    if new['handlers'].get('credential_pool:import:PooledCredential') != '3e6bbf03dda48471d027b3847ce0ead70dced143d3ee49471c56501bc2cea3b2':
+        raise ValueError('Unverified credential pool re-export')
+    relocated = {}
+    for name in POOL_FIELD_NAMES:
+        key = 'credential_pool:PooledCredential.' + name
+        moved = 'credential_pool_entries:PooledCredential.' + name
+        if key in fields or not fields.get(moved):
+            raise ValueError('Unverified credential field location')
+        if old['request_fields'].get(key) == fields[moved]:
+            relocated[key] = moved
+    return dict(schema_route=schema, mcp_path_converters=conversions,
+                catalog_install_http_status=410, manual_mcp_route='POST /api/mcp/servers',
+                kanban_comment_author='optional, verified login takes precedence',
+                same_field_fingerprints_at_new_location=relocated)
+
+
 def compare(baseline: dict, current: dict) -> dict:
     old, new = baseline['upstream']['contract'], current['contract']
     old_routes, new_routes = set(old['routes']), set(new['routes'])
@@ -1045,13 +1147,21 @@ def compare(baseline: dict, current: dict) -> dict:
             name for name in SPLIT_MODULES.keys() | SPLIT_DEPENDENCIES.keys()
             if before_sources.get(name) != after_sources.get(name)
         )
+    if POOL_SPLIT_DEPENDENCIES.keys() & (before_sources.keys() | after_sources.keys()):
+        relevant['changed_pool_sources'] = sorted(
+            name for name in {'credential_pool'} | POOL_SPLIT_DEPENDENCIES.keys()
+            if before_sources.get(name) != after_sources.get(name)
+        )
     if PERSISTENCE_SOURCE_DEPENDENCIES.keys() & (before_sources.keys() | after_sources.keys()):
         relevant['changed_persistence_sources'] = sorted(
             name for name in persistence_sources if before_sources.get(name) != after_sources.get(name)
         )
     relevant['changed_used_request_fields'] = {key: {'before': old.get('request_fields', {}).get(key), 'after': new.get('request_fields', {}).get(key)}
         for key in baseline.get('mobile_used_request_fields', []) if old.get('request_fields', {}).get(key) != new.get('request_fields', {}).get(key)}
-    return {'baseline_commit': baseline['upstream']['commit'], 'reviewed_source_guarded_variants_applied': sorted(guarded_variants), 'reviewed_handler_replacements_applied': sorted(replaced), 'changed_source_modules': sorted(key for key in set(old.get('source_hashes', {})) | set(new.get('source_hashes', {})) if old.get('source_hashes', {}).get(key) != new.get('source_hashes', {}).get(key)), 'known_open_mobile_findings': baseline.get('known_open_mobile_findings', []), 'current': current, 'added_routes': sorted(new_routes-old_routes), 'added_management_routes': sorted(set(new.get('management_routes', []))-set(old.get('management_routes', []))), 'removed_management_routes': removed_management, 'removed_routes': removed, 'changed_static_features': flags, 'job_update_fields_changed': old['job_update_fields'] != new['job_update_fields'], 'mobile_review_required': any(relevant.values()), 'mobile_relevant_changes': relevant, 'limitations': ['Static routes/selected limits, explicitly tracked request fields and handler ASTs; source-guarded variants also bind their selected complete modules. Other transitive helpers, runtime gates, installed deployment and provider behavior still require review and live tests.', 'New routes/features must be triaged even when no used contract changed. No server credentials are sent.']}
+    annotations = {}
+    if current.get('commit') in POOL_SPLIT_PINS and 'credential_pool:PooledCredential.id' in old.get('request_fields', {}):
+        annotations['inspected_management_delta'] = inspected_management_delta(old, new, current['commit'])
+    return {**annotations, 'baseline_commit': baseline['upstream']['commit'], 'reviewed_source_guarded_variants_applied': sorted(guarded_variants), 'reviewed_handler_replacements_applied': sorted(replaced), 'changed_source_modules': sorted(key for key in set(old.get('source_hashes', {})) | set(new.get('source_hashes', {})) if old.get('source_hashes', {}).get(key) != new.get('source_hashes', {}).get(key)), 'known_open_mobile_findings': baseline.get('known_open_mobile_findings', []), 'current': current, 'added_routes': sorted(new_routes-old_routes), 'added_management_routes': sorted(set(new.get('management_routes', []))-set(old.get('management_routes', []))), 'removed_management_routes': removed_management, 'removed_routes': removed, 'changed_static_features': flags, 'job_update_fields_changed': old['job_update_fields'] != new['job_update_fields'], 'mobile_review_required': any(relevant.values()), 'mobile_relevant_changes': relevant, 'limitations': ['Static routes/selected limits, explicitly tracked request fields and handler ASTs; source-guarded variants also bind their selected complete modules. Other transitive helpers, runtime gates, installed deployment and provider behavior still require review and live tests.', 'New routes/features must be triaged even when no used contract changed. No server credentials are sent.']}
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
